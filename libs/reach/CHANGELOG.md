@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.runs/1`: whether what a link says surely happens where its code runs.
+- `SdmapReach.Effects.reached/4` says of the effects of each method which are only
+  possible.
 - `SdmapReach.Effects`, moved from `sdmap_webmap`: what methods cause outside the
   application, themselves and by all that they run. The reader says which
   effects a link has and what runs without a call.

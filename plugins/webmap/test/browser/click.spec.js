@@ -70,7 +70,7 @@ function shapes(perKind) {
     const onLine = /(^|\.)(edge|edge-hit|line-head)(\.|$)/.test(cls) ||
       (shape.tagName === "text" && /label/.test(cls) && shape.parentNode.getAttribute("class") === "inner") ||
       !!shape.closest(".port.inner:not(.ports .port)");
-    const toContract = /(^|\.)region-link(\.|$)/.test(cls) && !/(^|\.)bus(\.|$)/.test(cls);
+    const toContract = /(^|\.)region-link(\.|$)/.test(cls) && !/(^|\.)(bus|group)(\.|$)/.test(cls);
     out.push({ kind, x: at[0], y: at[1], n: out.length, expect: onLine ? "edge" : toContract ? "element" : "any" });
   }
   deep.classList.remove("hit");

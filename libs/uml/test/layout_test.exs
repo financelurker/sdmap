@@ -771,6 +771,126 @@ defmodule SdmapUml.LayoutTest do
       }
     end
 
+    # The frames right of the bean: title, contracts and whether a line
+    # leads into each.
+    defp frames(%Box{regions: %{right: right}}) do
+      {frames, []} =
+        Enum.map_reduce(right.groups, right.items, fn g, items ->
+          {held, rest} = Enum.split(items, g.items)
+
+          # Each contract lies in its frame, below the title.
+          for c <- held do
+            assert c.x >= g.x + @pad and c.x + c.w <= g.x + g.w - @pad
+            assert c.y >= g.y + @lh + @pad and c.y + c.h <= g.y + g.h - @pad
+          end
+
+          {{g.title, Enum.map(held, & &1.name), g.line != nil}, rest}
+        end)
+
+      # Frames and contracts overlap nowhere.
+      for list <- [right.groups, right.items], a <- list, b <- list, a != b do
+        assert a.x + a.w <= b.x or b.x + b.w <= a.x or a.y + a.h <= b.y or b.y + b.h <= a.y
+      end
+
+      frames
+    end
+
+    defp grouped(contracts, operations) do
+      %Layout{boxes: [box]} = layout = Layout.layout([bean(contracts, operations)])
+      check_layout(layout)
+      box
+    end
+
+    test "what they use lies in a frame for each set of behaviours that use the same" do
+      box =
+        grouped(
+          for {c, os} <- [
+                {"env", ~w(create change cancel track)},
+                {"topic", ~w(create change)},
+                {"file", ~w(create change)},
+                {"mail", ~w(track)}
+              ],
+              o <- os do
+            {c, o, :out}
+          end,
+          ~w(create change cancel track)
+        )
+
+      assert frames(box) == [
+               {"Used by all 4", ["env"], true},
+               {"Used by change, create", ["file", "topic"], true},
+               {"Used by track", ["mail"], true}
+             ]
+
+      # In as few columns as keep them no higher than the behaviours, from
+      # their top on.
+      assert hd(box.regions.right.groups).y == box.behaviours.inner.y
+      assert box.regions.right.items |> Enum.map(& &1.x) |> Enum.uniq() |> length() == 1
+      # One behaviour needs no name.
+      assert [{"Uses & effects", ["a", "b"], true}] =
+               frames(grouped([{"a", "find", :out}, {"b", "find", :out}], ["find"]))
+    end
+
+    test "many contracts lie in up to three columns, small frames beside each other" do
+      many = for i <- 1..12, do: {"t#{i + 10}", "find", :out}
+
+      box =
+        grouped(
+          many ++ [{"log", "save", :out}, {"mail", "find", :out}, {"mail", "save", :out}],
+          ~w(find save)
+        )
+
+      assert [{"Used by both", ["mail"], _}, {"Used by save", ["log"], _}, {_, _, _}] =
+               frames(box)
+
+      %{groups: [both, save, find], items: items} = box.regions.right
+      assert items |> Enum.map(& &1.x) |> Enum.uniq() |> length() >= 3
+      assert both.y == save.y and both.x + both.w < save.x and both.y + both.h <= find.y
+    end
+
+    test "a line into a frame never continues the one that leaves a behaviour" do
+      for n <- 1..40, columns <- [1, 5] do
+        ops = for i <- 1..4, do: "op#{i}"
+
+        box =
+          grouped(
+            for(i <- 1..n, j <- 1..columns, do: {"c#{i}_#{j}", "op#{rem(i, 4) + 1}", :out}),
+            ops
+          )
+
+        %{items: behaviours, inner: inner} = box.behaviours
+        ports = for b <- behaviours, do: inner.y + b.y + div(b.h, 2)
+
+        for %{line: [{_, y} | _]} <- box.regions.right.groups,
+            port <- ports,
+            do: assert(abs(y - port) > div(@pad, 2))
+      end
+    end
+
+    test "what only code in front of them causes stands in a frame of its own, without a line" do
+      ahead = fn use -> %{use | ahead: use.name in ~w(users log)} end
+
+      layout = fn contracts ->
+        node = bean(contracts, ["find", "save"])
+        bs = for b <- node.behaviours, do: %{b | uses: Enum.map(b.uses, ahead)}
+        %Layout{boxes: [box]} = layout = Layout.layout([%{node | behaviours: bs}])
+        check_layout(layout)
+        box
+      end
+
+      box = layout.([{"orders", "find", :out}, {"users", "find", :out}, {"users", "save", :out}])
+
+      assert frames(box) == [
+               {"Effects of code in front", ["users"], false},
+               {"Used by find", ["orders"], true}
+             ]
+
+      # Alone, it is the only frame there.
+      assert frames(layout.([{"log", "find", :out}])) == [
+               {"Effects of code in front", ["log"], false}
+             ]
+    end
+
     test "lie in the bean in one column, by name" do
       node = bean([], ["save", "find", "count"])
       %Layout{boxes: [box]} = layout = Layout.layout([node])
@@ -852,30 +972,31 @@ defmodule SdmapUml.LayoutTest do
 
       # Ports on the side of each contract, in the order of the contracts.
       [find, save] = box.behaviours.items
-      assert Enum.map(find.ports.in, & &1.element) == ["e:GET /owners", "e:owners"]
-      assert [%{y: y1}, %{y: y2}] = find.ports.in
+      assert Enum.map(find.ports, & &1.element) == ["e:GET /owners", "e:owners"]
+      assert [%{y: y1}, %{y: y2}] = find.ports
       assert y1 < y2
-      assert find.ports.out == []
-      assert length(save.ports.out) == 2
+      assert Enum.map(save.ports, & &1.element) == ["e:owners"]
+      # What a behaviour uses has a frame instead of ports.
+      assert [%{users: [1], items: 2}] = right.groups
     end
 
     test "take many contracts of one side in through one port, over a bus" do
-      contracts =
-        Enum.map(1..8, &{"topic#{&1}", "listen", :in}) ++
-          [{"orders", "listen", :out}, {"audit", "listen", :out}]
-
+      contracts = Enum.map(1..8, &{"topic#{&1}", "listen", :in})
       node = bean(contracts, ["listen"])
       %Layout{boxes: [box]} = layout = Layout.layout([node])
       check_layout(layout)
 
       [listen] = box.behaviours.items
       # More than six on the left share one port in the middle, on a bus.
-      assert length(listen.ports.in) == 8
-      assert listen.ports.in |> Enum.map(& &1.y) |> Enum.uniq() |> length() == 1
-      assert Enum.all?(listen.ports.in, & &1.bus)
-      assert hd(listen.ports.in).y == listen.y + div(listen.h, 2)
-      # Two on the right keep a port each.
-      assert [%{y: y1, bus: false}, %{y: y2, bus: false}] = listen.ports.out
+      assert length(listen.ports) == 8
+      assert listen.ports |> Enum.map(& &1.y) |> Enum.uniq() |> length() == 1
+      assert Enum.all?(listen.ports, & &1.bus)
+      assert hd(listen.ports).y == listen.y + div(listen.h, 2)
+
+      # Two keep a port each.
+      node = bean(Enum.take(contracts, 2), ["listen"])
+      %Layout{boxes: [%{behaviours: %{items: [listen]}}]} = Layout.layout([node])
+      assert [%{y: y1, bus: false}, %{y: y2, bus: false}] = listen.ports
       assert y1 < y2
     end
 
@@ -884,7 +1005,7 @@ defmodule SdmapUml.LayoutTest do
       node = bean(contracts, ["listen", "replay"])
       %Layout{boxes: [box]} = Layout.layout([node])
 
-      for item <- box.behaviours.items, port <- item.ports.in do
+      for item <- box.behaviours.items, port <- item.ports do
         assert port.y >= item.y and port.y <= item.y + item.h
       end
     end
@@ -906,9 +1027,9 @@ defmodule SdmapUml.LayoutTest do
       check_layout(layout)
 
       %{left: %{items: [first, last]}} = box.regions
-      [one, eight] = Enum.filter(box.behaviours.items, &(&1.ports.in != []))
-      [%{y: y1}] = one.ports.in
-      [%{y: y8}] = eight.ports.in
+      [one, eight] = Enum.filter(box.behaviours.items, &(&1.ports != []))
+      [%{y: y1}] = one.ports
+      [%{y: y8}] = eight.ports
       middle = fn c -> c.y + div(c.h, 2) end
       scale = box.behaviours.inner.scale
       top = box.behaviours.inner.y
@@ -971,8 +1092,8 @@ defmodule SdmapUml.LayoutTest do
 
       # Each behaviour has a port for each of its messages.
       [find, save] = box.behaviours.items
-      assert Enum.map(find.ports.in, & &1.index) |> Enum.sort() == [0, 1]
-      assert Enum.map(save.ports.in, & &1.index) |> Enum.sort() == [2, 3]
+      assert Enum.map(find.ports, & &1.index) |> Enum.sort() == [0, 1]
+      assert Enum.map(save.ports, & &1.index) |> Enum.sort() == [2, 3]
     end
 
     test "regions do not depend on the order of the uses" do
@@ -1813,12 +1934,20 @@ defmodule SdmapUml.LayoutTest do
     end
   end
 
+  # Where contracts lie right of its own, a line comes from above, between
+  # two rows; else from the right.
+  defp check_right_end({x, y}, item, items) do
+    if Enum.any?(items, &(&1.y == item.y and &1.x > item.x)),
+      do: assert(y == item.y and x > item.x and x < item.x + item.w),
+      else: assert(x == item.x + item.w and y > item.y and y < item.y + item.h)
+  end
+
   # A line from an inner port of a part: it starts where the port meets
   # the part's border, runs in horizontal and vertical segments through no
   # box but, at its end, its own bean, and ends where the bean's port for
   # its interface meets the bean; its glyph end lies at that port's ball or
   # socket. A line in a bean runs from the bean's port inside the bean to
-  # the side of its contract.
+  # its contract, through no other one.
   defp check_feed(%Box{inner: nil} = bean, feed) do
     port = Enum.find(bean.ports, &(&1.bean and &1.node == feed.node))
     assert hd(feed.points) == {port.x, port.y}
@@ -1826,8 +1955,17 @@ defmodule SdmapUml.LayoutTest do
     side = if feed.kind == :provided, do: :left, else: :right
     item = Enum.find(bean.regions[side].items, &(&1.element == feed.element and not &1.deep))
     {ex, ey} = List.last(feed.points)
-    assert ex == if(side == :left, do: item.x, else: item.x + item.w)
-    assert ey > item.y and ey < item.y + item.h
+
+    if side == :left do
+      assert ex == item.x and ey > item.y and ey < item.y + item.h
+    else
+      check_right_end({ex, ey}, item, bean.regions.right.items)
+    end
+
+    for [p, q] <- Enum.chunk_every(feed.points, 2, 1, :discard), c <- bean.regions[side].items do
+      refute through?(p, q, c), "the line of #{item.name} runs through #{c.name}"
+    end
+
     check_within(feed.points, bean)
   end
 

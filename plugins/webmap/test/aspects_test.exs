@@ -5,6 +5,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
   use ExUnit.Case, async: true
 
   alias SdmapSdk.{Aspect, Element, Link}
+  alias SdmapUml.Interceptors
   alias SdmapWebmap.Activity.Aspects
 
   # An artifact with a class Service (methods run and helper) in a
@@ -187,7 +188,11 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     some = {{[:place], "also: Transactions"}, :always}
     assert Aspects.call(index, c.run.id, c.class.id, nil) == some
     assert Aspects.call(index, c.run.id, c.class.id, c.helper) == {@nothing, :always}
-    assert Aspects.running(index, c.run.id, c.class.id, nil) == [c.run.id, c.tx]
+
+    assert Interceptors.running(index, c.run.id, c.class.id, nil) == [
+             {c.run.id, :always},
+             {c.tx, :always}
+           ]
 
     # On another object, the class of the caller does not matter.
     on = fn object -> Aspects.index([tx], c.by_id, fn _from, _to -> object end) end
@@ -203,8 +208,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     assert Aspects.call(index, c.run.id, c.class.id, nil) ==
              {{[:place], "also: Transactions (never proceeds)"}, :never}
 
-    assert Aspects.running(index, c.run.id, c.class.id, nil) == [c.tx]
-    assert Aspects.running(index, c.run.id, c.class.id, c.helper) == nil
+    assert Interceptors.running(index, c.run.id, c.class.id, nil) == [{c.tx, :always}]
+    assert Interceptors.running(index, c.run.id, c.class.id, c.helper) == nil
   end
 
   test "what holds for the objects of some classes is possible at the method itself", c do
@@ -331,8 +336,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     effects = SdmapWebmap.Activity.effects(links, by_id, %{})
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["order_log", "orders"]
-    assert effects.by_method[c.run.id] == {[1], [0, 1]}
-    assert effects.by_method[bulk.id] == {[1], [1]}
+    assert effects.by_method[c.run.id] == {[1], [0, 1], []}
+    assert effects.by_method[bulk.id] == {[1], [1], []}
   end
 
   test "a call has the effects of what it runs: of what intercepts it, and of the method", c do
@@ -357,20 +362,23 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       index = Aspects.index(links, by_id)
       class = &by_id[&1].parent
 
-      intercepted = &Aspects.running(index, &2, class.(&2), by_id[&1])
+      intercepted = &Interceptors.running(index, &2, class.(&2), by_id[&1])
 
       SdmapWebmap.Activity.effects(links, by_id, %{}, %{}, intercepted)
     end
 
     # log is effect 0, orders effect 1.
     found = effects.([])
-    assert found.by_method[c.run.id] == {[1], [1]}
-    assert found.by_method[{c.run.id, [c.run.id, c.operation.id]}] == {[1], [0, 1]}
-    assert found.by_method[c.filter.id] == {[], [0, 1]}
-    # A call within the class does not pass the proxy.
-    assert found.by_method[c.helper.id] == {[], [1]}
+    assert found.by_method[c.run.id] == {[1], [1], []}
 
-    assert effects.(proceeds: "never").by_method[c.filter.id] == {[], [0]}
+    assert found.by_method[{c.run.id, for(e <- [c.run, c.operation], do: {e.id, :always})}] ==
+             {[1], [0, 1], []}
+
+    assert found.by_method[c.filter.id] == {[], [0, 1], []}
+    # A call within the class does not pass the proxy.
+    assert found.by_method[c.helper.id] == {[], [1], []}
+
+    assert effects.(proceeds: "never").by_method[c.filter.id] == {[], [0], []}
   end
 
   # `filter` runs round `run`: it writes to log on lines 3 and 9, reads
@@ -425,7 +433,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     index = Aspects.index(links, by_id, SdmapReach.CallTargets.object(targets, by_id))
     class = &by_id[&1].parent
 
-    intercepted = &Aspects.running(index, &2, class.(&2), by_id[&1])
+    intercepted = &Interceptors.running(index, &2, class.(&2), by_id[&1])
 
     proceeds = SdmapUml.Sequence.proceeds(Map.values(by_id), links)
     numbers = by_id |> Map.keys() |> Enum.sort() |> Enum.with_index() |> Map.new()
@@ -626,7 +634,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["orders", "orders_aud", "revinfo"]
     # Its own write and the audit of orders, then REVINFO through Envers.
-    assert effects.by_method[c.run.id] == {[0, 1], [0, 1, 2]}
+    assert effects.by_method[c.run.id] == {[0, 1], [0, 1, 2], []}
   end
 
   # `helper` reads a field, calls a library and calls `run`; `filter`, which
@@ -662,7 +670,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
         end
 
     index = Aspects.index(links, by_id)
-    intercepted = &Aspects.running(index, &2, by_id[&2].parent, by_id[&1])
+    intercepted = &Interceptors.running(index, &2, by_id[&2].parent, by_id[&1])
     numbers = by_id |> Map.keys() |> Enum.sort() |> Enum.with_index() |> Map.new()
 
     env = %{
@@ -704,7 +712,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
            }
 
     # The advice is what the method does, too.
-    assert effects == {[], [0, 1]}
+    assert effects == {[], [0, 1], []}
   end
 
   test "without what intercepts them, the steps are joined as before", c do

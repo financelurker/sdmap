@@ -28,9 +28,11 @@ defmodule SdmapUml.Layout do
   same contracts next to each other; more than six lie in one titled box.
   Beside the bean lie two regions (see `SdmapUml.Layout.Box`): left the
   contracts that start its behaviours ("Triggers"), right everything else
-  they use or bring about ("Uses & effects"), each contract once, as near
-  the behaviours that use it as room allows, with a port on each
-  behaviour for the line to it. An operation that carries messages (such
+  they use or bring about ("Uses & effects"), each contract once. A trigger
+  lies as near the behaviours that it starts as room allows, with a port
+  on each behaviour for the line to it; the others lie in a frame for each
+  set of behaviours that use the same ones (see `SdmapUml.Layout.Groups`).
+  An operation that carries messages (such
   as a gRPC method) shows as its request and, right below, its response,
   each with a line per field.
 
@@ -74,7 +76,7 @@ defmodule SdmapUml.Layout do
   """
 
   alias SdmapUml.{Edge, Member, Node}
-  alias SdmapUml.Layout.{Box, Diagram, Line, Path, Port, Rows, Shelves, Text}
+  alias SdmapUml.Layout.{Box, Diagram, Groups, Line, Path, Port, Rows, Shelves, Text}
 
   @scale 4
   @font_size 20
@@ -434,10 +436,10 @@ defmodule SdmapUml.Layout do
   # Beside a bean with behaviours that use contracts: on the left a region
   # of what starts them ("Triggers"), on the right one of everything else
   # they use or bring about ("Uses & effects"; see `SdmapUml.Layout.Box`,
-  # `t:regions/0`). Each contract once per region, in the order of the
-  # mean height of the behaviours that use it, then by name and id, so
-  # that lines cross little; the response of an operation right below its
-  # request (see `SdmapUml.Use`). The
+  # `t:regions/0`, and `SdmapUml.Layout.Groups`). Each contract once per
+  # region, in the order of the mean height of the behaviours that use it,
+  # then by name and id, so that lines cross little; the response of an
+  # operation right below its request (see `SdmapUml.Use`). The
   # bean's own content moves right by the left region's width; the box
   # grows to hold both regions.
   defp with_regions(%Box{behaviours: %{items: items} = bs} = box, %Node{}) do
@@ -456,18 +458,20 @@ defmodule SdmapUml.Layout do
       box = shift(box, dx)
       top = box.behaviours.inner.y
       {left_r, left_h} = region(left, room_l, top, "Triggers")
-      {right_r, right_h} = region(right, box.w + @region_gap, top, "Uses & effects")
+      right_r = groups(right, box)
+      {right_w, right_h} = if right_r, do: {right_r.w, right_r.h}, else: {@region_w, 0}
+      right_x = if right_r, do: right_r.x, else: box.w + @region_gap
       frame = %{x: dx, w: box.w - dx}
 
       %{
         box
-        | w: box.w + @region_gap + @region_w + room_r,
+        | w: right_x + right_w + room_r,
           h: Enum.max([box.h, top + left_h + @pad, top + right_h + @pad]),
           frame: frame,
           regions: %{left: left_r, right: right_r},
           behaviours: %{
             box.behaviours
-            | items: Enum.map(box.behaviours.items, &ports(&1, left_r, right_r))
+            | items: Enum.map(box.behaviours.items, &Map.put(&1, :ports, ports(&1, left_r)))
           }
       }
     end
@@ -492,6 +496,8 @@ defmodule SdmapUml.Layout do
         use: %{
           u
           | deep: Enum.all?(list, fn {v, _, _} -> v.deep end),
+            possible: Enum.all?(list, fn {v, _, _} -> v.possible end),
+            ahead: Enum.all?(list, fn {v, _, _} -> v.ahead end),
             start: Enum.any?(list, fn {v, _, _} -> v.start end)
         },
         users: list |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort(),
@@ -524,6 +530,33 @@ defmodule SdmapUml.Layout do
           )
       ]
     end)
+  end
+
+  # The contracts right of the bean (see `SdmapUml.Layout.Groups`).
+  defp groups([], _box), do: nil
+
+  defp groups(contracts, box) do
+    %{inner: inner, items: items} = box.behaviours
+
+    Groups.place(for(c <- contracts, do: Map.put(c, :slot, slot(c.use))), %{
+      x: box.w,
+      top: inner.y,
+      room: box.h - @pad - inner.y,
+      names: Enum.map(items, &short_name/1),
+      ports: for(i <- items, do: inner.y + div(2 * i.y + i.h, 2 * inner.scale)),
+      many: @inline_behaviours,
+      contract_w: @region_w - 2 * @pad,
+      pad: @pad,
+      line_height: @line_height
+    })
+  end
+
+  # A behaviour's name without its parameters.
+  defp short_name(item) do
+    [item.line | item.continued]
+    |> Enum.map_join(& &1.text)
+    |> String.split("(", parts: 2)
+    |> hd()
   end
 
   # A region of `contracts` at `x` with its title, not above `top`: each
@@ -571,17 +604,22 @@ defmodule SdmapUml.Layout do
 
   defp slot(_use), do: @region_slot
 
-  # The ports of a behaviour: where the line of each contract it uses
-  # meets it, on its left (sources) or right (effects) side, spread around
-  # its middle in the order of the contracts' places, in the behaviour's
-  # units. More contracts on a side than `@bus_min`, or than fit the
-  # behaviour's height, share one port in its middle (`bus: true`): their
-  # lines meet on a bus beside it, which leads into that port.
-  defp ports(item, left, right) do
-    Map.put(item, :ports, %{
-      in: place_ports(item, used_in(item, left, :in)),
-      out: place_ports(item, used_in(item, right, :out))
-    })
+  # The ports of a behaviour: where the line of each contract that starts
+  # it meets it, on its left side, spread around its middle in the order of
+  # the contracts' places, in the behaviour's units. More contracts than
+  # `@bus_min`, or than fit the behaviour's height, share one port in its
+  # middle (`bus: true`): their lines meet on a bus beside it, which leads
+  # into that port. The lines to what it uses start in the middle of its
+  # right side (see `SdmapUml.Layout.Groups`).
+  defp ports(_item, nil), do: []
+
+  defp ports(item, left) do
+    keys = for u <- item.uses, u.side == :in, into: MapSet.new(), do: {u.element, u.back}
+
+    place_ports(
+      item,
+      for({c, i} <- Enum.with_index(left.items), {c.element, c.back} in keys, do: {c, i})
+    )
   end
 
   defp place_ports(item, list) do
@@ -592,15 +630,6 @@ defmodule SdmapUml.Layout do
       offset = if bus, do: 0, else: div((2 * j - (m - 1)) * @port_gap_b, 2)
       %{element: c.element, index: index, y: item.y + div(item.h, 2) + offset, bus: bus}
     end
-  end
-
-  # The contracts of a region that a behaviour uses on that side, with
-  # their indexes in the region.
-  defp used_in(_item, nil, _side), do: []
-
-  defp used_in(item, region, side) do
-    keys = for u <- item.uses, u.side == side, do: {u.element, u.back}
-    for {c, i} <- Enum.with_index(region.items), {c.element, c.back} in keys, do: {c, i}
   end
 
   # Moves a box's own content right by `dx`.
@@ -1570,9 +1599,15 @@ defmodule SdmapUml.Layout do
   # (`lines`, with the height of the port in the bean) and the lines from
   # those ports to its contracts that the interfaces list (`items`), in
   # its own units: from the border along a lane in the room beside its
-  # regions, a lane per port on that side, and across to the contract.
+  # regions, a lane per port on that side, and across to the contract, or
+  # above the contracts right of it and down to it.
   defp bean_feeds(%Box{} = bean, lines, items) do
     {left, right} = Enum.split_with(lines, &(&1.kind == :provided))
+    # Where the last contract of each row on the right ends.
+    ends =
+      for c <- (bean.regions.right || %{items: []}).items, reduce: %{} do
+        acc -> Map.update(acc, c.y, c.x + c.w, &max(&1, c.x + c.w))
+      end
 
     ports =
       for line <- lines do
@@ -1600,18 +1635,10 @@ defmodule SdmapUml.Layout do
           n = length(group),
           {line, k} <- Enum.with_index(group),
           item <- Map.get(items, line.node, []) do
-        lane = div(@feed_room * (k + 1), 2 * (n + 1))
-        ay = item.y + contract_middle(item)
-
         points =
           if side == :left,
-            do: [{0, line.y}, {lane, line.y}, {lane, ay}, {item.x, ay}],
-            else: [
-              {bean.w, line.y},
-              {bean.w - lane, line.y},
-              {bean.w - lane, ay},
-              {item.x + item.w, ay}
-            ]
+            do: feed_left(line.y, item, {k, n}),
+            else: feed_right(line.y, item, {k, n}, {bean.w, ends[item.y]})
 
         %{
           node: line.node,
@@ -1624,6 +1651,31 @@ defmodule SdmapUml.Layout do
       end
 
     %{bean | ports: bean.ports ++ ports, feeds: feeds}
+  end
+
+  # The points of the line from the `k`-th of `n` ports of a bean, at `y`, to
+  # a contract.
+  defp feed_left(y, item, {k, n}) do
+    lane = div(@feed_room * (k + 1), 2 * (n + 1))
+    ay = item.y + contract_middle(item)
+    [{0, y}, {lane, y}, {lane, ay}, {item.x, ay}]
+  end
+
+  # On the right from the bean's border, at `w`; into the side of the last
+  # contract of a row, which ends at `row_end`, from above into any other,
+  # between two rows.
+  defp feed_right(y, item, {k, n}, {w, row_end}) do
+    lane = w - div(@feed_room * (k + 1), 2 * (n + 1))
+    right = item.x + item.w
+
+    if right == row_end do
+      ay = item.y + contract_middle(item)
+      [{w, y}, {lane, y}, {lane, ay}, {right, ay}]
+    else
+      over = item.y - div(@pad * (k + 1), n + 1)
+      down = right - @pad * (k + 1)
+      [{w, y}, {lane, y}, {lane, over}, {down, over}, {down, item.y}]
+    end
   end
 
   # How far the lines of a port reach up and down in the inner diagram.

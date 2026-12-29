@@ -124,14 +124,35 @@ defmodule SdmapUml.Layout.Box do
   contract's structure (see `SdmapUml.Use`) and the indexes of the behaviours
   (in `behaviours.items`) that use it, as `users`. A bean with regions has
   a `frame`: the part of the box that the bean itself takes, between them.
+  The right one has its contracts in frames (`groups`).
   """
   @type region :: %{
+          optional(:groups) => [group()],
           x: non_neg_integer(),
           y: non_neg_integer(),
           w: pos_integer(),
           h: pos_integer(),
           title: String.t(),
           items: [map()]
+        }
+
+  @typedoc """
+  A frame in the right region of a bean: its rectangle and title, the
+  indexes of the behaviours that use its contracts (`users`; none if only
+  code in front of the behaviours uses them), how many of the region's
+  `items` it holds (they follow each other in the order of the frames) and
+  the points of the `line` that leads into it, from the lane beside the
+  bean where the lines of its users join. See `SdmapUml.Layout.Groups`.
+  """
+  @type group :: %{
+          x: non_neg_integer(),
+          y: non_neg_integer(),
+          w: pos_integer(),
+          h: pos_integer(),
+          title: String.t(),
+          users: [non_neg_integer()],
+          items: pos_integer(),
+          line: [{integer(), integer()}] | nil
         }
 
   @typedoc """
@@ -147,7 +168,7 @@ defmodule SdmapUml.Layout.Box do
   name. All boxes of a bean have room for as many lines of name as the
   longest needs. Each has the contracts it `uses` (see `SdmapUml.Use`) and,
   in a bean with regions, its `ports`: where the line from each contract
-  in the left region (`in`) or the right one (`out`) meets it, by the
+  in the left region meets it, by the
   contract's `element` and `index` in its region and the `y` on the
   behaviour's side, in the units of `inner`. Few behaviours lie in the box
   and have no `frame`; more lie inside a `frame` (in the box's units) with
@@ -169,7 +190,7 @@ defmodule SdmapUml.Layout.Box do
         }
 
   @type behaviour :: %{
-          optional(:ports) => %{in: [behaviour_port()], out: [behaviour_port()]},
+          optional(:ports) => [behaviour_port()],
           element: SdmapSpec.Id.t(),
           kind: :operation,
           x: non_neg_integer(),
@@ -185,7 +206,8 @@ defmodule SdmapUml.Layout.Box do
   Where the line of a contract meets a behaviour: the contract's `element`
   and `index` in its region, the port's `y` and whether the port is the
   one that a bus of the behaviour's contracts on that side leads into
-  (`bus`, shared by all of them).
+  (`bus`, shared by all of them). The lines to the right region start in
+  the middle of the behaviour's right side.
   """
   @type behaviour_port :: %{
           element: SdmapSpec.Id.t(),

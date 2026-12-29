@@ -84,7 +84,9 @@ defmodule SdmapUml.AspectsTest do
 
     entry = Aspects.entry(nested, @by_id)
     assert Aspects.note(entry) == "if the call fails"
-    assert Aspects.ids(entry) == ["m", "n"]
+    # What only runs if the call fails may run, as may what runs round it.
+    assert Aspects.codes([entry]) == {[{"m", :possible}, {"n", :possible}], :always}
+    assert Aspects.reached(entry) == :possible
     label = fn {:step, s} -> s.label end
 
     assert [:place | steps] = Aspects.items([entry])

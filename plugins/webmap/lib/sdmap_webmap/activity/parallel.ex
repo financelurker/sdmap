@@ -347,7 +347,7 @@ defmodule SdmapWebmap.Activity.Parallel do
   defp called(_node), do: nil
 
   # A step that opens nothing and has no effects.
-  defp waits_only?({:fold, _, _, [], [{_, nil, {[], []}, nil}], []}), do: true
+  defp waits_only?({:fold, _, _, [], [{_, nil, {_, [], _}, nil}], []}), do: true
   defp waits_only?(_node), do: false
 
   # ---- Forks and joins one behind the other ----

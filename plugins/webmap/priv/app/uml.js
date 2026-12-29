@@ -167,7 +167,7 @@
   function crossTargets(m, nd) {
     if (!across || nd[0] !== "action" || has(nd[3]) || has(nd[6] && nd[6][0])) return null;
     var numbers = nd[6] && nd[6][3];
-    if (!numbers) numbers = ((nd[6] && nd[6][1]) || []).filter(function (e) { return Array.isArray(e) && !e[4] && has(e[6]); }).map(function (e) { return e[6]; });
+    if (!numbers) numbers = ((nd[6] && nd[6][1]) || []).filter(function (e) { return Array.isArray(e) && !(e[4] & 1) && has(e[6]); }).map(function (e) { return e[6]; });
     var found = [], seen = {};
     numbers.forEach(function (n) {
       (across.to[m + ":" + n] || []).forEach(function (t) {
@@ -224,7 +224,7 @@
 
   // Whether an action sends a message rather than calling an operation.
   function messageNode(nd) {
-    return ((nd[6] && nd[6][1]) || []).some(function (e) { return Array.isArray(e) && !e[4] && e[2] === "channel"; });
+    return ((nd[6] && nd[6][1]) || []).some(function (e) { return Array.isArray(e) && !(e[4] & 1) && e[2] === "channel"; });
   }
 
   // Node i, a request to several handlers, becomes a decision with a call
@@ -1646,7 +1646,7 @@
         return;
       }
       var cy = o.y + 0.95 * lh, sy = Math.max(y - half, Math.min(y + half, cy));
-      D.poly("line", g, t.input ? [x, cy, edge, sy] : [edge, sy, x, cy], { "class": "act-ext" + (e[4] ? " deep" : ""), "marker-end": "url(#m-ext)" });
+      D.poly("line", g, t.input ? [x, cy, edge, sy] : [edge, sy, x, cy], { "class": "act-ext" + (e[4] & 1 ? " deep" : ""), "marker-end": "url(#m-ext)" });
       drawEffect(o, g, showText, unit * cam.k);
     });
   }
@@ -1812,14 +1812,18 @@
 
   // Left of a bean what starts its behaviours and what they read or
   // require, right of it their effects: each contract once, drawn by its
-  // shape, coloured by its category (data, control, configuration), with
-  // the number of behaviours that use it if more than one, and a straight
-  // line to a port of each behaviour that uses it. Solid: it starts the
-  // behaviour; dashed: data or effect; dotted: only deeper in its flow.
+  // shape, coloured by its category (data, control, configuration). On the
+  // left with the number of behaviours that use it if more than one, and a
+  // straight line to a port of each; on the right in a frame for each set
+  // of behaviours that use the same ones, with one line to the frame. Solid:
+  // it starts the behaviour; dashed: data or effect; dotted: only deeper in
+  // its flow.
   // With a behaviour or a contract of the bean selected, the rest is
   // faint. The contracts, the behaviours and the lines between them show
   // together.
-  // A click on a line picks its contract, on a port or a bus the behaviour.
+  // A click on a line picks its contract, on a port or a bus the behaviour;
+  // on the line into a frame its contract if it is the only one, else the
+  // behaviour if it is the only one.
   function drawRegions(b, g, s, textShown, path) {
     var r = b.rect, bs = b.behaviours, sc = bs.inner[2];
     var p = metrics.padding, lh = metrics.line_height;
@@ -1837,80 +1841,115 @@
     var lit = function (n, c) { return users[n] && (!chosen || c === chosen); };
     var anySel = Object.keys(users).length > 0;
     var rg = el("g", { "class": "regions" }, g);
-    var sides = { "in": b.regions.left, "out": b.regions.right };
-    ["in", "out"].forEach(function (side) {
-      var reg = sides[side];
-      if (!reg) return;
-      D.rect(rg, r[0] + reg[0], r[1] + reg[1], reg[2], reg[3], { rx: p, "class": "region" });
-      if (textShown) setText(D.label(rg, { x: r[0] + reg[0] + reg[2] / 2, y: r[1] + reg[1] + lh, "class": "line region-title" }), reg[4]);
-      reg[5].forEach(function (c) {
+    var left = b.regions.left, right = b.regions.right;
+    [left].concat(right ? right[6] : []).forEach(function (f, n) {
+      if (!f) return;
+      D.rect(rg, r[0] + f[0], r[1] + f[1], f[2], f[3], { rx: p, "class": "region" });
+      if (!textShown) return;
+      var t = D.label(rg, { x: r[0] + f[0] + (n ? p : f[2] / 2), y: r[1] + f[1] + lh, "class": "line region-title" + (n ? " group" : "") });
+      setText(t, D.cut(f[4], Math.floor((f[2] - 2 * p) / (0.8 * metrics.char_width))));
+    });
+    [left, right].forEach(function (reg) {
+      if (reg) reg[5].forEach(function (c) {
         var used = !anySel || c[11].some(function (n) { return users[n]; });
-        drawContract(c, r, rg, textShown, used, c === chosen, s * cam.k);
+        drawContract(c, r, rg, textShown, used, c === chosen, s * cam.k, reg === left);
       });
     });
-    // The buses on each side so far, so that those of the behaviours one
-    // above the other lie side by side.
-    var buses = { "in": 0, "out": 0 };
-    bs.items.forEach(function (it, n) {
+    var owners = bs.items.map(function (it) { return has(it[4][6]) ? { node: null, element: it[4][6], go: null, box: b, path: path } : null; });
+    if (right) drawGroups();
+    // The buses so far, so that those of the behaviours one above the other
+    // lie side by side.
+    var buses = 0;
+    if (left) bs.items.forEach(function (it, n) {
       var faint = anySel && !users[n];
-      var bussed = { "in": [], "out": [] };
-      var own = has(it[4][6]) ? { node: null, element: it[4][6], go: null, box: b, path: path } : null;
+      var bussed = [];
       (it[7] || []).forEach(function (port) {
-        var reg = sides[port[0]], c = reg && reg[5][port[1]];
-        if (!c) return;
-        if (port[3]) { bussed[port[0]].push([port, c]); return; }
-        var py = r[1] + bs.inner[1] + port[2] / sc;
-        var px = r[0] + bs.inner[0] + (port[0] === "in" ? it[0] : it[0] + it[2]) / sc;
+        var c = left[5][port[0]];
+        if (port[2]) { bussed.push([port, c]); return; }
+        var py = r[1] + bs.inner[1] + port[1] / sc;
+        var px = r[0] + bs.inner[0] + it[0] / sc;
         // A message's line meets it at its name, above its fields.
-        var cx = r[0] + c[0] + (port[0] === "in" ? c[2] : 0);
+        var cx = r[0] + c[0] + c[2];
         var cy = r[1] + c[1] + (c[13] ? 0.75 * metrics.line_height : c[3] / 2);
-        // Into the behaviour from what starts it; out of it to what it
-        // uses, and to the response that goes back to the caller.
-        var inward = port[0] === "in" && !c[12];
-        var from = inward ? [cx, cy] : [px, py], to = inward ? [px, py] : [cx, cy];
-        var cls = "region-link cat-" + c[8] + (c[9] && port[0] === "in" ? " start" : "") + (c[10] ? " deep" : "") + (faint ? " faint" : "") + (lit(n, c) ? " selected" : "");
+        // Into the behaviour from what starts it; out of it to the response
+        // that goes back to the caller.
+        var from = c[12] ? [px, py] : [cx, cy], to = c[12] ? [cx, cy] : [px, py];
+        var cls = "region-link cat-" + c[8] + (c[9] ? " start" : "") + (c[10] & 1 ? " deep" : "") + (faint ? " faint" : "") + (lit(n, c) ? " selected" : "");
         D.poly("line", rg, [from[0], from[1], to[0], to[1]], { "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" }).__pick = pickOf(null, c[4], "jump");
-        D.dot(rg, px, py, p / 2, "region-port cat-" + c[8] + (faint ? " faint" : "")).__pick = own;
+        D.dot(rg, px, py, p / 2, "region-port cat-" + c[8] + (faint ? " faint" : "")).__pick = owners[n];
       });
-      ["in", "out"].forEach(function (side) {
-        if (bussed[side].length) drawBus(it, n, side, bussed[side], buses[side]++, faint, own);
-      });
+      if (bussed.length) drawBus(it, n, bussed, buses++, faint, owners[n]);
     });
 
-    // The contracts of one side of a behaviour that share its port: a line
-    // from each to a bus beside the behaviour, the bus, and one line from
-    // it into the port, with their number. The `k`-th bus of a side lies
-    // further out, apart from the others.
-    function drawBus(it, n, side, list, k, faint, own) {
-      var left = side === "in";
-      var py = r[1] + bs.inner[1] + list[0][0][2] / sc;
-      var px = r[0] + bs.inner[0] + (left ? it[0] : it[0] + it[2]) / sc;
-      var bx = px + (left ? -1 : 1) * (1.5 + k) * p;
+    // The lines to the frames on the right: one from each behaviour, past
+    // the lanes of the frames, with a dot where it joins the lane of one
+    // that holds what the behaviour uses, and from each lane one into its
+    // frame. Its colour is that of the contracts, grey if they differ.
+    function drawGroups() {
+      var at = 0, joins = bs.items.map(function () { return []; });
+      var portY = bs.items.map(function (it) { return r[1] + bs.inner[1] + (it[1] + it[3] / 2) / sc; });
+      var one = function (list) { return list.every(function (c) { return c === list[0]; }) ? list[0] : "mixed"; };
+      right[6].forEach(function (f) {
+        var held = right[5].slice(at, at += f[6]);
+        if (!f[7]) return;
+        var cat = one(held.map(function (c) { return c[8]; }));
+        var isLit = chosen ? held.indexOf(chosen) >= 0 : f[5].some(function (n) { return users[n]; });
+        var cls = "region-link group cat-" + cat + (held.every(function (c) { return c[10] & 1; }) ? " deep" : "") + (anySel && !isLit ? " faint" : "") + (isLit ? " selected" : "");
+        var pick = held.length === 1 ? pickOf(null, held[0][4], "jump") : f[5].length === 1 ? owners[f[5][0]] : null;
+        var pts = f[7].map(function (q) { return [r[0] + q[0], r[1] + q[1]]; }), lane = pts[0][0];
+        var ys = f[5].map(function (n) { return portY[n]; }).concat(pts[0][1]);
+        D.poly("line", rg, [lane, Math.min.apply(null, ys), lane, Math.max.apply(null, ys)], { "class": cls }).__pick = pick;
+        pts.slice(1).forEach(function (q, i) {
+          var end = i === pts.length - 2;
+          D.poly("line", rg, [pts[i][0], pts[i][1], q[0], q[1]], { "class": cls, "marker-end": end ? "url(#m-region-" + cat + ")" : null }).__pick = pick;
+        });
+        f[5].forEach(function (n) { joins[n].push([lane, cat, isLit]); });
+      });
+      joins.forEach(function (list, n) {
+        if (!list.length) return;
+        var it = bs.items[n], px = r[0] + bs.inner[0] + (it[0] + it[2]) / sc, py = portY[n];
+        var cat = one(list.map(function (j) { return j[1]; }));
+        var end = function (js) { return Math.max.apply(null, js.map(function (j) { return j[0]; })); };
+        var own = "region-link bus stub cat-" + cat;
+        var litJoins = users[n] ? list.filter(function (j) { return j[2]; }) : [];
+        D.poly("line", rg, [px, py, end(list), py], { "class": own + (anySel && (chosen || !users[n]) ? " faint" : "") }).__pick = owners[n];
+        if (litJoins.length) D.poly("line", rg, [px, py, end(litJoins), py], { "class": own + " selected" }).__pick = owners[n];
+        list.forEach(function (j) {
+          D.dot(rg, j[0], py, p / 3, "region-join cat-" + j[1] + (anySel && !(users[n] && j[2]) ? " faint" : "")).__pick = owners[n];
+        });
+        D.dot(rg, px, py, p / 2, "region-port bus cat-" + cat + (anySel && !users[n] ? " faint" : "")).__pick = owners[n];
+      });
+    }
+
+    // The contracts that share the left port of a behaviour: a line from
+    // each to a bus beside the behaviour, the bus, and one line from it into
+    // the port, with their number. The `k`-th bus lies further out, apart
+    // from the others.
+    function drawBus(it, n, list, k, faint, own) {
+      var py = r[1] + bs.inner[1] + list[0][0][1] / sc;
+      var px = r[0] + bs.inner[0] + it[0] / sc;
+      var bx = px - (1.5 + k) * p;
       var cats = list.map(function (e) { return e[1][8]; });
       var cat = cats.every(function (c) { return c === cats[0]; }) ? cats[0] : "mixed";
-      var start = left && list.every(function (e) { return e[1][9]; });
+      var start = list.every(function (e) { return e[1][9]; });
       var faintness = faint ? " faint" : "";
       var state = faintness + (list.some(function (e) { return lit(n, e[1]); }) ? " selected" : "");
       var ys = [py];
       list.forEach(function (e) {
         var c = e[1];
-        var cx = r[0] + c[0] + (left ? c[2] : 0);
+        var cx = r[0] + c[0] + c[2];
         var cy = r[1] + c[1] + (c[13] ? 0.75 * metrics.line_height : c[3] / 2);
         ys.push(cy);
-        // An arrow at the contract for what the behaviour brings about and
-        // for a response that goes back to the caller.
-        var toContract = !left || c[12];
-        var cls = "region-link cat-" + c[8] + (c[9] && left ? " start" : "") + (c[10] ? " deep" : "") + faintness + (lit(n, c) ? " selected" : "");
-        D.poly("line", rg, toContract ? [bx, cy, cx, cy] : [cx, cy, bx, cy], { "class": cls, "marker-end": toContract ? "url(#m-region-" + c[8] + ")" : null }).__pick = pickOf(null, c[4], "jump");
+        // An arrow at the contract for a response that goes back to the
+        // caller.
+        var cls = "region-link cat-" + c[8] + (c[9] ? " start" : "") + (c[10] & 1 ? " deep" : "") + faintness + (lit(n, c) ? " selected" : "");
+        D.poly("line", rg, c[12] ? [bx, cy, cx, cy] : [cx, cy, bx, cy], { "class": cls, "marker-end": c[12] ? "url(#m-region-" + c[8] + ")" : null }).__pick = pickOf(null, c[4], "jump");
       });
       var bcls = "region-link bus cat-" + cat + (start ? " start" : "") + state;
       D.poly("line", rg, [bx, Math.min.apply(null, ys), bx, Math.max.apply(null, ys)], { "class": bcls }).__pick = own;
-      D.poly("line", rg, left ? [bx, py, px, py] : [px, py, bx, py], { "class": bcls, "marker-end": left ? "url(#m-region-" + (cat === "mixed" ? cats[0] : cat) + ")" : null }).__pick = own;
+      D.poly("line", rg, [bx, py, px, py], { "class": bcls, "marker-end": "url(#m-region-" + (cat === "mixed" ? cats[0] : cat) + ")" }).__pick = own;
       D.dot(rg, px, py, p / 2, "region-port bus cat-" + cat + (faint ? " faint" : "")).__pick = own;
-      if (textShown) {
-        var t = D.label(rg, { x: bx + (left ? 0.4 : -0.4) * p, y: py - 0.4 * p, "class": "line bus-count" + (left ? "" : " end") });
-        setText(t, String(list.length));
-      }
+      if (textShown) setText(D.label(rg, { x: bx + 0.4 * p, y: py - 0.4 * p, "class": "line bus-count" }), String(list.length));
     }
   }
 
@@ -1918,9 +1957,9 @@
   // many behaviours use it, and the structure it carries in a body below
   // its name (see drawStructureBody), which c[13] numbers, loaded once the
   // contract's text shows. px is pixels per unit of g.
-  function drawContract(c, r, g, textShown, used, chosen, px) {
+  function drawContract(c, r, g, textShown, used, chosen, px, counted) {
     var x = r[0] + c[0], y = r[1] + c[1], w = c[2], h = c[3], lh = metrics.line_height, p = metrics.padding;
-    var cg = el("g", { "class": "contract shape-" + c[7] + " cat-" + c[8] + (c[10] ? " deep" : "") + (used ? "" : " faint") + (chosen ? " selected" : "") }, g);
+    var cg = el("g", { "class": "contract shape-" + c[7] + " cat-" + c[8] + (c[10] & 1 ? " deep" : "") + (used ? "" : " faint") + (chosen ? " selected" : "") }, g);
     // A click selects the contract, a double click goes to it.
     cg.__pick = pickOf(null, c[4], "jump");
     // The same shape as the contract has in an activity (see D.shape).
@@ -1941,14 +1980,14 @@
     }
     // A call has a port on its side, as in an activity.
     if (c[7] === "call") D.dot(cg, x, top + bh / 2, p / 1.5, "contract-shape");
-    if (c[11].length > 1) {
+    if (counted && c[11].length > 1) {
       D.circle(cg, x + w, top, lh / 2.4, { "class": "contract-count" });
       if (textShown) setText(D.label(cg, { x: x + w, y: top + lh / 6, "class": "line contract-count" }), String(c[11].length));
     }
     var cols = Math.floor((w - 2 * p) / metrics.char_width);
     if (!textShown) return;
     setText(D.label(cg, { x: nx, y: ny, "class": "line contract-name" }), D.cut(c[5], cols));
-    var tech = [c[6], c[10] ? "deeper" : null].filter(has).join(" · ");
+    var tech = [c[10] & 2 ? "possible" : null, c[6], c[10] & 1 ? "deeper" : null].filter(has).join(" · ");
     if (tech) setText(D.label(cg, { x: x + w / 2, y: top + bh + lh * 0.8, "class": "line contract-tech" }), D.cut(tech, cols));
   }
 
@@ -2334,8 +2373,9 @@
   // stands left of its node as an input, what it gives to the outside (a
   // table it writes, a message, a request) right of it as a result, each
   // drawn in the shape of its kind: `[name, technology, shape, direction,
-  // deep]`. A direct effect is the call's own; a deep one (deep 1) that of
-  // something it calls, further in, drawn lighter. At most
+  // deep]`. A direct effect is the call's own; a deep one (deep & 1) that of
+  // something it calls, further in, drawn lighter; one that is only possible
+  // (deep & 2) says so. At most
   // EFFECTS_PER_SIDE on each side, then "+ n more".
   var EFFECTS_PER_SIDE = 4;
 
@@ -2388,11 +2428,12 @@
     return { ins: ins, outs: outs };
   }
 
-  // The technology of an effect, then how many tables it joins and
-  // whether it is deeper in the flow: "sql · +16 joins · deeper".
+  // Whether an effect is only possible, its technology, how many tables it
+  // joins and whether it is deeper in the flow: "possible · sql · +16 joins ·
+  // deeper".
   function effectTech(e) {
     var joins = e[7] ? "+" + e[7] + (e[7] === 1 ? " join" : " joins") : null;
-    return [e[1], joins, e[4] ? "deeper" : null].filter(function (t) { return t; }).join(" · ");
+    return [e[4] & 2 ? "possible" : null, e[1], joins, e[4] & 1 ? "deeper" : null].filter(function (t) { return t; }).join(" · ");
   }
 
   // The size of what stands beside a node. A message, table or call whose
@@ -3062,7 +3103,7 @@
   // An effect beside its node, in the shape of its kind.
   function drawEffect(o, g, showText, px) {
     var e = o.text.effect, lh = metrics.line_height, f = metrics.font_size;
-    var x = o.x, y = o.y, w = o.w, h = 1.9 * lh, cls = "act-effect shape-" + e[2] + (e[4] ? " deep" : "");
+    var x = o.x, y = o.y, w = o.w, h = 1.9 * lh, cls = "act-effect shape-" + e[2] + (e[4] & 1 ? " deep" : "");
     // With a structure, the shape has a body below its name (see
     // bodyHeight); its lid or flap and name stay where they are.
     var st = structureOf(e), top = h, p = metrics.padding;
@@ -3082,7 +3123,7 @@
     }
     if (!showText) return;
     var tx = sh.name[0], ty = sh.name[1] + f / 2 - 2;
-    D.text({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] ? " deep" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS).__pick = pick;
+    D.text({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] & 1 ? " deep" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS).__pick = pick;
     var tech = effectTech(e);
     if (tech) D.text({ x: x + w / 2, y: y + h + 0.85 * lh, "class": "line act-effect-tech", "text-anchor": "middle" }, g, tech, OBJECT_COLS).__pick = pick;
   }
@@ -4541,7 +4582,7 @@
       var ny = Math.max(nn.y - nn.h / 2 + p / 2, Math.min(nn.y + nn.h / 2 - p / 2, cy));
       var line = o.input ? [o.x + o.w, cy, nn.x - half, ny] : [nn.x + half, ny, o.x, cy];
       if (ef) {
-        D.poly("line", g, [line[0], line[1], line[2], line[3]], { "class": "act-ext" + (ef[4] ? " deep" : ""), "marker-end": "url(#m-ext)" });
+        D.poly("line", g, [line[0], line[1], line[2], line[3]], { "class": "act-ext" + (ef[4] & 1 ? " deep" : ""), "marker-end": "url(#m-ext)" });
         drawEffect(o, g, showText, px);
       } else if (o.text.more) {
         if (showText) D.text({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS).__pick = nodePick(a.nodes[o.node], path + "/" + o.node, owner);
@@ -5350,7 +5391,8 @@
     if (!list || !list.length) return "";
     var items = list.filter(function (e) { return typeof e !== "number"; });
     var total = list.length > items.length ? list[list.length - 1] : items.length;
-    var first = items[0], text = (first[4] ? "⇣ " : "→ ") + first[0] + (first[1] ? " (" + first[1] + ")" : "");
+    var first = items[0], how = [first[4] & 2 ? "possible" : null, first[1]].filter(has).join(" · ");
+    var text = (first[4] & 1 ? "⇣ " : "→ ") + first[0] + (how ? " (" + how + ")" : "");
     return total > 1 ? text + " +" + (total - 1) : text;
   }
 
@@ -5902,7 +5944,7 @@
     // contracts do: a socket where it is emitted, a ball where it is
     // consumed (an assembly connector, so no arrow).
     // Drawn after the parts, on their borders as the parts' own ports are.
-    if (withPorts) linePorts.push(function () { drawLinePorts(p[4], parent, n, p.portGeo, kind, edge); });
+    if (withPorts) linePorts.push(function () { drawLinePorts(p[4], parent, n, p.portGeo, kind, edge, on); });
     if (p[5] && labels) {
       var t = D.label(parent, { x: p[5][0], y: p[5][1], "class": "line label" + (p[3] ? " heuristic" : "") + (on ? " selected" : "") }, n);
       t.__edge = edge;
@@ -5936,7 +5978,7 @@
     return q;
   }
 
-  function drawLinePorts(pts, parent, n, geo, kind, edge) {
+  function drawLinePorts(pts, parent, n, geo, kind, edge, on) {
     var n2 = pts.length;
     // The arrow at the ball, as large as the ports: a marker of fixed
     // size would be tiny beside ports that grow with the component.
@@ -5944,7 +5986,8 @@
       "line-head " + (kind === "event" ? "marker-event" : kind === "dependency" ? "marker-open" : "marker-delegation"), n + ".head").__edge = edge;
     var u = D.unit(pts[0], pts[1], pts[2], pts[3]);
     var v = D.unit(pts[n2 - 2], pts[n2 - 1], pts[n2 - 4], pts[n2 - 3]);
-    var from = el("g", { "class": "port required inner" }, parent, n + ".from"), to = el("g", { "class": "port provided inner" }, parent, n + ".to");
+    var end = function (side) { return { "class": "port " + side + " inner" + (on ? " selected" : "") }; };
+    var from = el("g", end("required"), parent, n + ".from"), to = el("g", end("provided"), parent, n + ".to");
     from.__edge = to.__edge = edge;
     D.port(from, pts[0], pts[1], u, geo.dist, geo.r, "required");
     D.port(to, pts[n2 - 2], pts[n2 - 1], v, geo.dist, geo.r, "provided");

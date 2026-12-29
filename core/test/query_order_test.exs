@@ -453,7 +453,8 @@ defmodule SdmapCore.QueryOrderTest do
           {_, _, nearest} = Enum.min_by(ways, &elem(&1, 2).depth)
           place = Enum.find_index(all, &match?({^effect, _, ^nearest}, &1))
           via = ways |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
-          sure = Enum.any?(ways, &elem(&1, 2).sure)
+          near = &(&1.depth == nearest.depth and &1.sure)
+          sure = Enum.any?(ways, &near.(elem(&1, 2)))
           {place, {effect, via, nearest.behind, nearest.later, not sure}}
         end
 
@@ -472,13 +473,14 @@ defmodule SdmapCore.QueryOrderTest do
       placed = Map.new(r.downstream, &{"#{&1.link.type} #{&1.element.name}", &1})
 
       again =
-        for {"publishes e" <> e = event, %{possible: possible}} <- placed,
+        for {"publishes e" <> e = event, _placed} <- placed,
+            sent? <- [Enum.any?(all, &match?({^event, _, %{sure: true}}, &1))],
             sure = behind(code, String.to_integer(e), true),
             {effect, ms} <- Enum.group_by(behind(code, String.to_integer(e), false), &elem(&1, 0)),
             %{through: through} <- [placed[effect]],
             through == nil or "publishes #{through.name}" != event do
           methods = ms |> Enum.map(&elem(&1, 1)) |> Enum.sort()
-          {effect, "e" <> e, methods, possible or not List.keymember?(sure, effect, 0)}
+          {effect, "e" <> e, methods, not (sent? and List.keymember?(sure, effect, 0))}
         end
 
       assert r.repeated

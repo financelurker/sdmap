@@ -952,11 +952,15 @@ test.describe("behaviours regions", () => {
     await expect(page.locator(regions + " > g.contract.shape-table.cat-data.deep")).toHaveCount(2);
     await expect(page.locator(regions + " > g.contract.shape-channel.cat-control.deep")).toHaveCount(1);
     expect(await texts(page, regions + " text.contract-tech")).toContain("sql · deeper");
-    // A line from each contract to a port of the behaviour: solid for what
-    // starts it, dotted for what lies deeper in.
-    await expect(page.locator(regions + " > line.region-link")).toHaveCount(4);
+    // A solid line from what starts the behaviour to a port of it; from
+    // another port a line that joins the one into the frame of what it uses,
+    // which is dotted, as all of that lies deeper in, and grey, as its
+    // categories differ.
     await expect(page.locator(regions + " > line.region-link.start")).toHaveCount(1);
-    await expect(page.locator(regions + " > line.region-link.deep")).toHaveCount(3);
+    await expect(page.locator(regions + " > line.region-link.stub")).toHaveCount(1);
+    await expect(page.locator(regions + " > circle.region-join")).toHaveCount(1);
+    await expect(page.locator(regions + " > line.region-link.group.deep.cat-mixed[marker-end]")).toHaveCount(1);
+    await expect(page.locator(regions + " > line.region-link")).toHaveCount(1 + 1 + 2);
     // The lines start and end beside the bean's frame, not inside a region.
     const frame = await page.locator("#uml g.box[data-h] > rect.frame.selected").boundingBox();
     for (const l of await page.locator(regions + " > line.region-link").evaluateAll((ls) => ls.map((l) => l.getBoundingClientRect()))) {
@@ -1002,11 +1006,14 @@ test.describe("contracts", () => {
     await expect(page.locator(regions + " g.contract.shape-channel")).toHaveCount(24 + 2);
     // onEvent() takes its 24 topics in through one port, on a bus with
     // their number; replay() has a port of its own for its one topic.
-    // Right, a port for each effect: two of onEvent(), three of replay().
-    await expect(page.locator(regions + " > line.region-link.bus")).toHaveCount(2);
-    await expect(page.locator(regions + " > circle.region-port.bus")).toHaveCount(1);
+    // Right, one port each for all that they use: "orders" has a frame of
+    // both, the rest one of each.
+    await expect(page.locator(regions + " > line.region-link.bus:not(.stub)")).toHaveCount(2);
+    await expect(page.locator(regions + " > line.region-link.stub")).toHaveCount(2);
+    expect(await texts(page, regions + " > text.region-title.group")).toEqual(["Used by both", "Used by onEvent", "Used by replay"]);
+    await expect(page.locator(regions + " > circle.region-join")).toHaveCount(2 + 1 + 1);
     expect(await texts(page, regions + " > text.bus-count")).toEqual(["24"]);
-    await expect(page.locator(regions + " > circle.region-port")).toHaveCount(1 + 1 + 2 + 3);
+    await expect(page.locator(regions + " > circle.region-port")).toHaveCount(1 + 1 + 2);
     expect(errors).toEqual([]);
   });
 
@@ -1697,7 +1704,8 @@ test.describe("messages", () => {
     await zoomToNode(page, ":nth-match(" + handle + " rect.struct-body, " + (bodies.indexOf("Invoice") + 1) + ")");
     for (let i = 0; i < 4 && (await page.locator("text.struct-name").count()) === 0; i++) await zoomIn(page, 2);
     await pickText("text.struct-name", "Customer");
-    expect(await panel("h3.flow-used")).toEqual(["Used in (1)"]);
+    // The panel loads this list once it shows the class.
+    await expect(page.locator("#uml-panel h3.flow-used")).toHaveText("Used in (1)");
     expect(await panel("h3.flow-used + ul li")).toEqual(["Invoice"]);
     // Selected in each structure on screen: the envelope on the frame and
     // the Invoice beside the bean.
@@ -2113,7 +2121,7 @@ test.describe("behaviours zoom", () => {
     // Down in steps, each held until the redraw after it: the camera
     // leaves the room on the way, and the label follows the mouse.
     let left = 0;
-    for (let i = 1; i <= 20 && left < 2; i++) {
+    for (let i = 1; i <= 25 && left < 2; i++) {
       await page.mouse.move(x, y + 20 * i);
       await page.waitForFunction(() => !SDMAP_UML.stats().redraw);
       if ((await page.evaluate(() => SDMAP_UML.room())) !== inCheck) left++;
@@ -2215,6 +2223,28 @@ test.describe("aspects", () => {
     expect(text).toMatch(/also:.*Security/);
     expect(text).toMatch(/also: Transactions/);
     expect(await page.locator(activity + " rect.act-aspect").count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  // The filter sends each request to a topic and writes some to a table:
+  // these effects have a frame of their own, which no line leads into,
+  // above the one of what show itself brings about.
+  test("shows the effects of code in front in a frame of their own", async ({ page }) => {
+    const errors = await open(page, "aspects");
+    expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
+    const regions = "#uml g.regions:has(text.contract-name:text-is(\"denials1\"))";
+    await expect(page.locator(regions)).toHaveCount(1);
+    expect(await texts(page, regions + " > text.region-title.group")).toEqual(["Effects of code in front", "Uses & effects"]);
+    expect(await texts(page, regions + " > g.contract:has(text:text-is(\"denials1\")) text.contract-tech")).toEqual(["possible · sql · deeper"]);
+    const [front, own] = await page.locator(regions + " > rect.region").evaluateAll((rects) => rects.slice(-2).map((r) => {
+      const b = r.getBoundingClientRect();
+      return { left: b.left, top: b.top, bottom: b.bottom };
+    }));
+    expect(front.bottom).toBeLessThan(own.top);
+    const ends = await page.locator(regions + " > .region-link.group[marker-end]").evaluateAll((lines) => lines.map((l) => l.getBoundingClientRect().bottom));
+    expect(ends.length).toBe(1);
+    expect(ends[0]).toBeGreaterThan(own.top);
+    await shot(page, "aspects", "effects-in-front");
     expect(errors).toEqual([]);
   });
 

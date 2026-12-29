@@ -6,6 +6,7 @@ Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
 defmodule SdmapReach.EffectsTest do
   # Counts the calls of functions, so nothing else may run beside it.
   use ExUnit.Case, async: false
+  use ExUnitProperties
 
   alias SdmapReach.{CalleesFirst, Effects}
   alias SdmapSdk.{Element, Link}
@@ -41,9 +42,11 @@ defmodule SdmapReach.EffectsTest do
 
   test "code that accesses data for some entities does so for the methods it runs for" do
     link = Link.new("writes", "stamp", "t", %{"entities" => ["Order"]})
-    runs_for = %{"stamp" => [{"save", ["Order"]}, {"other", ["Item"]}]}
+    save = &%{"stamp" => [{"save", ["Order"], &1}, {"other", ["Item"], :always}]}
 
-    assert Effects.leaving([link], %{}, runs_for) == [{"save", link}]
+    assert Effects.leaving([link], %{}, save.(:always)) == [{"save", link}]
+    assert [{"save", possible}] = Effects.leaving([link], %{}, save.(:possible))
+    assert SdmapReach.runs(possible) == :possible
     assert Effects.leaving([link], %{}) == []
   end
 
@@ -59,9 +62,9 @@ defmodule SdmapReach.EffectsTest do
     ]
 
     assert reached(links, by_id(for t <- ~w(t1 t2 t3), do: dataset(t))) == %{
-             "a" => {["t1"], ["t1", "t2", "t3"]},
-             "b" => {["t2"], ["t2", "t3"]},
-             "c" => {["t3"], ["t2", "t3"]}
+             "a" => {["t1"], ["t1", "t2", "t3"], []},
+             "b" => {["t2"], ["t2", "t3"], []},
+             "c" => {["t3"], ["t2", "t3"], []}
            }
 
     assert Effects.reached([], links, %{}) == %{by_method: %{}, entered: %{}}
@@ -69,24 +72,83 @@ defmodule SdmapReach.EffectsTest do
 
   test "what intercepts a call counts for the call, not for the called method" do
     links = [calls("a", "b"), writes("b", "t"), writes("audit", "log")]
-    intercepted = fn "a", "b" -> ["b", "audit"] end
+    intercepted = fn "a", "b" -> [{"b", :always}, {"audit", :possible}] end
     found = reached(links, by_id([dataset("t"), dataset("log")]), %{intercepted: intercepted})
 
-    assert found["a"] == {[], ["log", "t"]}
-    assert found[{"b", ["b", "audit"]}] == {["t"], ["log", "t"]}
-    assert found["b"] == {["t"], ["t"]}
+    assert found["a"] == {[], ["log", "t"], ["log"]}
+    key = {"b", intercepted.("a", "b")}
+    assert found[key] == {["t"], ["log", "t"], ["log"]}
+    assert found["b"] == {["t"], ["t"], []}
+  end
+
+  test "an effect is only possible unless a way of what surely runs leads to it" do
+    links = [
+      Link.new("calls", "a", "b", %{"dispatch" => true}),
+      calls("a", "c"),
+      Link.new("calls", "a", "d", %{"handed" => true}),
+      writes("b", "t1"),
+      writes("c", "t2"),
+      writes("d", "t2"),
+      writes("d", "t3"),
+      Link.new("writes", "d", "t4", %{"runs" => "possible"})
+    ]
+
+    by_id = by_id(for t <- ~w(t1 t2 t3 t4), do: dataset(t))
+    # The call by dispatch reaches one of two.
+    found = reached(links, by_id, %{reached: %{{"a", "b"} => ["b", "e"]}})
+
+    assert found["a"] == {[], ["t1", "t2", "t3", "t4"], ["t1", "t3", "t4"]}
+    assert found["d"] == {["t2", "t3", "t4"], ["t2", "t3", "t4"], ["t4"]}
+  end
+
+  property "what a method surely causes is what its sure calls lead to" do
+    methods = Enum.map(0..5, &"m#{&1}")
+    way = tuple({member_of(methods), member_of(methods), boolean()})
+    effect = tuple({member_of(methods), member_of(~w(t0 t1 t2)), boolean()})
+
+    check all(calls <- list_of(way, max_length: 12), effects <- list_of(effect, max_length: 8)) do
+      runs = &if(&1, do: %{}, else: %{"runs" => "possible"})
+      calls = Enum.uniq_by(calls, fn {from, to, _} -> {from, to} end)
+
+      links =
+        for({from, to, sure} <- calls, do: Link.new("calls", from, to, runs.(sure))) ++
+          for {from, to, sure} <- effects, do: Link.new("writes", from, to, runs.(sure))
+
+      by_id = by_id(for t <- ~w(t0 t1 t2), do: dataset(t))
+      found = reached(links, by_id)
+
+      for m <- methods do
+        caused = fn sure? ->
+          kept = fn list -> for {a, b, s} <- list, s or not sure?, do: {a, b} end
+          there = behind([m], kept.(calls), [])
+          for {from, to} <- kept.(effects), from in there, uniq: true, do: to
+        end
+
+        {_direct, all, possible} = Map.get(found, m, {[], [], []})
+        assert all == Enum.sort(caused.(false))
+        assert all -- possible == Enum.sort(caused.(true))
+      end
+    end
+  end
+
+  defp behind([], _calls, seen), do: seen
+
+  defp behind([m | rest], calls, seen) do
+    if m in seen,
+      do: behind(rest, calls, seen),
+      else: behind(for({^m, to} <- calls, do: to) ++ rest, calls, [m | seen])
   end
 
   test "code that runs at a link counts for the method, by side where that goes on" do
     [before, later] = links = [writes("round", "t1"), writes("round", "t2")]
     links = links ++ [writes("stamp", "log")]
     side = fn link -> if link == before, do: [:ahead], else: [:behind] end
-    follow = %{steps: [{"round", later, "stamp"}], sides: %{"round" => side}}
+    follow = %{steps: [{"round", later, {"stamp", :always}}], sides: %{"round" => side}}
     found = reached(links, by_id(for t <- ~w(t1 t2 log), do: dataset(t)), follow)
 
-    assert found["round"] == {["t1", "t2"], ["log", "t1", "t2"]}
-    assert found[{:ahead, "round"}] == {["t1"], ["t1"]}
-    assert found[{:behind, "round"}] == {["t2"], ["log", "t2"]}
+    assert found["round"] == {["t1", "t2"], ["log", "t1", "t2"], []}
+    assert found[{:ahead, "round"}] == {["t1"], ["t1"], []}
+    assert found[{:behind, "round"}] == {["t2"], ["log", "t2"], []}
   end
 
   test "the work and the room for the effects of n methods grow with n" do

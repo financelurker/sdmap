@@ -801,7 +801,7 @@ defmodule SdmapWebmap.ActivityTest do
     boundary =
       Map.put(env, :effects, %{
         all: {{"owners", "sql", "table", "in", nil, nil}},
-        by_method: %{flowing.id => {[0], [0]}}
+        by_method: %{flowing.id => {[0], [0], []}}
       })
 
     assert [["Item.run()", nil, _effects]] = steps.(boundary, [call("com.x.Item#run()V", 1)])
@@ -905,7 +905,7 @@ defmodule SdmapWebmap.ActivityTest do
     causing =
       Map.put(env, :effects, %{
         all: {{"owners", "sql", "table", "in", nil, nil}},
-        by_method: %{init.id => {[0], [0]}}
+        by_method: %{init.id => {[0], [0], []}}
       })
 
     assert [
@@ -1284,7 +1284,7 @@ defmodule SdmapWebmap.ActivityTest do
     boundary =
       Map.put(env, :effects, %{
         all: {{"owners", "sql", "table", "in", nil, nil}},
-        by_method: %{api_run.id => {[0], [0]}}
+        by_method: %{api_run.id => {[0], [0], []}}
       })
 
     a = Activity.build(method(straight([dispatched])), boundary, 10)
@@ -1642,7 +1642,7 @@ defmodule SdmapWebmap.ActivityTest do
       }
       |> Map.put(:effects, %{
         all: {{"orders", "kafka", "channel", "out", nil, nil}},
-        by_method: %{body.id => {[0], [0]}}
+        by_method: %{body.id => {[0], [0], []}}
       })
       |> Map.put(:files, %{save.id => "repofile"})
 
@@ -1713,7 +1713,7 @@ defmodule SdmapWebmap.ActivityTest do
 
     effects = Activity.effects(links, by_id, %{})
     assert {{"g.Pricing/GetQuote", "grpc", "call", "out", nil, ^first}} = effects.all
-    assert effects.by_method == %{remote.id => {[0], [0]}}
+    assert effects.by_method == %{remote.id => {[0], [0], []}}
   end
 
   # The effects at a call of save(), which publishes to one channel itself and
@@ -1815,7 +1815,7 @@ defmodule SdmapWebmap.ActivityTest do
     # The call names the parameters of the method that serves it.
     get = {"GET /owners", "http", "call", "out", "method:" <> remote.id, op.id}
     assert effects.all == {get, owners, hidden}
-    assert effects.by_method == %{remote.id => {[0], [0]}, save.id => {[1, 2], [1, 2]}}
+    assert effects.by_method == %{remote.id => {[0], [0], []}, save.id => {[1, 2], [1, 2], []}}
 
     e =
       %{e | by_key: Map.put(e.by_key, remote.key, remote), by_id: by_id}
@@ -1834,7 +1834,7 @@ defmodule SdmapWebmap.ActivityTest do
     {all, _} = Activity.bean([run], e, 10)
     assert Map.keys(all) == ["5"]
 
-    get = ["GET /owners", "http", "call", "out", 0, "method:" <> remote.id]
+    get = ["GET /owners", "http", "call", "out", 0, {:structure, "method:" <> remote.id}]
 
     assert [
              _,
@@ -1848,7 +1848,7 @@ defmodule SdmapWebmap.ActivityTest do
                [
                  nil,
                  [
-                   ["owners", "sql", "table", "in", 0, "table:" <> _],
+                   ["owners", "sql", "table", "in", 0, {:structure, "table:" <> _}],
                    ["…", nil, "other", "out", 0]
                  ]
                ]
@@ -1893,7 +1893,7 @@ defmodule SdmapWebmap.ActivityTest do
       MapSet.new([Enum.find_index(Tuple.to_list(effects.all), &(elem(&1, 5) == c.id))])
     end
 
-    assert effects.by_method == %{save.id => {[0, 1], [0, 1]}}
+    assert effects.by_method == %{save.id => {[0, 1], [0, 1], []}}
     assert effects.elsewhere == %{"a" => place.(second), "b" => place.(first)}
 
     e =
@@ -2024,6 +2024,50 @@ defmodule SdmapWebmap.ActivityTest do
 
     assert names.(find) == [{"product", 2}, {"region", 0}]
     assert names.(lone) == [{"tag", 0}]
+
+    # The table that joins others names its data model as any other.
+    model = {:structure, "table:" <> product.id}
+    assert [_, _, _, _, 0, ^model | _] = hd(all[Activity.key(find, e)]["effects"])
+  end
+
+  test "the effects of a call that may not run are only possible" do
+    e = env()
+    [run, save] = Enum.map(["com.x.Svc#run()V", "com.x.Repo#save()V"], &e.by_key[&1])
+
+    [table, log] =
+      for name <- ~w(owners log),
+          do:
+            Element.new("dataset", "s", "sql s " <> name,
+              name: name,
+              attributes: %{"contract" => %{"technology" => "sql"}, "shape" => "table"}
+            )
+
+    by_id = Map.merge(e.by_id, %{table.id => table, log.id => log})
+
+    shown = fn attributes ->
+      links = [
+        SdmapSdk.Link.new("calls", run.id, save.id, attributes),
+        SdmapSdk.Link.new("writes", save.id, table.id),
+        SdmapSdk.Link.new("writes", save.id, log.id, %{"runs" => "possible"})
+      ]
+
+      e = Map.merge(e, %{by_id: by_id, effects: Activity.effects(links, by_id, %{})})
+
+      {all, _} =
+        Activity.bean(
+          [%{run | attributes: %{"control_flow" => straight([call(save.key, 1)])}}],
+          e,
+          10
+        )
+
+      [_, node, _] = all[Activity.key(run, e)]["nodes"]
+
+      for [name, "sql", "table", "out", deep | _] <- Enum.at(node, 6) |> List.last(),
+          do: {name, deep}
+    end
+
+    assert shown.(%{}) == [{"log", 2}, {"owners", 0}]
+    assert shown.(%{"runs" => "possible"}) == [{"log", 2}, {"owners", 2}]
   end
 
   test "a method of another bean that is no behaviour opens from that bean's file" do
@@ -2625,7 +2669,7 @@ defmodule SdmapWebmap.ActivityTest do
 
     # The method shows the contract alone; only its call shows the
     # messages. The side that offers the contract has no effects of it.
-    assert effects.by_method == %{"m" => {[2], [2]}}
+    assert effects.by_method == %{"m" => {[2], [2], []}}
     assert effects.by_contract == %{op.id => [0, 1, 2]}
   end
 
@@ -2649,7 +2693,7 @@ defmodule SdmapWebmap.ActivityTest do
     assert {{"Order", "amqp", "message", "out", _, _}, {"orders", "amqp", _, "out", _, _}} =
              effects.all
 
-    assert effects.by_method == %{"m" => {[0, 1], [0, 1]}}
+    assert effects.by_method == %{"m" => {[0, 1], [0, 1], []}}
   end
 
   test "a method that offers a contract has the messages it carries on its frame, the other way round" do
@@ -2688,8 +2732,8 @@ defmodule SdmapWebmap.ActivityTest do
     a = Activity.build(serve, e, 10)
 
     assert a["messages"] == [
-             ["Rep", "grpc", "message", "out", 0, "grpc pkg.Rep"],
-             ["Req", "grpc", "message", "in", 0, "grpc pkg.Req"]
+             ["Rep", "grpc", "message", "out", 0, {:structure, "grpc pkg.Rep"}],
+             ["Req", "grpc", "message", "in", 0, {:structure, "grpc pkg.Req"}]
            ]
 
     # Offering leaves nothing: no effects of the method's own, and it opens.
@@ -2876,15 +2920,15 @@ defmodule SdmapWebmap.ActivityTest do
 
     effects = Activity.effects(links, by_id, %{})
     # The method that both share has the effects of either.
-    assert effects.by_method[send.id] == {[], [0, 1]}
-    assert effects.entered[invoice.id][send.id] == [0]
-    assert effects.entered[orders.id][send.id] == [1]
+    assert effects.by_method[send.id] == {[], [0, 1], []}
+    assert effects.entered[invoice.id][send.id] == {[0], []}
+    assert effects.entered[orders.id][send.id] == {[1], []}
 
     # Also where something intercepts what the shared method calls.
-    round = &if(&1 == send.id, do: [&2])
+    round = &if(&1 == send.id, do: [{&2, :always}])
     effects = Activity.effects(links, by_id, %{}, %{}, round)
-    assert effects.entered[invoice.id][send.id] == [0]
-    assert effects.entered[orders.id][send.id] == [1]
+    assert effects.entered[invoice.id][send.id] == {[0], []}
+    assert effects.entered[orders.id][send.id] == {[1], []}
 
     e =
       Map.merge(env(), %{by_id: by_id, by_key: Map.new(methods, &{&1.key, &1}), effects: effects})
@@ -2928,13 +2972,13 @@ defmodule SdmapWebmap.ActivityTest do
               {"t", "sql", "table", "out", "table:" <> t.id, t.id}}
 
     assert effects.by_method == %{
-             m0 => {[], [1]},
-             m1 => {[], [1]},
-             m2 => {[], [1]},
-             m3 => {[1], [1]},
-             m4 => {[], [0]},
-             m5 => {[], [0]},
-             impl.id => {[0], [0]}
+             m0 => {[], [1], []},
+             m1 => {[], [1], []},
+             m2 => {[], [1], []},
+             m3 => {[1], [1], []},
+             m4 => {[], [0], [0]},
+             m5 => {[], [0], [0]},
+             impl.id => {[0], [0], []}
            }
   end
 
@@ -2964,7 +3008,7 @@ defmodule SdmapWebmap.ActivityTest do
     implementations = %{iface.id => [impl_a, impl_b]}
 
     names = fn effects ->
-      {_direct, all} = effects.by_method["m"]
+      {_direct, all, _possible} = effects.by_method["m"]
 
       for {e, i} <- Enum.with_index(Tuple.to_list(effects.all)),
           i in all,
@@ -3223,7 +3267,7 @@ defmodule SdmapWebmap.ActivityTest do
       calls = for i <- 1..n, rem(i, 10) != 0, do: SdmapSdk.Link.new("calls", "m#{i}", "m#{i + 1}")
 
       effects = Activity.effects(writes ++ calls, by_id, %{})
-      assert {[_], all} = effects.by_method["m1"]
+      assert {[_], all, []} = effects.by_method["m1"]
       assert length(all) == 10
       modules = [Activity, SdmapReach.CalleesFirst, SdmapReach.Effects, :ordsets]
 

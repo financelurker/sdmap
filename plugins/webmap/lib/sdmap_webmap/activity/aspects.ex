@@ -9,12 +9,8 @@ defmodule SdmapWebmap.Activity.Aspects do
   and its calls, or round them, anything else as a text there, as
   `SdmapUml.Aspects.placed/2` tells it, the same as in Mermaid sequence diagrams.
 
-  `index/3` gathers, from the map's `intercepts` links, what intercepts
-  each method: the links to the method itself and to the elements it is
-  in (its class, package, artifact, and the components that represent
-  them), as `SdmapSdk.Aspect.Index` resolves them (with a link's `scope`),
-  and, for the activity of a method, the links to the contracts
-  that it offers (`exposes`, `listens`, `handles`) with `side: "in"`.
+  `index/3` has what intercepts each method and the contracts that it offers
+  (`SdmapUml.Interceptors`), with what only the page shows.
 
   A call that leaves code (`requests`, `publishes`) passes what intercepts
   the clients it goes through, then what intercepts its contract with
@@ -37,7 +33,7 @@ defmodule SdmapWebmap.Activity.Aspects do
 
   alias SdmapReach.{Concurrent, Interceptions, Passing}
   alias SdmapSdk.Aspect.Index
-  alias SdmapUml.Aspects
+  alias SdmapUml.{Aspects, Interceptors}
 
   @typedoc """
   What intercepts methods and contracts, by element id, and for the steps of code
@@ -68,9 +64,7 @@ defmodule SdmapWebmap.Activity.Aspects do
   # How many of the methods that code intercepts its activity names.
   @shown 8
 
-  @offering ~w(exposes listens handles)
   @leaving ~w(requests publishes)
-  @contracts ~w(operation channel dataset trigger)
 
   @doc """
   What intercepts each method and contract of the map. `object` gives the
@@ -82,94 +76,29 @@ defmodule SdmapWebmap.Activity.Aspects do
           (String.t(), String.t() -> SdmapReach.Passing.at())
         ) :: t()
   def index(links, by_id, object \\ fn _from, _to -> nil end) do
-    intercepts = for %SdmapSdk.Link{type: "intercepts"} = l <- links, do: l
+    index = Interceptors.new(links, by_id, object)
 
-    if intercepts == [] do
-      %{
-        methods: %{},
-        contracts: %{},
-        offered: %{},
-        callbacks: %{},
-        leaving: %{},
-        intercepted: %{},
-        at_steps: %{},
-        provided: %{},
-        elements: %{},
-        object: object,
-        access: %{element: fn _id -> nil end, resolve: fn _id -> [] end},
-        possible: MapSet.new()
-      }
+    if index.elements == %{} do
+      Map.merge(index, %{leaving: %{}, intercepted: %{}, provided: %{}, possible: MapSet.new()})
     else
-      intercepts |> build(links, by_id) |> Map.put(:object, object)
+      Map.merge(index, %{
+        leaving: outgoing(links, by_id, index.access),
+        intercepted: intercepted(index.methods, by_id),
+        provided: provided(links, by_id, index.access),
+        possible: SdmapReach.Returns.possible(links)
+      })
     end
-  end
-
-  defp build(intercepts, links, by_id) do
-    places = Index.new(by_id, links)
-    intercepts_to = Enum.group_by(intercepts, & &1.to)
-
-    access = %{
-      element: &Map.get(by_id, &1),
-      intercepts_to: &Map.get(intercepts_to, &1, []),
-      represented_by: &Map.get(places.represented_by, &1, []),
-      resolve: &Index.interceptors(places, &1)
-    }
-
-    {to_contracts, to_code} =
-      Enum.split_with(intercepts, fn l ->
-        match?(%{type: t} when t in @contracts, by_id[l.to])
-      end)
-
-    methods =
-      for l <- to_code,
-          Index.execution?(l),
-          entry = entry(l, by_id, access),
-          m <- Index.places(places, l),
-          reduce: %{},
-          do: (acc -> Map.update(acc, m, [entry], &[entry | &1]))
-
-    contracts =
-      for l <- to_contracts,
-          l.attributes["side"] == "in",
-          entry = entry(l, by_id, access),
-          reduce: %{},
-          do: (acc -> Map.update(acc, l.to, [entry], &[entry | &1]))
-
-    offered =
-      for %SdmapSdk.Link{type: t, from: f, to: c} <- links,
-          t in @offering,
-          Map.has_key?(contracts, c),
-          reduce: %{},
-          do: (acc -> Map.update(acc, f, [c], &[c | &1]))
-
-    callbacks = Aspects.callbacks(by_id, links)
-
-    %{
-      methods: methods,
-      contracts: contracts,
-      offered: offered,
-      callbacks: callbacks,
-      leaving: outgoing(links, by_id, access),
-      intercepted: intercepted(methods, by_id),
-      at_steps:
-        SdmapUml.Sequence.at_steps(Map.values(by_id), intercepts_and_calls(links), callbacks),
-      provided: provided(intercepts, by_id, access),
-      elements: by_id,
-      access: access,
-      possible: SdmapReach.Returns.possible(links)
-    }
   end
 
   # What intercepts each interceptor that a framework provides.
-  defp provided(intercepts, by_id, access) do
-    for id <- intercepts |> Enum.map(& &1.to) |> Enum.uniq(),
+  defp provided(links, by_id, access) do
+    for %{type: "intercepts", to: id} <- links,
         SdmapSdk.Aspect.provided?(by_id[id]),
+        uniq: true,
         into: %{} do
-      {id, for(l <- access.resolve.(id), do: entry(l, by_id, access))}
+      {id, for(l <- access.resolve.(id), do: Interceptors.entry(l, by_id, access))}
     end
   end
-
-  defp intercepts_and_calls(links), do: Enum.filter(links, &(&1.type in ~w(intercepts calls)))
 
   # The methods that run where code goes on to what it intercepts (its
   # step `proceed`), by the id of that code and of each method that it
@@ -229,7 +158,10 @@ defmodule SdmapWebmap.Activity.Aspects do
         clients != [] or contract != [],
         reduce: %{} do
       acc ->
-        placed = fn links -> links |> Enum.map(&entry(&1, by_id, access)) |> Aspects.placed() end
+        placed = fn links ->
+          links |> Enum.map(&Interceptors.entry(&1, by_id, access)) |> Aspects.placed()
+        end
+
         {{outer, text}, {inner, also}} = {placed.(clients), placed.(contract)}
         Map.put_new(acc, {l.from, l.to}, {outer ++ inner, also(text, also)})
     end
@@ -247,13 +179,9 @@ defmodule SdmapWebmap.Activity.Aspects do
   def note(%{round: round} = entry),
     do: also(Aspects.note(entry), round |> Aspects.placed() |> elem(1))
 
-  # A link with what intercepts its code.
-  defp entry(link, by_id, access),
-    do: link |> Interceptions.nested(access) |> Aspects.entry(by_id)
-
   @doc "What runs round a method's whole activity: what intercepts it and the contracts it offers."
   @spec own(t(), String.t()) :: place()
-  def own(index, method_id), do: place(index, own_entries(index, method_id), [])
+  def own(index, method_id), do: place(index, Interceptors.own(index, method_id), [])
 
   defp place(index, entries, callbacks, outgoing \\ {[], nil}) do
     {steps, also} = Aspects.placed(entries, callbacks)
@@ -280,14 +208,7 @@ defmodule SdmapWebmap.Activity.Aspects do
   defp parts(items, _index), do: items
 
   defp part(entry, side, key, effects),
-    do: if(effects[key] in [nil, {[], []}], do: [], else: [{:part, entry, side, key}])
-
-  defp own_entries(index, method_id) do
-    contracts = Map.get(index.offered, method_id, [])
-
-    passed(index, method_id, nil, nil) ++
-      Enum.flat_map(contracts, &Map.get(index.contracts, &1, []))
-  end
+    do: if(effects[key], do: [{:part, entry, side, key}], else: [])
 
   @doc """
   What runs at a call of `callee` from the method `caller` (nil for
@@ -319,8 +240,8 @@ defmodule SdmapWebmap.Activity.Aspects do
         outgoing \\ {[], nil}
       ) do
     entries =
-      Enum.map(links, &entry(&1, index.elements, index.access)) ++
-        passed(index, callee, callee_class, caller, class)
+      Enum.map(links, &Interceptors.entry(&1, index.elements, index.access)) ++
+        Interceptors.passed(index, callee, callee_class, caller, class)
 
     # Those of a method with code run somewhere in it.
     callbacks =
@@ -351,7 +272,7 @@ defmodule SdmapWebmap.Activity.Aspects do
   @spec step(t(), SdmapUml.Sequence.at_step(), {[entry()], String.t() | nil}) ::
           {place(), Index.runs()}
   def step(index, {links, callbacks}, outgoing \\ {[], nil}) do
-    entries = Enum.map(links, &entry(&1, index.elements, index.access))
+    entries = Enum.map(links, &Interceptors.entry(&1, index.elements, index.access))
     {_links, runs} = entries |> Enum.map(& &1.link) |> Index.runs()
     {place(index, entries, callbacks, outgoing), runs}
   end
@@ -378,61 +299,11 @@ defmodule SdmapWebmap.Activity.Aspects do
     end)
   end
 
-  @doc "What intercepts every step of the method `caller` that calls `callee`."
-  @spec round(t(), String.t() | nil, String.t()) :: [SdmapSdk.Link.t()]
-  def round(index, caller, callee),
-    do: with(%{round: round} <- index.at_steps[caller], do: round[callee]) || []
-
-  defp passed(index, callee, callee_class, caller, class \\ nil) do
-    at = caller && index.object.(caller.id, callee)
-    at = if class, do: Passing.on(at, [class]), else: at
-    caller_class = caller && caller.parent
-
-    index.methods
-    |> Map.get(callee, [])
-    |> Enum.flat_map(fn entry ->
-      case Passing.passes(entry.link, at, caller_class, callee_class) do
-        :yes -> [entry]
-        :maybe -> [Aspects.possible(entry)]
-        :no -> []
-      end
-    end)
-  end
-
-  # The ids of the code of entries at one place, with that round it, without
-  # what never runs, and whether the place itself runs.
-  defp code(entries) do
-    by_link = Map.new(entries, &{&1.link, &1})
-    {runs, place} = by_link |> Map.keys() |> Index.runs()
-    {for({link, runs} <- runs, runs != :never, id <- Aspects.ids(by_link[link]), do: id), place}
-  end
-
-  @doc """
-  What a call of `callee` runs (see `call/7`), if something intercepts it:
-  the ids of the code that intercepts it, and of the callee, without what
-  never runs; else `nil`.
-  """
-  @spec running(t(), String.t(), String.t() | nil, SdmapSdk.Element.t() | nil) ::
-          [String.t()] | nil
-  def running(index, callee, callee_class, caller) do
-    round = if caller, do: round(index, caller.id, callee), else: []
-    round = Enum.map(round, &entry(&1, index.elements, index.access))
-
-    case round ++ passed(index, callee, callee_class, caller) do
-      [] ->
-        nil
-
-      entries ->
-        {ids, place} = code(entries)
-        if place == :never, do: ids, else: [callee | ids]
-    end
-  end
-
   @doc "Whether a call (see `call/7`) runs beside its caller."
   @spec async?(t(), String.t(), String.t() | nil, SdmapSdk.Element.t(), map()) :: boolean()
   def async?(index, callee, callee_class, caller, by_id) do
     index
-    |> passed(callee, callee_class, caller)
+    |> Interceptors.passed(callee, callee_class, caller)
     |> Enum.any?(&Concurrent.async?(by_id[&1.link.from]))
   end
 
