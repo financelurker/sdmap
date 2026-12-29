@@ -223,6 +223,7 @@ defmodule SdmapSpring.Analyzer do
     Routes,
     SecurityRules,
     Startup,
+    Transactions,
     Unsaved,
     ValidatedObjects,
     Views,
@@ -261,6 +262,7 @@ defmodule SdmapSpring.Analyzer do
       "artifact.containers",
       "artifact.spring",
       "binds",
+      "calls.persists",
       "carries",
       "channel",
       "unit.spring",
@@ -836,12 +838,17 @@ defmodule SdmapSpring.Analyzer do
     extra = security.targets ++ aop.transactions
     aspects = Aspects.analyze(java, classes, proxied, called, values, extra)
 
+    transactions = Transactions.new(java, archive.links, aspects.links)
+
     {unsaved, unsettled} =
-      Unsaved.writes(java, classes, archive.links, aspects.links, archive.elements)
+      Unsaved.writes(java, classes, archive.links, transactions, archive.elements)
+
+    elements = data.elements ++ archive.elements
+    {writes, unstored} = Transactions.unstored(transactions, data.links, archive.links, elements)
 
     data = %{
       data
-      | links: Data.join(data.links, unsaved),
+      | links: Data.join(writes, unsaved) ++ unstored,
         diagnostics: data.diagnostics ++ unsettled
     }
 

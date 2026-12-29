@@ -1954,7 +1954,7 @@ defmodule SdmapCli.Query do
       if(step.dispatch, do: ["(by dispatch)"], else: []) ++
         intercept_note(step.link) ++
         runs_note(step.link) ++
-        for(text <- List.wrap(SdmapReach.deferred(step.link)), do: "(#{text})") ++
+        for(text <- List.wrap(SdmapReach.stored(step.link)), do: "(#{text})") ++
         if(step.resumed, do: ["(goes on)"], else: []) ++
         cond do
           step.seen -> ["(shown above)"]
@@ -2066,7 +2066,7 @@ defmodule SdmapCli.Query do
   defp use_notes(step) do
     [
       condition_text(step.condition),
-      SdmapReach.deferred(step.link),
+      SdmapReach.stored(step.link),
       if(step.after != [], do: "after " <> Enum.map_join(step.after, ", ", &text/1)),
       if(step.then, do: "then, after " <> text(step.then.name)),
       while_text(step.while),

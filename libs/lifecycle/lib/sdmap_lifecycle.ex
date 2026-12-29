@@ -126,7 +126,11 @@ defmodule SdmapLifecycle do
             else: Map.put(loose, hd(group), all)
 
         found =
-          Map.new(plans, fn {id, plan} -> {id, run(plan, circle?, results, loose, model)} end)
+          for {id, plan} <- plans,
+              {key, model} <- [{id, model}, {{:reading, id}, Model.reading(model, id)}],
+              model != nil,
+              into: %{},
+              do: {key, run(plan, circle?, results, loose, model)}
 
         own = for {id, {_, %{} = own}} when own != %{} <- found, into: saves, do: {id, own}
         {Map.merge(results, Map.new(found, fn {id, {result, _}} -> {id, result} end)), loose, own}
@@ -200,10 +204,18 @@ defmodule SdmapLifecycle do
     end)
   end
 
+  defp stored({:possible, nil}, dataset, [_ | _] = kinds, state) when kinds != ["read"],
+    do: {:possible, state.unstored[dataset]}
+
+  defp stored(sure, _dataset, _kinds, _state), do: sure
+
   defp accesses(state, kept) do
     returned = if state, do: state.accesses, else: %{}
 
-    for({{dataset, kinds}, sure} <- returned, do: {dataset, kinds, sure}) ++
+    for(
+      {{dataset, kinds}, sure} <- returned,
+      do: {dataset, kinds, stored(sure, dataset, kinds, state)}
+    ) ++
       for {{dataset, kinds}, place} <- kept,
           do: {dataset, kinds, {:possible, if(kinds != ["read"], do: {"rejected", place})}}
   end
@@ -216,7 +228,7 @@ defmodule SdmapLifecycle do
     changes =
       for {{{:row, dataset, _}, column}, table} <- state.data,
           is_map_key(model.stored_in, {dataset, column}),
-          change <- changes(table, state),
+          change <- changes(table, state, state.unstored[dataset]),
           do: {dataset, column, change}
 
     needs =
@@ -263,7 +275,7 @@ defmodule SdmapLifecycle do
     |> Enum.sort()
   end
 
-  defp changes(table, state) do
+  defp changes(table, state, unstored) do
     # Which of several values the entry gets on from, another test may limit.
     from = for {from, [_ | _]} <- table, from != :absent, do: from
     limits = if match?([_, _ | _], from) or from == [:else], do: state.limits
@@ -273,14 +285,14 @@ defmodule SdmapLifecycle do
         to != :same and to != from,
         do:
           {:change, from(from, table), to,
-           possible(values, state.open || (from != :absent && limits) || nil)}
+           possible(values, state.open || (from != :absent && limits) || nil, unstored)}
   end
 
   defp from(:else, table), do: {:any, Table.constants(table)}
   defp from(from, _table), do: from
 
-  defp possible([_], nil), do: :sure
-  defp possible(_values, open), do: {:possible, open}
+  defp possible([_], nil, _unstored), do: :sure
+  defp possible(_values, open, unstored), do: {:possible, open || unstored}
 
   # The values that a record has to hold before, if not any will do.
   defp need(table) do

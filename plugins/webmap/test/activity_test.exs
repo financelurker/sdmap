@@ -2059,20 +2059,21 @@ defmodule SdmapWebmap.ActivityTest do
     e = env()
     [run, save] = Enum.map(["com.x.Svc#run()V", "com.x.Repo#save()V"], &e.by_key[&1])
 
-    [table, log] =
-      for name <- ~w(owners log),
+    [table, log, file] =
+      for {name, technology} <- [{"owners", "sql"}, {"log", "sql"}, {"report", "file"}],
           do:
             Element.new("dataset", "s", "sql s " <> name,
               name: name,
-              attributes: %{"contract" => %{"technology" => "sql"}, "shape" => "table"}
+              attributes: %{"contract" => %{"technology" => technology}, "shape" => "table"}
             )
 
-    by_id = Map.merge(e.by_id, %{table.id => table, log.id => log})
+    by_id = Map.merge(e.by_id, %{table.id => table, log.id => log, file.id => file})
 
     shown = fn attributes ->
       links = [
         SdmapSdk.Link.new("calls", run.id, save.id, attributes),
         SdmapSdk.Link.new("writes", save.id, table.id),
+        SdmapSdk.Link.new("writes", save.id, file.id),
         SdmapSdk.Link.new("writes", save.id, log.id, %{"runs" => "possible"})
       ]
 
@@ -2087,12 +2088,15 @@ defmodule SdmapWebmap.ActivityTest do
 
       [_, node, _] = all[Activity.key(run, e)]["nodes"]
 
-      for [name, "sql", "table", "out", deep | _] <- Enum.at(node, 6) |> List.last(),
+      for [name, _, _, "out", deep | _] <- Enum.at(node, 6) |> List.last(),
           do: {name, deep}
     end
 
-    assert shown.(%{}) == [{"log", 2}, {"owners", 0}]
-    assert shown.(%{"runs" => "possible"}) == [{"log", 2}, {"owners", 2}]
+    file = &{"report", &1}
+    assert Enum.sort(shown.(%{})) == [{"log", 2}, {"owners", 0}, file.(0)]
+    assert Enum.sort(shown.(%{"runs" => "possible"})) == [{"log", 2}, {"owners", 2}, file.(2)]
+    # No transaction holds a file back.
+    assert Enum.sort(shown.(%{"persists" => "possible"})) == [{"log", 2}, {"owners", 2}, file.(0)]
   end
 
   test "a method of another bean that is no behaviour opens from that bean's file" do

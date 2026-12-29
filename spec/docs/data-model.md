@@ -1644,6 +1644,23 @@ needs the data before, such as a query of the same table, and not at all if the
 transaction is rolled back. The places of the link are those that change the
 object. Without the attribute, the map does not tell when the framework writes.
 
+A `writes` link to a relational table (`sql`) has `persists: possible` if the
+method makes the write in a transaction that only reads: the write runs, but it
+may not be stored. On a `calls` link it says the same of the links of the called
+method itself to such tables, for this call only. It holds neither for other
+data that the method writes, such as a file, nor for what it calls in turn, nor
+behind a contract. The `spring` analyzer sets it:
+
+```java
+@Transactional(readOnly = true)
+public void pay(Long id) { … orders.save(o); }
+```
+
+```json
+{"type": "calls", "from": "<pay(Long)>", "to": "<Orders.save(Object)>",
+ "attributes": {"order": 2, "persists": "possible"}}
+```
+
 A `requests` link has `synchronous: false` if the method goes on before
 the answer is there, at every call the link stands for: with an asynchronous
 stub of gRPC, or one that returns a future. What serves the request then
@@ -2564,6 +2581,7 @@ entry gets to its end. Where one thing is the cause, `reason` names it, and
 | `loop` | the function has a loop that reads, writes or changes stored data |
 | `object` | the map does not tell which object or record the code means |
 | `outside` | code outside the map gets the object, and may change it |
+| `read_only` | the code writes in a transaction that only reads (`persists`, see [Links](#links)), so what it writes may not be stored |
 | `recursion` | the function calls itself, by itself or through others |
 | `rejected` | the entry writes and then may end with an exception; without a transaction, what it wrote stays |
 | `size` | the function is too large to follow, or touches too much |

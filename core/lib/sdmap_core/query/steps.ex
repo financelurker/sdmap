@@ -67,6 +67,8 @@ defmodule SdmapCore.Query.Steps do
   chain names, only to what serves this entry.
   """
   @spec served(Link.t(), Index.t(), SdmapReach.home()) :: [Aspects.step()]
+  def served(link, index, {:reading, home}), do: served(link, index, home)
+
   def served(%Link{from: from} = link, index, {_, calls} = home) when is_map_key(calls, from),
     do: link |> followed(index) |> Reach.serving(home, &counts?(&1, index))
 
@@ -299,5 +301,6 @@ defmodule SdmapCore.Query.Steps do
 
   @doc "The methods that the entry of a chain in `home` names for a call, or nil."
   @spec named(Link.t(), SdmapReach.home()) :: [String.t()] | nil
+  def named(link, {:reading, home}), do: named(link, home)
   def named(link, home), do: if(is_tuple(home), do: elem(home, 1)[link.from])
 end

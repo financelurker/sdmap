@@ -346,6 +346,30 @@ defmodule SdmapCore.QueryImpactTest do
     assert "writes orders via save(String)" in flat(r.downstream)
   end
 
+  test "downstream: a write that a call makes in a transaction that only reads is possible" do
+    {elements, links} = map()
+    save = Enum.find(elements, &(&1.name == "save(String)"))
+
+    links =
+      Enum.map(links, fn
+        %Link{type: "calls", to: to} = l when to == save.id ->
+          %{l | attributes: Map.put(l.attributes, "persists", "possible")}
+
+        l ->
+          l
+      end)
+
+    {:ok, r} = Query.impact(elements, links, service_key(), [])
+    assert "writes orders via save(String) (possible)" in flat(r.downstream)
+    assert "writes inventory via take(String)" in flat(r.downstream)
+    write = Enum.find(r.downstream, &(&1.element.name == "orders"))
+    assert SdmapReach.stored(write.link) == "in a transaction that only reads"
+
+    # The method itself does not say so.
+    {:ok, r} = Query.impact(elements, links, save.key, [])
+    assert "writes orders via save(String)" in flat(r.downstream)
+  end
+
   test "upstream: the entries that reach the element, with the methods that receive them" do
     {elements, links} = map()
     {:ok, r} = Query.impact(elements, links, service_key(), [])

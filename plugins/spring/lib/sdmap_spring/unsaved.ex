@@ -50,13 +50,13 @@ defmodule SdmapSpring.Unsaved do
 
   @doc """
   The writes, as accesses for `SdmapSpring.Data.join/2`. `links` are those of
-  the map so far, `aspects` those of `SdmapSpring.Aspects`, `elements` the
+  the map so far, `transactions` those of the methods, `elements` the
   elements of the map. With them the warnings where methods that call each
   other were not read to the end.
   """
-  @spec writes(Java.t(), [Element.t()], [Link.t()], [Link.t()], [Element.t()]) ::
+  @spec writes(Java.t(), [Element.t()], [Link.t()], Transactions.t(), [Element.t()]) ::
           {[{String.t(), Element.t(), String.t(), map()}], [Diagnostic.t()]}
-  def writes(java, classes, links, aspects, elements) do
+  def writes(java, classes, links, transactions, elements) do
     class_by_id = for %{type: "unit"} = e <- elements, into: %{}, do: {e.id, e}
     stored = stored(java, links, class_by_id)
 
@@ -67,19 +67,15 @@ defmodule SdmapSpring.Unsaved do
       {[], []}
     else
       lifecycles = Lifecycle.entities(stored.entities, class_by_id)
-      settings = Transactions.settings(java, aspects)
 
       {found, unsettled} =
-        Changes.find(java, Types.new(java), knowledge(java, stored, repositories, settings))
+        Changes.find(java, Types.new(java), knowledge(java, stored, repositories, transactions))
 
       changes = for c <- found, is_map_key(java.classes, owner(c.method.key)), do: c
 
-      ids = Enum.map(changes, & &1.method.id)
-      transactions = Transactions.states(java, links, settings, ids)
-
       writes =
         for change <- changes,
-            runs = runs(transactions[change.method.id], change),
+            runs = runs(Transactions.of(transactions, change.method), change),
             runs != :never,
             table <- change.meaning.tables,
             do: {"writes", change.method, table, attributes(change, runs, lifecycles)}
@@ -206,16 +202,16 @@ defmodule SdmapSpring.Unsaved do
 
   ## Which calls load and store entities
 
-  defp knowledge(java, stored, repositories, settings) do
+  defp knowledge(java, stored, repositories, transactions) do
     %{
-      source: &source(java, repositories, settings, &1),
+      source: &source(java, repositories, transactions, &1),
       field: &field(stored, &1, &2),
       collection: &collection(stored, &1, &2, &3),
       settles: &settles(java, repositories, &1)
     }
   end
 
-  defp source(java, repositories, settings, key) do
+  defp source(java, repositories, transactions, key) do
     {owner, name} = split(key)
     called = Classes.method(java, key)
 
@@ -223,7 +219,7 @@ defmodule SdmapSpring.Unsaved do
       owner in @managers and name == "persist" -> [{{:argument, 0}, nil, true}]
       gives?(owner, name, key) -> [{:result, nil, true}]
       repository?(repositories, called, owner) -> loaded(repositories[owner], name)
-      called && Transactions.own?(settings[called.id]) -> [:none]
+      called && Transactions.own?(transactions, called) -> [:none]
       true -> []
     end
   end
@@ -258,11 +254,11 @@ defmodule SdmapSpring.Unsaved do
     {owner, signature |> String.split("(", parts: 2) |> hd()}
   end
 
-  ## Transactions
+  ## Whether a change is stored
 
   defp runs(states, change) do
     cond do
-      :writes not in (states || []) -> :never
+      :writes not in states -> :never
       states == [:writes] and change.sure and stores?(change.method) -> :always
       true -> :possible
     end

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An analyzer that provides `"calls.persists"` may give a `calls` link of another
+  analyzer once more with the attribute `persists`.
 - The choice of a place of `SdmapSdk.Link.put_places/2` may name the calls that make
   its texts (`made_at`).
 - `SdmapSdk.Aspect.Index.handled/1`, `error_handler?/1` and `on_failure?/1` tell

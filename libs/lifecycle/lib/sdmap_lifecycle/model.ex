@@ -33,6 +33,7 @@ defmodule SdmapLifecycle.Model do
     :index,
     :certain,
     :passing,
+    :reading,
     :targets
   ]
   defstruct @enforce_keys
@@ -45,7 +46,9 @@ defmodule SdmapLifecycle.Model do
           dataset: String.t(),
           does: [does()],
           nodes: [non_neg_integer()],
-          possible: boolean()
+          possible: boolean(),
+          stored?: boolean(),
+          losable?: boolean()
         }
 
   @typedoc """
@@ -80,7 +83,7 @@ defmodule SdmapLifecycle.Model do
     columns =
       for {field, _, _, e, dataset} <- mapped, into: %{}, do: {{dataset, field}, e["column"]}
 
-    accesses = accesses(Map.get(of, "reads", []) ++ Map.get(of, "writes", []))
+    accesses = accesses(Map.get(of, "reads", []) ++ Map.get(of, "writes", []), by_id)
     intercepting = Map.get(of, "intercepts", []) ++ Map.get(of, "represents", [])
 
     %__MODULE__{
@@ -102,7 +105,7 @@ defmodule SdmapLifecycle.Model do
       accesses: accesses,
       callees:
         for(
-          %{to: to} = l <- of["calls"] || [],
+          %{to: to} = l <- Map.get(of, "calls", []),
           callee = by_id[to],
           do: {l.from, {callee.key, to}}
         )
@@ -115,6 +118,7 @@ defmodule SdmapLifecycle.Model do
       index: Index.new(by_id, intercepting),
       certain: CallTargets.certain(targets),
       passing: CallTargets.passing(targets),
+      reading: SdmapReach.unstored(Map.get(of, "calls", [])),
       targets: targets
     }
   end
@@ -194,6 +198,20 @@ defmodule SdmapLifecycle.Model do
   @doc "The model with other steps for some functions."
   @spec with_steps(t(), %{(String.t() | tuple()) => list()}) :: t()
   def with_steps(model, steps), do: %{model | steps: Map.merge(model.steps, steps)}
+
+  @doc """
+  The model for a function in the transaction of a caller that only reads, if
+  that makes a difference (`persists`), else nil.
+  """
+  @spec reading(t(), String.t()) :: t() | nil
+  def reading(model, id) do
+    accesses = Map.get(model.accesses, id, [])
+
+    if MapSet.size(model.reading) > 0 and Enum.any?(accesses, & &1.losable?) do
+      accesses = for a <- accesses, do: %{a | stored?: a.stored? and not a.losable?}
+      %{model | accesses: Map.put(model.accesses, id, accesses)}
+    end
+  end
 
   @doc "Whether an operation writes the field of an object to its record."
   @spec writes?(t(), String.t(), String.t(), field()) :: boolean()
@@ -275,7 +293,7 @@ defmodule SdmapLifecycle.Model do
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
-  defp accesses(links) do
+  defp accesses(links, by_id) do
     links
     |> Enum.sort_by(&Link.sort_key/1)
     |> Enum.group_by(& &1.from, fn l ->
@@ -283,7 +301,9 @@ defmodule SdmapLifecycle.Model do
         dataset: l.to,
         does: does(l),
         nodes: l.attributes["nodes"] || [],
-        possible: l.attributes["runs"] == "possible"
+        possible: l.attributes["runs"] == "possible",
+        stored?: not SdmapReach.unstored?(l),
+        losable?: SdmapReach.losable?(l, by_id[l.to])
       }
     end)
   end

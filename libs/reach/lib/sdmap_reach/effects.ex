@@ -47,8 +47,15 @@ defmodule SdmapReach.Effects do
     * `{:ahead, method}`, `{:behind, method}`: what a method does before and
       after it goes on to what it intercepts
     * `{:own, method}`: a method without its `callbacks`, which `codes` can name
+    * `{:reading, method}`: a method that writes, called in a transaction that
+      only reads (`SdmapReach.unstored?/1`): its own writes to relational tables
+      are only possible
   """
-  @type key :: String.t() | {String.t(), [code()]} | {:ahead | :behind | :own, String.t()}
+  @type key ::
+          String.t()
+          | {String.t() | {:reading, String.t()}, [code()]}
+          | {:ahead | :behind | :reading, String.t()}
+          | {:own, String.t() | {:reading, String.t()}}
 
   @typedoc "Code by its id, and whether it runs where it stands."
   @type code :: {String.t() | {:own, String.t()}, Index.runs()}
@@ -72,8 +79,8 @@ defmodule SdmapReach.Effects do
       the calling and the called method. The effects of the call are then
       under a key of its own
     * `callbacks`: other code that runs with a method, whatever sets the method
-      off, each with the method and the link by which it runs: one of the
-      method itself, or that of an interceptor
+      off, each with the method and the link by which it runs: the access of
+      the method itself, or the link of an interceptor
     * `steps`: the same for code that runs as if the method called it
     * `sides`: for methods that go on to what they intercept, on which sides of
       that place they follow a link; what runs by an interceptor's link is where
@@ -138,43 +145,51 @@ defmodule SdmapReach.Effects do
   `t:key/0` (`t:found/0`); methods without any are left out. `entered`
   holds, for each method that runs for entries alone whose links name what they
   call (`SdmapReach.Entries.by_method/3`), what each method behind it
-  reaches for them, and which of that is only possible.
+  reaches for them, and which of that is only possible. `reading` has the calls,
+  as calling and called method, with what these do under `{:reading, method}`.
   """
   @spec reached([own()], [Link.t()], %{String.t() => Element.t()}, follow()) :: %{
           by_method: %{key() => found()},
-          entered: %{String.t() => %{key() => {[term()], possible :: [term()]}}}
+          entered: %{String.t() => %{key() => {[term()], possible :: [term()]}}},
+          reading: MapSet.t({String.t(), String.t()})
         }
   def reached(own, links, by_id, follow \\ %{})
 
-  def reached([], _links, _by_id, _follow), do: %{by_method: %{}, entered: %{}}
+  def reached([], _links, _by_id, _follow),
+    do: %{by_method: %{}, entered: %{}, reading: MapSet.new()}
 
   def reached(own, links, by_id, follow) do
     implementations = Map.get(follow, :implementations, %{})
-    at = sides(links, Map.get(follow, :sides, %{}))
+    sides = sides(links, Map.get(follow, :sides, %{}))
+    losable? = &SdmapReach.losable?(&1, by_id[&1.to])
+    calls_reading = reading(own, losable?, links, by_id, follow)
+    reading = MapSet.new(calls_reading, &elem(&1, 1))
+    read = &if(&1 in reading, do: [{:reading, &1}], else: [])
+    at = &(sides.(&1, &2) ++ read.(&1))
     direct = direct(own, at)
-    callbacks = run(Map.get(follow, :callbacks, []), at)
+    callbacks = run(Map.get(follow, :callbacks, []), at, losable?)
 
     edges =
       links
-      |> calls(by_id, at, follow)
+      |> calls(by_id, at, reading, follow)
       |> through(Map.get(follow, :intercepted, fn _from, _to -> nil end))
       |> Enum.concat(callbacks)
-      |> Enum.concat(run(Map.get(follow, :steps, []), at))
+      |> Enum.concat(run(Map.get(follow, :steps, []), at, losable?))
       |> Enum.concat(provided(by_id, links))
 
-    # What a called method does itself, without what else runs with it.
-    itself = for {_, {:own, id} = to, _} <- edges, uniq: true, do: {to, id}
-    itself = fn direct -> for({to, id} <- itself, e = direct[id], into: direct, do: {to, e}) end
-    direct = itself.(direct)
+    with_own = with_own(edges)
+    direct = with_own.(direct)
 
     # Only the methods that reach one with effects matter.
     callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
     relevant = Origins.leading(Map.keys(direct), callers)
     edges = for {f, t, _} = e <- edges, is_map_key(relevant, f), is_map_key(relevant, t), do: e
 
+    stored = &if(losable?.(&2), do: sides.(&1, &2), else: at.(&1, &2))
+
     sure = %{
       direct:
-        itself.(direct(for({_, _, l} = o <- own, SdmapReach.runs(l) == :always, do: o), at)),
+        with_own.(direct(for({_, _, l} = o <- own, SdmapReach.runs(l) == :always, do: o), stored)),
       next: next(for {_, _, true} = e <- edges, do: e)
     }
 
@@ -190,7 +205,7 @@ defmodule SdmapReach.Effects do
 
         surely = fn {id, to} ->
           known = MapSet.new(Map.get(sure.next, id, []))
-          {id, Enum.filter(to, &(&1 in known or {id, called(&1)} in named))}
+          {id, Enum.filter(to, &(&1 in known or {called(id), called(&1)} in named))}
         end
 
         found = closure(graph, Map.take(direct, Map.keys(graph)))
@@ -211,7 +226,7 @@ defmodule SdmapReach.Effects do
         {id, {:ordsets.intersection(direct_of(direct, id), all), all, possible}}
       end)
 
-    %{by_method: by_method, entered: entered}
+    %{by_method: by_method, entered: entered, reading: calls_reading}
   end
 
   defp next(edges) do
@@ -315,6 +330,12 @@ defmodule SdmapReach.Effects do
     end
   end
 
+  # What a called method does itself, without what else runs with it.
+  defp with_own(edges) do
+    own = for {_, {:own, id} = to, _} <- edges, uniq: true, do: {to, id}
+    fn direct -> for({to, id} <- own, e = direct[id], into: direct, do: {to, e}) end
+  end
+
   # What each method does itself, also on each side.
   defp direct(own, at) do
     own
@@ -323,13 +344,26 @@ defmodule SdmapReach.Effects do
     |> Map.new(fn {key, effects} -> {key, :ordsets.from_list(effects)} end)
   end
 
+  # The calls in a transaction that only reads that lead to a method whose writes it may lose.
+  defp reading(own, losable?, links, by_id, follow) do
+    writing = for {from, _, link} <- own, losable?.(link), into: MapSet.new(), do: from
+
+    for %{type: "calls"} = l <- links,
+        SdmapReach.unstored?(l),
+        {to, _sure?} <- followed(l, by_id, follow),
+        to in writing,
+        into: MapSet.new(),
+        do: {l.from, to}
+  end
+
   # The methods each call leads to, on each side it stands on, with whether it
   # surely runs them, and the link.
-  defp calls(links, by_id, at, follow) do
+  defp calls(links, by_id, at, reading, follow) do
     goes_on = Map.get(follow, :sides, %{})
 
     for %{type: "calls", from: f} = l <- links,
         {to, sure?} <- followed(l, by_id, follow),
+        to = if(SdmapReach.unstored?(l) and to in reading, do: {:reading, to}, else: to),
         key <- [f | at.(f, l)],
         do: {key, going_on(key, to, goes_on), sure?, l}
   end
@@ -352,16 +386,17 @@ defmodule SdmapReach.Effects do
   defp through(calls, intercepted) do
     passing =
       for {from, to, sure?, l} <- calls,
-          codes = (is_binary(to) && intercepted.(caller(from), to)) || [],
+          id = called(to),
+          codes = (is_binary(id) && intercepted.(caller(from), id)) || [],
           do: {from, to, sure?, l, codes}
 
     running = for {_from, to, _sure?, _l, [_ | _] = codes} <- passing, uniq: true, do: {to, codes}
 
     for({from, to, sure?, _l, codes} <- passing, do: {from, node(to, codes), sure?}) ++
       for(
-        {_to, codes} = call <- Enum.sort(running),
+        {to, codes} = call <- Enum.sort(running),
         {id, runs} <- codes,
-        do: {call, id, runs == :always}
+        do: {call, itself(id, to), runs == :always}
       ) ++
       whichever(passing)
   end
@@ -387,22 +422,40 @@ defmodule SdmapReach.Effects do
   defp at_call({from, _to, _sure?, link, _codes}), do: {from, link}
 
   defp intercepting({_from, to, _sure?, _link, codes}),
-    do: :ordsets.from_list(for {id, :always} <- codes, id not in [to, {:own, to}], do: id)
+    do: :ordsets.from_list(for {id, :always} <- codes, id not in own(called(to)), do: id)
+
+  defp own(method), do: [method, {:own, method}]
+
+  # What `codes` name at a call that leads `to` the method, as it runs there.
+  defp itself(code, to) do
+    method = called(to)
+
+    case code do
+      ^method -> to
+      {:own, ^method} -> {:own, to}
+      code -> code
+    end
+  end
 
   defp caller({_side, id}), do: id
   defp caller(id), do: id
 
-  # The method that a call leads to, by way of what intercepts it or not.
-  defp called({id, codes}) when is_list(codes), do: id
+  # The method that a call leads to, by way of what intercepts it or not, in any
+  # transaction.
+  defp called({to, codes}) when is_list(codes), do: called(to)
+  defp called({:reading, id}), do: id
   defp called(id), do: id
 
-  # A method runs the code at its links as if it called it.
-  defp run(codes, at) do
+  # A method runs the code at its links as if it called it, that at a write that a
+  # transaction which only reads may lose only possibly there.
+  defp run(codes, at, losable?) do
     for {from, link, {code, runs}} <- codes,
         key <- [from | at.(from, link)],
         uniq: true,
-        do: {key, code, runs == :always}
+        do: {key, code, runs == :always and not (reading?(key) and losable?.(link))}
   end
+
+  defp reading?(key), do: match?({:reading, _}, key)
 
   # An interceptor of a framework runs what intercepts it, as if it called it.
   defp provided(by_id, links) do
@@ -417,10 +470,12 @@ defmodule SdmapReach.Effects do
   end
 
   # The calls of the entries, also by way of the nodes that stand for calls
-  # that something intercepts.
+  # that something intercepts, or in a transaction that only reads.
   defp by_way_of(serving, edges) do
     nodes =
-      for {_from, {id, codes} = node, _sure?} when is_list(codes) <- edges,
+      for {_from, node, _sure?} <- edges,
+          id = called(node),
+          id != node,
           uniq: true,
           do: {id, node}
 

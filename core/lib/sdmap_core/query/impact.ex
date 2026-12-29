@@ -389,10 +389,12 @@ defmodule SdmapCore.Query.Impact do
   defp as_deep?(%{wanted: {depths, _}}, key, %{depth: depth}), do: depths[key] == depth
   defp as_deep?(_state, _key, _effect), do: false
 
-  # What is written at once at one place is not only written later.
+  # What is written at once at one place is not only written later, and what is
+  # surely stored at one not only possibly.
   defp undeferred("writes", known, link, index) when known != link do
-    later? = &(index |> Ways.link(&1) |> SdmapReach.deferred())
-    if later?.(known) && !later?.(link), do: link, else: known
+    of = &Ways.link(index, &1)
+    late = &{SdmapReach.unstored?(of.(&1)), SdmapReach.deferred(of.(&1)) != nil}
+    if late.(link) < late.(known), do: link, else: known
   end
 
   defp undeferred(_type, known, _link, _index), do: known
@@ -466,12 +468,18 @@ defmodule SdmapCore.Query.Impact do
   end
 
   defp steps(:node, n, inner, level, access, possible) do
-    at = fn _link, _target -> level end
+    at = fn link, _target -> %{level | home: called(link, level.home)} end
 
     n
     |> out(level.home, access)
     |> Enum.flat_map(&if(&1 == :proceed, do: inner, else: stacked([&1], inner, possible, n, at)))
   end
+
+  # The number of a link stands for a use of a contract.
+  defp called(link, home) when is_integer(link), do: home
+  defp called(:reading, {:reading, _} = home), do: home
+  defp called(:reading, home), do: {:reading, home}
+  defp called(link, home), do: SdmapReach.called(link, home)
 
   # What code does. The index has it for a chain that is in no application
   # and whose entry does not name the calls of the code.
@@ -875,7 +883,10 @@ defmodule SdmapCore.Query.Impact do
 
   defp items_of(%{id: id} = target, link, inner, here, ctx) do
     # Behind a contract, a link says in which application its receiver is.
-    home = if here.method, do: here.home, else: here.access.behind.(link, here.home)
+    home =
+      if here.method,
+        do: SdmapReach.called(link, here.home),
+        else: here.access.behind.(link, here.home)
 
     if id in here.stack,
       do: {inner, ctx},

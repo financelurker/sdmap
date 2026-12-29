@@ -560,6 +560,43 @@ defmodule SdmapCore.Test.Endless do
   end
 end
 
+defmodule SdmapCore.Test.Storing do
+  @moduledoc false
+  # Gives the first call of the endless analyzer once more with `persists`; the
+  # option "case" asks for another change of it too, or for a call that is not
+  # there.
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.Analyzer.Contribution
+
+  @impl true
+  def type, do: "storing"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["endless"]
+  @impl true
+  def provides, do: ["calls.persists"]
+  @impl true
+  def reads, do: ["calls"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(input) do
+    call = Enum.find(input.links, &(&1.type == "calls"))
+    marked = put_in(call.attributes["persists"], "possible")
+
+    link =
+      case input.options["case"] do
+        "changed" -> put_in(marked.attributes["order"], 7)
+        "new" -> %{marked | from: call.to, to: call.from}
+        _ -> marked
+      end
+
+    {:ok, %Contribution{links: [link]}}
+  end
+end
+
 defmodule SdmapCore.Test.MoreSteps do
   @moduledoc false
   # Adds a step of the nodes that the option "nodes" gives to the functions

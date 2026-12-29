@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `writes` and `calls` links have `persists: possible` where a relational table is
+  written in a transaction that only reads, such as `save` in a method with
+  `@Transactional(readOnly = true)`.
 - `carries` links for HTTP and messaging: an operation that a controller
   exposes or a declarative client (`@HttpExchange`, Feign) requests carries
   the class of its request body and of its response, a Kafka, RabbitMQ or
@@ -58,6 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `@Transactional` at a repository interface no longer counts for the methods it
+  inherits, such as `save`: these keep the transactions of Spring Data.
+- A change of a loaded entity without a `save` is also found where the method is
+  called through an interface in a transaction that writes.
 - Properties in the names of queries and projections lead through any number of
   associations, and base interfaces of repositories, nested projections and
   cascades are followed at any depth. Before, they ended without a word after three

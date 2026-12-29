@@ -159,7 +159,7 @@ defmodule SdmapUml.Interceptors do
   def running(index, callee, callee_class, caller) do
     round = if caller, do: round(index, caller.id, callee), else: []
     round = Enum.map(round, &entry(&1, index.elements, index.access))
-    own = caller && index.callbacks[{caller.id, callee}]
+    own = caller && at_call(index.callbacks[{caller.id, callee}])
 
     case round ++ passed(index, callee, callee_class, caller) do
       [] when own == nil ->
@@ -175,6 +175,10 @@ defmodule SdmapUml.Interceptors do
         end
     end
   end
+
+  # Those of a method with code run at its steps.
+  defp at_call(callbacks),
+    do: if(Enum.all?(callbacks || [], &(&1.nodes == [])), do: callbacks)
 
   defp called_back(callbacks, place) do
     for %{before: before, after: later, runs: runs} <- callbacks,

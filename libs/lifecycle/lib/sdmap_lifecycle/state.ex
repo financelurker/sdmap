@@ -45,7 +45,8 @@ defmodule SdmapLifecycle.State do
             stirred: %{},
             strayed: %{},
             limits: nil,
-            open: nil
+            open: nil,
+            unstored: %{}
 
   @type t :: %__MODULE__{}
 
@@ -367,7 +368,8 @@ defmodule SdmapLifecycle.State do
         end),
       loose: Map.merge(one.loose, other.loose, fn _, a, b -> loose(a, b) end),
       limits: one.limits || other.limits,
-      open: one.open || other.open
+      open: one.open || other.open,
+      unstored: Map.merge(one.unstored, other.unstored)
     }
   end
 
@@ -448,6 +450,11 @@ defmodule SdmapLifecycle.State do
       | accesses: Map.update(state.accesses, key, sure, &if(&1 == :sure, do: &1, else: sure))
     }
   end
+
+  @doc "The state where what is written to a dataset may not be stored, and why."
+  @spec unstored(t(), String.t(), why()) :: t()
+  def unstored(state, dataset, why),
+    do: %{state | unstored: Map.put_new(state.unstored, dataset, why)}
 
   @doc "Values that code asks for or sets, where the map does not tell on which object."
   @spec put_loose(t(), Model.field(), {[Table.value()], [Table.value()]}, why()) :: t()

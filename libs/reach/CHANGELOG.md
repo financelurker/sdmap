@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   handlers of errors intercept.
 - `SdmapReach.Returns.passes_on?/1` tells whether code that intercepts a call surely
   lets its errors through.
+- `SdmapReach.unstored?/1`, `losable?/2`, `unstored/1`, `stored/1` and `called/2`,
+  and the effects of a method under `{:reading, method}`: what it writes to
+  relational tables in a transaction that only reads (`persists`) is only possible.
 - `SdmapReach.runs/1`: whether what a link says surely happens where its code runs.
 - `SdmapReach.Effects.reached/4` says of the effects of each method which are only
   possible.

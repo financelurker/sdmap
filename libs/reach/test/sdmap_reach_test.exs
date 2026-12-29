@@ -60,6 +60,31 @@ defmodule SdmapReachTest do
     assert SdmapReach.deferred(write.(%{})) == nil
   end
 
+  test "only what the called method itself writes may not be stored in a transaction that only reads" do
+    [call, write] = for type <- ~w(calls writes), do: Link.new(type, "a", "b", %{})
+    marked = put_in(call.attributes["persists"], "possible")
+
+    assert SdmapReach.runs(call) == :always
+    assert SdmapReach.runs(marked) == :always
+    home = SdmapReach.called(marked, "app")
+    assert SdmapReach.application(home) == "app"
+
+    [table, file] =
+      for technology <- ~w(sql file),
+          do:
+            Element.new("dataset", "s", "t",
+              attributes: %{"contract" => %{"technology" => technology}}
+            )
+
+    assert [^write] = SdmapReach.own([write], home, &{&1, file})
+    assert [own] = SdmapReach.own([write], home, &{&1, table})
+    assert SdmapReach.runs(own) == :possible
+    assert SdmapReach.stored(own) == "in a transaction that only reads"
+
+    assert [^write] = SdmapReach.own([write], SdmapReach.called(call, home), &{&1, table})
+    assert SdmapReach.stored(write) == nil
+  end
+
   test "a listener with heuristic or a condition is possible, other code is not" do
     {elements, links, call, handler, _legacy} = map()
 

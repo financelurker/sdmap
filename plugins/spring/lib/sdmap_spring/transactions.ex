@@ -3,56 +3,69 @@
 
 defmodule SdmapSpring.Transactions do
   @moduledoc """
-  In which transactions the methods run.
+  In which transactions the methods run: in one that writes (`:writes`), in one
+  that only reads (`:reads`, `@Transactional(readOnly = true)`), or outside of
+  one (`:none`).
 
   A method runs in one if it is transactional and its proxy is passed, or if its
-  callers run in one. A transaction round another one decides; `REQUIRES_NEW`
-  begins its own.
+  callers run in one, so several of these may hold. A transaction round
+  another one decides; `REQUIRES_NEW` begins its own. If a method has several
+  settings, such as those of an annotation and of XML, each may be the one that
+  counts.
+
+  JPA does not store what code saves in a transaction that only reads, and
+  a database may refuse other writes there. `unstored/3` marks these writes with
+  `persists: possible`:
+
+      @Transactional(readOnly = true)
+      void pay(Order o) { orders.save(o); }
+
+  Here `save` runs, but its write may be lost. As others may call `save` in a
+  transaction that writes, the call has the mark, not the write.
   """
 
-  alias SdmapReach.CalleesFirst
-  alias SdmapSdk.{Aspect, ControlFlow, Link}
+  alias SdmapJavaFlow.Classes
+  alias SdmapSdk.{Aspect, ControlFlow, Element, Link}
   alias SdmapSdk.Aspect.Index
   alias SdmapSpring.Java
 
   @begins ~r/^(jakarta|javax)\.persistence\.EntityTransaction#begin|TransactionManager#getTransaction\(/
   @templates ~r/^org\.springframework\.transaction\.support\.Transaction(Template|Operations)#/
+  @read_only ~r/^org\.springframework\.transaction\.support\.\w+#setReadOnly\(/
 
-  @typedoc "The settings of the transactional methods by their ids."
-  @type settings :: %{String.t() => map()}
+  @enforce_keys [:settings, :calls, :states]
+  defstruct @enforce_keys
+
+  @typedoc """
+  By the ids of the methods: the `settings` of the transactional ones, what
+  they call, and the `states` that they run in.
+  """
+  @type t :: %__MODULE__{
+          settings: %{String.t() => [map()]},
+          calls: %{String.t() => %{String.t() => call()}},
+          states: %{(String.t() | call()) => [state()]}
+        }
 
   @type state :: :writes | :reads | :none
 
-  @doc """
-  The settings of the transactional methods by their ids: a link of `aspects`
-  (`SdmapSpring.Aspects`) to a class stands for its methods.
-  """
-  @spec settings(Java.t(), [Link.t()]) :: settings()
-  def settings(java, aspects) do
-    from = Aspect.id(java.artifact, "spring", "transaction")
-    index = Index.new(java.by_id, [])
+  # The methods that a call may run, by the class of the object, and how. Many
+  # calls share one, so that the work does not grow with calls times methods.
+  @typep call :: {[String.t()], how()}
 
-    for %Link{type: "intercepts", from: ^from} = link <- aspects,
-        id <- Index.places(index, link),
-        into: %{},
-        do: {id, link.attributes["transaction"] || %{}}
-  end
-
-  @doc "Whether a method with these settings never runs in the transaction of its caller."
-  @spec own?(map() | nil) :: boolean()
-  def own?(nil), do: false
-
-  def own?(settings),
-    do: settings["propagation"] in ~w(requires_new not_supported never)
+  # How a method is called: through its proxy, past it (`:inside`), as a
+  # lambda that a `TransactionTemplate` runs in one of some states, or as one that
+  # is run at an unknown time.
+  @typep how :: :proxy | :inside | {:template, [state()]} | :unknown
 
   @doc """
-  For each of the methods `ids`, whether it runs in a transaction that writes
-  (`:writes`), in one that only reads (`:reads`), outside of one
-  (`:none`), or in several ways: what its callers, and theirs, hand down to
-  it, once for each of the three. `links` are those of the map so far.
+  The transactions of the methods of the artifact. `links` are those of the
+  map so far, `aspects` those of `SdmapSpring.Aspects`. What the callers of a
+  method, and theirs, hand down to it is passed on once for each of the three
+  states, so this is linear in the calls and in what the called methods may run.
   """
-  @spec states(Java.t(), [Link.t()], settings(), [String.t()]) :: %{String.t() => [state()]}
-  def states(java, links, settings, ids) do
+  @spec new(Java.t(), [Link.t()], [Link.t()]) :: t()
+  def new(java, links, aspects) do
+    settings = settings(java, aspects)
     methods = for {_, methods} <- java.methods_of, m <- methods, into: %{}, do: {m.id, m}
 
     calls =
@@ -60,27 +73,102 @@ defmodule SdmapSpring.Transactions do
           is_map_key(methods, from) and is_map_key(methods, to),
           do: {from, to}
 
-    callers = Enum.group_by(calls, &elem(&1, 1), &elem(&1, 0))
-    # The methods and all that lead to them.
-    above =
-      for {group, _} <- CalleesFirst.order(ids, callers), id <- group, into: MapSet.new(), do: id
-
-    calls = calls |> Enum.filter(fn {_, to} -> to in above end) |> calls(methods)
+    calls = calls(calls, methods, java)
+    run = for {_, called} <- calls, {_, call} <- called, uniq: true, do: call
+    called = for {run, _how} <- run, id <- run, into: MapSet.new(), do: id
 
     start =
-      for id <- above,
-          state <- alone(settings[id], is_map_key(callers, id), begins?(methods[id])),
+      for {id, method} <- methods,
+          state <- alone(settings[id], id in called, method),
           do: {id, state}
 
-    spread(Enum.sort(start), calls, settings, %{})
+    states = spread(Enum.sort(start), calls, settings, %{})
+    %__MODULE__{settings: settings, calls: calls, states: states}
+  end
+
+  @doc "The states that a method runs in; none if only methods that never run call it."
+  @spec of(t(), Element.t()) :: [state()]
+  def of(transactions, method), do: Map.get(transactions.states, method.id, [])
+
+  @doc "Whether a method never runs in the transaction of its caller."
+  @spec own?(t(), Element.t()) :: boolean()
+  def own?(transactions, method) do
+    Enum.any?(
+      Map.get(transactions.settings, method.id, []),
+      &(&1["propagation"] in ~w(requires_new not_supported never))
+    )
+  end
+
+  @doc """
+  The `writes` links and, of the `links` of the map, the calls of methods that
+  write to relational tables (`SdmapReach.losable?/2`, among `elements`), where
+  they get `persists: possible`: the first if the method only runs in
+  transactions that only read, the others if a method that they may run may do
+  so there.
+  """
+  @spec unstored(t(), [Link.t()], [Link.t()], [Element.t()]) :: {[Link.t()], [Link.t()]}
+  def unstored(transactions, writes, links, elements) do
+    datasets = for %{type: "dataset"} = e <- elements, into: %{}, do: {e.id, e}
+    losable? = &SdmapReach.losable?(&1, datasets[&1.to])
+    writing = for link <- writes, losable?.(link), into: MapSet.new(), do: link.from
+
+    reading =
+      for {from, called} <- transactions.calls,
+          states = transactions.states[from],
+          {_to, call} <- called,
+          uniq: true,
+          do: {call, states}
+
+    reading =
+      for {{run, how}, states} = one <- reading,
+          Enum.any?(
+            run,
+            &(&1 in writing and :reads in ran(how, transactions.settings[&1], states))
+          ),
+          into: MapSet.new(),
+          do: one
+
+    calls =
+      for %{type: "calls", from: from, to: to} = link <- links,
+          call = transactions.calls |> Map.get(from, %{}) |> Map.get(to),
+          {call, Map.get(transactions.states, from)} in reading,
+          do: possible(link)
+
+    lost? = &(losable?.(&1) and transactions.states[&1.from] == [:reads])
+    calls = Enum.sort_by(calls, &Link.sort_key/1)
+    {Enum.map(writes, &if(lost?.(&1), do: possible(&1), else: &1)), calls}
+  end
+
+  defp ran(how, settings, states), do: Enum.flat_map(states, &handed(how, settings, &1))
+
+  defp possible(link), do: %{link | attributes: Map.put(link.attributes, "persists", "possible")}
+
+  # The settings of the transactional methods by their ids: a link to a class
+  # stands for its methods.
+  defp settings(java, aspects) do
+    from = Aspect.id(java.artifact, "spring", "transaction")
+    index = Index.new(java.by_id, [])
+
+    for %Link{type: "intercepts", from: ^from} = link <- aspects,
+        id <- Index.places(index, link),
+        reduce: %{} do
+      settings ->
+        one = link.attributes["transaction"] || %{}
+        Map.update(settings, id, [one], &Enum.uniq([one | &1]))
+    end
   end
 
   # The state of a method that something outside of the map calls. One that is
   # transactional may always be called from there.
-  defp alone(nil, _called?, true), do: [:writes, :none]
-  defp alone(nil, true, _begins?), do: []
-  defp alone(nil, false, _begins?), do: [:none]
-  defp alone(settings, _called?, _begins?), do: within(settings, :none)
+  defp alone([_ | _] = settings, _called?, _method), do: handed(:proxy, settings, :none)
+
+  defp alone(nil, called?, method) do
+    cond do
+      begins?(method) -> [:writes, :none]
+      called? -> []
+      true -> [:none]
+    end
+  end
 
   defp begins?(method) do
     Enum.any?(
@@ -108,53 +196,99 @@ defmodule SdmapSpring.Transactions do
     if state in known do
       spread(rest, calls, settings, found)
     else
-      next =
-        for {to, how} <- Map.get(calls, id, []),
-            state <- handed(how, settings[to], state),
-            do: {to, state}
-
+      next = next(id, state, calls, settings)
       spread(next ++ rest, calls, settings, Map.put(found, id, [state | known]))
     end
   end
 
-  defp handed(:template, _settings, _state), do: [:writes]
+  defp next({run, how}, state, _calls, settings),
+    do: for(to <- run, state <- handed(how, settings[to], state), do: {to, state})
+
+  defp next(id, state, calls, _settings),
+    do: for({_to, call} <- Map.get(calls, id, %{}), do: {call, state})
+
+  defp handed({:template, states}, _settings, _state), do: states
   defp handed(:unknown, _settings, :writes), do: [:writes, :none]
-  defp handed(:proxy, %{} = settings, state), do: within(settings, state)
+  defp handed(:proxy, [_ | _] = settings, state), do: Enum.flat_map(settings, &within(&1, state))
   defp handed(_how, _settings, state), do: [state]
 
-  # The calls of each method: the called one and how: past its proxy
+  # The calls of each method: the called one, with what runs and how: past its proxy
   # (`:inside`), through it, as a lambda that a `TransactionTemplate` runs, or
   # one that is run at an unknown time.
-  defp calls(calls, methods) do
-    calls
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {from, called} ->
-      nodes = Map.get(methods[from].attributes["control_flow"] || %{}, "nodes", [])
-      by_key = nodes |> Enum.with_index() |> Enum.group_by(fn {n, _} -> n["method"] end)
+  defp calls(calls, methods, java) do
+    by_method = Enum.group_by(calls, &elem(&1, 0), &elem(&1, 1))
 
-      users =
-        for %{"kind" => "call", "from" => values} = n <- Enum.reverse(nodes),
-            %{"node" => at} <- values,
-            into: %{},
-            do: {at, n}
+    sites =
+      for {from, called} <- by_method, into: %{} do
+        nodes = Map.get(methods[from].attributes["control_flow"] || %{}, "nodes", [])
+        by_key = nodes |> Enum.with_index() |> Enum.group_by(fn {n, _} -> n["method"] end)
 
-      {from, for(to <- called, do: {to, how(by_key[methods[to].key], users)})}
+        {from,
+         {for(to <- called, do: {to, by_key[methods[to].key]}), users(nodes), template(by_key)}}
+      end
+
+    on = for {_, {called, _, _}} <- sites, {to, at} <- called, uniq: true, do: {to, receivers(at)}
+    concrete = Classes.concrete(java, :all)
+    run = Map.new(on, fn {to, on} = key -> {key, run(java, concrete, methods[to], on)} end)
+
+    Map.new(sites, fn {from, {called, users, template}} ->
+      {from,
+       Map.new(called, fn {to, at} ->
+         {to, {run[{to, receivers(at)}], how(at, users, template)}}
+       end)}
     end)
   end
 
-  defp how(nil, _users), do: :proxy
-  defp how([{%{"lambda" => true} = node, at} | _], users), do: lambda(node, users[at] || %{})
+  defp users(nodes) do
+    for %{"kind" => "call", "from" => values} = n <- Enum.reverse(nodes),
+        %{"node" => at} <- values,
+        into: %{},
+        do: {at, n}
+  end
 
-  defp how(nodes, _users),
+  # Which template the code sets to read only is not looked at.
+  defp template(by_key) do
+    reads? = Enum.any?(Map.keys(by_key), &(is_binary(&1) and &1 =~ @read_only))
+    {:template, if(reads?, do: [:writes, :reads], else: [:writes])}
+  end
+
+  # The classes that the called objects are of, nil for that of the method,
+  # or `[]` where the call runs the named method alone.
+  defp receivers(nil), do: []
+
+  defp receivers(at),
+    do: for({%{"dispatch" => true} = n, _} <- at, uniq: true, do: n["receiver"]) |> Enum.sort()
+
+  # A method without code in the classes below, such as one of a repository, is
+  # the one that runs.
+  defp run(java, concrete, method, on) do
+    [owner, signature] = String.split(method.key, "#", parts: 2)
+
+    found =
+      for class <- on,
+          below <- Map.get(concrete, class || owner, []),
+          found = Classes.runs(java, below, signature, :all),
+          uniq: true,
+          do: found.id
+
+    if found == [], do: [method.id], else: Enum.sort(found)
+  end
+
+  defp how(nil, _users, _template), do: :proxy
+
+  defp how([{%{"lambda" => true} = node, at} | _], users, template),
+    do: lambda(node, users[at] || %{}, template)
+
+  defp how(nodes, _users, _template),
     do:
       if(Enum.all?(nodes, fn {n, _} -> n["on"] == %{"this" => true} end),
         do: :inside,
         else: :proxy
       )
 
-  defp lambda(node, user) do
+  defp lambda(node, user, template) do
     cond do
-      (user["method"] || "") =~ @templates -> :template
+      (user["method"] || "") =~ @templates -> template
       node["kept"] || user["parallel"] -> :unknown
       true -> :inside
     end

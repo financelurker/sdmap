@@ -13,6 +13,10 @@ defmodule SdmapReach.EffectsTest do
   alias SdmapTest.CallCount
 
   defp dataset(id, source \\ "s"), do: %{Element.new("dataset", source, id, name: id) | id: id}
+
+  defp contract(id, technology),
+    do: put_in(dataset(id).attributes["contract"], %{"technology" => technology})
+
   defp by_id(elements), do: Map.new(elements, &{&1.id, &1})
   defp calls(from, to), do: Link.new("calls", from, to)
   defp writes(from, to), do: Link.new("writes", from, to)
@@ -67,7 +71,11 @@ defmodule SdmapReach.EffectsTest do
              "c" => {["t3"], ["t2", "t3"], []}
            }
 
-    assert Effects.reached([], links, %{}) == %{by_method: %{}, entered: %{}}
+    assert Effects.reached([], links, %{}) == %{
+             by_method: %{},
+             entered: %{},
+             reading: MapSet.new()
+           }
   end
 
   test "what intercepts a call counts for the call, not for the called method" do
@@ -99,6 +107,46 @@ defmodule SdmapReach.EffectsTest do
 
     assert found["a"] == {[], ["t1", "t2", "t3", "t4"], ["t1", "t3", "t4"]}
     assert found["d"] == {["t2", "t3", "t4"], ["t2", "t3", "t4"], ["t4"]}
+  end
+
+  test "what a method writes is only possible where a call in a transaction that only reads runs it" do
+    links = [
+      Link.new("calls", "reader", "save", %{"persists" => "possible"}),
+      calls("writer", "save"),
+      calls("save", "log"),
+      Link.new("reads", "save", "t"),
+      writes("save", "t"),
+      writes("save", "f"),
+      writes("log", "l")
+    ]
+
+    # A file is written all the same, whatever becomes of the transaction.
+    by_id = by_id([contract("t", "sql"), contract("l", "sql"), contract("f", "file")])
+    own = for {m, l} <- Effects.leaving(links, by_id), do: {m, {l.type, l.to}, l}
+    intercepted = &if({&1, &2} == {"reader", "save"}, do: [{"save", :always}])
+
+    # So is what runs at the write, such as a callback.
+    at_write =
+      for {"save", _, %{type: "writes", to: "t"} = l} <- own,
+          do: {"save", l, {"callback", :always}}
+
+    callback = {"callback", {"writes", "c"}, writes("callback", "c")}
+    found = Effects.reached([callback | own], links, by_id, %{callbacks: at_write}).by_method
+    assert {_, _, [{"writes", "c"}, {"writes", "t"}]} = found["reader"]
+    assert {_, _, []} = found["writer"]
+
+    itself = &if({&1, &2} == {"reader", "save"}, do: [{{:own, "save"}, :always}])
+    found = Effects.reached(own, links, by_id, %{intercepted: itself}).by_method
+    assert {_, _, [{"writes", "t"}]} = found["reader"]
+
+    for follow <- [%{}, %{intercepted: intercepted}] do
+      assert %{by_method: found, reading: reading} = Effects.reached(own, links, by_id, follow)
+      assert reading == MapSet.new([{"reader", "save"}])
+      assert {_, all, [{"writes", "t"}]} = found["reader"]
+      assert all == [{"reads", "t"}, {"writes", "f"}, {"writes", "l"}, {"writes", "t"}]
+      assert {_, ^all, []} = found["writer"]
+      assert {_, ^all, []} = found["save"]
+    end
   end
 
   property "what a method surely causes is what its sure calls lead to" do

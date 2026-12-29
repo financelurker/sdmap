@@ -271,7 +271,9 @@ defmodule SdmapWebmap.Activity do
   `entered` holds, for each method that runs for entries alone whose links
   name what they call, what each method behind it reaches for them, and what of
   that is only possible. `unsure` has the calls that may not run
-  (`SdmapReach.runs/1`), by the calling and the called method.
+  (`SdmapReach.runs/1`), and `reading` those in a transaction that only reads
+  of what writes (`SdmapReach.unstored?/1`), by the calling and the called method;
+  `reading` with the lambda that makes the call.
   `elsewhere` is, for each application that shares code with others, the
   effects that a chain in it does not have (see `effects/4`).
   """
@@ -281,6 +283,7 @@ defmodule SdmapWebmap.Activity do
           by_contract: %{String.t() => places()},
           entered: %{String.t() => %{SdmapReach.Effects.key() => {places(), places()}}},
           unsure: MapSet.t({String.t(), String.t()}),
+          reading: %{{String.t(), String.t()} => String.t()},
           elsewhere: %{String.t() => MapSet.t(non_neg_integer())},
           roots: %{non_neg_integer() => places()}
         }
@@ -299,6 +302,7 @@ defmodule SdmapWebmap.Activity do
 
   # The effects of code that has none (`t:SdmapReach.Effects.found/0`).
   @none {[], [], []}
+  @no_effects %{by_method: %{}, reading: %{}}
 
   # At most this many effects of a call, then their number and the list of all
   # for the panel (see `SdmapWebmap.Activity.EffectSets`).
@@ -629,7 +633,7 @@ defmodule SdmapWebmap.Activity do
         intercepted: intercepted
       })
 
-    %{by_method: by_method, entered: entered} =
+    %{by_method: by_method, entered: entered, reading: reading} =
       SdmapReach.Effects.reached(own, links, by_id, follow)
 
     by_contract =
@@ -652,9 +656,35 @@ defmodule SdmapWebmap.Activity do
           into: MapSet.new(),
           do: {l.from, l.to}
         ),
+      reading: round_lambdas(reading, links, by_id),
       elsewhere: SdmapReach.Effects.elsewhere(own, links, by_id),
       roots: join_roots(all)
     }
+  end
+
+  # A sequence diagram shows the calls of a lambda as those of the method round
+  # it: that of a method which is called there otherwise too is stored.
+  defp round_lambdas(reading, links, by_id) do
+    round =
+      for(
+        %{type: "calls"} = l <- links,
+        target = by_id[l.to],
+        synthetic?(target),
+        do: {l.to, l.from}
+      )
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    to = MapSet.new(reading, &elem(&1, 1))
+
+    for(
+      %{type: "calls", from: from, to: called} <- links,
+      called in to,
+      {method, true} <- SdmapReach.Origins.leading([from], round),
+      do: {{method, called}, from}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.filter(fn {{_, called}, from} -> Enum.all?(from, &({&1, called} in reading)) end)
+    |> Enum.into(Map.new(reading, &{&1, elem(&1, 0)}), fn {call, [from | _]} -> {call, from} end)
   end
 
   defp union(a, b), do: :ordsets.union(a, b)
@@ -918,15 +948,26 @@ defmodule SdmapWebmap.Activity do
   # The effects kept under a key (see `effects/6`), as `leaving/2` gives
   # them.
   defp found(id, env) do
-    effects = Map.get(env, :effects, %{by_method: %{}})
+    effects = Map.get(env, :effects, @no_effects)
+    key = in_transaction(id, effects, env)
 
-    case {for_entry(Map.get(effects.by_method, id), id, effects, env), foreign(effects, env)} do
+    case {for_entry(Map.get(effects.by_method, key), key, effects, env), foreign(effects, env)} do
       {nil, _there} -> @none
       {found, nil} -> found
       {{direct, all, may}, there} -> {without(direct, there), without(all, there), may}
     end
     |> at(called(id, effects, env))
   end
+
+  # The key of what the method whose activity is built calls in a transaction
+  # that only reads.
+  defp in_transaction({id, running}, effects, env) when is_list(running),
+    do: {in_transaction(id, effects, env), running}
+
+  defp in_transaction(id, %{reading: reading}, %{caller: %{id: caller}}),
+    do: if(is_map_key(reading, {caller, id}), do: {:reading, id}, else: id)
+
+  defp in_transaction(id, _effects, _env), do: id
 
   # Whether the method whose activity is built surely calls that of a key.
   defp called({id, running}, effects, env) when is_list(running), do: called(id, effects, env)
@@ -1134,14 +1175,14 @@ defmodule SdmapWebmap.Activity do
       %{methods: m, contracts: c} = index
       when map_size(m) > 0 or map_size(c) > 0 or map_size(index.leaving) > 0 or
              map_size(index.at_steps) > 0 or map_size(index.callbacks) > 0 ->
-        index = Map.put(index, :effects, Map.get(env, :effects, %{by_method: %{}}).by_method)
+        index = Aspects.with_effects(index, Map.get(env, :effects, @no_effects))
         calls = calls(activity, method, index, env, {requests, objects, at_steps})
         {own, also} = Aspects.own(index, method.id)
         also = Aspects.also(also, unplaced(activity, method, index, env, requests))
 
         activity
         |> marked(calls)
-        |> with_steps(calls, requests, env)
+        |> with_steps(calls, requests, Map.put(env, :caller, method))
         |> with_place({own, also}, env)
 
       _ ->

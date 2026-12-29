@@ -463,7 +463,7 @@ defmodule SdmapCore.Query.Scan do
         Reach.application(home)
 
       true ->
-        home
+        Reach.called(link, home)
     end
   end
 

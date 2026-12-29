@@ -146,7 +146,9 @@ defmodule SdmapSdk.Analyzer do
   The kinds of facts the analyzer adds (see the module documentation):
   the types of the elements and links it creates, and `type.name` for
   each attribute or layer `name` it adds to elements of `type` with an
-  enrichment, such as `"screen.diagnostics"`. SDMap leaves out a
+  enrichment, such as `"screen.diagnostics"`. `"calls.persists"` is the
+  attribute that it adds to `calls` links of another analyzer: it gives such
+  a link once more, the same but for the attribute. SDMap leaves out a
   contribution with a kind that is not listed, so that every analyzer
   that reads it can rely on running after it.
   """
