@@ -430,7 +430,10 @@ defmodule SdmapCore.Query.Scan do
   defp reach(graph) do
     %{
       same: &Map.get(graph.contracts, &1, []),
-      matched: &Map.get(graph.matched, &1.id, [])
+      matched: &Map.get(graph.matched, &1.id, []),
+      offers: fn contract ->
+        for l <- Map.get(graph.in, contract.id, []), do: {l, graph.by_id[l.from]}
+      end
     }
   end
 
@@ -465,8 +468,7 @@ defmodule SdmapCore.Query.Scan do
   # What a step leads to from an element, each with whether it is reached
   # by dispatch: for code, its calls (each followed by the methods it may be
   # dispatched to) and the contracts it uses; for a contract, the code that
-  # offers a contract of the same id, and for an interaction then the
-  # information it carries.
+  # offers it, and for an interaction then the information it carries.
   defp next(element, home, graph) do
     if SdmapSpec.Contract.concept(element.type) == nil do
       (Map.get(graph.calls, element.id, []) ++ Map.get(graph.out, element.id, []))
@@ -477,17 +479,7 @@ defmodule SdmapCore.Query.Scan do
           |> Reach.serving(home, fn m -> counts?(m, graph) end))
       )
     else
-      {_ends, contracts} = Reach.from(element, reach(graph))
-
-      for c <- contracts,
-          l <- Map.get(graph.in, c.id, []),
-          m = graph.by_id[l.from],
-          SdmapSpec.Contract.concept(m.type) == nil do
-        {l, m, false}
-      end
-      |> Enum.uniq_by(fn {l, m, _} -> {l.type, m.id} end)
-      |> Enum.sort_by(fn {l, m, _} -> {l.type, m.key, m.id} end)
-      |> Kernel.++(carried(element, graph))
+      Steps.offered(element, reach(graph)) ++ carried(element, graph)
     end
   end
 

@@ -495,6 +495,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `diagram sequence` marks the request to code that only a pattern joins with it
+  as `(possible)`, and shows this code also with `--view code`.
 - `sdmap diagram` tells classes of the same name in one diagram apart by their package,
   as `participant p2 as com.shop.web.Orders`.
 - `sdmap query chain` and the sequence diagram of a view with abstractions say

@@ -17,7 +17,7 @@ defmodule SdmapCore.FoundTest do
     links = tuple({member_of(~w(a b c)), member_of(~w(a b c)), boolean(), integer(1..9)})
 
     gen all(
-          keys <- uniq_list_of(integer(1..40), max_length: 20),
+          keys <- uniq_list_of(integer(1..100_000), max_length: 20),
           cuts <- list_of(integer(0..20), max_length: 4),
           links <- list_of(list_of(links, max_length: 8), length: length(cuts) + 1)
         ) do

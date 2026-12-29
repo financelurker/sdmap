@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `query chain` says of code that only a pattern joins with a request or message
+  that it is only possible, as `query impact` does: `GET /shops/all` may go to
+  `GET /shops/{name}` of another service.
 - `query chain` and the diagrams no longer say that only intercepting code
   decides whether a call runs: a lambda may also not run because the called
   code has nothing to run it for (`if intercepting or called code lets it run`).

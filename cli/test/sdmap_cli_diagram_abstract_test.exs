@@ -6,6 +6,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
 
   alias SdmapCli.Diagram.Abstract
   alias SdmapCore.Query
+  alias SdmapCore.Query.Index
   alias SdmapSdk.{Aspect, Element, Link}
 
   defp contract(type, concept, technology, namespace, address, source) do
@@ -314,6 +315,30 @@ defmodule SdmapCli.Diagram.AbstractTest do
       end
 
     assert diagram(elements, links, owner) =~ "    p4-)p5: message #40;possible#41;\n"
+  end
+
+  test "the request to code that only a pattern joins with it says so, in every view" do
+    {elements, links, owner} = shop()
+    served = Enum.find(elements, &(&1.type == "operation" and &1.source == "inventory"))
+    pattern = contract("operation", "call", "http", "inventory", "GET /{name}", "inventory")
+
+    links =
+      for l <- links do
+        if l.type == "exposes" and l.to == served.id, do: %{l | to: pattern.id}, else: l
+      end
+
+    elements = [pattern | elements]
+    links = [Link.new("matches", served.id, pattern.id) | links]
+    assert diagram(elements, links, owner) =~ "  p1->>p2: GET /stock #40;possible#41;\n"
+
+    # The methods themselves, as the index of a server has them.
+    index = Index.new(elements, links)
+    loaded = %{index: index, diagnostics: [], views: [%{view: %{abstractions: []}, index: index}]}
+    source = SdmapCli.Diagram.served(%{map: loaded, stale: false})
+
+    {0, text, _} = SdmapCli.Diagram.execute("sequence", "POST /orders", [depth: 5], source)
+    assert IO.iodata_to_binary(text) =~ "get#40;#41; #40;possible#41;\n"
+    Index.delete(index)
   end
 
   test "a use in parallel stands beside the others, up to where the method waits" do

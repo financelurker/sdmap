@@ -85,6 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapReach.offerers/2` also finds what offers an interaction (`offers`).
 - A call of a method that several repositories share (`save` in a generic
   service) runs, for an entry, that of the repository its service holds, not
   those of all.
