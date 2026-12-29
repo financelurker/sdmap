@@ -113,19 +113,18 @@ defmodule SdmapWebmap.Structures do
     end
   end
 
-  # Tables that are not shown have no diagram that brings their box, and a
-  # projection stands for a class with other members than its own box has.
+  # A projection stands for a class with other members than its own box has.
   defp model(%{sides: {tables, kind}} = s, title, env) do
     index = s.nodes |> Enum.with_index() |> Map.new(fn {n, i} -> {n.id, i} end)
-    nodes = Map.new(s.nodes, &{&1.id, &1})
+
+    {data, classes} = Enum.split(s.nodes, tables)
 
     boxes =
-      for {n, i} <- Enum.with_index(s.nodes) do
-        if shared?(n, i < tables, env), do: {:class, n.id}, else: box(n, [], env)
-      end
+      Enum.map(data, &{:class, &1.id}) ++
+        for n <- classes, do: if(shared?(n, env), do: {:class, n.id}, else: box(n, [], env))
 
     model = %{
-      "edges" => for(e <- s.edges, do: edge(e, nodes[e.from], index)),
+      "edges" => for(e <- s.edges, do: edge(e, index)),
       "sides" => [tables, if(kind == :graph, do: 1, else: 0)],
       "maps" => for({class, table} <- s.maps, do: [index[class], index[table]])
     }
@@ -137,38 +136,34 @@ defmodule SdmapWebmap.Structures do
     %{json: [title, s.omitted, boxes, model], table: box(hd(s.nodes), [], env)}
   end
 
-  defp shared?(table, true, env), do: env.numbers[table.id] != nil
-  defp shared?(class, false, env), do: match?({^class, _}, env.resolve.({:part, class.id}))
+  defp shared?(class, env), do: match?({^class, _}, env.resolve.({:part, class.id}))
 
   defp box(node, edges, env) do
     lines =
       for e <- edges do
         if e.kind == :association,
-          do: [{:class, e.to}, member(node, e), label(e)],
+          do: [{:class, e.to}, e.member, label(e)],
           else: [{:class, e.to}]
       end
 
     members = Enum.map(node.members, &Structure.member_text/1)
-    box = [node.stereotype, node.name, members, node.element && env.numbers[node.element], lines]
+    box = [node.stereotype, node.name, members, {:element, node.element}, lines]
     if node.whole && node.name in env.namesakes, do: box ++ [node.whole], else: box
   end
 
-  defp edge(e, from, index) do
+  defp edge(e, index) do
     association? = e.kind == :association
 
     [
       index[e.from],
       index[e.to],
       Atom.to_string(e.kind),
-      if(association?, do: member(from, e)),
+      e.member,
       if(association?, do: label(e))
       | if(e[:reverse], do: [1], else: [])
     ]
   end
 
-  defp member(node, edge), do: Enum.find_index(node.members, &(role(&1) == edge.role))
-  defp role(%{result: true}), do: "result"
-  defp role(%{name: name}), do: name
   defp label(edge), do: "#{edge.role} #{edge.multiplicity}"
 
   @doc """
@@ -212,7 +207,11 @@ defmodule SdmapWebmap.Structures do
     tables =
       for %{json: [_, _, [{:class, id} | _], _], table: t} <- diagrams, into: %{}, do: {id, t}
 
-    named = for %{json: [_, _, boxes, _]} <- diagrams, {:class, id} <- boxes, do: id
+    named =
+      for %{json: [_, _, boxes, _]} <- diagrams,
+          {:class, id} <- boxes,
+          not hidden?(id, env),
+          do: id
 
     roots =
       Enum.flat_map(diagrams, fn
@@ -238,8 +237,11 @@ defmodule SdmapWebmap.Structures do
 
     in_numbers = fn ids -> for id <- ids, n = numbers[id], do: n end
     refs = for id <- classes, do: {numbers[id], env.refs |> Map.get(id, []) |> in_numbers.()}
-    boxes = for {id, box} <- Enum.zip(classes, boxes), do: {numbers[id], numbered(box, numbers)}
-    diagrams = for {n, %{json: json}} <- numbered, do: {n, numbered(json, numbers)}
+
+    boxes =
+      for {id, box} <- Enum.zip(classes, boxes), do: {numbers[id], numbered(box, numbers, env)}
+
+    diagrams = for {n, %{json: json}} <- numbered, do: {n, numbered(json, numbers, env)}
 
     users =
       for {id, ids} <- used.users,
@@ -258,19 +260,25 @@ defmodule SdmapWebmap.Structures do
     {files, numbers}
   end
 
+  # No diagram brings the box of a table that is not shown.
+  defp hidden?(id, env), do: is_map_key(env.data_models.boxes, id) and env.numbers[id] == nil
+
   # No diagram shows a class without a number, so none has the line to it.
-  defp numbered([stereotype, name, members, number, lines | whole], numbers)
-       when is_list(members) do
+  defp numbered([stereotype, name, members, {:element, id}, lines | whole], numbers, env) do
     lines = for [{:class, id} | rest] <- lines, n = numbers[id], do: [n | rest]
-    [stereotype, name, members, number, lines | whole]
+    [stereotype, name, members, env.numbers[id], lines | whole]
   end
 
-  defp numbered([title, root], numbers), do: [title, numbered(root, numbers)]
+  defp numbered([title, root], numbers, env), do: [title, numbered(root, numbers, env)]
 
-  defp numbered([title, more, boxes, model], numbers),
-    do: {:list, [title, more, Enum.map(boxes, &numbered(&1, numbers)), model]}
+  defp numbered([title, more, boxes, model], numbers, env),
+    do: {:list, [title, more, Enum.map(boxes, &numbered(&1, numbers, env)), model]}
 
-  defp numbered({:class, id}, numbers), do: numbers[id]
+  defp numbered({:class, id}, numbers, env) do
+    if hidden?(id, env),
+      do: env.data_models.boxes[id] |> box([], env) |> numbered(numbers, env),
+      else: numbers[id]
+  end
 
   defp in_files(folder, function, items) do
     for {file, items} <-

@@ -71,8 +71,21 @@ defmodule SdmapWebmap.UmlTest do
   # Each file calls one function of SDMAP_UML with JSON arguments.
   defp call(content) do
     [_, function, args] = Regex.run(~r/\ASDMAP_UML\.(\w+)\((.*)\);\n\z/s, content)
-    {function, JSON.decode!("[" <> args <> "]")}
+    {function, "[#{args}]" |> JSON.decode!() |> with_lists()}
   end
+
+  # The activities of a file with the lists that they name, as the page reads them.
+  defp with_lists([h, activities, structures, lists]) do
+    activities = filled(activities, List.to_tuple(lists))
+    if structures == %{}, do: [h, activities], else: [h, activities, structures]
+  end
+
+  defp with_lists(args), do: args
+
+  defp filled(%{"s" => n}, lists), do: lists |> elem(n) |> filled(lists)
+  defp filled(%{} = map, lists), do: Map.new(map, fn {k, v} -> {k, filled(v, lists)} end)
+  defp filled(list, lists) when is_list(list), do: Enum.map(list, &filled(&1, lists))
+  defp filled(other, _lists), do: other
 
   test "what a framework runs for a type is at that type and opens what runs there" do
     base = input()

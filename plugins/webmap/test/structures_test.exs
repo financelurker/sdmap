@@ -60,7 +60,7 @@ defmodule SdmapWebmap.StructuresTest do
     %{
       resolve: resolve,
       refs: Structures.refs(parts),
-      data_models: %{DataModel.index(elements, links) | resolve: resolve},
+      data_models: DataModel.index(elements, links, resolve),
       by_id: Map.new(elements, &{&1.id, &1}),
       numbers: elements |> Enum.with_index() |> Map.new(fn {e, i} -> {e.id, i} end),
       namesakes: MapSet.new(["Twin"])

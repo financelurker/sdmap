@@ -1123,12 +1123,16 @@ test.describe("behaviours dispatch", () => {
     const errors = await open(page, "behaviours");
     await page.evaluate(() => {
       const flows = SDMAP_UML.flows, many = (n, c) => Array.from({ length: n }, (_, i) => c + (i + 1) + "()");
-      const change = (x) => {
+      const change = (x, lists) => {
         if (!x || typeof x !== "object") return;
-        if (x[0] === "internal" && Array.isArray(x[6])) { x[6][0] = many(40, "call"); x[6][1] = many(9, "bean"); }
-        Object.values(x).forEach(change);
+        if (x[0] === "internal") {
+          const extra = Array.isArray(x[6]) ? x[6] : lists[x[6].s];
+          extra[0] = many(40, "call");
+          extra[1] = many(9, "bean");
+        }
+        Object.values(x).forEach((y) => change(y, lists));
       };
-      SDMAP_UML.flows = function (...args) { change(args); return flows.apply(this, args); };
+      SDMAP_UML.flows = function (...args) { change(args, args[3]); return flows.apply(this, args); };
     });
     expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
     await zoomToNode(page, box);

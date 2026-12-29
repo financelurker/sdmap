@@ -53,15 +53,31 @@ defmodule SdmapUml.DataModel do
   @typedoc "How nodes and a relationship meet: it starts at them (`:from`) or leads to them (`:to`)."
   @type half :: :from | :to
 
-  @typedoc "What `of/2` needs of the map, built once by `index/2`."
+  @typedoc "A column of a table or a property of a projection, by its name."
+  @type member :: {String.t(), String.t()}
+
+  @typedoc """
+  From a class along a path of fields: `found` are the classes on the way and
+  the member at its end, as in the chains of a structure, `nil` if there is none.
+  """
+  @type way :: %{
+          class: String.t(),
+          path: [String.t(), ...],
+          found: {[String.t(), ...], {String.t(), non_neg_integer()}} | nil
+        }
+
+  @typedoc "What `of/2` needs of the map, built once by `index/3`."
   @type index :: %{
           by_id: %{String.t() => Element.t()},
           tables: %{{String.t() | nil, String.t()} => String.t()},
           suffixes: %{{String.t() | nil, String.t()} => [String.t()]},
           referred_by: %{String.t() => [String.t()]},
           refs: %{String.t() => [String.t()]},
-          fks: %{String.t() => %{String.t() => [String.t()]}},
           boxes: %{String.t() => Node.t()},
+          neighbours: %{String.t() => [{String.t(), Structure.edge()}]},
+          declaring: %{String.t() => [String.t()]},
+          mapped_joins: %{String.t() => [{member(), way(), declared :: [way()]}]},
+          derived_joins: %{String.t() => [{member(), way(), computed? :: boolean()}]},
           places: %{String.t() => %{String.t() => non_neg_integer()}},
           halves: %{String.t() => [{String.t(), half()}]},
           maps_to: %{String.t() => String.t()},
@@ -74,9 +90,13 @@ defmodule SdmapUml.DataModel do
           resolve: Structure.resolver()
         }
 
-  @doc "Indexes the elements and links of a map for `of/2`."
-  @spec index([Element.t()], [SdmapSdk.Link.t()]) :: index()
-  def index(elements, links) do
+  @doc """
+  Indexes the elements and links of a map for `of/2`. Classes are read through
+  `resolve`: one that knows their parts (`SdmapUml.Structure.with_parts/2`)
+  spares making them again for each model.
+  """
+  @spec index([Element.t()], [SdmapSdk.Link.t()], Structure.resolver() | nil) :: index()
+  def index(elements, links, resolve \\ nil) do
     by_id = Map.new(elements, &{&1.id, &1})
 
     tables =
@@ -110,28 +130,113 @@ defmodule SdmapUml.DataModel do
       map_links: Enum.group_by(maps, & &1.from, &{&1.to, List.wrap(&1.attributes["fields"])}),
       methods: methods(elements, derives),
       derived: Enum.group_by(derives, & &1.to, &{&1.from, List.wrap(&1.attributes["fields"])}),
-      resolve: Structure.resolver(elements, links)
+      resolve: resolve || Structure.resolver(elements, links)
     })
-    |> with_boxes()
+    |> with_boxes(elements)
+    |> with_joins()
   end
 
-  # What a table and a class with a table add to every model that they are in,
-  # made once: the foreign keys and the box of the table, and the place of each
-  # member in the box.
-  defp with_boxes(index) do
+  # What a table, a kind of graph data and a class of which members are in chains
+  # add to every model that they are in, made once: the box of the first two, the
+  # tables that a table meets, and the place of each member in the box.
+  defp with_boxes(index, elements) do
     fks = Map.new(index.refs, fn {id, _} -> {id, fk_columns(id, index)} end)
     tables = Map.new(fks, fn {id, fks} -> {id, table_box(index.by_id[id], fks)} end)
+    graphs = for e <- elements, graph?(e), into: %{}, do: {e.id, graph_box(e)}
+    neighbours = Map.new(tables, fn {id, box} -> {id, neighbours(id, box, fks, index)} end)
+
+    by_key = Enum.group_by(elements, & &1.key, & &1.id)
+
+    declaring =
+      for {_class, tables} <- index.map_links,
+          {_table, fields} <- tables,
+          %{"declared_in" => key} <- fields,
+          uniq: true,
+          do: {key, Map.get(by_key, key, [])}
+
+    declaring = Map.new(declaring)
+
+    ids =
+      Map.keys(index.map_links) ++
+        Enum.concat(Map.values(declaring)) ++
+        for({id, projections} <- index.derived, {p, _} <- projections, i <- [id, p], do: i)
 
     classes =
-      for {id, _} <- Map.merge(index.map_links, index.derived),
-          e = index.by_id[id],
-          e != nil,
-          {box, _targets} = Structure.part(e, index.resolve),
+      for id <- Enum.uniq(ids),
+          is_map_key(index.by_id, id),
           into: %{},
-          do: {id, places(box)}
+          do: {id, class_box(id, index)}
 
-    places = Map.new(tables, fn {id, box} -> {id, places(box)} end)
-    Map.merge(index, %{fks: fks, boxes: tables, places: Map.merge(classes, places)})
+    boxes = Map.merge(tables, graphs)
+    places = classes |> Map.merge(boxes) |> Map.new(fn {id, box} -> {id, places(box)} end)
+
+    Map.merge(index, %{boxes: boxes, places: places, neighbours: neighbours, declaring: declaring})
+  end
+
+  defp class_box(id, index) do
+    {box, _targets} =
+      index.resolve.({:part, id}) || Structure.part(index.by_id[id], index.resolve)
+
+    box
+  end
+
+  # The tables that a table refers to or is referred to by, each with the edge to
+  # it: it points the way the walk finds them (for the layout), and `reverse` says
+  # that the foreign key is at the other end.
+  defp neighbours(id, box, fks, index) do
+    places = Structure.member_places(box)
+    refs = MapSet.new(Map.get(index.refs, id, []))
+
+    for other <- Enum.sort(MapSet.union(refs, MapSet.new(Map.get(index.referred_by, id, [])))) do
+      reverse = other not in refs
+      {holder, target} = if reverse, do: {other, id}, else: {id, other}
+      role = fks[holder] |> Map.get(target, [""]) |> hd()
+
+      {other,
+       %{
+         from: id,
+         to: other,
+         kind: :association,
+         role: role,
+         member: places[role],
+         multiplicity: nil,
+         reverse: reverse
+       }}
+    end
+  end
+
+  # What each class adds to the chains of every model that it is in, made once:
+  # the way from it along the path of each field that maps to a column (also from
+  # the class that declares the field) or that a property comes from.
+  defp with_joins(index) do
+    at = fn class, field ->
+      (index.places[class] || places(class_box(class, index)))[field]
+    end
+
+    way = fn class, path ->
+      path = String.split(path, ".")
+      %{class: class, path: path, found: walk(class, path, at, index)}
+    end
+
+    mapped =
+      for {class, tables} <- index.map_links, is_map_key(index.by_id, class), into: %{} do
+        {class,
+         for {table, fields} <- tables, %{"field" => field, "column" => column} = f <- fields do
+           declared = Map.get(index.declaring, f["declared_in"], [])
+           {{table, column}, way.(class, field), Enum.map(declared, &way.(&1, field))}
+         end}
+      end
+
+    derived =
+      Map.new(index.derived, fn {class, projections} ->
+        {class,
+         for {projection, fields} <- projections,
+             %{"field" => field, "path" => path} = f <- fields do
+           {{projection, field}, way.(class, path), f["expression"] not in [nil, false]}
+         end}
+      end)
+
+    Map.merge(index, %{mapped_joins: mapped, derived_joins: derived})
   end
 
   defp places(box) do
@@ -286,83 +391,100 @@ defmodule SdmapUml.DataModel do
   # all of them. Each chain has at least two members; chains and their
   # members are sorted.
   defp chains(nodes, index) do
-    # The box of a projection has only its derived properties.
-    members =
-      for n <- nodes, into: %{} do
-        {n.id, (n.stereotype != "projection" && index.places[n.id]) || places(n)}
-      end
+    model = %{
+      index: index,
+      ids: MapSet.new(nodes, & &1.id),
+      # The box of a projection has only its derived properties.
+      projections: for(n <- nodes, n.stereotype == "projection", into: %{}, do: {n.id, places(n)})
+    }
 
-    keys = for n <- nodes, e = index.by_id[n.id], e != nil, into: %{}, do: {e.key, n.id}
+    mapped = Enum.flat_map(nodes, &mapped_pairs(&1.id, model))
 
     {computed, plain} =
-      derived_pairs(nodes, members, index) |> Enum.split_with(&match?({:computed, _}, &1))
+      nodes |> Enum.flat_map(&derived_pairs(&1.id, model)) |> Enum.split_with(&elem(&1, 0))
 
-    joined = components(mapped_pairs(nodes, keys, members, index) ++ plain)
-    chain_of = for {c, i} <- Enum.with_index(joined), p <- c, into: %{}, do: {p, i}
-
-    # A source in no chain yet starts one of its own.
-    alone =
-      for({:computed, [_own, source]} <- computed, not is_map_key(chain_of, source), do: source)
-      |> Enum.uniq()
-
-    chain_of =
-      for {source, i} <- Enum.with_index(alone, length(joined)),
-          into: chain_of,
-          do: {source, i}
-
-    extra =
-      Enum.group_by(computed, fn {:computed, [_, source]} -> chain_of[source] end, fn
-        {:computed, [own, _]} -> own
-      end)
-
-    (joined ++ Enum.map(alone, &[&1]))
-    |> Enum.with_index()
-    |> Enum.map(fn {c, i} -> Enum.sort(Enum.uniq(c ++ Map.get(extra, i, []))) end)
-    |> Enum.filter(&(length(&1) > 1))
+    (mapped ++ Enum.map(plain, &elem(&1, 1)))
+    |> components()
+    |> with_computed(Enum.map(computed, &elem(&1, 1)))
+    |> Enum.map(&Enum.sort/1)
+    |> Enum.filter(&match?([_, _ | _], &1))
     |> Enum.sort()
   end
 
-  defp mapped_pairs(nodes, keys, members, index) do
-    for n <- nodes,
-        {table, fields} <- Map.get(index.map_links, n.id, []),
-        columns = members[table],
-        columns != nil,
-        %{"field" => field, "column" => column} = f <- fields,
-        at = columns[column],
+  # The chains with the computed properties, each given with a member that it
+  # comes from; a member in no chain yet starts one of its own.
+  defp with_computed(chains, []), do: chains
+
+  defp with_computed(chains, computed) do
+    chain_of = for {c, i} <- Enum.with_index(chains), p <- c, into: %{}, do: {p, i}
+
+    {more, alone} =
+      computed
+      |> Enum.group_by(fn [_own, from] -> chain_of[from] || from end, &hd/1)
+      |> Map.split_with(fn {at, _own} -> is_integer(at) end)
+
+    joined = for {c, i} <- Enum.with_index(chains), do: Enum.uniq(c ++ Map.get(more, i, []))
+    joined ++ for {from, own} <- alone, do: Enum.uniq([from | own])
+  end
+
+  defp mapped_pairs(id, %{ids: ids} = model) do
+    for {{table, column}, own, declared} <- Map.get(model.index.mapped_joins, id, []),
+        table in ids,
+        at = place(table, column, model),
         at != nil,
-        owner = (f["declared_in"] && keys[f["declared_in"]]) || n.id,
-        point = last_member(owner, field, members, index),
+        way = Enum.find(declared, own, &(&1.class in ids)),
+        point = end_of(way, model),
         point != nil,
         do: [{table, at}, point]
   end
 
-  defp derived_pairs(nodes, members, index) do
-    for n <- nodes,
-        {projection, fields} <- Map.get(index.derived, n.id, []),
-        properties = members[projection],
-        properties != nil,
-        %{"field" => field, "path" => path} = f <- fields,
-        at = properties[field],
+  # With whether an expression computes the property.
+  defp derived_pairs(id, %{ids: ids} = model) do
+    for {{projection, field}, way, computed?} <- Map.get(model.index.derived_joins, id, []),
+        projection in ids,
+        at = place(projection, field, model),
         at != nil,
-        own = {projection, at},
-        point = last_member(n.id, path, members, index),
+        point = end_of(way, model),
         point != nil,
-        do: if(f["expression"], do: {:computed, [own, point]}, else: [own, point])
+        do: {computed?, [{projection, at}, point]}
   end
 
-  # The member at the end of a path of fields from a class's box, or nil
-  # if a field on the way has no member.
-  defp last_member(class, path, members, index),
-    do: walk(class, String.split(path, "."), members, index)
+  # The member at the end of a way, if the model has all classes on it.
+  defp end_of(%{found: nil}, _model), do: nil
 
-  defp walk(class, [field], members, _index) do
-    at = members[class][field]
-    at && {class, at}
+  defp end_of(%{found: {classes, point}} = way, %{ids: ids, projections: projections} = model) do
+    cond do
+      not Enum.all?(classes, &(&1 in ids)) ->
+        nil
+
+      Enum.any?(classes, &is_map_key(projections, &1)) ->
+        with {_classes, point} <- walk(way.class, way.path, &place(&1, &2, model), model.index),
+             do: point
+
+      true ->
+        point
+    end
   end
 
-  defp walk(class, [field | rest], members, index) do
-    if members[class][field],
-      do: walk(field_class(class, field, index), rest, members, index)
+  defp place(id, name, %{projections: projections, index: index}),
+    do: (projections[id] || index.places[id])[name]
+
+  # From a class along a path of fields: the classes on the way, and the member at
+  # its end by its class and its place there, which `at` gives; nil if a
+  # field on the way has no member.
+  defp walk(class, [field | rest], at, index) do
+    case {at.(class, field), rest} do
+      {nil, _} ->
+        nil
+
+      {place, []} ->
+        {[class], {class, place}}
+
+      _ ->
+        with id when id != nil <- field_class(class, field, index),
+             {classes, point} <- walk(id, rest, at, index),
+             do: {[class | classes], point}
+    end
   end
 
   defp field_class(class_id, field, index) do
@@ -382,53 +504,37 @@ defmodule SdmapUml.DataModel do
         g |> Map.update(a, [b], &[b | &1]) |> Map.update(b, [a], &[a | &1])
       end)
 
-    graph
-    |> Map.keys()
-    |> Enum.sort()
-    |> Enum.reduce({[], MapSet.new()}, fn p, {acc, seen} ->
-      if MapSet.member?(seen, p) do
-        {acc, seen}
-      else
-        component = reach_points([p], graph, MapSet.new([p]))
-        {[MapSet.to_list(component) | acc], MapSet.union(seen, component)}
-      end
-    end)
-    |> elem(0)
+    {found, _seen} =
+      Enum.reduce(graph, {[], %{}}, fn {p, _}, {found, seen} ->
+        if is_map_key(seen, p) do
+          {found, seen}
+        else
+          {component, seen} = reach_points([p], graph, [p], Map.put(seen, p, true))
+          {[component | found], seen}
+        end
+      end)
+
+    found
   end
 
-  defp reach_points([], _graph, seen), do: seen
+  defp reach_points([], _graph, component, seen), do: {component, seen}
 
-  defp reach_points([p | rest], graph, seen) do
-    new = graph |> Map.get(p, []) |> Enum.reject(&MapSet.member?(seen, &1))
-    reach_points(new ++ rest, graph, Enum.into(new, seen))
+  defp reach_points([p | rest], graph, component, seen) do
+    {rest, component, seen} =
+      Enum.reduce(Map.fetch!(graph, p), {rest, component, seen}, fn q,
+                                                                    {rest, component, seen} =
+                                                                      state ->
+        if is_map_key(seen, q),
+          do: state,
+          else: {[q | rest], [q | component], Map.put(seen, q, true)}
+      end)
+
+    reach_points(rest, graph, component, seen)
   end
 
   # The tables, breadth first through foreign keys both ways.
   defp database(root, index) do
-    refs = fn id ->
-      Enum.map(Map.get(index.refs, id, []), &{&1, id}) ++
-        Enum.map(Map.get(index.referred_by, id, []), &{&1, &1})
-    end
-
-    {order, links, omitted} = reach(root.id, refs)
-
-    # Edges point the way the walk found them (for the layout); `reverse`
-    # says that the foreign key is at the other end.
-    edges =
-      for {parent, child, holder} <- links do
-        target = if holder == parent, do: child, else: parent
-        role = index.fks[holder] |> Map.get(target, []) |> List.first()
-
-        %{
-          from: parent,
-          to: child,
-          kind: :association,
-          role: role || "",
-          multiplicity: nil,
-          reverse: holder != parent
-        }
-      end
-
+    {order, edges, omitted} = reach(root.id, &Map.get(index.neighbours, &1, []))
     nodes = Enum.map(order, &index.boxes[&1])
     %Structure{root: root.id, nodes: nodes, edges: edges, omitted: omitted}
   end
@@ -452,26 +558,8 @@ defmodule SdmapUml.DataModel do
   # is a line without a head, so its label marks it until it is laid out.
   defp graph(root, index) do
     meets = &Map.get(index.halves, &1, [])
-    {order, _links, omitted} = reach(root.id, meets)
+    {order, _edges, omitted} = reach(root.id, &Enum.uniq_by(meets.(&1), fn {id, _} -> id end))
     rank = order |> Enum.with_index() |> Map.new()
-
-    nodes =
-      for id <- order do
-        e = index.by_id[id]
-        {kind, name, members} = Build.graph(e)
-
-        %Node{
-          id: id,
-          name: name,
-          element: id,
-          stereotype: kind,
-          members:
-            for(
-              {name, type, id?} <- members,
-              do: member(name, type, if(id?, do: ["ID"], else: []))
-            )
-        }
-      end
 
     edges =
       for a <- order, {b, half} <- meets.(a), rank[b] > rank[a] do
@@ -482,12 +570,31 @@ defmodule SdmapUml.DataModel do
           to: b,
           kind: :association,
           role: if(half == :from, do: @start, else: ""),
+          member: nil,
           multiplicity: nil,
           reverse: relationship? != (half == :to)
         }
       end
 
-    %Structure{root: root.id, nodes: nodes, edges: edges, omitted: omitted}
+    %Structure{
+      root: root.id,
+      nodes: Enum.map(order, &index.boxes[&1]),
+      edges: edges,
+      omitted: omitted
+    }
+  end
+
+  defp graph_box(e) do
+    {kind, name, members} = Build.graph(e)
+
+    %Node{
+      id: e.id,
+      name: name,
+      element: e.id,
+      stereotype: kind,
+      members:
+        for({name, type, id?} <- members, do: member(name, type, if(id?, do: ["ID"], else: [])))
+    }
   end
 
   # A column as an attribute: its type, marked `{PK}` and `{FK}`.
@@ -509,7 +616,7 @@ defmodule SdmapUml.DataModel do
 
   # The tables that `root` leads to, breadth first, the way to each, and how many
   # are left out. `refs` gives what a table refers to and is referred to by,
-  # each with what to say about the link.
+  # sorted, each with what to say about the link.
   defp reach(root, refs), do: reach([root], [], %{root => true}, {[root], [], 1, 0}, refs)
 
   # `later` are the tables to go on from after those of `now`, the last one first.
@@ -519,17 +626,12 @@ defmodule SdmapUml.DataModel do
   defp reach([], later, seen, found, refs), do: reach(Enum.reverse(later), [], seen, found, refs)
 
   defp reach([id | now], later, seen, found, refs) do
-    others =
-      refs.(id)
-      |> Enum.uniq_by(&elem(&1, 0))
-      |> Enum.reject(fn {other, _} -> is_map_key(seen, other) end)
-      |> Enum.sort()
+    others = for {other, _} = ref <- refs.(id), not is_map_key(seen, other), do: ref
 
     {later, found} =
-      Enum.reduce(others, {later, found}, fn {other, holder},
-                                             {later, {order, links, n, omitted}} ->
+      Enum.reduce(others, {later, found}, fn {other, link}, {later, {order, links, n, omitted}} ->
         if n < Structure.max_nodes(),
-          do: {[other | later], {[other | order], [{id, other, holder} | links], n + 1, omitted}},
+          do: {[other | later], {[other | order], [link | links], n + 1, omitted}},
           else: {later, {order, links, n, omitted + 1}}
       end)
 
@@ -612,6 +714,7 @@ defmodule SdmapUml.DataModel do
                     to: node.id,
                     kind: :association,
                     role: "«derive»",
+                    member: nil,
                     multiplicity: nil
                   }
                 end

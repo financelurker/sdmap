@@ -82,6 +82,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapUml.DataModel.index/3` works out once what a table or class adds to every
+  data model that it is in, and takes the resolver that classes are read through.
+- An edge of `SdmapUml.Structure` says which member of its box it starts at
+  (`member`).
 - `SdmapUml.Choices.parts/4` and `SdmapUml.Sequence` show the texts of a call under
   the conditions of the calls that make them (`alt if on`), where these tell which
   text it is, instead of as `alt one of 2 texts`.

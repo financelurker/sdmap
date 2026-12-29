@@ -383,7 +383,10 @@
   // `m` name, apart from those of this map.
   function keyStructures(m, a) {
     var key = function (list) {
-      (list || []).forEach(function (e) { if (Array.isArray(e) && typeof e[5] === "string") e[5] = structureKey(m, e[5]); });
+      // Several nodes may have the same list (withLists).
+      if (!list || list.keyed) return;
+      list.keyed = true;
+      list.forEach(function (e) { if (Array.isArray(e) && typeof e[5] === "string") e[5] = structureKey(m, e[5]); });
     };
     key(a.effects);
     key(a.messages);
@@ -428,8 +431,9 @@
       if (m) { foreignOf(m).search = index; crossChanged(); return; }
       searchIndex = index; groupByLabel(); searchLoaded();
     },
-    flows: function (h, d, t) {
+    flows: function (h, d, t, lists) {
       var m = scriptMap();
+      if (lists) withLists(d, lists);
       h = inMap(m, h);
       var keys = Object.keys(t || {}).filter(function (k) { return !structures[structureKey(m, k)]; });
       layOut(h, keys.map(function (k) { return t[k]; }), function (laid) {
@@ -2486,6 +2490,20 @@
     script.onload = function () { whenLaidOut(h, finish); };
     script.onerror = function () { activityFailed[h] = true; finish(); };
     document.head.appendChild(script);
+  }
+
+  // Puts the lists of a file where its activities name them, `{"s": n}`, the
+  // same one in every place: nothing may change it for one node alone.
+  function withLists(d, lists) {
+    function fill(of) {
+      Object.keys(of).forEach(function (k) {
+        var x = of[k];
+        if (!x || typeof x !== "object") return;
+        if (x.s !== undefined) of[k] = lists[x.s]; else fill(x);
+      });
+    }
+    fill(lists);
+    fill(d);
   }
 
   function receivedActivities(h, d) {
