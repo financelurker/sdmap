@@ -1312,8 +1312,9 @@
   // `used` (see SdmapWebmap.Structures) that lead to it by `refs`, in their
   // order. It goes back from the class, by those that refer to each one.
   function users(refs, used) {
-    var from = refs.map(function () { return []; }), by = refs.map(function () { return []; });
-    refs.forEach(function (to, n) { to.forEach(function (t) { from[t].push(n); }); });
+    var from = {}, by = {}, classes = Object.keys(refs).map(Number);
+    classes.forEach(function (n) { from[n] = []; by[n] = []; });
+    classes.forEach(function (n) { refs[n].forEach(function (t) { from[t].push(n); }); });
     used.forEach(function (u, i) { u[2].forEach(function (t) { by[t].push(i); }); });
     return function (n) {
       var queue = [n], seen = {}, hit = {}, at = [];

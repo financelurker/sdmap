@@ -325,6 +325,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A change to the code changes only the files of the web map that show it. The
+  numbers by which the files name elements, data structures and classes come from
+  their ids. Before, they were places in lists, and a new method changed most of
+  the files.
 - What the behaviours of a bean use ("Uses & effects") lies in a frame for each set
   of behaviours that use the same, named after them, with one line into it
   instead of one to each contract. The frames start at the top and have up to three

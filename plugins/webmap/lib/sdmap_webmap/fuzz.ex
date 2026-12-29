@@ -384,7 +384,7 @@ defmodule SdmapWebmap.Fuzz do
       n = floor(a * ctx.entries)
 
       script =
-        "new Promise(function (done) { var p = SDMAP_UML.place(#{n}); " <>
+        "new Promise(function (done) { var p = SDMAP_UML.place(SDMAP_UML.searchIndex().numbers[#{n}]); " <>
           "SDMAP_UML.flyTo(p[0], p[1], function () { done(true); }); " <>
           "setTimeout(function () { done(true); }, 3000); })"
 

@@ -88,7 +88,7 @@ async function expectClean(page, where) {
 async function loadSearch(page) {
   await page.evaluate(() => SDMAP_UML.loadSearch());
   await page.waitForFunction(() => SDMAP_UML.searchIndex() !== null);
-  return page.evaluate(() => SDMAP_UML.searchIndex().entries.length);
+  return page.evaluate(() => SDMAP_UML.searchIndex().numbers);
 }
 
 // Flies to element n (its number in the search index), as a search hit does.
@@ -102,10 +102,10 @@ async function flyTo(page, n) {
 }
 
 // Elements spread over the whole index, the same ones every run.
-function sample(count, size) {
-  const step = Math.max(1, Math.floor(size / count));
+function sample(count, numbers) {
+  const step = Math.max(1, Math.floor(numbers.length / count));
   const picks = [];
-  for (let i = 0; i < size && picks.length < count; i += step) picks.push(i);
+  for (let i = 0; i < numbers.length && picks.length < count; i += step) picks.push(numbers[i]);
   return picks;
 }
 
@@ -132,9 +132,9 @@ for (const name of maps) {
       }
 
       // Fly to elements all over the map, as a search would.
-      const count = await loadSearch(page);
+      const numbers = await loadSearch(page);
       let i = 0;
-      for (const n of sample(25, count)) {
+      for (const n of sample(25, numbers)) {
         expect(await flyTo(page, n), "fly to element " + n).toBe(true);
         await expectClean(page, "element " + n);
         if (i++ % 5 === 0) await shot(page, name, "1-element-" + n);
@@ -452,10 +452,7 @@ test.describe("sample-app", () => {
     // Where the beans lie depends on the layout, so fly to each of them.
     await loadSearch(page);
     for (const [frame, bean] of [["Services (1)", "OwnerService"], ["Persistence (1)", "OwnerRepository"]]) {
-      const at = await page.evaluate((q) => SDMAP_UML.searchIndex().entries.findIndex(
-        (e) => e[1] === "component" && e[2] === q), "io.sdmap.sample.owner." + bean);
-      expect(at).toBeGreaterThanOrEqual(0);
-      await flyTo(page, at);
+      await flyTo(page, await numberOf(page, bean, "component"));
       await page.click("#uml-out");
       await settle(page);
       await expect(page.locator("#uml text").filter({ hasText: frame }).first()).toBeAttached();
@@ -582,7 +579,10 @@ function down(page, selector) {
 
 async function numberOf(page, name, type) {
   await loadSearch(page);
-  return page.evaluate(([t, ty]) => SDMAP_UML.searchIndex().entries.findIndex((e) => e[0] === t && (!ty || e[1] === ty)), [name, type]);
+  return page.evaluate(([t, ty]) => {
+    const { entries, numbers } = SDMAP_UML.searchIndex();
+    return numbers[entries.findIndex((e) => e[0] === t && (!ty || e[1] === ty))] ?? -1;
+  }, [name, type]);
 }
 
 // Zooms in on the middle of the screen by a factor.
@@ -1242,8 +1242,8 @@ test.describe("behaviours activities", () => {
     // Only the files of the two beans count: others nearby may load too.
     const beans = ["ClinicService", "ImportController"];
     const keys = await page.evaluate((names) => {
-      const e = SDMAP_UML.searchIndex().entries;
-      return names.map((n) => SDMAP_UML.place(e.findIndex((x) => x[0] === n && x[1] === "component"))[0].slice(-1)[0]);
+      const { entries: e, numbers } = SDMAP_UML.searchIndex();
+      return names.map((n) => SDMAP_UML.place(numbers[e.findIndex((x) => x[0] === n && x[1] === "component")])[0].slice(-1)[0]);
     }, beans);
     await page.waitForFunction((ks) => ks.every((k) => SDMAP_UML.activityFiles()[k]), keys);
     const layouts = await page.evaluate((ks) => {
@@ -1501,7 +1501,7 @@ test.describe("parallel", () => {
     // For beside(), both(), cases() and many(): the guards, and how many of
     // them a node, an object or another guard covers or leave the frame.
     const { char_width, line_height, padding } = JSON.parse(/"metrics":({[^}]*})/.exec(fs.readFileSync(path.join(mapsDir, "parallel", "uml/map.js"), "utf8"))[1]);
-    const guards = await page.evaluate(([h, cw, lh, p]) => SDMAP_UML.activityFiles()[h].map((m) => {
+    const guards = await page.evaluate(([h, cw, lh, p]) => SDMAP_UML.activityFiles()[h].map((m) => [SDMAP_UML.searchIndex().of.get(Number(m))[0], m]).sort().map(([, m]) => {
       const lay = SDMAP_UML.activityLayout(h, m);
       const box = (n) => [n.x - n.w / 2, n.y - n.h / 2, n.x + n.w / 2, n.y + n.h / 2];
       const boxes = lay.nodes.map(box).concat(lay.objects.map((o) => [o.x, o.y, o.x + o.w, o.y + o.h]));
@@ -2468,10 +2468,10 @@ test.describe("hostile", () => {
     const errors = await open(page, "hostile");
     await expect(page.locator("#title")).toHaveText("<script>alert(1)</script> & \"co\"");
 
-    const count = await loadSearch(page);
-    for (let n = 0; n < count; n++) {
+    const numbers = await loadSearch(page);
+    for (const n of numbers) {
       await flyTo(page, n);
-      const name = await page.evaluate((n) => SDMAP_UML.searchIndex().entries[n][0], n);
+      const name = await page.evaluate((n) => SDMAP_UML.searchIndex().of.get(n)[0], n);
       await expect(page.locator("#uml-panel h2")).toHaveText(name);
     }
     await shot(page, "hostile", "2-last");
@@ -2873,7 +2873,7 @@ test.describe("large", () => {
     expect(grid.stats.diagrams, "diagrams over the grid of packages").toBeLessThanOrEqual(grid.shown + 12);
     await shot(page, "large", "0-grid");
 
-    const count = await loadSearch(page);
+    const numbers = await loadSearch(page);
 
     // Fitted to the package diagram, the packages show; their classes are
     // still too small to make out and stay hidden.
@@ -2892,7 +2892,7 @@ test.describe("large", () => {
 
     let most = { diagrams: 0, loading: 0, boxes: 0, edges: 0, nodes: 0 };
     let i = 0;
-    for (const n of sample(150, count)) {
+    for (const n of sample(150, numbers)) {
       // Wait for each flight to land but not for its diagrams to load: the
       // reader keeps searching.
       await page.evaluate((n) => new Promise((done) => { const p = SDMAP_UML.place(n); SDMAP_UML.flyTo(p[0], p[1], done); }), n);

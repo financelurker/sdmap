@@ -165,7 +165,7 @@
       document.head.appendChild(index);
       return;
     }
-    var e = o.search.entries[n], path = e && o.search.paths[e[3]];
+    var e = entryOf(o.search, n), path = e && o.search.paths[e[3]];
     if (!path || path.length < 2) return;
     var h = path[path.length - 2];
     if (o.files[h] || o.loading[h] || o.failed[h]) return;
@@ -422,6 +422,9 @@
     },
     search: function (index) {
       var m = scriptMap();
+      // The entry of each element by its number.
+      index.of = new Map();
+      index.entries.forEach(function (e, i) { index.of.set(index.numbers[i], e); });
       if (m) { foreignOf(m).search = index; crossChanged(); return; }
       searchIndex = index; groupByLabel(); searchLoaded();
     },
@@ -434,8 +437,8 @@
         receivedActivities(h, d);
       }, false, m);
     },
-    structures: function (n, list) { writtenOf(scriptMap()).s[n] = list; },
-    classes: function (n, list) { writtenOf(scriptMap()).k[n] = list; },
+    structures: function (n, items) { writtenOf(scriptMap()).s[n] = items; },
+    classes: function (n, items) { writtenOf(scriptMap()).k[n] = items; },
     refs: function (list, max) { writtenOf(scriptMap()).refs = { list: list, max: max }; },
     used: function (list) { written.used = list; },
     effects: function (effects, keys, sets) { writtenOf(scriptMap()).effects = { effects: effects, keys: keys, sets: sets }; },
@@ -1259,10 +1262,10 @@
     if (inOther) {
       var o = foreignOf(inOther);
       if (has(o.names[n])) return o.names[n];
-      return o.search && o.search.entries[n] ? o.search.entries[n][0] : null;
+      return o.search && entryOf(o.search, n) ? entryOf(o.search, n)[0] : null;
     }
     if (has(knownNames[n])) return knownNames[n];
-    if (searchIndex && searchIndex.entries[n]) return searchIndex.entries[n][0];
+    if (searchIndex && entryOf(searchIndex, n)) return entryOf(searchIndex, n)[0];
     return null;
   }
 
@@ -2788,10 +2791,10 @@
   }
 
   // The files of structures (s/<n>.js) and of the classes in them (k/<n>.js),
-  // STRUCT_FILE of them each (see SdmapWebmap.Structures): what they
+  // with room for STRUCT_FILE numbers each (see SdmapWebmap.Numbers): what they
   // brought, or null for one that failed, and who waits for one. `refs` and
   // `used` have a file each.
-  var STRUCT_FILE = 128;
+  var STRUCT_FILE = 4096;
   var written = { s: {}, k: {} };
   var writtenWaiting = {};
 
@@ -2803,8 +2806,8 @@
     var left = files.length;
     var finish = function () {
       done(numbers.map(function (n) {
-        var list = got[Math.floor(n / STRUCT_FILE)];
-        return list ? list[n % STRUCT_FILE] : null;
+        var items = got[Math.floor(n / STRUCT_FILE)];
+        return items ? items[n] : null;
       }));
     };
     if (!left) { finish(); return; }
@@ -3271,7 +3274,7 @@
   // The class or module that a member of a box or any other method is in: its
   // key up to the "#"; of another element its type.
   function classOf(n) {
-    var e = has(n) ? searchIndex.entries[n] : null, at = e && (e[4] || e[1] === "function") ? e[2].indexOf("#") : -1;
+    var e = has(n) ? entryOf(searchIndex, n) : null, at = e && (e[4] || e[1] === "function") ? e[2].indexOf("#") : -1;
     return !e ? "" : at > 0 ? e[2].slice(0, at) : e[1];
   }
 
@@ -3279,7 +3282,7 @@
   // name: a member's with its class, short and whole, another's its key; the
   // last says as well which root has it.
   function namesOf(r) {
-    var e = has(r[0]) ? searchIndex.entries[r[0]] : null, of = classOf(r[0]), short = window.SDMAP_LIST.short;
+    var e = has(r[0]) ? entryOf(searchIndex, r[0]) : null, of = classOf(r[0]), short = window.SDMAP_LIST.short;
     if (!e) return [r[1]];
     var path = searchIndex.paths[e[3]], root = searchIndex.roots[path[0]];
     if (path.length === 1 && !e[4]) return [r[1], root];
@@ -3293,7 +3296,7 @@
   // An element named in a data flow ([number, label]): a link to it with
   // the name it has there, or only the name if the output does not show it.
   function refLink(r, name) {
-    return has(r[0]) && searchIndex.entries[r[0]] ? jump(name, place(r[0])) : escapeHtml(name);
+    return has(r[0]) && entryOf(searchIndex, r[0]) ? jump(name, place(r[0])) : escapeHtml(name);
   }
 
   // ---- Parameters and results ----
@@ -3343,7 +3346,7 @@
     var label = m ? (m.label || m.name) : "…", result = q.i < 0;
     var name = result ? "result" : (paramNames(label)[q.i] || "parameter " + (q.i + 1));
     if (!searchIndex) loadSearch();
-    var link = function (num, text) { return searchIndex && searchIndex.entries[num] ? jump(text || searchIndex.entries[num][0], place(num)) : escapeHtml(text || "…"); };
+    var link = function (num, text) { return searchIndex && entryOf(searchIndex, num) ? jump(text || entryOf(searchIndex, num)[0], place(num)) : escapeHtml(text || "…"); };
     var html = '<h2 class="pin">' + escapeHtml(name) + '</h2><div class="type">' + (result ? "result" : "parameter") + " · " + escapeHtml(q.type) + "</div>";
     html += "<h3>Belongs to</h3><p>" + link(n, label) + "</p>";
     // The entries the method serves: where the value comes from or goes.
@@ -3357,7 +3360,7 @@
       };
       html += lists.list({
         title: result ? "Goes to" : "Comes from", head: "pin-flow", items: ops,
-        text: function (op) { return searchIndex ? searchIndex.entries[op][0] : ""; },
+        text: function (op) { return searchIndex ? entryOf(searchIndex, op)[0] : ""; },
         html: function (op) { return link(op) + ' <span class="type">' + how(op) + "</span>"; }
       });
     }
@@ -5862,11 +5865,11 @@
     var mine = ++picking;
     whenSearch(function () {
       if (mine !== picking) return;
-      if (!searchIndex.entries[n]) { select(null); return; }
+      if (!entryOf(searchIndex, n)) { select(null); return; }
       var p = place(n), path = p[0];
       select({ h: path[path.length - 1], element: n, member: p[1], path: path }, node);
       if (kept.element) return;
-      kept.name = searchIndex.entries[n][0];
+      kept.name = entryOf(searchIndex, n)[0];
       renderPanel();
       if (path.length > 1) whenLoaded(path[path.length - 2], function () {
         if (selected && selected.element === n && !kept.element && keep()) renderPanel();
@@ -5901,7 +5904,7 @@
   // that the browser's Back button returns to where the click was.
   function jumpTo(n) {
     whenSearch(function () {
-      if (!searchIndex.entries[n]) return;
+      if (!entryOf(searchIndex, n)) return;
       var p = place(n);
       history.replaceState({ cam: { x: cam.x, y: cam.y, k: cam.k }, rooms: roomList() }, "", location.href);
       history.pushState(null, "", location.href);
@@ -6814,7 +6817,7 @@
     // An element of another map is no address of this one.
     var own = selected && has(selected.element) && !selected.map;
     var e = own ? (kept.element || elementOf(selected.element)) : null;
-    var entry = !e && own && searchIndex ? searchIndex.entries[selected.element] : null;
+    var entry = !e && own && searchIndex ? entryOf(searchIndex, selected.element) : null;
     if (e) parts.push("element=" + encodeURIComponent(e.type) + ":" + encodeURIComponent(e.key));
     else if (entry) parts.push("element=" + encodeURIComponent(entry[1]) + ":" + encodeURIComponent(entry[2]));
     if (flowMode !== "activity") parts.push("behaviours=" + flowMode);
@@ -6881,7 +6884,7 @@
       // Rooms without a selection start from their behaviour box too.
       if (!target && deeper && has(home)) {
         whenSearch(function () {
-          if (!searchIndex.entries[home]) { finish(); return; }
+          if (!entryOf(searchIndex, home)) { finish(); return; }
           var h = place(home);
           flyTo(h[0], h[1], function () { finish(); });
         });
@@ -6890,8 +6893,9 @@
       if (!target) { finish(); return; }
       whenSearch(function () {
         var entries = searchIndex.entries;
-        for (var i = 0; i < entries.length; i++) {
-          if (target[0] === null ? i === target[2] : entries[i][1] === target[0] && entries[i][2] === target[1]) {
+        for (var at = 0; at < entries.length; at++) {
+          var i = searchIndex.numbers[at];
+          if (target[0] === null ? i === target[2] : entries[at][1] === target[0] && entries[at][2] === target[1]) {
             var p = place(i);
             if (back) {
               var member = p[1];
@@ -6899,7 +6903,7 @@
                 if (found) select({ h: found.box.h, element: has(member) ? member : found.box.element, member: has(member) ? member : null, path: p[0] });
                 animateTo(back, finish);
               });
-            } else if (deeper && has(home) && home !== i && searchIndex.entries[home]) {
+            } else if (deeper && has(home) && home !== i && entryOf(searchIndex, home)) {
               var h = place(home), n = i;
               flyTo(h[0], h[1], function () { finish(function () { selectElement(n, null); }); });
             } else flyTo(p[0], p[1], function () { finish(q.activity === "open" ? openSelected : null); });
@@ -6955,7 +6959,7 @@
     if (!searchIndex) { loadSearch(); return html + "<h3>" + title + '</h3><p class="hint">Loading…</p>'; }
     // The label or type of an element, without the pattern around it.
     var name = function (n) {
-      return typeof n !== "number" ? n || "any node" : searchIndex.entries[n][0].replace(/^\(:(.*)\)$|^\[:(.*)\]$/, "$1$2");
+      return typeof n !== "number" ? n || "any node" : entryOf(searchIndex, n)[0].replace(/^\(:(.*)\)$|^\[:(.*)\]$/, "$1$2");
     };
     var join = function (j, show) {
       if (!node) return show(j[0]) + " → " + show(j[2]);
@@ -6984,7 +6988,7 @@
     if (!searchIndex) { loadSearch(); return '<h3>Same data</h3><p class="hint">Loading…</p>'; }
     var seen = {};
     proven = proven.filter(function (l) {
-      var other = searchIndex.entries[l[1]];
+      var other = entryOf(searchIndex, l[1]);
       if (!STRUCTURES[other[1]] || seen[l[1]]) return false;
       seen[l[1]] = true;
       return true;
@@ -6997,7 +7001,7 @@
         text: function (l) { return entryText(l[1]) + " " + l[2]; },
         names: function (l) { return entryNames(l[1]); },
         html: function (l, name) {
-          var other = searchIndex.entries[l[1]];
+          var other = entryOf(searchIndex, l[1]);
           return jump(name, place(l[1])) + ' <span class="type">' + escapeHtml(other[1]) + " · " + escapeHtml(l[2]) + "</span>";
         }
       });
@@ -7009,7 +7013,7 @@
         text: function (s) { return entryText(s[0]) + " " + s[2].map(function (p) { return p.join(" "); }).join(" "); },
         names: function (s) { return entryNames(s[0]); },
         html: function (s, name) {
-          var other = searchIndex.entries[s[0]];
+          var other = entryOf(searchIndex, s[0]);
           var pairs = s[2].map(function (p) {
             return escapeHtml(p[0]) + (p[0] === p[1] ? "" : " = " + escapeHtml(p[1]));
           }).join(", ");
@@ -7058,23 +7062,26 @@
       groups: [function (l) { return l[2]; }, function (l) { return classOf(l[1]); }],
       text: function (l) { return l[2] + (l[3] ? " (heuristic) " : " ") + entryText(l[1]); },
       // A member's whole class stands beside it in any case.
-      names: function (l) { return classOf(l[1]) === searchIndex.entries[l[1]][1] ? entryNames(l[1]) : [searchIndex.entries[l[1]][0]]; },
+      names: function (l) { return classOf(l[1]) === entryOf(searchIndex, l[1])[1] ? entryNames(l[1]) : [entryOf(searchIndex, l[1])[0]]; },
       html: function (l, name) {
-        var e = searchIndex.entries[l[1]], owner = classOf(l[1]);
+        var e = entryOf(searchIndex, l[1]), owner = classOf(l[1]);
         return escapeHtml(l[2]) + (l[3] ? " (heuristic)" : "") + " " + jump(name, place(l[1])) +
           (owner === e[1] ? "" : " " + escapeHtml(owner)) + ' <span class="type">' + escapeHtml(e[1]) + "</span>";
       }
     });
   }
 
-  function entryNames(n) { return namesOf([n, searchIndex.entries[n][0]]); }
+  function entryNames(n) { return namesOf([n, entryOf(searchIndex, n)[0]]); }
 
   // What the filter of the panel finds an element by.
-  function entryText(n) { return searchIndex.entries[n].slice(0, 3).join(" "); }
+  function entryText(n) { return entryOf(searchIndex, n).slice(0, 3).join(" "); }
+
+  // The entry of an element number in the search index `index`.
+  function entryOf(index, n) { return has(n) ? index.of.get(Number(n)) : undefined; }
 
   // [box path, member element or null] of an element number.
   function place(n) {
-    var e = searchIndex.entries[n];
+    var e = entryOf(searchIndex, n);
     return [searchIndex.paths[e[3]], e[4] ? n : null];
   }
 
@@ -7167,12 +7174,12 @@
     var entries = searchIndex.entries;
     var unlisted = searchIndex.unlistedSet;
     for (var i = 0; i < entries.length; i++) {
-      if (unlisted.has(i)) continue;
-      var s = entries[i];
+      var s = entries[i], n = searchIndex.numbers[i];
+      if (unlisted.has(n)) continue;
       var name = s[0].toLowerCase();
       var at = name.indexOf(q);
       var rank = at === 0 ? (name.length === q.length ? 0 : 1) : at > 0 ? 2 : s[2].toLowerCase().indexOf(q) >= 0 ? 3 : -1;
-      if (rank >= 0) ranks[rank].push(i);
+      if (rank >= 0) ranks[rank].push(n);
     }
     var hits = ranks[0].concat(ranks[1], ranks[2], ranks[3]);
     searchPortions.clear();
@@ -7186,7 +7193,8 @@
   // for all searches, so that no key waits for it.
   function groupByLabel() {
     var unlisted = searchIndex.unlistedSet = new Set(searchIndex.unlisted), same = searchIndex.same = new Map();
-    searchIndex.entries.forEach(function (e, i) {
+    searchIndex.entries.forEach(function (e, at) {
+      var i = searchIndex.numbers[at];
       if (unlisted.has(i)) return;
       var key = labelKey(e), group = same.get(key);
       if (group) group.push(i); else same.set(key, [i]);
@@ -7196,7 +7204,7 @@
   // What a hit is called among those of its type and label (see
   // SDMAP_LIST.naming).
   function hitName(n) {
-    var same = searchIndex.same, key = labelKey(searchIndex.entries[n]);
+    var same = searchIndex.same, key = labelKey(entryOf(searchIndex, n));
     if (Array.isArray(same.get(key))) same.set(key, window.SDMAP_LIST.naming(same.get(key), entryNames));
     return same.get(key)(n);
   }
@@ -7207,7 +7215,7 @@
     var li = document.createElement("li");
     li.tabIndex = 0;
     li.dataset.hit = n;
-    li.innerHTML = escapeHtml(hitName(n)) + ' <span class="type">' + escapeHtml(searchIndex.entries[n][1]) + "</span>";
+    li.innerHTML = escapeHtml(hitName(n)) + ' <span class="type">' + escapeHtml(entryOf(searchIndex, n)[1]) + "</span>";
     return li;
   }
 

@@ -1664,10 +1664,12 @@ defmodule SdmapWebmap.Activity do
 
     case SdmapUml.Requests.handlers(links, env.requests) do
       [] ->
-        leaves = for l <- links, n = env.numbers[l.to], uniq: true, do: n
+        # In the order of their names.
+        contracts = links |> Enum.map(&env.by_id[&1.to]) |> Enum.sort_by(&{&1.name, &1.id})
+        leaves = for c <- contracts, n = env.numbers[c.id], uniq: true, do: n
 
-        {:request, line, contract <> " → no provider in the map" <> mark,
-         {:leaves, Enum.sort(leaves)}, effects}
+        {:request, line, contract <> " → no provider in the map" <> mark, {:leaves, leaves},
+         effects}
 
       [handler] ->
         request.(handler)

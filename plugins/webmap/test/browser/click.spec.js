@@ -133,10 +133,10 @@ test.describe("clicks", () => {
       await page.waitForFunction(() => SDMAP_UML.searchIndex() !== null);
       for (const type of STOPS) {
         const n = await page.evaluate((type) => {
-          const e = SDMAP_UML.searchIndex().entries;
+          const { entries: e, numbers } = SDMAP_UML.searchIndex();
           const some = e.map((x, i) => [x[0], i]).filter((x) => e[x[1]][1] === type)
             .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]));
-          return some.length ? some[0][1] : null;
+          return some.length ? numbers[some[0][1]] : null;
         }, type);
         if (n === null) continue;
         await page.evaluate((n) => new Promise((done) => { const p = SDMAP_UML.place(n); SDMAP_UML.flyTo(p[0], p[1], done); }), n);

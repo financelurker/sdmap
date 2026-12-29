@@ -85,9 +85,9 @@ test.describe("levels of detail", () => {
       const picks = [];
       for (const [type, count, mode] of STOPS) {
         const some = await page.evaluate(([type, count]) => {
-          const e = SDMAP_UML.searchIndex().entries;
+          const { entries: e, numbers } = SDMAP_UML.searchIndex();
           return e.map((x, i) => [x[0], i]).filter((x) => e[x[1]][1] === type)
-            .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1])).slice(0, count);
+            .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1])).slice(0, count).map(([label, i]) => [label, numbers[i]]);
         }, [type, count]);
         some.forEach(([label, n]) => picks.push([type + " " + label + (mode ? " (" + mode + ")" : ""), n, mode]));
       }

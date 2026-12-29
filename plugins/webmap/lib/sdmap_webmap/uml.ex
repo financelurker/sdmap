@@ -42,8 +42,9 @@ defmodule SdmapWebmap.Uml do
   opened from disk may load scripts but not fetch files. A box's file is
   named after a digest of the box's id, so names are stable and safe.
 
-  Elements are referred to by their number: their position in the search
-  index, which lists the shown elements by name and id. An element's
+  Elements are referred to by their number, which comes from the id alone
+  (see `SdmapWebmap.Numbers`): the search index lists the shown elements by
+  name and id, and the number of each beside them. An element's
   location is the list of box files from a root down to the box that shows
   it, and whether it is a member line of that box (a field, method,
   column, key, endpoint or job) rather than the box itself.
@@ -54,13 +55,16 @@ defmodule SdmapWebmap.Uml do
   alias SdmapSpec.CanonicalJson
   alias SdmapUml.Layout
   alias SdmapUml.Layout.{Box, Line, Path}
-  alias SdmapWebmap.{Activity, Structures}
+  alias SdmapWebmap.{Activity, Numbers, Structures}
   alias SdmapWebmap.Activity.EffectSets
 
   # The steps of preparing the files, for the progress of the output;
   # making the files then reports one per file.
   @steps 7
   @map_file "uml/map.js"
+
+  # For about how many elements there is a file of data structures.
+  @elements_for_file 512
 
   @doc "The files of the UML view, as `{path, iodata}` pairs."
   @spec files(SdmapSdk.Output.Input.t()) :: [{String.t(), iodata()}]
@@ -174,13 +178,15 @@ defmodule SdmapWebmap.Uml do
     locations =
       boxes |> locations(hashes) |> at_representers(others.shadows, by_id) |> at_types(by_id)
 
-    numbers =
+    # The elements shown in the order of their names, and the number of each.
+    shown =
       by_id
       |> Map.values()
       |> Enum.filter(&Map.has_key?(locations, &1.id))
       |> Enum.sort_by(&{&1.name, &1.id})
-      |> Enum.with_index()
-      |> Map.new(fn {e, i} -> {e.id, i} end)
+      |> Enum.map(& &1.id)
+
+    numbers = Numbers.of(shown)
 
     step.(2)
 
@@ -207,7 +213,8 @@ defmodule SdmapWebmap.Uml do
       namesakes: namesakes(full_elements)
     }
 
-    structures = numbers |> structure_keys(boxes) |> structures([], env, input.shared)
+    structures = shown |> structure_keys(boxes) |> structures([], env, input.shared)
+    structure_numbers = structure_numbers(structures, shown)
     used = Structures.used(structures, env)
     requests = SdmapUml.Requests.index(Map.values(by_id), full_links)
     step.(3)
@@ -227,7 +234,7 @@ defmodule SdmapWebmap.Uml do
         {SdmapUml.Sequence.dispatches(full_elements, full_links, targets), dispatch, variants},
         builders,
         requests,
-        {aspects, proceeds, code.effects, structure_numbers(structures)}
+        {aspects, proceeds, code.effects, structure_numbers}
       )
 
     step.(4)
@@ -240,6 +247,7 @@ defmodule SdmapWebmap.Uml do
         links(
           input.links ++ shadowed_links,
           numbers,
+          shown |> Enum.with_index() |> Map.new(fn {id, place} -> {numbers[id], place} end),
           SdmapUml.Build.same_operations(full_elements)
         ),
       mermaid: mermaid,
@@ -257,7 +265,7 @@ defmodule SdmapWebmap.Uml do
       flow_boxes: MapSet.new(),
       class_flows: %{},
       builders: builders,
-      structures: structure_numbers(structures),
+      structures: structure_numbers,
       aspects: aspects,
       proceeds: proceeds,
       beans: beans,
@@ -309,14 +317,18 @@ defmodule SdmapWebmap.Uml do
 
     step.(7)
 
-    {structure_files, class_numbers} = structure_files(structures, used, env, input.shared)
+    structure_numbers = structure_numbers(structures, shown)
+
+    {structure_files, class_numbers} =
+      structure_files(structures, structure_numbers, used, env, input.shared)
+
     unlisted = unlisted(others.shadows, full_links, by_id)
 
-    data = %{ctx: ctx, structures: structure_numbers(structures)}
+    data = %{ctx: ctx, structures: structure_numbers}
 
     parts = %{
       map: map,
-      search: search(by_id, numbers, locations, unlisted),
+      search: search(by_id, shown, numbers, locations, unlisted),
       boxes: boxes,
       flows: flows,
       classes: classes,
@@ -506,8 +518,8 @@ defmodule SdmapWebmap.Uml do
 
   # The keys of the structures that boxes show: those that the contracts in
   # the regions of beans carry (see SdmapUml.Use), and those of the methods
-  # and the data models of the tables shown, in the order of their numbers.
-  defp structure_keys(numbers, boxes) do
+  # and the data models of the tables `shown`, in their order.
+  defp structure_keys(shown, boxes) do
     contracts =
       for {%Box{regions: %{} = regions}, _} <- boxes,
           region <- [regions.left, regions.right],
@@ -517,8 +529,7 @@ defmodule SdmapWebmap.Uml do
           uniq: true,
           do: key
 
-    ids = numbers |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
-    Enum.sort(contracts) ++ for(id <- ids, p <- ["method:", "table:"], do: p <> id)
+    Enum.sort(contracts) ++ for(id <- shown, p <- ["method:", "table:"], do: p <> id)
   end
 
   # The structures `made` and behind them those of `keys` that name one, each
@@ -530,12 +541,17 @@ defmodule SdmapWebmap.Uml do
     made ++ for {key, s} when s != nil <- Enum.zip(keys, found), do: {key, s}
   end
 
-  defp structure_numbers(structures),
-    do: structures |> Enum.with_index(1) |> Map.new(fn {{key, _}, n} -> {key, n} end)
+  # The number of each by its key. How many files they take comes from the
+  # elements shown: activities add structures to those that have numbers by then
+  # (see `structures/4`).
+  defp structure_numbers(structures, shown) do
+    range = shown |> length() |> div(@elements_for_file) |> Numbers.range()
+    structures |> Enum.map(&elem(&1, 0)) |> Numbers.of(range)
+  end
 
-  defp structure_files(structures, used, env, shared?) do
+  defp structure_files(structures, numbers, used, env, shared?) do
     structures
-    |> Enum.map(&elem(&1, 1))
+    |> Enum.map(fn {key, structure} -> {numbers[key], structure} end)
     |> Structures.files(used, env, &map_once(&1, env, shared?, &2))
   end
 
@@ -926,6 +942,12 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp json({:json, written}), do: written
+
+  defp json({:items, items}) do
+    pairs = for {n, item} <- items, do: ["\"", Integer.to_string(n), "\":", json(item)]
+    ["{", Enum.intersperse(pairs, ","), "}"]
+  end
+
   defp json({:list, items}), do: ["[", items |> Enum.map(&json/1) |> Enum.intersperse(","), "]"]
   defp json(value), do: CanonicalJson.encode!(value)
 
@@ -1018,7 +1040,8 @@ defmodule SdmapWebmap.Uml do
   # [direction, other element number, link type, heuristic]. A link to a
   # gRPC operation that the map shows as the same operation in another
   # namespace (see `SdmapUml.Build.same_operations/1`) goes to that one, once.
-  defp links(links, numbers, same) do
+  # `places` has the place of each number in the order of the names.
+  defp links(links, numbers, places, same) do
     number = fn id -> numbers[id] || numbers[same[id]] end
 
     links
@@ -1033,7 +1056,10 @@ defmodule SdmapWebmap.Uml do
       end
     end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {n, list} -> {n, list |> Enum.sort() |> Enum.uniq()} end)
+    |> Map.new(fn {n, list} ->
+      {n,
+       list |> Enum.uniq() |> Enum.sort_by(fn [way, to | rest] -> [way, places[to] | rest] end)}
+    end)
   end
 
   # The type of a link, of a dependency also its scope and when it holds, and
@@ -1464,7 +1490,7 @@ defmodule SdmapWebmap.Uml do
   defp request_tail([], _possible, _heuristic?, contracts, numbers) do
     [
       nil,
-      contracts |> Enum.map(&numbers[&1.id]) |> Enum.reject(&is_nil/1) |> Enum.sort(),
+      for(c <- Enum.sort_by(contracts, &{&1.name, &1.id}), n = numbers[c.id], do: n),
       Enum.any?(contracts, &(&1.type == "channel"))
     ]
   end
@@ -2048,9 +2074,12 @@ defmodule SdmapWebmap.Uml do
     end
   end
 
-  # Those calls, and the methods that run where code goes on to them.
-  defp named_calls(calls),
-    do: Activity.flat_calls(calls) ++ Enum.flat_map(calls, &proceeding/1)
+  # Those calls, and the methods that run where code goes on to them: how many
+  # these are is no number of an element.
+  defp named_calls(calls) do
+    direct = calls |> Activity.flat_calls() |> Enum.reject(&match?(["proceed" | _], &1))
+    direct ++ Enum.flat_map(calls, &proceeding/1)
+  end
 
   defp proceeding(["proceed", methods, _count]), do: methods
   defp proceeding(["step", _place, _text, calls, _mark]), do: Enum.flat_map(calls, &proceeding/1)
@@ -2533,17 +2562,17 @@ defmodule SdmapWebmap.Uml do
         do: id
   end
 
-  # The shown elements in number order: [name, type, key, path, member?],
-  # with each distinct path of box files listed once, and the numbers of
-  # the `unlisted` ones (see `unlisted/3`) in order, and what the `roots`
-  # are called by their box files.
-  defp search(by_id, numbers, locations, unlisted) do
-    entries = numbers |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
+  # The shown elements in the order of their names: [name, type, key, path,
+  # member?], with each distinct path of box files listed once, their
+  # `numbers`, those of the `unlisted` ones (see `unlisted/3`), and what the
+  # `roots` are called by their box files.
+  defp search(by_id, entries, numbers, locations, unlisted) do
     paths = entries |> Enum.map(&elem(locations[&1], 0)) |> Enum.uniq()
     path_index = paths |> Enum.with_index() |> Map.new()
 
     %{
       "paths" => paths,
+      "numbers" => Enum.map(entries, &numbers[&1]),
       "entries" =>
         for id <- entries do
           e = by_id[id]
