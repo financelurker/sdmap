@@ -3636,7 +3636,7 @@
   }
 
   // The condition of a decision as it stands above the way on: whole, on one
-  // line or two of about the same length, as the way in has room for two.
+  // line or two of about the same length.
   function conditionLines(nd) {
     var text = nd[6] || !nd[2] ? "computed" : nd[2], cols = Math.max(ACTIVITY_COLS, Math.ceil(text.length / 2)), lines;
     // The parentheses of a call stay with its name.
@@ -3650,10 +3650,17 @@
     return (Math.max(lines[0].length, (lines[1] || "").length) + 2) * metrics.char_width + metrics.padding;
   }
 
+  // What its second line adds to the way in, so that the guard of the
+  // decision above keeps its place; a group starts with that of its head.
+  function conditionRoom(nd) {
+    nd = nd.__head || nd;
+    return nd[0] === "decision" ? (conditionLines(nd).length - 1) * metrics.line_height : 0;
+  }
+
   // Where it stands: right or left of the decision, whose node `m` it is or
   // at the top of whose group.
   function conditionBox(nd, m, left) {
-    var p = metrics.padding, s = nodeSize(nd), w = conditionWidth(nd) - p, h = (conditionLines(nd).length - 1) * metrics.line_height + 0.8 * metrics.font_size;
+    var p = metrics.padding, s = nodeSize(nd), w = conditionWidth(nd) - p, h = (conditionLines(nd).length - 0.2) * metrics.line_height;
     return { x: m.x + (left ? -1 : 1) * (s[0] / 2 + p + w / 2), y: m.y - m.h / 2 + s[1] / 2 - p - h / 2, w: w, h: h };
   }
 
@@ -3709,6 +3716,7 @@
         if (o && o[1] === q[1] && Math.min(o[0], q[0]) + dx < under[1] && Math.max(o[0], q[0]) + dx > under[0]) first = Math.max(first, top + top - gap / 2 - q[1] - dy);
       });
     });
+    first += conditionRoom(a.nodes[g.entry[1]]);
     dy += first - top;
     var b = { geo: { nodes: {}, edges: [], objects: [] }, ends: [], minX: bx, maxX: bx, maxY: top };
     var grow = function (x1, y2, x2) { b.minX = Math.min(b.minX, x1); b.maxX = Math.max(b.maxX, x2); b.maxY = Math.max(b.maxY, y2); };
@@ -4028,8 +4036,9 @@
     var nodePad = {};
     a.regions.forEach(function (r, ri) { r[0].forEach(function (v) { nodePad[v] = Math.max(nodePad[v] || 0, regionPad[ri]); }); });
     // A gap between layers grows by the outlines round the nodes above
-    // and below it, and by the edges that turn in it, so that each has a
-    // track of its own (see "Tracks" below).
+    // and below it, by the second line of a condition below it, and by the
+    // edges that turn in it, so that each has a track of its own (see
+    // "Tracks" below).
     var turning = [];
     for (i = 0; i <= maxLayer; i++) turning.push(0);
     segs.forEach(function (sg) { if (Math.abs(alongBar(sg[0], xs[sg[1]]) - alongBar(sg[1], xs[sg[0]])) > 1e-6) turning[layer[sg[0]]]++; });
@@ -4038,6 +4047,9 @@
       row.forEach(function (v) { if (v < n) m2 = Math.max(m2, nodePad[v] || 0); });
       return m2;
     };
+    var roomAbove = function (row) {
+      return row.reduce(function (m2, v) { return v < n ? Math.max(m2, conditionRoom(nodes[v])) : m2; }, 0);
+    };
     var y0 = 0, rowTop = [], rowBottom = [];
     for (i = 0; i <= maxLayer; i++) {
       var rowH = 0;
@@ -4045,7 +4057,7 @@
       rows[i].forEach(function (v) { ys[v] = y0 + rowH / 2; });
       rowTop.push(y0);
       rowBottom.push(y0 + rowH);
-      var more = padIn(rows[i]) + (i < maxLayer ? padIn(rows[i + 1]) : 0) + Math.max(0, turning[i] - 2) * lh / 2;
+      var more = padIn(rows[i]) + (i < maxLayer ? padIn(rows[i + 1]) + roomAbove(rows[i + 1]) : 0) + Math.max(0, turning[i] - 2) * lh / 2;
       y0 += rowH + GAP_Y + more;
     }
     var minX = Infinity, maxX = -Infinity;
@@ -4349,7 +4361,7 @@
       }
       // Between the outlines of regions that reach into the gap.
       var b0 = cy0 + rowBottom[+gk], b1 = +gk < maxLayer ? cy0 + rowTop[+gk + 1] : b0 + GAP_Y;
-      var base = b0, end = b1 - 0.25 * GAP_Y;
+      var lowest = b1 - 0.25 * GAP_Y - (+gk < maxLayer ? roomAbove(rows[+gk + 1]) : 0), base = b0, end = lowest;
       lay.regions.forEach(function (rg) {
         rg.boxes.forEach(function (b) {
           var low = b[1] + b[3];
@@ -4357,10 +4369,10 @@
           if (b[1] > b0 && b[1] < b1) end = Math.min(end, b[1] - p / 2);
         });
       });
-      if (end - base < lh / 2) { base = b0; end = b1 - 0.25 * GAP_Y; }
+      if (end - base < lh / 2) { base = b0; end = lowest; }
       best.forEach(function (gi, t) {
         // The lowest quarter of the gap stays free for the guards above
-        // the nodes below.
+        // the nodes below, as does the room of a second line there.
         var y = base + (end - base) * (t + 1) / (m + 1);
         groups[gi].segs.forEach(function (sg) {
           var ys2 = Math.min(Math.max(y, sg.first || -Infinity), b1 - lh / 2);
