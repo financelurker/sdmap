@@ -86,22 +86,12 @@ defmodule SdmapGrpcSpring.Uses do
       methods_of: methods_of
     }
 
-    linked = linked(links, by_id)
+    linked = SdmapSdk.Grpc.linked(links, by_id)
 
     (services(index) ++ clients(index))
     |> Enum.reject(&MapSet.member?(linked, {&1.method.id, &1.rpc["address"]}))
     |> Enum.uniq()
     |> Enum.sort_by(&{&1.rpc["address"], &1.method.key, &1.link, &1.client || ""})
-  end
-
-  # Methods that earlier analyzers already linked to a gRPC method.
-  defp linked(links, by_id) do
-    for l <- links,
-        l.type in ["exposes", "requests"],
-        %{attributes: %{"contract" => %{"technology" => "grpc", "address" => address}}} <-
-          [by_id[l.to]],
-        into: MapSet.new(),
-        do: {l.from, address}
   end
 
   defp methods(index, class), do: Map.get(index.methods_of, class.id, [])

@@ -143,7 +143,7 @@ defmodule SdmapSpring.Grpc do
         do: services(java, classes) ++ clients(java, classes, read),
         else: []
 
-    linked = linked(java, links)
+    linked = SdmapSdk.Grpc.linked(links, java.by_id)
 
     (found ++ others)
     |> Enum.reject(&MapSet.member?(linked, {&1.method.id, &1.rpc["address"]}))
@@ -151,16 +151,6 @@ defmodule SdmapSpring.Grpc do
     |> Enum.sort_by(
       &{&1.rpc["address"], &1.method.key, &1.link, &1.channel || "", &1[:target] || ""}
     )
-  end
-
-  # Methods that earlier analyzers already linked to a gRPC method.
-  defp linked(java, links) do
-    for l <- links,
-        l.type in ["exposes", "requests"],
-        %{attributes: %{"contract" => %{"technology" => "grpc", "address" => address}}} <-
-          [java.by_id[l.to]],
-        into: MapSet.new(),
-        do: {l.from, address}
   end
 
   ## Services

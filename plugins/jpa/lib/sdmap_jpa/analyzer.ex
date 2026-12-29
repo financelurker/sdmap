@@ -535,7 +535,7 @@ defmodule SdmapJpa.Analyzer do
 
   # The artifact's bytes, entries and classpath root, or nil.
   defp archive(artifact, read) do
-    with prefix when is_binary(prefix) <- classpath_root(artifact),
+    with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
          {:ok, bytes} <- read.(artifact.source, "artifact"),
          {:ok, entries, _problems} <- Zip.entries(bytes) do
       %{bytes: bytes, entries: entries, prefix: prefix}
@@ -546,7 +546,7 @@ defmodule SdmapJpa.Analyzer do
 
   # The application's configuration in the artifact, or nil.
   defp config(nil), do: nil
-  defp config(a), do: Values.read(config_files(a.bytes, a.entries, a.prefix))
+  defp config(a), do: Values.read_archive(a.bytes, a.entries, a.prefix)
 
   # The XML mapping files of the artifact, in the order of
   # `OrmXml.paths/1`.
@@ -609,24 +609,6 @@ defmodule SdmapJpa.Analyzer do
 
       _ ->
         :none
-    end
-  end
-
-  defp config_files(bytes, entries, prefix) do
-    for e <- entries,
-        String.starts_with?(e.name, prefix),
-        path = String.replace_prefix(e.name, prefix, ""),
-        SdmapSpringConfig.config_file(path) != :error,
-        {:ok, content} <- [Zip.read(bytes, e)],
-        do: %{path: path, entry: e.name, content: content}
-  end
-
-  defp classpath_root(artifact) do
-    case artifact.attributes["layout"] do
-      "spring-boot" -> "BOOT-INF/classes/"
-      "war" -> "WEB-INF/classes/"
-      "ear" -> nil
-      _ -> ""
     end
   end
 

@@ -72,7 +72,7 @@ defmodule SdmapGrpcSpring.Analyzer do
 
   alias SdmapGrpcSpring.{Interceptors, Uses}
   alias SdmapJavaArchive.Zip
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
+  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Link}
   alias SdmapSpec.Contract
   alias SdmapSpringConfig.Values
 
@@ -202,7 +202,9 @@ defmodule SdmapGrpcSpring.Analyzer do
         @empty
 
       uses ->
-        case config(artifact, input.read, limits) do
+        read = fn -> input.read.(artifact.source, "artifact") end
+
+        case Values.read_artifact(artifact.attributes["layout"], read, limits) do
           {:ok, values} ->
             build(artifact, uses, values, by_id, input.links, interceptors(elements))
 
@@ -216,40 +218,6 @@ defmodule SdmapGrpcSpring.Analyzer do
                 ]
             }
         end
-    end
-  end
-
-  ## Configuration
-
-  defp config(artifact, read, limits) do
-    case classpath_root(artifact) do
-      nil ->
-        {:ok, Values.read([])}
-
-      prefix ->
-        with {:ok, bytes} <- read.(artifact.source, "artifact"),
-             {:ok, entries, _problems} <- Zip.entries(bytes, limits) do
-          {:ok, Values.read(config_files(bytes, entries, prefix))}
-        end
-    end
-  end
-
-  defp config_files(bytes, entries, prefix) do
-    for e <- entries,
-        String.starts_with?(e.name, prefix),
-        path = String.replace_prefix(e.name, prefix, ""),
-        SdmapSpringConfig.config_file(path) != :error,
-        {:ok, content} <- [Zip.read(bytes, e)],
-        do: %{path: path, entry: e.name, content: content}
-  end
-
-  # An EAR holds its classes in its modules, which have maps of their own.
-  defp classpath_root(artifact) do
-    case artifact.attributes["layout"] do
-      "spring-boot" -> "BOOT-INF/classes/"
-      "war" -> "WEB-INF/classes/"
-      "ear" -> nil
-      _ -> ""
     end
   end
 
@@ -296,7 +264,7 @@ defmodule SdmapGrpcSpring.Analyzer do
 
   defp build(artifact, uses, values, by_id, existing, interceptors) do
     profiles = Values.profiles(values)
-    servers = server_namespaces(values, profiles)
+    servers = Values.namespaces(values)
 
     found =
       for use <- uses,
@@ -309,7 +277,15 @@ defmodule SdmapGrpcSpring.Analyzer do
     operations =
       for {{namespace, address} = key, [first | _] = group} <- groups,
           into: %{},
-          do: {key, operation(artifact, namespace, address, first.use, group)}
+          do:
+            {key,
+             SdmapSdk.Grpc.operation(
+               artifact,
+               namespace,
+               address,
+               first.use.rpc["streaming"],
+               Enum.flat_map(group, & &1.from)
+             )}
 
     links =
       for {key, group} <- groups,
@@ -329,7 +305,14 @@ defmodule SdmapGrpcSpring.Analyzer do
           do: e
 
     all = Map.merge(by_id, Map.new(elements, &{&1.id, &1}))
-    carries = carries(groups, operations, elements, all)
+
+    carries =
+      SdmapSdk.Grpc.carries_of_new(
+        for({key, [first | _]} <- groups, do: {operations[key], first.use.rpc}),
+        elements,
+        all
+      )
+
     {services, represents} = SdmapSdk.Grpc.services(artifact, links, all, existing)
     represented = SdmapSdk.Grpc.representatives(all, existing)
 
@@ -351,19 +334,6 @@ defmodule SdmapGrpcSpring.Analyzer do
           carries ++ represents ++ builds ++ intercepts(artifact, interceptors, uses, names, all),
       diagnostics: []
     }
-  end
-
-  # The messages that each new operation takes and gives, as `grpc_java`
-  # recorded them.
-  defp carries(groups, operations, new, by_id) do
-    created = MapSet.new(new, & &1.id)
-
-    for {key, [first | _]} <- groups,
-        op = operations[key],
-        MapSet.member?(created, op.id),
-        rpc = first.use.rpc,
-        link <- SdmapSdk.Grpc.carries(op, rpc["request"], rpc["response"], by_id),
-        do: link
   end
 
   ## Interceptors
@@ -423,7 +393,7 @@ defmodule SdmapGrpcSpring.Analyzer do
       if Enum.any?(uses, &(&1.link == "exposes")) do
         case Values.resolve_profile(values, "default", "${grpc.server.port:9090}") do
           {:ok, port, sources} ->
-            [SdmapSdk.Grpc.server("grpc_spring", port, resolved_from("port", sources))]
+            [SdmapSdk.Grpc.server("grpc_spring", port, Values.resolved_from("port", sources))]
 
           {:error, _} ->
             [SdmapSdk.Grpc.server("grpc_spring", nil, [])]
@@ -471,28 +441,10 @@ defmodule SdmapGrpcSpring.Analyzer do
 
     Enum.find_value(keys, {fallback, []}, fn key ->
       case Values.resolve_profile(values, profile, "${#{key}}") do
-        {:ok, address, sources} -> {address, resolved_from("target", sources)}
+        {:ok, address, sources} -> {address, Values.resolved_from("target", sources)}
         {:error, _} -> nil
       end
     end)
-  end
-
-  # The namespaces of the application's own services, one per distinct
-  # namespace over the profiles, with the keys they came from.
-  defp server_namespaces(values, profiles) do
-    profiles
-    |> Enum.map(fn profile ->
-      case Values.resolve_profile(values, profile, "${spring.application.name}") do
-        {:ok, name, sources} ->
-          {Contract.namespace(String.trim(name)), resolved_from("namespace", sources)}
-
-        {:error, _} ->
-          {nil, []}
-      end
-    end)
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.map(fn {namespace, froms} -> {namespace, List.flatten(froms)} end)
-    |> Enum.sort_by(&(elem(&1, 0) || ""))
   end
 
   defp namespaces(%{client: nil}, _values, _profiles, servers), do: servers
@@ -518,48 +470,11 @@ defmodule SdmapGrpcSpring.Analyzer do
     Enum.find_value(keys, {Contract.grpc_namespace(name), []}, fn key ->
       case Values.resolve_profile(values, profile, "${#{key}}") do
         {:ok, address, sources} ->
-          {Contract.grpc_namespace(address), resolved_from("namespace", sources)}
+          {Contract.grpc_namespace(address), Values.resolved_from("namespace", sources)}
 
         {:error, _} ->
           nil
       end
     end)
-  end
-
-  defp resolved_from(part, sources) do
-    for s <- sources,
-        do: %{"part" => part, "key" => s.key, "file" => s.file, "profile" => s.profile}
-  end
-
-  defp operation(artifact, namespace, address, use, group) do
-    [service, method] = String.split(address, "/", parts: 2)
-
-    resolved =
-      group
-      |> Enum.flat_map(& &1.from)
-      |> Enum.uniq()
-      |> Enum.sort_by(&{&1["part"], &1["key"], &1["file"], &1["profile"]})
-
-    Element.new("operation", artifact.source, Contract.key("grpc", namespace, address),
-      name: SdmapSdk.Grpc.names(address)["short_name"],
-      parent: artifact.id,
-      layers: ["grpc"],
-      attributes:
-        compact(%{
-          "contract" => Contract.attribute("call", "grpc", namespace, address),
-          "resolved_from" => resolved,
-          "grpc" =>
-            compact(%{
-              "service" => service,
-              "method" => method,
-              "streaming" => use.rpc["streaming"]
-            })
-        })
-        |> Map.merge(SdmapSdk.Grpc.names(address))
-    )
-  end
-
-  defp compact(map) do
-    map |> Enum.reject(fn {_, v} -> is_nil(v) or v == [] end) |> Map.new()
   end
 end

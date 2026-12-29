@@ -11,7 +11,7 @@ Software Documentation Map plugins `spring` and `jpa`:
 | Module | Does |
 |---|---|
 | `SdmapSpringConfig` | Spring's conventions: which files hold configuration (`application[-profile].properties/.yml/.yaml`, also in `config/`), the keys of `${…}` placeholders and of `@ConfigurationProperties` fields |
-| `SdmapSpringConfig.Values` | The values of the configuration files per profile, by the specification's rules for configuration values; secret keys keep only their shape |
+| `SdmapSpringConfig.Values` | The values of the configuration files per profile, by the specification's rules for configuration values; secret keys keep only their shape. Also reads those of an archive, and gives the namespace of the application |
 | `SdmapSpringConfig.Yaml` | A tolerant reader of the YAML subset used in configuration files |
 
 It uses the `.properties` reader of [`sdmap_java_archive`](../java_archive/).

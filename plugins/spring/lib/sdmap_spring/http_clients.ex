@@ -357,7 +357,9 @@ defmodule SdmapSpring.HttpClients do
           http_method: http,
           namespace: namespace,
           path: path,
-          resolved_from: from("address", sources) ++ from("namespace", base_sources)
+          resolved_from:
+            ConfigValues.resolved_from("address", sources) ++
+              ConfigValues.resolved_from("namespace", base_sources)
         }
       end
 
@@ -391,9 +393,4 @@ defmodule SdmapSpring.HttpClients do
     do: for({url, sources} <- bases, do: {url.host, Web.join(url.path, path), sources})
 
   defp strip(path), do: path |> String.split(["?", "#"], parts: 2) |> hd()
-
-  defp from(part, sources) do
-    for s <- sources,
-        do: %{"part" => part, "key" => s.key, "file" => s.file, "profile" => s.profile}
-  end
 end

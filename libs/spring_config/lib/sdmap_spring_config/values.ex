@@ -35,8 +35,8 @@ defmodule SdmapSpringConfig.Values do
   the snapshot.
   """
 
-  alias SdmapJavaArchive.Properties
-  alias SdmapSpec.ConfigValue
+  alias SdmapJavaArchive.{Properties, Zip}
+  alias SdmapSpec.{ConfigValue, Contract}
   alias SdmapSpringConfig, as: Config
   alias SdmapSpringConfig.Yaml
 
@@ -103,6 +103,45 @@ defmodule SdmapSpringConfig.Values do
         secrets: Map.put(acc.secrets, profile, secrets)
       }
     end)
+  end
+
+  @doc """
+  Reads the configuration files of an archive: those among its `entries`
+  below the classpath root `root` (`SdmapJavaArchive.Zip.classpath_root/1`).
+  """
+  @spec read_archive(binary(), [Zip.entry()], String.t()) :: t()
+  def read_archive(bytes, entries, root) do
+    files =
+      for e <- entries,
+          String.starts_with?(e.name, root),
+          path = String.replace_prefix(e.name, root, ""),
+          Config.config_file(path) != :error,
+          {:ok, content} <- [Zip.read(bytes, e)],
+          do: %{path: path, entry: e.name, content: content}
+
+    read(files)
+  end
+
+  @doc """
+  Reads the configuration files of an artifact with the layout `layout`,
+  whose bytes `read` gives. An EAR has none of its own.
+  """
+  @spec read_artifact(
+          String.t() | nil,
+          (-> {:ok, binary()} | {:error, reason}),
+          Zip.limits()
+        ) :: {:ok, t()} | {:error, reason | term()}
+        when reason: term()
+  def read_artifact(layout, read, limits) do
+    case Zip.classpath_root(layout) do
+      nil ->
+        {:ok, read([])}
+
+      root ->
+        with {:ok, bytes} <- read.(),
+             {:ok, entries, _problems} <- Zip.entries(bytes, limits),
+             do: {:ok, read_archive(bytes, entries, root)}
+    end
   end
 
   defp profile_map(maps, profile), do: Map.get(maps, profile, %{})
@@ -275,6 +314,44 @@ defmodule SdmapSpringConfig.Values do
   def resolve_profile(config, profile, text) do
     with {:ok, value, sources} <- resolve_in(config, profile, text, [], 0),
          do: {:ok, value, sort_sources(sources)}
+  end
+
+  @doc """
+  The namespace of the application's own contracts in one profile, its
+  name (`spring.application.name`), with the sources it was resolved from;
+  `{nil, []}` if it has none.
+  """
+  @spec namespace(t(), String.t()) :: {String.t() | nil, [source()]}
+  def namespace(config, profile) do
+    case resolve_profile(config, profile, "${spring.application.name}") do
+      {:ok, name, sources} -> {Contract.namespace(String.trim(name)), sources}
+      {:error, _} -> {nil, []}
+    end
+  end
+
+  @doc """
+  The namespaces of the application's own contracts, one per distinct
+  namespace over the profiles, sorted, each with where it came from
+  (`resolved_from/2`).
+  """
+  @spec namespaces(t()) :: [{String.t() | nil, [%{String.t() => String.t()}]}]
+  def namespaces(config) do
+    config
+    |> profiles()
+    |> Enum.map(&namespace(config, &1))
+    |> Enum.group_by(&elem(&1, 0), &resolved_from("namespace", elem(&1, 1)))
+    |> Enum.map(fn {namespace, froms} -> {namespace, List.flatten(froms)} end)
+    |> Enum.sort_by(&(elem(&1, 0) || ""))
+  end
+
+  @doc """
+  The entries of the attribute `resolved_from` for the `part` of a
+  contract (such as `namespace`) that was resolved from `sources`.
+  """
+  @spec resolved_from(String.t(), [source()]) :: [%{String.t() => String.t()}]
+  def resolved_from(part, sources) do
+    for s <- sources,
+        do: %{"part" => part, "key" => s.key, "file" => s.file, "profile" => s.profile}
   end
 
   defp candidates(config, fun) do

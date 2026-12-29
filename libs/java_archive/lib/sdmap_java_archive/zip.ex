@@ -93,6 +93,23 @@ defmodule SdmapJavaArchive.Zip do
     end
   end
 
+  @doc """
+  Where an application's own classes and resources start in an archive
+  with the layout `layout` (the attribute `layout` of its artifact): the
+  folder of a Spring Boot JAR or a WAR, `""` for a plain JAR, or `nil` for
+  an EAR, which holds them in its modules.
+
+      iex> SdmapJavaArchive.Zip.classpath_root("spring-boot")
+      "BOOT-INF/classes/"
+      iex> SdmapJavaArchive.Zip.classpath_root("ear")
+      nil
+  """
+  @spec classpath_root(String.t() | nil) :: String.t() | nil
+  def classpath_root("spring-boot"), do: "BOOT-INF/classes/"
+  def classpath_root("war"), do: "WEB-INF/classes/"
+  def classpath_root("ear"), do: nil
+  def classpath_root(_layout), do: ""
+
   @doc "Reads the uncompressed content of an entry and checks its CRC-32."
   @spec read(binary(), entry()) :: {:ok, binary()} | {:error, atom()}
   def read(archive, entry) do

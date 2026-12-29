@@ -9,6 +9,8 @@ defmodule SdmapJavaArchive.ZipTest do
 
   alias SdmapJavaArchive.Zip
 
+  doctest Zip, only: [classpath_root: 1]
+
   test "lists and reads the entries of a JAR, sorted, without directories" do
     jar = fixture()
     assert {:ok, entries, []} = Zip.entries(jar)

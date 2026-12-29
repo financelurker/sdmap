@@ -5,6 +5,7 @@ defmodule SdmapSpringConfig.ValuesTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
+  alias SdmapJavaArchive.Zip
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   doctest SdmapSpringConfig
@@ -134,6 +135,67 @@ defmodule SdmapSpringConfig.ValuesTest do
     refute inspect(config) =~ "t0k3n"
     refute inspect(config) =~ "fallback"
     refute inspect(config) =~ "jdbc"
+  end
+
+  defp archive(files) do
+    files = for {name, content} <- files, do: {String.to_charlist(name), content}
+    {:ok, {_, bytes}} = :zip.create(~c"app.jar", files, [:memory])
+    bytes
+  end
+
+  test "read_artifact/3 reads the files below the classpath root of the layout" do
+    jar =
+      archive([
+        {"application.properties", "at=root\n"},
+        {"BOOT-INF/classes/application.properties", "at=boot\n"},
+        {"BOOT-INF/classes/other.properties", "other=1\n"},
+        {"WEB-INF/classes/config/application.yml", "at: war\n"}
+      ])
+
+    at = fn layout ->
+      {:ok, config} =
+        ConfigValues.read_artifact(layout, fn -> {:ok, jar} end, Zip.default_limits())
+
+      assert ConfigValues.value(config, "other") == []
+      for c <- ConfigValues.value(config, "at"), do: {c.value, hd(c.sources).file}
+    end
+
+    assert at.("jar") == [{"root", "application.properties"}]
+    assert at.("spring-boot") == [{"boot", "BOOT-INF/classes/application.properties"}]
+    assert at.("war") == [{"war", "WEB-INF/classes/config/application.yml"}]
+    assert at.("ear") == []
+  end
+
+  test "read_artifact/3 passes on why an artifact cannot be read" do
+    limits = Zip.default_limits()
+    assert ConfigValues.read_artifact("jar", fn -> {:error, :gone} end, limits) == {:error, :gone}
+    assert {:error, _} = ConfigValues.read_artifact("jar", fn -> {:ok, "no archive"} end, limits)
+  end
+
+  test "namespaces/1 gives each namespace of the profiles once, with where it came from" do
+    config =
+      read([
+        {"application.properties", "spring.application.name=${app}\napp= shop \n"},
+        {"application-dev.properties", "app=shop\n"},
+        {"application-test.properties", "spring.application.name=-\n"}
+      ])
+
+    from = &%{"part" => "namespace", "key" => &1, "file" => "B/" <> &2, "profile" => &3}
+    name = from.("spring.application.name", "application.properties", "default")
+
+    assert ConfigValues.namespaces(config) == [
+             {nil, [from.("spring.application.name", "application-test.properties", "test")]},
+             {"shop",
+              [
+                from.("app", "application.properties", "default"),
+                name,
+                from.("app", "application-dev.properties", "dev"),
+                name
+              ]}
+           ]
+
+    assert ConfigValues.namespaces(read([])) == [{nil, []}]
+    assert ConfigValues.namespace(read([]), "default") == {nil, []}
   end
 
   property "the order of the files does not change the result" do
