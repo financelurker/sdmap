@@ -76,7 +76,28 @@ defmodule SdmapCliAcrossTest do
     }
   }
 
-  defp frameworks do
+  # Two applications that hand data over by contracts: orders pays at
+  # payments with an order as the body, and tells payments by a message.
+  @data %{
+    "orders" => %{
+      client: {"payments", ~s|PostExchange("/payments/{id}")|, "void", "pay"},
+      publishes: "orders.paid",
+      listens: nil,
+      endpoint: {"/orders", ~s|PostMapping("/{id}/pay")|, "pay"},
+      services: nil,
+      body: {"Order", "Long id; String total; String note;"}
+    },
+    "payments" => %{
+      client: nil,
+      publishes: nil,
+      listens: "orders.paid",
+      endpoint: {"/payments", ~s|PostMapping("/{id}")|, "pay"},
+      services: %{"http" => ["payments"]},
+      body: {"Payment", "Long id; String total; String currency;"}
+    }
+  }
+
+  defp frameworks(app) do
     annotation = fn class, members ->
       name = class |> String.split(".") |> List.last()
 
@@ -85,17 +106,24 @@ defmodule SdmapCliAcrossTest do
          "public @interface #{name} { #{members} }"}
     end
 
-    [
-      annotation.("#{@spring}.stereotype.Service", ""),
-      annotation.("#{@spring}.web.bind.annotation.RestController", ""),
-      annotation.(
-        "#{@spring}.web.service.annotation.HttpExchange",
-        ~s|String value() default ""; String url() default "";|
-      ),
-      annotation.("#{@spring}.kafka.annotation.KafkaListener", ~s|String[] topics() default {};|),
-      {"#{@spring}.kafka.core.KafkaTemplate",
-       "public class KafkaTemplate<K, V> { public Object send(String t, V v) { return null; } }"}
-    ] ++
+    if(Map.has_key?(app, :body),
+      do: [annotation.("#{@spring}.web.bind.annotation.RequestBody", "")],
+      else: []
+    ) ++
+      [
+        annotation.("#{@spring}.stereotype.Service", ""),
+        annotation.("#{@spring}.web.bind.annotation.RestController", ""),
+        annotation.(
+          "#{@spring}.web.service.annotation.HttpExchange",
+          ~s|String value() default ""; String url() default "";|
+        ),
+        annotation.(
+          "#{@spring}.kafka.annotation.KafkaListener",
+          ~s|String[] topics() default {};|
+        ),
+        {"#{@spring}.kafka.core.KafkaTemplate",
+         "public class KafkaTemplate<K, V> { public Object send(String t, V v) { return null; } }"}
+      ] ++
       for(
         name <- ~w(RequestMapping GetMapping PostMapping PathVariable),
         do:
@@ -112,6 +140,12 @@ defmodule SdmapCliAcrossTest do
     p = "com.#{map}"
     path = "@#{@spring}.web.bind.annotation.PathVariable(\"id\") Long id"
 
+    # An application with a body sends and takes it, and sends and listens
+    # to it as the message.
+    {body, body_class, message} = body(p, app)
+
+    path_body = path <> body
+
     client =
       case app.client do
         nil ->
@@ -123,7 +157,7 @@ defmodule SdmapCliAcrossTest do
              ~s"""
              @#{@spring}.web.service.annotation.HttpExchange(url = "http://#{host}")
              public interface Client {
-               @#{@spring}.web.service.annotation.#{exchange} #{type} #{verb}(#{path});
+               @#{@spring}.web.service.annotation.#{exchange} #{type} #{verb}(#{path_body});
              }
              """}
           ]
@@ -134,8 +168,8 @@ defmodule SdmapCliAcrossTest do
     calls =
       Enum.join(
         [
-          if(app.client, do: "client.#{elem(app.client, 3)}(id);"),
-          if(app.publishes, do: ~s|kafka.send("#{app.publishes}", "" + id);|)
+          if(app.client, do: "client.#{elem(app.client, 3)}(#{args(app)});"),
+          if(app.publishes, do: ~s|kafka.send("#{app.publishes}", #{sent(app, message)});|)
         ]
         |> Enum.reject(&is_nil/1),
         " "
@@ -144,7 +178,7 @@ defmodule SdmapCliAcrossTest do
     fields =
       if(app.client, do: "Client client; ", else: "") <>
         if(app.publishes,
-          do: "#{@spring}.kafka.core.KafkaTemplate<String, String> kafka; ",
+          do: "#{@spring}.kafka.core.KafkaTemplate<String, #{message}> kafka; ",
           else: ""
         )
 
@@ -160,13 +194,14 @@ defmodule SdmapCliAcrossTest do
              @#{@spring}.stereotype.Service public class Listener {
                Work work;
                @#{@spring}.kafka.annotation.KafkaListener(topics = "#{topic}")
-               public void on(String m) { work.run(Long.valueOf(m)); }
+               public void on(#{message} m) { work.run(#{received(app)}); }
              }
              """}
           ]
       end
 
-    client ++
+    body_class ++
+      client ++
       listener ++
       [
         {"#{p}.Work",
@@ -176,11 +211,27 @@ defmodule SdmapCliAcrossTest do
          import #{@spring}.web.bind.annotation.*;
          @RestController @RequestMapping("#{base}") public class Api {
            Work work;
-           @#{mapping} public void #{method}(#{path}) { work.run(id); }
+           @#{mapping} public void #{method}(#{path_body}) { work.run(id); }
          }
          """}
       ]
   end
+
+  defp body(p, %{body: {name, fields}}) do
+    {", @#{@spring}.web.bind.annotation.RequestBody #{p}.#{name} body",
+     [{"#{p}.#{name}", "public class #{name} { public #{fields} }"}], "#{p}.#{name}"}
+  end
+
+  defp body(_p, _app), do: {"", [], "String"}
+
+  defp args(%{body: {name, _}}), do: "id, new #{name}()"
+  defp args(_app), do: "id"
+
+  defp sent(%{body: {name, _}}, _message), do: "new #{name}()"
+  defp sent(_app, _message), do: ~s|"" + id|
+
+  defp received(%{body: _}), do: "m.id"
+  defp received(_app), do: "Long.valueOf(m)"
 
   defp add_maps(dir, apps \\ @apps) do
     home = Path.join(dir, "home")
@@ -193,7 +244,7 @@ defmodule SdmapCliAcrossTest do
       root = Path.join(dir, map)
 
       files =
-        for {class, code} <- frameworks() ++ sources(map, app) do
+        for {class, code} <- frameworks(app) ++ sources(map, app) do
           path = Path.join([root, "src", String.replace(class, ".", "/") <> ".java"])
           File.mkdir_p!(Path.dirname(path))
           [_, package] = Regex.run(~r/^(.*)\.[^.]+$/, class)
@@ -489,5 +540,54 @@ defmodule SdmapCliAcrossTest do
 
     assert {2, "", only} = run(["query", "chain", "x", "--from-map", "orders"])
     assert only =~ "query chain has no option --from-map"
+  end
+
+  test "the same data in other maps, proven by the contracts that carry it", %{tmp_dir: dir} do
+    add_maps(dir, @data)
+    for map <- ["orders", "payments"], do: assert({0, _, _} = run(["run", map]))
+
+    assert {0, order, _} = run(["query", "similar", "unit:com.orders.Order", "--map", "orders"])
+    golden("similar-orders.txt", order)
+
+    # Both ways: payments names the order of orders, by the body it takes
+    # and by the message it listens to.
+    assert {0, payment, _} =
+             run(["query", "similar", "unit:com.payments.Payment", "--map", "payments"])
+
+    assert payment =~ "map orders"
+    assert payment =~ "«http» POST /payments/{id}"
+    assert payment =~ "fields id=id, total=total"
+
+    assert {0, json, _} =
+             run([
+               "query",
+               "similar",
+               "unit:com.payments.Payment",
+               "--map",
+               "payments",
+               "--format",
+               "json"
+             ])
+
+    across = for %{"other_map" => "orders"} = r <- JSON.decode!(json)["results"], do: r
+    assert [%{"proven" => "across", "fields" => [["id", "id"], ["total", "total"]]}] = across
+
+    assert {0, table, _} =
+             run([
+               "diagram",
+               "structure",
+               "unit:com.orders.Order",
+               "--similar",
+               "--map",
+               "orders"
+             ])
+
+    golden("similar-orders-table.txt", table)
+
+    # --no-cross keeps to the map.
+    assert {0, alone, _} =
+             run(["query", "similar", "unit:com.orders.Order", "--map", "orders", "--no-cross"])
+
+    refute alone =~ "across"
   end
 end
