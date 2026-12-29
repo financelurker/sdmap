@@ -1496,6 +1496,8 @@ defmodule SdmapSpring.AnalyzerTest do
 
       persisted = lifecycle(["io.sdmap.shop.catalog.Tag"], ["persist"])
       list = "(Ljava/util/List;)V"
+      # Only for the elements of a list that may be empty.
+      each = Map.merge(persisted, %{"heuristic" => true, "runs" => "possible"})
 
       assert for(
                {"TagImport#" <> method, table, attributes} <- writes,
@@ -1516,9 +1518,9 @@ defmodule SdmapSpring.AnalyzerTest do
                {"either(Z)V", "product_tag", %{"heuristic" => true}},
                {"either(Z)V", "tag", persisted},
                {"first()V", "tag", persisted},
-               {"persistAll" <> list, "tag", Map.put(persisted, "heuristic", true)},
+               {"persistAll" <> list, "tag", each},
                # `given.forEach(this::write)`: the elements that the list declares.
-               {"writeAll" <> list, "tag", Map.put(persisted, "heuristic", true)}
+               {"writeAll" <> list, "tag", each}
              ]
 
       # The caller names the class that `load` finds.

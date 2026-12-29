@@ -83,6 +83,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Conditional` finds the lambdas and method references that
+  may not run, since the code that gets them runs them only for a value or an
+  element. `SdmapJavaArchive.Later.only_on/2` knows such calls of collections,
+  maps and streams.
 - `SdmapJavaArchive.Concurrent` finds the methods that start what they get,
   also through other methods, and marks the calls that pass them a lambda or a
   new object. It knows the futures of Guava and the asynchronous calls of

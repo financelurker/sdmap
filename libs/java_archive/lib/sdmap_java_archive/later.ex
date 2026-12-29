@@ -7,7 +7,8 @@ defmodule SdmapJavaArchive.Later do
   runs these: a `Thread` runs its code when it is started, a `FutureTask`
   when it is run, a `CyclicBarrier` when it is awaited, and the callbacks of
   a `CompletableFuture` when it completes. Others run a function at once,
-  but only if they have a value, or none, such as an `Optional`.
+  but only if they have a value, or none, such as an `Optional`, or for each of
+  their elements, such as a list or a stream.
   """
 
   alias SdmapJavaArchive.Descriptor
@@ -48,6 +49,12 @@ defmodule SdmapJavaArchive.Later do
 
   @optional ~w(java.util.Optional java.util.OptionalDouble java.util.OptionalInt
                java.util.OptionalLong)
+  # What a collection, a map, an iterator or an array is given for its elements.
+  @for_elements ~r/^(forEach|parallelSetAll$|reduce|removeIf$|replaceAll|search|setAll$|tryAdvance$)/
+  # What a stream and a collector call in any case, next to a `Supplier`.
+  @of_stream ~w(collectingAndThen teeing toArray)
+  @collector "java.util.stream.Collector"
+  @whole ["java.util.function.Supplier", @collector]
 
   @doc """
   The class of the object that keeps the functions which the call gets, and
@@ -77,13 +84,28 @@ defmodule SdmapJavaArchive.Later do
   `:error` once a future has a result or fails, `:rejected` if an executor
   does not take a task, `:present` or `:absent` if the object that the call
   is made on, or for `Objects.requireNonNull…` its first argument, has a
-  value or none; `nil` for any other call.
+  value or none, `:key` if a map has none, or one, for the key that the call
+  names, `:elements` if there are elements, `:several` if there are at least
+  two (to compare or to combine them), `:logged` if a logger logs at the level
+  of the call; `nil` for any other call. A stream
+  that gives no element to what ends it does not run it either.
 
       iex> SdmapJavaArchive.Later.only_on("java.util.Optional#orElseGet(Ljava/util/function/Supplier;)Ljava/lang/Object;", 0)
       :absent
+      iex> SdmapJavaArchive.Later.only_on("java.util.List#forEach(Ljava/util/function/Consumer;)V", 0)
+      :elements
   """
   @spec only_on(String.t(), non_neg_integer()) ::
-          :result | :error | :rejected | :present | :absent | nil
+          :result
+          | :error
+          | :rejected
+          | :present
+          | :absent
+          | :key
+          | :elements
+          | :several
+          | :logged
+          | nil
   def only_on(key, n) do
     [class, rest] = String.split(key, "#", parts: 2)
     [name, descriptor] = String.split(rest, "(", parts: 2)
@@ -91,9 +113,11 @@ defmodule SdmapJavaArchive.Later do
     cond do
       class in @future -> future(name)
       class in @optional -> optional(name, n)
-      class == @concurrent <> "ThreadPoolExecutor" and rejects?(descriptor, n) -> :rejected
-      n == 1 -> second(class, name)
-      true -> nil
+      compares?(class, name, descriptor, n) -> :several
+      class == "java.util.logging.Logger" -> :logged
+      class == @concurrent <> "ThreadPoolExecutor" -> rejected(type_of(descriptor, n))
+      String.starts_with?(class, "java.util.stream.") -> stream(name, n, type_of(descriptor, n))
+      true -> keyed(class, name, n) || elements(class, name)
     end
   end
 
@@ -105,19 +129,46 @@ defmodule SdmapJavaArchive.Later do
     end
   end
 
-  defp second("java.util.Objects", "requireNonNull" <> _), do: :absent
-  defp second("java.util." <> _, "computeIfPresent"), do: :present
-  defp second(_class, _name), do: nil
+  defp rejected(@concurrent <> "RejectedExecutionHandler"), do: :rejected
+  defp rejected(_type), do: nil
+
+  defp keyed("java.util.Objects", "requireNonNull" <> _, 1), do: :absent
+  defp keyed("java.util." <> _, "computeIfPresent", 1), do: :present
+  defp keyed("java.util." <> _, "computeIfAbsent", 1), do: :key
+  defp keyed("java.util." <> _, "merge", 2), do: :key
+  defp keyed(_class, _name, _n), do: nil
+
+  defp compares?(class, name, descriptor, n) do
+    String.starts_with?(class, "java.util.") and
+      (String.starts_with?(name, "thenComparing") or
+         type_of(descriptor, n) == "java.util.Comparator")
+  end
+
+  # The third function of `reduce`, `collect` and `toMap`, and the only one
+  # of `reduce`, combine two results. A collector is given what it does for its
+  # elements, and `groupingBy` one for each group.
+  defp stream(name, 2, _type) when name in ~w(collect reduce toMap), do: :several
+  defp stream("reduce", 0, _type), do: :several
+  defp stream("generate", _n, _type), do: :elements
+  defp stream("groupingBy" <> _, _n, @collector), do: :elements
+  defp stream(name, _n, type) when name in @of_stream or type in @whole, do: nil
+  defp stream(_name, _n, _type), do: :elements
+
+  defp elements(class, name) do
+    if (class == "java.lang.Iterable" or String.starts_with?(class, "java.util.")) and
+         name =~ @for_elements,
+       do: :elements
+  end
 
   defp optional("ifPresentOrElse", n), do: if(n == 0, do: :present, else: :absent)
   defp optional(name, _n) when name in ~w(or orElseGet orElseThrow), do: :absent
   defp optional(name, _n) when name in ~w(filter flatMap ifPresent map), do: :present
   defp optional(_name, _n), do: nil
 
-  defp rejects?(descriptor, n) do
+  defp type_of(descriptor, n) do
     case Descriptor.method("(" <> descriptor) do
-      {:ok, {types, _returns}} -> Enum.at(types, n) == @concurrent <> "RejectedExecutionHandler"
-      :error -> false
+      {:ok, {types, _returns}} -> Enum.at(types, n)
+      :error -> nil
     end
   end
 

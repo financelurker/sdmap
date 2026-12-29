@@ -303,6 +303,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A lambda or method reference that runs only for a value or an element
+  (`orders.forEach(λ)`, `given.ifPresent(λ)`, `map.computeIfAbsent(key, λ)`,
+  `stream.map(λ)`) no longer counts as surely run: its `calls` link has
+  `runs: possible`, unless the method shows that there is one, as in
+  `List.of(order).forEach(λ)`.
 - Fewer effects are shown as sure that never happen. A `catch` of an
   exception that nothing in its `try` throws, and the branch of an
   `instanceof` that a new object does not take, have no effects. A lambda is

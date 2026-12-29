@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- What a method reference reads, writes or requests only for a value or an
+  element, as in `tags.forEach(em::persist)`, has `runs: possible`.
 - The `clients` of a request that a method makes through several HTTP clients
   are sorted, as the specification asks.
 - A method that hands the URL of a request, the topic or queue of a message, the

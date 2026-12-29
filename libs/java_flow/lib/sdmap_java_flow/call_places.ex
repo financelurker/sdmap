@@ -12,6 +12,7 @@ defmodule SdmapJavaFlow.CallPlaces do
   that it is called on, which is the one that the bytecode has.
   """
 
+  alias SdmapJavaArchive.Conditional
   alias SdmapSdk.{Element, Link}
 
   @typedoc "A method as the bytecode names it: class, name and descriptor."
@@ -34,24 +35,46 @@ defmodule SdmapJavaFlow.CallPlaces do
           optional(atom()) => term()
         }
 
-  @doc """
-  The calls of a method. Those of the method last asked for are kept in the
-  process: who asks for one call mostly asks for the others next.
-  """
+  @doc "The calls of a method."
   @spec read(Element.t()) :: t()
-  def read(%Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}) when is_list(nodes) do
+  def read(method), do: method |> known() |> elem(0)
+
+  @doc """
+  The nodes of the lambdas of a method that may not run
+  (`SdmapJavaArchive.Conditional`), and of the calls that get one:
+  `orders.forEach(this::store)` hands `store` what it does.
+  """
+  @spec conditional(Element.t()) :: MapSet.t(non_neg_integer())
+  def conditional(method), do: method |> known() |> elem(1)
+
+  # What is known of the method last asked for is kept in the process: who asks
+  # for one call mostly asks for the others next.
+  defp known(%Element{attributes: %{"control_flow" => %{"nodes" => nodes}}})
+       when is_list(nodes) do
     case Process.get(__MODULE__) do
-      {^nodes, places} ->
-        places
+      {^nodes, known} ->
+        known
 
       _ ->
-        places = index(nodes)
-        Process.put(__MODULE__, {nodes, places})
-        places
+        known = {index(nodes), with_calls(Conditional.lambdas(nodes), nodes)}
+        Process.put(__MODULE__, {nodes, known})
+        known
     end
   end
 
-  def read(_method), do: %{}
+  defp known(_method), do: {%{}, MapSet.new()}
+
+  defp with_calls(lambdas, nodes) do
+    if MapSet.size(lambdas) == 0 do
+      lambdas
+    else
+      for {%{"from" => from}, i} <- Enum.with_index(nodes),
+          %{"node" => n} <- List.wrap(from),
+          n in lambdas,
+          into: lambdas,
+          do: i
+    end
+  end
 
   defp index(nodes) do
     calls =

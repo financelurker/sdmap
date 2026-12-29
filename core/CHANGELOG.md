@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `query chain` and the diagrams no longer say that only intercepting code
+  decides whether a call runs: a lambda may also not run because the called
+  code has nothing to run it for (`if intercepting or called code lets it run`).
 - Queries say of a possible `requests`, `publishes` or `reads_resource` that
   intercepting or called code lets it run, as they do of a read or write.
 - `impact` and `chain` say of what a call does with only one of its texts

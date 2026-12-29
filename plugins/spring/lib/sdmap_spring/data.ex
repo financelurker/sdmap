@@ -343,7 +343,14 @@ defmodule SdmapSpring.Data do
     links =
       Enum.flat_map(access, fn
         {:requests, method, routine, _kind, places} ->
-          [Link.new("requests", method.id, op_ids[routine], Link.put_places(%{}, places))]
+          [
+            Link.new(
+              "requests",
+              method.id,
+              op_ids[routine],
+              Texts.put_places(%{}, places, method)
+            )
+          ]
 
         {_type, _method, {:several, _address}, _attrs} ->
           []
@@ -1267,7 +1274,9 @@ defmodule SdmapSpring.Data do
         {type, attrs} <- inherited_types(ctx, repo, name),
         table <- repo.tables,
         uniq: true,
-        do: {type, element, table, Link.put_places(attrs, Java.call_places(element, call))}
+        do:
+          {type, element, table,
+           Texts.put_places(attrs, Java.call_places(element, call), element)}
   end
 
   # A base class's interface is implemented by a class of the artifact

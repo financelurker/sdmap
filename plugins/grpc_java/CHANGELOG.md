@@ -106,6 +106,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A request through a method reference that runs only for a value or an
+  element, as in `orders.forEach(stub::place)`, has `runs: possible`.
 - An interceptor given to `ServerInterceptors.intercept` applies only to the
   service of that call, no longer also to the services that the method
   creates before it. One interceptor given with several services applies to

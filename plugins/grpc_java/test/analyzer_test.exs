@@ -182,6 +182,40 @@ defmodule SdmapGrpcJava.AnalyzerTest do
            ]
   end
 
+  test "a request through a method reference that may not run is possible" do
+    input = input()
+    each = "java.util.List#forEach(Ljava/util/function/Consumer;)V"
+
+    # `ids.forEach(stub::getOrder)` instead of `stub.getOrder(id).getId()`.
+    handed = fn e ->
+      nodes = e.attributes["control_flow"]["nodes"]
+      at = Enum.find_index(nodes, &((&1["method"] || "") =~ "Stub#getOrder("))
+      stub = Map.put(Enum.at(nodes, at), "lambda", true)
+      loop = %{"kind" => "call", "method" => each, "on" => %{"parameter" => 0}}
+      nodes = Enum.take(nodes, at) ++ [stub, Map.put(loop, "from", [%{"node" => at}])]
+      put_in(e.attributes["control_flow"], %{"nodes" => nodes, "edges" => []})
+    end
+
+    find? = &(&1.type == "function" and &1.key =~ "grpc.app.OrderClient#find(")
+
+    elements =
+      for e <- input.elements,
+          do: if(find?.(e), do: handed.(e), else: e)
+
+    runs = fn input ->
+      c = analyze(input)
+      names = for e <- c.elements, into: %{}, do: {e.id, Path.basename(e.name)}
+      for l <- c.links, l.type == "requests", into: %{}, do: {names[l.to], l.attributes["runs"]}
+    end
+
+    assert runs.(input) == %{"GetOrder" => nil, "PlaceOrder" => nil}
+
+    assert runs.(%{input | elements: elements}) == %{
+             "GetOrder" => "possible",
+             "PlaceOrder" => nil
+           }
+  end
+
   test "a channel from a factory method of another class counts, if the code says its target" do
     c = analyze(checkout_input())
     keys = Map.new(checkout_elements() ++ c.elements, &{&1.id, &1.key})

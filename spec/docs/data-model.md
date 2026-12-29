@@ -1548,9 +1548,14 @@ returning, or may let return (see [Calls that aspects end
 otherwise](#calls-that-aspects-end-otherwise)): it may run or not. SDMap
 sets it once all analyzers have found their links.
 
-An analyzer sets `runs: possible` on such a link, except `calls`, where the
-link stands for calls of code that makes the access (reads or writes the data,
-sends the request or the message, reads the file), such as a method
+An analyzer sets `runs: possible` on a `calls` link to code that the method
+only gives to other code, such as a lambda or a method reference, if that runs
+it only for a value or an element and the method does not show that there is
+one: `orders.forEach(λ)`, `given.ifPresent(λ)`.
+
+An analyzer sets it on one of the other links if it stands for such code, or
+for calls of code that makes the access (reads or writes the data, sends the
+request or the message, reads the file), such as a method
 of a generic super class that cannot tell the table, and the calls may end
 without it. That is so if that code does it only on some of the ways on which
 it ends normally, if it catches an exception that keeps it from doing it, or if the

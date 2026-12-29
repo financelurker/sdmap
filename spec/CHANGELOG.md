@@ -108,6 +108,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a field with its object, instead of `isActive()` and `status(…)`. `…` stands
   for a value that the code does not tell, and code compiled without the names
   of variables has what they hold (`arg1`). The format does not change.
+- `runs: possible` on a `calls` link also stands for code that the called code
+  runs only for a value or an element, such as the lambda in
+  `orders.forEach(λ)`.
 - The `name` of a table has its schema in front if the map has another table of
   the same name.
 - An interface that a component represents is a class that can have objects

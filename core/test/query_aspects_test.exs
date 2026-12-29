@@ -451,12 +451,46 @@ defmodule SdmapCore.QueryAspectsTest do
 
     assert ask.(proceeds: "possible") == [
              {"first", :always},
-             {"orders", ["if intercepting code lets it run"]},
+             {"orders", ["if intercepting or called code lets it run"]},
              {"audit_log", nil},
              {"last", :always}
            ]
 
     assert ask.(proceeds: "never") == [{"first", :always}, {"last", :always}]
+  end
+
+  test "chain says once that steps may not run, however many are on the way" do
+    m = map()
+
+    run = fn method, to ->
+      call = %{"kind" => "call", "method" => to, "line" => 1}
+      nodes = [%{"kind" => "initial"}, call, %{"kind" => "final"}]
+      edges = [%{"from" => 0, "to" => 1}, %{"from" => 1, "to" => 2}]
+      put_in(method.attributes["control_flow"], %{"nodes" => nodes, "edges" => edges})
+    end
+
+    [each, one] = for n <- ~w(each one), do: method(m.service, n)
+    [handle, each] = [run.(m.handle, each.key), run.(each, one.key)]
+    lines = contract("dataset", "sql", "app", "order_line")
+    elements = [handle, each, one, lines | List.delete(m.elements, m.handle)]
+
+    ask = fn runs ->
+      runs = Map.put(runs, "lines", [1])
+
+      links = [
+        Link.new("calls", handle.id, each.id, runs),
+        Link.new("calls", each.id, one.id, runs),
+        Link.new("writes", one.id, lines.id)
+        | m.links
+      ]
+
+      m = %{m | elements: elements, links: links}
+      {:ok, _, page} = both(m, &Query.chain(&1, &2, "POST /orders", abstract: fn _ -> nil end))
+      for %{element: %{name: "order_line"}} = s <- page.items, do: s.condition
+    end
+
+    assert ask.(%{}) == [:always]
+    assert ask.(%{"runs" => "possible"}) == [["if intercepting or called code lets it run"]]
   end
 
   ## Round Service.place runs `outer`, which writes o1, has `helper` write

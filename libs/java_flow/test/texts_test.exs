@@ -497,4 +497,19 @@ defmodule SdmapJavaFlow.TextsTest do
       assert surely(context(classes, order), order) == surely
     end
   end
+
+  test "a place at a method reference that may not run, or at the call that gets it" do
+    each = "java.util.List#forEach(Ljava/util/function/Consumer;)V"
+    execute = %{"kind" => "call", "lambda" => true, "method" => "db.Jdbc#execute()V"}
+    loop = %{"kind" => "call", "method" => each, "from" => [%{"node" => 0}]}
+
+    run = fn on, node ->
+      flow = %{"nodes" => [execute, Map.put(loop, "on", on), on], "edges" => []}
+      method = Element.new("function", "app", "a.B#c()V", attributes: %{"control_flow" => flow})
+      Texts.put_places(%{}, [{3, node}], method)["runs"]
+    end
+
+    for node <- [0, 1], do: assert(run.(%{"parameter" => 0}, node) == "possible")
+    assert run.(%{"parameter" => 0}, 2) == nil
+  end
 end
