@@ -2066,22 +2066,24 @@ test.describe("behaviours zoom", () => {
     // The frames of the flight run by hand: one just after the start, while
     // the camera is still deep enough that the redraw after it enters a
     // room again, then the last one straight away, as when a busy browser
-    // skips frames.
+    // skips frames. Their times count from the start of the flight, however
+    // long the test takes to get to them.
     await page.evaluate((n) => {
       window.__frames = [];
       window.__raf = window.requestAnimationFrame;
-      window.requestAnimationFrame = (f) => window.__frames.push(f);
+      window.requestAnimationFrame = (f) => {
+        window.__start ??= performance.now();
+        return window.__frames.push(f);
+      };
       const place = SDMAP_UML.place(n);
       SDMAP_UML.flyTo(place[0], place[1], () => { window.__landed = true; });
     }, target);
     await page.waitForFunction(() => window.__frames.length > 0);
-    const frame = (dt) => page.evaluate((dt) => {
-      const now = performance.now() + dt, frames = window.__frames.splice(0);
-      frames.forEach((f) => f(now));
-    }, dt);
+    const frame = (at) => page.evaluate((at) => {
+      window.__frames.splice(0).forEach((f) => f(window.__start + at));
+    }, at);
     await frame(20);
-    await page.waitForTimeout(300);
-    expect(await page.evaluate(() => SDMAP_UML.room()), "room entered during the flight").not.toBe(null);
+    await expect.poll(() => page.evaluate(() => SDMAP_UML.room()), { message: "room entered during the flight" }).not.toBe(null);
     await frame(10000);
     await page.evaluate(() => { window.requestAnimationFrame = window.__raf; });
     expect(await page.evaluate(() => window.__landed)).toBe(true);

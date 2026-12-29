@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Where each way of a decision writes the same (`if (paid) save(order); else
+  save(draft);`), `chain`, `path` and diagrams say when the decision runs, such as
+  `always`. Before, they said that the condition of the first way must hold.
 - `query chain` says of code that only a pattern joins with a request or message
   that it is only possible, as `query impact` does: `GET /shops/all` may go to
   `GET /shops/{name}` of another service.
