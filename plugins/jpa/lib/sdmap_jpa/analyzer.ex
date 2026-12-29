@@ -96,7 +96,7 @@ defmodule SdmapJpa.Analyzer do
 
   alias SdmapJavaArchive.Zip
   alias SdmapJpa.{Access, Callbacks, Envers, HbmMapping, Naming, OrmMapping, OrmXml}
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
+  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options}
   alias SdmapSpec.Contract
   alias SdmapSpringConfig.Values
 
@@ -173,14 +173,7 @@ defmodule SdmapJpa.Analyzer do
   defp entity?(_), do: false
 
   @impl true
-  def validate_options(options) do
-    errors =
-      for {key, value} <- Enum.sort(options),
-          error <- option_error(key, value),
-          do: error
-
-    if errors == [], do: :ok, else: {:error, errors}
-  end
+  def validate_options(options), do: Options.check(options, &option_error/2)
 
   defp option_error("naming", value) when value in ["snake", "standard"], do: []
   defp option_error("naming", _), do: [{"/naming", "must be \"snake\" or \"standard\""}]

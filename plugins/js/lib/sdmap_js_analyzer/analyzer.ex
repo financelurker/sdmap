@@ -73,7 +73,7 @@ defmodule SdmapJsAnalyzer.Analyzer do
 
   alias SdmapHtml.Url
   alias SdmapJsAnalyzer.Handler
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Ui}
+  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Http, Link, Options, Ui}
   alias SdmapSpec.Contract
 
   @analyzer "js"
@@ -123,14 +123,7 @@ defmodule SdmapJsAnalyzer.Analyzer do
   def applies?(input), do: Enum.any?(input.elements, &(js_code(&1) != []))
 
   @impl true
-  def validate_options(options) do
-    errors =
-      for {key, value} <- Enum.sort(options),
-          error <- option_error(key, value),
-          do: error
-
-    if errors == [], do: :ok, else: {:error, errors}
-  end
+  def validate_options(options), do: Options.check(options, &option_error/2)
 
   defp option_error(key, _value), do: [{"/" <> key, "is not an option of the js analyzer"}]
 
@@ -142,7 +135,7 @@ defmodule SdmapJsAnalyzer.Analyzer do
       by_id: by_id,
       offered: offered(input),
       children: children(input.elements),
-      namespaces: namespaces(input),
+      namespaces: Http.namespaces(input),
       file_keys: file_keys(input.elements)
     }
 
@@ -222,19 +215,6 @@ defmodule SdmapJsAnalyzer.Analyzer do
     elements
     |> Enum.filter(&(&1.parent != nil))
     |> Enum.group_by(& &1.parent, & &1.id)
-  end
-
-  # The namespaces of the http operations that each source's code exposes.
-  defp namespaces(input) do
-    exposed = for l <- input.links, l.type == "exposes", into: MapSet.new(), do: l.to
-
-    input.elements
-    |> Enum.filter(fn e ->
-      e.type == "operation" and MapSet.member?(exposed, e.id) and
-        e.attributes["contract"]["technology"] == "http"
-    end)
-    |> Enum.group_by(& &1.source, & &1.attributes["contract"]["namespace"])
-    |> Map.new(fn {source, ns} -> {source, ns |> Enum.uniq() |> Enum.sort_by(&(&1 || ""))} end)
   end
 
   ## One artifact

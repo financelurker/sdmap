@@ -55,7 +55,7 @@ defmodule SdmapBeamIo.Analyzer do
 
   alias SdmapBeam.{Atoms, Chunks, Code, Module, Texts}
   alias SdmapBeamIo.{Apis, Cli, Config}
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
+  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Options}
   alias SdmapSpec.{ConfigValue, Contract}
 
   @depth 3
@@ -118,14 +118,7 @@ defmodule SdmapBeamIo.Analyzer do
   JSON schema its content follows.
   """
   @impl true
-  def validate_options(options) do
-    errors =
-      for {key, value} <- Enum.sort(options),
-          error <- option_error(key, value),
-          do: error
-
-    if errors == [], do: :ok, else: {:error, errors}
-  end
+  def validate_options(options), do: Options.check(options, &option_error/2)
 
   defp option_error("schemas", schemas) when is_map(schemas) do
     for {address, id} <- Enum.sort(schemas),

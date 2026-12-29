@@ -119,7 +119,7 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapHtmlAnalyzer.{Glob, Page}
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Ui}
+  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Http, Link, Options, Ui}
   alias SdmapSdk.Dialect.{Context, Document, Result}
 
   @default_exclude ["**/webjars/**"]
@@ -177,14 +177,7 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
   end
 
   @impl true
-  def validate_options(options) do
-    errors =
-      for {key, value} <- Enum.sort(options),
-          error <- option_error(key, value),
-          do: error
-
-    if errors == [], do: :ok, else: {:error, errors}
-  end
+  def validate_options(options), do: Options.check(options, &option_error/2)
 
   defp option_error("exclude", value) when is_list(value) do
     for {pattern, i} <- Enum.with_index(value),
@@ -206,7 +199,7 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
     {dialects, dialect_warnings} = SdmapSdk.Dialect.order(input.dialects)
     dialects = Enum.filter(dialects, fn {m, _} -> m.language() == "html" end)
     context = SdmapSdk.Dialect.prepare(dialects, Context.new(input.elements, input.links))
-    namespaces = namespaces(input)
+    namespaces = Http.namespaces(input)
 
     documents = documents(input.elements, exclude, by_id)
 
@@ -282,19 +275,6 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
     do: match?(%Element{type: t} when t in ["unit", "data_type"], by_id[to])
 
   defp known_information?(_link, _by_id), do: true
-
-  # The namespaces of the http operations that each source's code exposes.
-  defp namespaces(input) do
-    exposed = for l <- input.links, l.type == "exposes", into: MapSet.new(), do: l.to
-
-    input.elements
-    |> Enum.filter(fn e ->
-      e.type == "operation" and MapSet.member?(exposed, e.id) and
-        e.attributes["contract"]["technology"] == "http"
-    end)
-    |> Enum.group_by(& &1.source, & &1.attributes["contract"]["namespace"])
-    |> Map.new(fn {source, ns} -> {source, ns |> Enum.uniq() |> Enum.sort_by(&(&1 || ""))} end)
-  end
 
   # What represents a page's file: its screen, or each fragment of a
   # fragment document.

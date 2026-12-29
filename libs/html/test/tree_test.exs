@@ -33,6 +33,16 @@ defmodule SdmapHtml.TreeTest do
     assert Tree.text(form) == "Name x"
   end
 
+  test "parents and ancestors, nearest first", %{doc: doc} do
+    parents = Tree.parents(doc)
+    [form] = Tree.elements(doc, "form")
+    [label] = Tree.elements(doc, "label")
+    [b] = Tree.elements(doc, "b")
+    assert map_size(parents) == length(Tree.nodes(doc))
+    assert Tree.ancestors(b.id, parents) == [label.id, form.id]
+    assert Tree.ancestors(form.id, parents) == []
+  end
+
   test "renumber gives ids in document order after nodes are copied in", %{doc: doc} do
     {:ok, other} = SdmapHtml.parse("<a href=/x>y</a>")
     [a] = Tree.elements(other, "a")

@@ -70,7 +70,7 @@ defmodule SdmapHtmx.Dialect do
   @impl true
   def analyze(document, _context) do
     elements = for %Element{} = e <- Tree.nodes(document.tree), do: e
-    parents = parents(document.tree.children, nil, %{})
+    parents = Tree.parents(document.tree)
     by_id = Map.new(elements, &{&1.id, &1})
     ctx = %{parents: parents, by_id: by_id}
 
@@ -239,13 +239,6 @@ defmodule SdmapHtmx.Dialect do
 
   defp attribute(el, name) do
     Enum.find_value(htmx(el), fn {n, a} -> if n == name, do: a end)
-  end
-
-  defp parents(nodes, parent, acc) do
-    Enum.reduce(nodes, acc, fn
-      %Element{id: id, children: children}, acc -> parents(children, id, Map.put(acc, id, parent))
-      node, acc -> Map.put(acc, node.id, parent)
-    end)
   end
 
   defp nonempty(""), do: nil

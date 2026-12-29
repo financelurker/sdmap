@@ -184,7 +184,7 @@ defmodule SdmapSpring.Analyzer do
   alias SdmapAspectJ.LoadTime
   alias SdmapJavaArchive.{ClassFile, Containers, Descriptor, Properties, Zip}
   alias SdmapJavaFlow.{Constraints, Texts}
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Parallel}
+  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options, Parallel}
   alias SdmapSpec.Contract
 
   @path_variable "org.springframework.web.bind.annotation.PathVariable"
@@ -361,14 +361,7 @@ defmodule SdmapSpring.Analyzer do
   defp spring_annotation?(_), do: false
 
   @impl true
-  def validate_options(options) do
-    errors =
-      for {key, value} <- Enum.sort(options),
-          error <- option_error(key, value),
-          do: error
-
-    if errors == [], do: :ok, else: {:error, errors}
-  end
+  def validate_options(options), do: Options.check(options, &option_error/2)
 
   defp option_error(key, value) when key in @limit_keys do
     if is_integer(value) and value > 0, do: [], else: [{"/" <> key, "must be a positive integer"}]

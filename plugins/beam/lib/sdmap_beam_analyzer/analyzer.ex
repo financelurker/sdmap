@@ -70,7 +70,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
   alias SdmapBeam.{Atoms, Chunks, Code, Module, Term, TermText}
   alias SdmapBeamAnalyzer.{Otp, Resources, Schemas, Texts}
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
+  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Options}
   alias SdmapSpec.Contract
 
   @impl true
@@ -117,14 +117,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   graph.
   """
   @impl true
-  def validate_options(options) do
-    errors =
-      for {key, value} <- Enum.sort(options),
-          error <- option_error(key, value),
-          do: error
-
-    if errors == [], do: :ok, else: {:error, errors}
-  end
+  def validate_options(options), do: Options.check(options, &option_error/2)
 
   defp option_error("control_flow", value) do
     if is_boolean(value), do: [], else: [{"/control_flow", "must be true or false"}]
