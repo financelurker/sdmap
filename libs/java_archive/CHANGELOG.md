@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Outside` says whether nothing is known about what a call of a
+  library does outside the program.
 - `SdmapJavaArchive.Exceptions.lineage/2` gives a class and its super classes, also
   those of the exceptions of the JDK.
 

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The CLI bundles the analyzer `java_external`: every output names the calls of
+  libraries whose effects are not known, such as a cloud storage or a payment provider.
 - `query similar` and `diagram structure --similar` name the structures of
   the user's other maps that hold the same data: a class that a call, an
   endpoint or a message carries pairs with the class that the contract it

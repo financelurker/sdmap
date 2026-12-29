@@ -181,6 +181,7 @@ defmodule SdmapCliTest do
              {"html", "ran"},
              {"jar", "ran"},
              {"java_cli", "not_applicable"},
+             {"java_external", "ran"},
              {"java_io", "not_applicable"},
              {"java_jdbc", "not_applicable"},
              {"jpa", "not_applicable"},
@@ -1398,6 +1399,7 @@ defmodule SdmapCliTest do
              participant p1 as OwnerController
              p0->>p1: GET /owners/#123;id#125;
              Note over p1: OwnerService.welcome#40;id: long#41;: String
+             Note over p0: OwnerService.lambda#36;welcome#36;0: line 24: calls #96;Greeter.greet#96; #40;io.sdmap.greeting#41;#59; the effects are not known
            """
 
     assert {2, "", "error: --view must be one of augmented, code\n"} =

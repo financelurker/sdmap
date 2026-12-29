@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Analyzer `java_external` (`SdmapJavaIo.External`): names at each method the
+  calls of libraries whose effects are not known, such as `AmazonS3.deleteObject`, as
+  `external_call` in its `diagnostics`.
 - The warning `limit_exceeded` names a command whose subcommands are nested too deeply
   to be followed.
 - Analyzer `java_jdbc` (`SdmapJavaIo.Jdbc`): the tables that a `Statement` or

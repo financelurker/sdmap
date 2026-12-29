@@ -268,6 +268,7 @@ defmodule SdmapCli.Growth.Apps do
            public void write() throws java.io.IOException { Files.writeString(Path.of(File.C#{i}.path), ""); }
            public void append() throws java.io.IOException { add(File.C#{i}); }
            void add(File f) throws java.io.IOException { Files.writeString(Path.of(f.path()), ""); }
+           void ask() throws java.io.IOException { new java.net.URL("http://a/#{i}").openConnection(); }
          }
          """},
         {"app.Y#{i}",

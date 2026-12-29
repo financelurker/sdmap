@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `external_call` is described as a code of `diagnostics`: a call of a library whose
+  effects are not known.
 - `errors` of a `function` says which errors that handlers of errors name may
   come out of it (`possible`), or which handler surely gets the one error it
   always ends with (`handled_by`). Readers leave out the other handlers there.
