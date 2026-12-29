@@ -229,7 +229,7 @@ defmodule SdmapSpring.AnalyzerTest do
     publishes =
       for l <- c.links,
           l.type == "publishes",
-          not (n[l.from] =~ "Envelopes#"),
+          not (n[l.from] =~ ~r/Envelopes#|Handed/),
           do: {method.(n[l.from]), n[l.to], Enum.map(l.attributes["clients"] || [], &n[&1])}
 
     assert Enum.sort(publishes) == [
@@ -327,6 +327,7 @@ defmodule SdmapSpring.AnalyzerTest do
     requests =
       for l <- c.links,
           l.type == "requests",
+          not (n[l.from] =~ "Handed"),
           do: {short.(n[l.from]), n[l.to], Enum.map(l.attributes["clients"], &n[&1])}
 
     assert Enum.sort(requests) == [

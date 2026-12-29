@@ -75,7 +75,7 @@ defmodule SdmapSpring.CodeValues do
   constant of its statement, else what the callers give (`classes/4`).
   """
   @spec entity_classes(context(), SdmapSdk.Element.t(), map(), ClassFile.call_site()) ::
-          [{SdmapSdk.Element.t(), SdmapSdk.Link.place(), String.t()}]
+          [{SdmapSdk.Element.t(), Texts.place(), String.t()}]
   def entity_classes(context, method, m, %{classes: classes} = site) do
     case List.last(classes) do
       nil -> classes(context, method, m, site)
@@ -92,17 +92,21 @@ defmodule SdmapSpring.CodeValues do
       Order order() { return load(Order.class); }
   """
   @spec classes(context(), SdmapSdk.Element.t(), map(), map()) ::
-          [{SdmapSdk.Element.t(), SdmapSdk.Link.place(), String.t()}]
+          [{SdmapSdk.Element.t(), Texts.place(), String.t()}]
   def classes(context, method, m, %{call: {_, _, descriptor} = call} = site) do
     with {:ok, {types, _}} <- Descriptor.method(descriptor),
          index when index != nil <- Enum.find_index(types, &(&1 == "java.lang.Class")),
          %{arguments: arguments} <-
            Enum.find(m.addresses, &(&1.call == call and &1.occurrence == site.occurrence)),
          [_ | _] = value <- Enum.at(arguments, index) do
-      placed(context, method, Java.call_place(method, site), value, fn
-        [{:class, class}] -> [class]
-        _ -> []
-      end)
+      read = fn
+        _kind, [{:class, class}] -> [class]
+        _kind, _value -> []
+      end
+
+      for {_kind, place, at, class} <-
+            placed(context, [{:class, {method, Java.call_place(method, site), value}}], read),
+          do: {place, at, class}
     else
       _ -> []
     end
@@ -113,26 +117,17 @@ defmodule SdmapSpring.CodeValues do
           [SdmapJavaArchive.Addresses.value()]
   def trace(context, method, value), do: Texts.trace(context.texts, method, value)
 
-  @doc "What the texts of a value say, by the method that decides it, see `SdmapJavaFlow.Texts.placed/5`."
+  @doc "What the texts of calls say, by the method that decides them, see `SdmapJavaFlow.Texts.placed/3`."
   @spec placed(
           context(),
-          SdmapSdk.Element.t(),
-          SdmapSdk.Link.place(),
-          SdmapJavaArchive.TextFlow.value(),
-          (SdmapJavaArchive.Addresses.value() -> [fact])
-        ) :: [{SdmapSdk.Element.t(), SdmapSdk.Link.place(), fact}]
-        when fact: term()
-  def placed(context, method, at, value, read),
-    do: Texts.placed(context.texts, method, at, value, read)
-
-  @doc "The same of several calls, and whether the place surely makes one, see `SdmapJavaFlow.Texts.surely/3`."
-  @spec surely(
-          context(),
-          [{SdmapSdk.Element.t(), SdmapSdk.Link.place(), SdmapJavaArchive.TextFlow.value()}],
-          (SdmapJavaArchive.Addresses.value() -> [fact])
-        ) :: [{SdmapSdk.Element.t(), SdmapSdk.Link.place(), fact, boolean()}]
-        when fact: term()
-  def surely(context, calls, read), do: Texts.surely(context.texts, calls, read)
+          [
+            {kind,
+             {SdmapSdk.Element.t(), SdmapSdk.Link.place(), SdmapJavaArchive.TextFlow.value()}}
+          ],
+          (kind, SdmapJavaArchive.Addresses.value() -> [fact])
+        ) :: [{kind, SdmapSdk.Element.t(), Texts.place(), fact}]
+        when kind: term(), fact: term()
+  def placed(context, calls, read), do: Texts.placed(context.texts, calls, read)
 
   @doc """
   The objects of the classes that count (`known?`) which a call or method

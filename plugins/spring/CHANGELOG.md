@@ -41,6 +41,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `clients` of a request that a method makes through several HTTP clients
+  are sorted, as the specification asks.
+- A method that hands the URL of a request, the topic or queue of a message, the
+  location of a resource or Cypher on to code that may not use it
+  (`if (on) kafka.send(topic, text);`) has its links as `runs: possible`, as for
+  SQL. Before, they looked sure.
 - The warning `unresolved_entity` also comes if no entity of the artifact has a
   table.
 - A generic service whose repository has code of its own for the call

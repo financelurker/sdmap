@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapCypher.Contracts.contribution/3` keeps `runs: possible` of a link if
+  each access it joins has it.
 - `SdmapCypher.Contracts.contribution/3` keeps the `nodes` of the accesses it
   joins.
 

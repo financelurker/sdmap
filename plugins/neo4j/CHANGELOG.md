@@ -31,3 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - What a query says belongs to the method that decides it: a label that a
   caller passes is linked from the caller, not from the method that runs
   the query.
+
+### Fixed
+
+- A method that hands Cypher on to code that may not run it
+  (`if (on) session.run(cypher);`) has its links as `runs: possible`. Before,
+  they looked sure.

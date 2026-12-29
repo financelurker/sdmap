@@ -30,6 +30,7 @@ defmodule SdmapSpring.Neo4j do
 
   alias SdmapCypher.{Contracts, Model}
   alias SdmapJavaArchive.{Addresses, ClassFile}
+  alias SdmapJavaFlow.Texts
   alias SdmapSdk.{Diagnostic, Element, Enrichment, Link}
   alias SdmapSpring.{CodeValues, Data, DerivedQueries, EntityManager, Java, Lifecycle, Neo4jModel}
 
@@ -68,6 +69,14 @@ defmodule SdmapSpring.Neo4j do
     found =
       Enum.flat_map(repos, &repository_access(ctx, &1)) ++
         Enum.flat_map(classes, &code_access(ctx, &1))
+
+    calls = for {:query, call} <- found, do: {:query, call}
+
+    found =
+      found ++
+        for {_kind, place, at, found} <-
+              CodeValues.placed(ctx.values, calls, fn _kind, value -> assembled(value) end),
+            do: found(found, place, at)
 
     links = mappings(ctx, own) ++ for {:access, access} <- found, do: access
     {elements, links} = Contracts.contribution(homes, facts(ctx, own, repos, found), links)
@@ -246,9 +255,7 @@ defmodule SdmapSpring.Neo4j do
         cypher(element, line, text, %{})
 
       {[_ | _] = value, _} ->
-        for {place, at, found} <-
-              CodeValues.placed(ctx.values, element, at, value, &assembled/1),
-            do: found(found, place, at)
+        [{:query, {element, at, value}}]
 
       {_, [text | _]} ->
         cypher(element, line, text, %{})
@@ -269,7 +276,7 @@ defmodule SdmapSpring.Neo4j do
 
   # What an assembled query says, at the method that decides it.
   defp found({:access, {type, _, ref, attrs}}, method, at),
-    do: {:access, {type, method, ref, Link.put_places(attrs, [at])}}
+    do: {:access, {type, method, ref, Texts.put_places(attrs, [at], method)}}
 
   defp found({:unresolved, _, _}, method, at), do: {:unresolved, method, elem(at, 0)}
   defp found(fact, _method, _at), do: fact

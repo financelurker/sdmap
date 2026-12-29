@@ -183,7 +183,7 @@ defmodule SdmapSpring.Analyzer do
 
   alias SdmapAspectJ.LoadTime
   alias SdmapJavaArchive.{ClassFile, Containers, Descriptor, Properties, Zip}
-  alias SdmapJavaFlow.Constraints
+  alias SdmapJavaFlow.{Constraints, Texts}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Parallel}
   alias SdmapSpec.Contract
 
@@ -682,6 +682,7 @@ defmodule SdmapSpring.Analyzer do
     proxied = Proxied.find(java, classes)
     java = %{java | conditional: proxied.conditional}
     injects = Injection.injects(java, classes)
+    injected = Injection.in_fields(java, injects)
 
     # The longest steps depend only on what is known by now, so they run
     # beside the others; each result is taken where the step used to run.
@@ -692,7 +693,7 @@ defmodule SdmapSpring.Analyzer do
           classes,
           tables,
           archive.links,
-          injects,
+          injected,
           &class_bytes(archive, &1),
           archive.elements,
           named_queries_file(archive)
@@ -701,7 +702,8 @@ defmodule SdmapSpring.Analyzer do
 
     clients_task =
       Parallel.async(fn ->
-        HttpClients.requests(java, classes, &class_bytes(archive, &1), values, archive.links)
+        read = &class_bytes(archive, &1)
+        HttpClients.requests(java, classes, read, values, archive.links, injected)
       end)
 
     {routes, route_warnings} = routes(java, archive, classes)
@@ -747,7 +749,7 @@ defmodule SdmapSpring.Analyzer do
     archive.step.(11)
 
     callers = CodeValues.callers_of(archive.links)
-    code = CodeValues.context(java, &class_bytes(archive, &1), callers)
+    code = CodeValues.context(java, &class_bytes(archive, &1), callers, injected)
     {unresolved_sends, senders} = senders(java, classes, code)
 
     listeners = Messaging.listeners(java, classes)
@@ -1596,7 +1598,7 @@ defmodule SdmapSpring.Analyzer do
               m.id,
               elements[key].id,
               heuristic
-              |> use_attributes(places)
+              |> use_attributes(places, m)
               |> with_templates(java, type, m, places, publish_templates)
             )
 
@@ -1714,7 +1716,7 @@ defmodule SdmapSpring.Analyzer do
               type,
               m.id,
               channels[{namespace, event}].id,
-              use_attributes(heuristic, places)
+              use_attributes(heuristic, places, m)
             )
 
     {channels, listens, publishes}
@@ -1806,8 +1808,8 @@ defmodule SdmapSpring.Analyzer do
 
   # The attributes of a link from a method to a contract it uses: whether
   # it was found by a heuristic, and the places of the calls that use it.
-  defp use_attributes(heuristic, places),
-    do: Link.put_places(heuristic_attribute(heuristic), places)
+  defp use_attributes(heuristic, places, method),
+    do: Texts.put_places(heuristic_attribute(heuristic), places, method)
 
   defp heuristic_attribute(true), do: %{"heuristic" => true}
   defp heuristic_attribute(_exact), do: %{}
@@ -2174,13 +2176,14 @@ defmodule SdmapSpring.Analyzer do
   defp request_links(group, element) do
     for {_, [r | _] = rs} <- group |> Enum.group_by(& &1.method.id) |> Enum.sort() do
       heuristic = Enum.all?(rs, & &1.heuristic)
-      clients = rs |> Enum.flat_map(&Map.get(&1, :clients, [])) |> Enum.uniq() |> Enum.sort()
-      attributes = use_attributes(heuristic, Enum.map(rs, &Map.get(&1, :at, {nil, nil})))
+      clients = for r <- rs, bean <- Map.get(r, :clients, []), do: client_id(element, bean)
+      places = Enum.map(rs, &Map.get(&1, :at, {nil, nil}))
+      attributes = use_attributes(heuristic, places, r.method)
 
       attributes =
         if clients == [],
           do: attributes,
-          else: Map.put(attributes, "clients", Enum.map(clients, &client_id(element, &1)))
+          else: Map.put(attributes, "clients", clients |> Enum.uniq() |> Enum.sort())
 
       Link.new("requests", r.method.id, element.id, attributes)
     end

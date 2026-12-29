@@ -4,7 +4,7 @@
 defmodule SdmapJavaFlow.Choices do
   @moduledoc """
   Which of the facts that the texts of a value say hold each time a call
-  runs, and which only with some of its texts (`SdmapJavaFlow.Texts.placed/5`).
+  runs, and which only with some of its texts (`SdmapJavaFlow.Texts.placed/3`).
 
   The values that one call passes are alternatives. Where a method further up
   decides only one of several values, what it says is possible. The effort

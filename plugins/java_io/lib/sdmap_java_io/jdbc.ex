@@ -152,19 +152,21 @@ defmodule SdmapJavaIo.Jdbc do
 
       texts = Analyzer.texts(archive, callers, fn _ -> false end)
 
-      for {key, %{methods: methods}} <- using,
-          {:ok, bytes} <- [Analyzer.class_bytes(archive, key)],
-          {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @takes)],
-          m <- parsed.methods,
-          method = methods["#{key}##{m.name}#{m.descriptor}"],
-          method != nil,
-          runs = executions(method),
-          runs != [],
-          given = given(texts, method, m),
-          {node, i} <- runs,
-          {at, value} <- executed(node, i, given),
-          fact <- facts(texts, method, at, value),
-          do: fact
+      executed =
+        for {key, %{methods: methods}} <- using,
+            {:ok, bytes} <- [Analyzer.class_bytes(archive, key)],
+            {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @takes)],
+            m <- parsed.methods,
+            method = methods["#{key}##{m.name}#{m.descriptor}"],
+            method != nil,
+            runs = executions(method),
+            runs != [],
+            given = given(texts, method, m),
+            {node, i} <- runs,
+            {at, value} <- executed(node, i, given),
+            do: {method, at, value}
+
+      facts(texts, executed)
     else
       _ -> []
     end
@@ -231,22 +233,25 @@ defmodule SdmapJavaIo.Jdbc do
 
   defp prepared(_from, _given), do: nil
 
-  defp facts(texts, method, at, value) when is_list(value) do
-    Texts.placed(texts, method, at, value, fn text ->
-      sql = Addresses.render(text, fn _ -> nil end)
-      uses = SdmapSql.uses(sql)
+  defp facts(texts, executed) do
+    calls = for {_, _, value} = call when is_list(value) <- executed, do: {:sql, call}
 
-      accesses =
-        for {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
-            path <- paths,
-            do: {type, Enum.map(path, &String.downcase/1), path in uses.partial}
-
-      if Tables.open?(sql), do: [:unknown | accesses], else: accesses
-    end)
+    for({_kind, method, at, fact} <- Texts.placed(texts, calls, &said/2), do: {method, at, fact}) ++
+      for {method, at, value} when not is_list(value) <- executed,
+          do: {method, at, value || :statement}
   end
 
-  defp facts(_texts, method, at, :routine), do: [{method, at, :routine}]
-  defp facts(_texts, method, at, nil), do: [{method, at, :statement}]
+  defp said(_kind, text) do
+    sql = Addresses.render(text, fn _ -> nil end)
+    uses = SdmapSql.uses(sql)
+
+    accesses =
+      for {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
+          path <- paths,
+          do: {type, Enum.map(path, &String.downcase/1), path in uses.partial}
+
+    if Tables.open?(sql), do: [:unknown | accesses], else: accesses
+  end
 
   ## The contribution
 
@@ -264,12 +269,13 @@ defmodule SdmapJavaIo.Jdbc do
 
     links =
       for {method, at, type, table} <- accesses, id = id(table, new), id != nil do
-        {{type, method.id, id}, at}
+        {{type, method.id, id}, {method, at}}
       end
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Enum.sort()
-      |> Enum.map(fn {{type, from, to}, places} ->
-        Link.new(type, from, to, Link.put_places(%{"heuristic" => true}, places))
+      |> Enum.map(fn {{type, from, to}, [{method, _at} | _] = found} ->
+        places = Enum.map(found, &elem(&1, 1))
+        Link.new(type, from, to, Texts.put_places(%{"heuristic" => true}, places, method))
       end)
 
     ambiguous =

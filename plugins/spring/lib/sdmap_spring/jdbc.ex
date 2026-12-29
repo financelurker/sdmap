@@ -23,6 +23,7 @@ defmodule SdmapSpring.Jdbc do
   """
 
   alias SdmapJavaArchive.ClassFile
+  alias SdmapJavaFlow.Texts
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
   alias SdmapSpring.{CodeValues, Data, Java, JdbcModel, Lifecycle}
@@ -326,7 +327,7 @@ defmodule SdmapSpring.Jdbc do
   # An access with the place of the call that makes it, if the control
   # flow of the method has it.
   defp at({:access, {type, method, path, attrs}}, place),
-    do: {:access, {type, method, path, Link.put_places(attrs, [place])}}
+    do: {:access, {type, method, path, Texts.put_places(attrs, [place], method)}}
 
   defp at(found, _place), do: found
 

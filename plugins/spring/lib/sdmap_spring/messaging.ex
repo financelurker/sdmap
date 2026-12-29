@@ -25,7 +25,7 @@ defmodule SdmapSpring.Messaging do
       that topic;
     * a call of `KafkaTemplate.send` (or `KafkaOperations.send`) sends to
       its first argument, followed through the code
-      (`SdmapSpring.CodeValues.placed/5`), such as a constant that a caller
+      (`SdmapSpring.CodeValues.placed/3`), such as a constant that a caller
       passes or a field with its `@Value` expression; for a field without
       one, the class's only `@Value` expression. Found in the bytecode, so
       heuristic;
@@ -194,14 +194,15 @@ defmodule SdmapSpring.Messaging do
   placeholder for the default topic) or `:unresolved`, the method that
   decides it, whether it was found by a heuristic, the source line of its
   call (`nil` for a reply by `@SendTo`, or where the line is not known),
-  and as `sent` the id of the method that sends and the line there.
+  and as `sent` the id of a method that sends it on this template, and the
+  place there.
   """
   @type sender :: %{
           system: String.t(),
           channel: String.t() | :unresolved,
           method: SdmapSdk.Element.t(),
           heuristic: boolean(),
-          at: SdmapSdk.Link.place(),
+          at: SdmapJavaFlow.Texts.place(),
           sent: {String.t(), pos_integer() | nil} | nil
         }
 
@@ -222,13 +223,34 @@ defmodule SdmapSpring.Messaging do
             sent: nil
           }
 
-    calls =
+    sends =
       for class <- classes,
           {:ok, bytes} <- [context.read.(class)],
           :binary.match(bytes, @markers) != :nomatch,
           {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @kafka_sends ++ @rabbit_sends)],
           send <- sends(java, class, parsed, context),
           do: send
+
+    by_id = Map.new(classes, &{&1.id, &1})
+    # Sends of a kind are made on the same template, so one stands for them.
+    sent =
+      for {kind, {method, at, _}} <- Enum.reverse(sends), into: %{}, do: {kind, {method.id, at}}
+
+    read = fn {system, class, _heuristic, _receiver}, value ->
+      [{system, channel_text(system, java, by_id[class], context, value)}]
+    end
+
+    calls =
+      for {{_, _, heuristic, _} = kind, place, at, {system, channel}} <-
+            CodeValues.placed(context, sends, read),
+          do: %{
+            system: system,
+            channel: channel,
+            method: place,
+            heuristic: heuristic,
+            at: at,
+            sent: sent[kind]
+          }
 
     (replies ++ calls)
     |> Enum.uniq()
@@ -237,6 +259,7 @@ defmodule SdmapSpring.Messaging do
     )
   end
 
+  # The sends of a class, by system, class, whether it is a heuristic, and template.
   defp sends(java, class, parsed, context) do
     methods = Map.new(Java.methods(java, class), &{&1.key, &1})
 
@@ -245,17 +268,8 @@ defmodule SdmapSpring.Messaging do
         element != nil,
         site <- CodeValues.followed(context, element, m).addresses,
         {system, value, heuristic} <- channel(site),
-        sent = Java.call_place(element, site),
-        read = &[channel_text(system, java, class, context, &1)],
-        {place, at, channel} <- CodeValues.placed(context, element, sent, value, read),
-        do: %{
-          system: system,
-          channel: channel,
-          method: place,
-          heuristic: heuristic,
-          at: at,
-          sent: {element.id, sent}
-        }
+        kind = {system, class.id, heuristic, Map.get(site, :receiver)},
+        do: {kind, {element, Java.call_place(element, site), value}}
   end
 
   # The system and the value that names the channel of a send, and whether

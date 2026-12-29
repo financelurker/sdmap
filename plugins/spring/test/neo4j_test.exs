@@ -47,6 +47,7 @@ defmodule SdmapSpring.Neo4jTest do
   test "each label and relationship type is a dataset of the application", context do
     datasets =
       for %{type: "dataset"} = e <- context.contribution.elements,
+          not (e.name =~ "Handed"),
           do: {e.attributes["contract"]["namespace"], e.name}
 
     assert Enum.sort(datasets) ==

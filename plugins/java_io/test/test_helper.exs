@@ -88,4 +88,14 @@ defmodule SdmapJavaIo.TestHelper do
       options: options
     }
   end
+
+  @doc "Of the links of a class whose methods hand a text on, whether each is possible."
+  def handed(input, contribution, class) do
+    keys = Map.new(input.elements ++ contribution.elements, &{&1.id, &1.key})
+
+    for l <- contribution.links,
+        [_, method] <- [String.split(keys[l.from], ".#{class}#")],
+        into: %{},
+        do: {{l.type, method |> String.split("(") |> hd()}, l.attributes["runs"]}
+  end
 end

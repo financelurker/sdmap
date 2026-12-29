@@ -300,38 +300,37 @@ defmodule SdmapJavaIo.Analyzer do
   # Every use of a path in the artifact's methods: the method, the line,
   # how it is used, and its paths (or :unresolved).
   defp uses(archive) do
-    for {key, %{methods: methods}} <- Enum.sort(archive.classes),
-        Enum.any?(methods, fn {_, m} -> call_nodes(m) != [] end),
-        {:ok, bytes} <- [class_bytes(archive, key)],
-        {:ok, parsed} <- [ClassFile.parse(bytes, addresses: Apis.targets())],
-        m <- parsed.methods,
-        method = methods["#{key}##{m.name}#{m.descriptor}"],
-        method != nil,
-        fields = call_fields(m),
-        site <- Texts.sites(archive.texts, method, m),
-        use <- site_uses(site, fields),
-        value = value_of(site, use.where),
-        value != nil,
-        read = &paths(archive, key, &1, use.form, site),
-        {place, at, path} <-
-          Texts.placed(
-            archive.texts,
-            method,
-            method |> CallPlaces.read() |> CallPlaces.place(site),
-            value,
-            read
-          ),
-        access <- accesses(archive, place, use),
+    calls =
+      for {key, %{methods: methods}} <- Enum.sort(archive.classes),
+          Enum.any?(methods, fn {_, m} -> call_nodes(m) != [] end),
+          {:ok, bytes} <- [class_bytes(archive, key)],
+          {:ok, parsed} <- [ClassFile.parse(bytes, addresses: Apis.targets())],
+          m <- parsed.methods,
+          method = methods["#{key}##{m.name}#{m.descriptor}"],
+          method != nil,
+          fields = call_fields(m),
+          site <- Texts.sites(archive.texts, method, m),
+          use <- site_uses(site, fields),
+          value = value_of(site, use.where),
+          value != nil,
+          at = method |> CallPlaces.read() |> CallPlaces.place(site),
+          do: {{use.access, base(use.form, key), contract(use.form, site)}, {method, at, value}}
+
+    read = &paths(archive, &1, &2)
+
+    for {{_access, _base, contract}, place, at, {access, path}} <-
+          Texts.placed(archive.texts, calls, read),
+        access <- accesses(archive, place, access, contract),
         do: %{method: place, at: at, access: access, paths: [path]}
   end
 
   # A folder that a scheduled method lists is also where files arrive that
   # start it.
-  defp accesses(archive, method, %{access: :read, form: {:folder, _}}) do
+  defp accesses(archive, method, :read, {:folder, _patterns}) do
     if MapSet.member?(archive.scheduled, method.id), do: [:read, :trigger], else: [:read]
   end
 
-  defp accesses(_archive, _method, use), do: [use.access]
+  defp accesses(_archive, _method, access, _contract), do: [access]
 
   # The static fields loaded for each call of a target, by call and
   # occurrence.
@@ -369,37 +368,32 @@ defmodule SdmapJavaIo.Analyzer do
   # What a traced value stands for, per distinct resolved value: a file
   # contract {address, patterns, sources}, the resource files it reads
   # {:resources, ids}, :unresolved if no part is known, or :skip for a
-  # location elsewhere (such as `https:`).
-  defp paths(archive, class_key, value, form, site) do
+  # location elsewhere (such as `https:`); each with the access.
+  defp paths(archive, {access, base, contract}, value) do
     known = &Texts.once(archive.texts, {:field_text, &1}, fn -> field_text(archive, &1) end)
     text = Addresses.render(value, known)
 
-    archive.values
-    |> resolve(text)
-    |> Enum.map(fn {resolved, sources} ->
-      case SdmapFiles.location(resolved, default(form, class_key)) do
-        {:file, path} -> file(path, form, site, sources)
-        {:classpath, name, package} -> resources(archive, name, package)
-        :other -> :skip
+    for {resolved, sources} <- resolve(archive.values, text) do
+      case SdmapFiles.location(resolved, base) do
+        {:file, path} -> {access, file(path, contract, sources)}
+        {:classpath, name, package} -> {access, resources(archive, name, package)}
+        :other -> {access, :skip}
       end
-    end)
+    end
   end
 
-  defp default({:classpath, :class}, class_key) do
+  defp base({:classpath, :class}, class_key) do
     {:classpath, class_key |> String.split(".") |> Enum.drop(-1) |> Enum.join("/")}
   end
 
-  defp default({:classpath, :loader}, _class_key), do: :classpath
-  defp default(_form, _class_key), do: :file
+  defp base({:classpath, :loader}, _class_key), do: :classpath
+  defp base(_form, _class_key), do: :file
 
-  defp file(path, form, site, sources) do
-    contract =
-      case form do
-        {:folder, glob} -> SdmapFiles.contract(path, :folder, glob_patterns(site, glob))
-        _ -> SdmapFiles.contract(path, :file, [])
-      end
+  defp contract({:folder, glob}, site), do: {:folder, glob_patterns(site, glob)}
+  defp contract(_form, _site), do: {:file, []}
 
-    case contract do
+  defp file(path, {kind, patterns}, sources) do
+    case SdmapFiles.contract(path, kind, patterns) do
       nil -> :unresolved
       {address, patterns} -> {address, patterns, sources}
     end
@@ -559,7 +553,8 @@ defmodule SdmapJavaIo.Analyzer do
   defp link_type(:read), do: "reads"
   defp link_type(:write), do: "writes"
 
-  defp link_attributes(uses), do: SdmapFiles.link_attributes(Enum.map(uses, & &1.at))
+  defp link_attributes([%{method: method} | _] = uses),
+    do: Texts.put_places(%{"heuristic" => true}, Enum.map(uses, & &1.at), method)
 
   defp dataset(artifact, address, group) do
     patterns = Enum.flat_map(group, & &1.patterns)

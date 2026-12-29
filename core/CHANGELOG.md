@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Queries say of a possible `requests`, `publishes` or `reads_resource` that
+  intercepting or called code lets it run, as they do of a read or write.
 - `impact` and `chain` say of what a call does with only one of its texts
   (`choices` of a link) that it does so `with some of its texts`. Before, they
   said that each call does all of it.

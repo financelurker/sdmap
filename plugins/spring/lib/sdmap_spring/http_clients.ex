@@ -97,7 +97,7 @@ defmodule SdmapSpring.HttpClients do
   client it is made on, as `SdmapJavaArchive.Addresses` reads it (such as
   `[{:field, member}]` for a field of the class), or `nil`, and the
   `class` that makes the call: `method` is the one that decides the URL,
-  which may be a caller (`SdmapJavaFlow.Texts.placed/5`).
+  which may be a caller (`SdmapJavaFlow.Texts.placed/3`).
   """
   @type request :: %{
           required(:http_method) => String.t(),
@@ -123,11 +123,19 @@ defmodule SdmapSpring.HttpClients do
   The requests of the HTTP clients among `classes`, the placeholders
   that could not be resolved, each with the class it is in, and the
   requests whose URL has no constant part. `links` are the links of the
-  map so far, whose `calls` lead to the callers of a method.
+  map so far, whose `calls` lead to the callers of a method, `injected` the
+  beans in the fields (`SdmapSpring.Injection.in_fields/2`).
   """
-  @spec requests(Java.t(), [SdmapSdk.Element.t()], read(), ConfigValues.t(), [SdmapSdk.Link.t()]) ::
+  @spec requests(
+          Java.t(),
+          [SdmapSdk.Element.t()],
+          read(),
+          ConfigValues.t(),
+          [SdmapSdk.Link.t()],
+          SdmapJavaFlow.Classes.in_fields()
+        ) ::
           {[request()], [{SdmapSdk.Element.t(), String.t(), term()}], [unresolved()]}
-  def requests(java, classes, read, values, links \\ []) do
+  def requests(java, classes, read, values, links \\ [], injected \\ %{}) do
     parsed =
       for class <- classes,
           {:ok, bytes} <- [read.(class)],
@@ -135,21 +143,30 @@ defmodule SdmapSpring.HttpClients do
           {:ok, c} <- [ClassFile.parse(bytes, addresses: url_targets())],
           do: {class, c}
 
-    context = CodeValues.context(java, read, CodeValues.callers_of(links))
+    context = CodeValues.context(java, read, CodeValues.callers_of(links), injected)
 
     bases = Map.new(parsed, fn {class, c} -> {class.id, base_texts(java, class, c)} end)
     shared = bases |> Map.values() |> List.flatten() |> Enum.uniq()
     shared = if length(shared) == 1, do: shared, else: []
 
+    of_class =
+      for {class, _c} <- parsed, into: %{} do
+        own = bases[class.id]
+        {class.id, {class, if(own == [], do: shared, else: own)}}
+      end
+
+    calls = Enum.flat_map(parsed, fn {class, c} -> class_calls(context, class, c) end)
+
+    read = fn {http, class, _receiver}, value ->
+      {class, base_texts} = of_class[class]
+      url_requests(http, url_text(context, value), base_texts, values, class)
+    end
+
     code =
-      for {class, c} <- parsed,
-          texts =
-            (case bases[class.id] do
-               [] -> shared
-               own -> own
-             end),
-          request <- class_requests(context, class, c, texts, values),
-          do: request
+      for {{_http, class, receiver}, place, at, result} <-
+            CodeValues.placed(context, calls, read),
+          {class, _base_texts} = of_class[class],
+          do: request(result, place, at, class, receiver)
 
     {exchanged, problems} = exchange_requests(java, classes, values)
     {unresolved, code} = Enum.split_with(code, &match?({:unresolved_url, _}, &1))
@@ -197,20 +214,17 @@ defmodule SdmapSpring.HttpClients do
     end
   end
 
-  defp class_requests(context, class, parsed, base_texts, values) do
+  # The calls that take a URL, by verb, class and client.
+  defp class_calls(context, class, parsed) do
     methods = Map.new(Java.methods(context.java, class), &{&1.key, &1})
 
     for m <- parsed.methods,
         element = methods["#{class.key}##{m.name}#{m.descriptor}"],
         element != nil,
         {http, site, on} <- template_calls(m) ++ fluent_calls(m),
-        at = Java.call_place(element, site),
-        receiver = receiver(m, on),
         value = context |> CodeValues.followed(element, m) |> EntityManager.assembled(site),
         value != nil,
-        read = &url_requests(http, url_text(context, &1), base_texts, values, class),
-        {place, at, result} <- CodeValues.placed(context, element, at, value, read),
-        do: request(result, place, at, class, receiver)
+        do: {{http, class.id, receiver(m, on)}, {element, Java.call_place(element, site), value}}
   end
 
   # The client a call is made on: the receiver of the call itself, or of
