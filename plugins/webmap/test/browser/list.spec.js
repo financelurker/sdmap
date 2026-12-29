@@ -173,6 +173,7 @@ test("the search shows all hits, with their number, in portions", async ({ page 
   await page.evaluate(() => {
     const index = SDMAP_UML.searchIndex(), one = index.entries.findIndex((e) => e[1] === "component");
     for (let i = 0; i < 250; i++) index.entries.push(["zz" + i, ...index.entries[one].slice(1)]);
+    index.entries.slice(index.numbers.length).forEach((e, i) => index.numbers.push(1e8 + i));
     SDMAP_UML.search(index);
   });
   await page.locator("#uml-search").fill("zz2");
@@ -206,6 +207,7 @@ test("a hit of the search shows its class where several have its name", async ({
       ["zzOnly()", "function", "shop.Cart#zzOnly()V", one, 1], ["zz9", "unit", "shop.Cart$zz9", one, 0], ["zz9", "unit", "shop.Order$zz9", one, 0],
       ["zzFile", "resource_file", "conf/zzFile", one, 0], ["zzFile", "resource_file", "conf/zzFile", two, 0],
       ["zzShop", "artifact", "artifact", one + 2, 0], ["zzShop", "artifact", "artifact", two + 2, 0]);
+    index.entries.slice(index.numbers.length).forEach((e, i) => index.numbers.push(1e8 + i));
     SDMAP_UML.search(index);
   });
   await page.locator("#uml-search").fill("zz");

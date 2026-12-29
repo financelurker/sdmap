@@ -69,25 +69,22 @@ defmodule SdmapWebmap.StructuresTest do
 
   # The items of the files of one kind by their number.
   defp items(files, function) do
-    for {_, ^function, [n, items]} <- files,
-        {item, i} <- Enum.with_index(items),
-        item != 0,
-        into: %{} do
-      {n * 128 + i, item}
-    end
+    for {_, ^function, [_file, items]} <- files, item <- items, into: %{}, do: item
   end
 
   defp written(keys, env) do
     diagrams = Enum.map(keys, &Structures.diagram(&1, env))
     used = keys |> Enum.zip(diagrams) |> Structures.used(env)
     map = fn list, fun -> Enum.map(list, &fun.(&1, env)) end
-    {files, _numbers} = Structures.files(diagrams, used, env, map)
+    numbered = for {diagram, n} <- Enum.with_index(diagrams, 1), do: {n, diagram}
+    {files, _numbers} = Structures.files(numbered, used, env, map)
     files = for {path, function, args} <- files, do: {path, function, Enum.map(args, &read/1)}
     {items(files, "structures"), items(files, "classes"), files}
   end
 
   defp read({:json, written}), do: JSON.decode!(written)
   defp read({:list, items}), do: Enum.map(items, &read/1)
+  defp read({:items, items}), do: Map.new(items, fn {n, item} -> {n, read(item)} end)
   defp read(value), do: value
 
   # The boxes of a diagram, as `SDMAP_STRUCTURES.found` finds them.
@@ -95,7 +92,7 @@ defmodule SdmapWebmap.StructuresTest do
     {_, _, [refs, _most]} = List.keyfind(files, "uml/refs.js", 0)
 
     to = fn
-      n when is_integer(n) -> Enum.at(refs, n)
+      n when is_integer(n) -> refs[n]
       [_, _, _, _, lines] -> Enum.map(lines, &hd/1)
     end
 
@@ -165,8 +162,9 @@ defmodule SdmapWebmap.StructuresTest do
     env = env([cart, bean, class("Line", [])], [Link.new("represents", bean.id, cart.id)])
     {structures, pool, _files} = written(["Cart"], env)
 
-    assert structures[1] == ["Cart", 1]
-    assert %{1 => [_, "Cart", ["~lines: Line"], 1, [[2 | _]]], 2 => [_, "Line", [], 2, []]} = pool
+    assert ["Cart", n] = structures[1]
+    assert [_, "Cart", ["~lines: Line"], 1, [[line | _]]] = pool[n]
+    assert [_, "Line", [], 2, []] = pool[line]
   end
 
   test "a box has its whole name where other classes have its name, too" do
@@ -174,7 +172,8 @@ defmodule SdmapWebmap.StructuresTest do
     env = env([class("Use", [{"twin", "Twin"}]), twin], [])
     {_structures, pool, _files} = written(["Use"], env)
 
-    assert %{1 => [_, "Twin", [], 1, [], "Twin"], 2 => [_, "Use", _, 0, _]} = pool
+    assert [[_, "Twin", [], 1, [], "Twin"], [_, "Use", _, 0, _]] =
+             pool |> Map.values() |> Enum.sort_by(&Enum.at(&1, 1))
   end
 
   test "a data model names its lines; a projection and a table that is not shown have their own boxes" do
@@ -213,17 +212,33 @@ defmodule SdmapWebmap.StructuresTest do
     assert ["orders", 0, [_, ["table", "customers", _, nil, []] | _], _] = structures[1]
   end
 
-  test "128 diagrams share a file, and no file is written without any" do
-    methods = for i <- 1..150, do: method("m#{i}", ["C"])
-    env = env([class("C", []) | methods], [])
-    {structures, pool, files} = written(Enum.map(methods, &("method:" <> &1.id)), env)
+  test "a diagram is in the file of its number, and no file is written without any" do
+    env = env([class("C", []), method("m", ["C"])], [])
+    diagram = Structures.diagram("method:id m", env)
+    used = Structures.used([{"method:id m", diagram}], env)
+    each = fn list, fun -> Enum.map(list, &fun.(&1, env)) end
 
-    assert Enum.map(files, &elem(&1, 0)) ==
-             ["uml/k/0.js", "uml/s/0.js", "uml/s/1.js", "uml/refs.js", "uml/used.js"]
+    {files, _numbers} =
+      Structures.files(for(n <- [1, 4095, 4096, 9000], do: {n, diagram}), used, env, each)
 
-    assert map_size(pool) == 1
-    assert for(i <- 1..150, do: hd(structures[i])) == Enum.map(methods, & &1.name)
+    assert for(
+             {"uml/s/" <> name, "structures", [file, {:items, items}]} <- files,
+             do: {name, file, Enum.map(items, &elem(&1, 0))}
+           ) == [{"0.js", 0, [1, 4095]}, {"1.js", 1, [4096]}, {"2.js", 2, [9000]}]
+
+    assert ["uml/k/0.js"] = for({"uml/k/" <> _ = path, _, _} <- files, do: path)
     assert Structures.files([], Structures.used([], env), env, fn [], _ -> [] end) == {[], %{}}
+  end
+
+  test "a new class leaves the numbers of the others" do
+    methods = for c <- ~w(A C E), do: method("m#{c}", [c])
+    old = for c <- ~w(A C E), do: class(c, [])
+    keys = Enum.map(methods, &("method:" <> &1.id))
+    {_, before, _} = keys |> written(env(old ++ methods, []))
+    new = [class("B", []), method("mB", ["B"])]
+    {_, later, _} = written(["method:id mB" | keys], env(new ++ old ++ methods, []))
+    names = fn pool -> Map.new(pool, fn {n, [_, name | _]} -> {n, name} end) end
+    assert Map.reject(names.(later), &(elem(&1, 1) == "B")) == names.(before)
   end
 
   test "what is written for a method does not grow with the classes it leads to" do
@@ -301,7 +316,7 @@ defmodule SdmapWebmap.StructuresTest do
     boxes = for [_ | nodes] <- expected, do: Enum.map(nodes, & &1.name)
 
     golden = %{
-      "refs" => refs,
+      "refs" => Map.new(refs, fn {n, to} -> {"#{n}", to} end),
       "max" => max,
       "used" => used,
       "names" => Map.new(pool, fn {n, [_, name | _]} -> {"#{n}", name} end),

@@ -108,6 +108,9 @@ defmodule SdmapCliRedundancyTest do
     search
   end
 
+  # The entries of the search, each with the number of its element.
+  defp entries(search), do: Enum.zip(search["entries"], search["numbers"])
+
   defp generated_keys(dir) do
     map = dir |> Path.join("sdmap/json/map.json") |> File.read!() |> JSON.decode!()
 
@@ -124,7 +127,8 @@ defmodule SdmapCliRedundancyTest do
     boxes = boxes(dir)
     search = search(dir)
     generated = generated_keys(dir)
-    key = fn n -> search["entries"] |> Enum.at(n) |> Enum.at(2) end
+    key_of = for {[_, _, key | _], n} <- entries(search), into: %{}, do: {n, key}
+    key = &Map.fetch!(key_of, &1)
 
     # (a) Each behaviour box once on the whole map.
     assert duplicates(behaviours(boxes)) == []
@@ -173,7 +177,7 @@ defmodule SdmapCliRedundancyTest do
   defp listed_parts(search, generated) do
     unlisted = MapSet.new(search["unlisted"])
 
-    for {[_, "function", k | _], n} <- Enum.with_index(search["entries"]),
+    for {[_, "function", k | _], n} <- entries(search),
         k |> String.split("#") |> hd() |> then(&(&1 in generated)),
         not MapSet.member?(unlisted, n),
         do: k

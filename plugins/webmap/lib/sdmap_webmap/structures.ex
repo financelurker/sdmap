@@ -7,17 +7,18 @@ defmodule SdmapWebmap.Structures do
   with each class written once: the page puts a diagram together from the
   numbers of its classes (`SDMAP_STRUCTURES.whole` in `uml-structure.js`).
 
-    * `uml/s/<n>.js`: #{128} diagrams, each `[title, root]`: its title and its
-      first box, the number of a class or a box of its own. The page finds the
-      other classes itself (`SDMAP_STRUCTURES.found`), so that what is written
-      for a diagram does not grow with its classes. A table's data model names
+    * `uml/s/<n>.js`: some of the diagrams by their numbers, each `[title,
+      root]`: its title and its first box, the number of a class or a box of
+      its own. The page finds the other classes itself
+      (`SDMAP_STRUCTURES.found`), so that what is written for a diagram does not grow with its classes. A table's data model names
       its boxes and lines instead, as `[title, more, boxes, model]`: how many
       classes that it refers to were left out, its boxes, the root first and
       the nearest to it before the others, and `model` as
       `%{"edges", "sides", "maps", "chains"}`.
-    * `uml/k/<n>.js`: #{128} classes and tables, each a box.
-    * `uml/refs.js`: for each class the numbers of those it refers to, in
-      order, and the most boxes of a diagram.
+    * `uml/k/<n>.js`: some of the classes and tables by their numbers, each a
+      box.
+    * `uml/refs.js`: for each class, by its number, the numbers of those it
+      refers to, in order, and the most boxes of a diagram.
     * `uml/used.js`: what shows classes, for the page to find where one is
       used: each method and data type as the number of its element, its label
       and the numbers of the classes it refers to.
@@ -37,14 +38,16 @@ defmodule SdmapWebmap.Structures do
   members that stand for the same data, as `[box, member]`, which the page
   highlights together.
 
-  Diagrams and classes are numbered from 1; number `n` is the item `n` modulo
-  #{128} of the file `n` div #{128}.
+  The numbers come from the ids (`SdmapWebmap.Numbers`); number `n` is in the
+  file `n` div #{SdmapWebmap.Numbers.per_file()}.
   """
 
   alias SdmapReach.Origins
   alias SdmapUml.{DataModel, Signature, Structure}
+  alias SdmapWebmap.Numbers
 
-  @per_file 128
+  # About how many classes a file holds: this many, or down to half of it.
+  @classes_in_file 128
 
   @typedoc """
   What the diagrams read: the resolver with the parts of all classes, the
@@ -190,15 +193,22 @@ defmodule SdmapWebmap.Structures do
   defp lines([_, _, _, _, lines]), do: for([{:class, id} | _] <- lines, uniq: true, do: id)
 
   @doc """
-  The files of `diagrams` (in the order of their numbers) and of what is
-  `used`, as `{path, function, arguments}`, and the numbers of the classes
-  by their ids. An argument is a value, `{:json, written}` for one that is
-  written already, or `{:list, arguments}`. `map` makes a list from another
-  one, item by item.
+  The files of diagrams, each with its number (`numbered`), and of what is
+  `used`, as `{path, function, arguments}`, and the numbers of the classes by
+  their ids. An argument is a value, `{:json, written}` for one that is written
+  already, `{:list, arguments}`, or `{:items, pairs}` of a number and an
+  argument each. `map` makes a list from another one, item by item.
   """
-  @spec files([diagram()], used(), env(), ([term()], (term(), env() -> term()) -> [term()])) ::
-          {[{String.t(), String.t(), [term()]}], %{String.t() => pos_integer()}}
-  def files(diagrams, used, env, map) do
+  @spec files(
+          [{non_neg_integer(), diagram()}],
+          used(),
+          env(),
+          ([term()], (term(), env() -> term()) -> [term()])
+        ) ::
+          {[{String.t(), String.t(), [term()]}], %{String.t() => non_neg_integer()}}
+  def files(numbered, used, env, map) do
+    diagrams = Enum.map(numbered, &elem(&1, 1))
+
     tables =
       for %{json: [_, _, [{:class, id} | _], _], table: t} <- diagrams, into: %{}, do: {id, t}
 
@@ -211,14 +221,12 @@ defmodule SdmapWebmap.Structures do
         _model -> []
       end)
 
-    numbers =
+    classes =
       (named ++ Map.keys(used.classes) ++ Map.keys(Origins.leading(roots, env.refs)))
       |> Enum.uniq()
       |> Enum.sort_by(&{env.by_id[&1].key, &1})
-      |> Enum.with_index(1)
-      |> Map.new()
 
-    classes = numbers |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
+    numbers = Numbers.of(classes, Numbers.range(div(length(classes), @classes_in_file)))
 
     boxes =
       map.(classes, fn id, env ->
@@ -229,16 +237,21 @@ defmodule SdmapWebmap.Structures do
       end)
 
     in_numbers = fn ids -> for id <- ids, n = numbers[id], do: n end
-    refs = for id <- classes, do: env.refs |> Map.get(id, []) |> in_numbers.()
+    refs = for id <- classes, do: {numbers[id], env.refs |> Map.get(id, []) |> in_numbers.()}
+    boxes = for {id, box} <- Enum.zip(classes, boxes), do: {numbers[id], numbered(box, numbers)}
+    diagrams = for {n, %{json: json}} <- numbered, do: {n, numbered(json, numbers)}
 
     users =
       for {id, ids} <- used.users,
           do: [env.numbers[id], Signature.label(env.by_id[id]), in_numbers.(ids)]
 
     files =
-      in_files("k", "classes", Enum.map(boxes, &numbered(&1, numbers))) ++
-        in_files("s", "structures", Enum.map(diagrams, &numbered(&1.json, numbers))) ++
-        for {name, args} <- [{"refs", [[[] | refs], Structure.max_nodes()]}, {"used", [users]}],
+      in_files("k", "classes", boxes) ++
+        in_files("s", "structures", diagrams) ++
+        for {name, args} <- [
+              {"refs", [{:items, Enum.sort(refs)}, Structure.max_nodes()]},
+              {"used", [users]}
+            ],
             classes != [],
             do: {"uml/#{name}.js", name, args}
 
@@ -260,8 +273,8 @@ defmodule SdmapWebmap.Structures do
   defp numbered({:class, id}, numbers), do: numbers[id]
 
   defp in_files(folder, function, items) do
-    for {chunk, n} <- [0 | items] |> Enum.chunk_every(@per_file) |> Enum.with_index(),
-        items != [],
-        do: {"uml/#{folder}/#{n}.js", function, [n, {:list, chunk}]}
+    for {file, items} <-
+          items |> Enum.sort() |> Enum.group_by(&div(elem(&1, 0), Numbers.per_file())),
+        do: {"uml/#{folder}/#{file}.js", function, [file, {:items, items}]}
   end
 end

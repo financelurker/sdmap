@@ -63,9 +63,9 @@ defmodule SdmapWebmap.UmlTest do
 
   # A structure (`s`) or a class in structures (`k`) by its number.
   defp written(files, kind, number) do
-    path = "uml/#{kind}/#{div(number, 256)}.js"
-    {_, [_, list]} = files |> List.keyfind(path, 0) |> elem(1) |> call()
-    Enum.at(list, rem(number, 256))
+    path = "uml/#{kind}/#{div(number, 4096)}.js"
+    {_, [_, items]} = files |> List.keyfind(path, 0) |> elem(1) |> call()
+    items["#{number}"]
   end
 
   # Each file calls one function of SDMAP_UML with JSON arguments.
@@ -119,12 +119,19 @@ defmodule SdmapWebmap.UmlTest do
 
     # Its activity: an action for each code that runs there.
     assert [{"uml/c/" <> _, content}] = Enum.filter(files, &(elem(&1, 0) =~ "uml/c/"))
-    assert {"flows", [file, %{"4" => activity}]} = call(content)
+    assert {"flows", [file, activities]} = call(content)
+    [activity] = Map.values(activities)
+
+    {_, search} = List.keyfind(files, "uml/search.js", 0)
+    {"search", [%{"entries" => entries} = search]} = call(search)
+
+    number = fn key -> number_of(search, &(Enum.at(&1, 2) == key)) end
+    [check_n, type_n, run_n] = Enum.map([check.key, validation.key, run.key], number)
 
     assert [
              ["initial" | _],
-             ["action", nil, "C.check", 6, _, _, [nil, [["seen" | _]]], nil, "code"],
-             ["action", nil, "Validation of B", 4, _, _, validation, nil, "framework"],
+             ["action", nil, "C.check", ^check_n, _, _, [nil, [["seen" | _]]], nil, "code"],
+             ["action", nil, "Validation of B", ^type_n, _, _, validation, nil, "framework"],
              ["final" | _]
            ] = activity["nodes"]
 
@@ -132,8 +139,6 @@ defmodule SdmapWebmap.UmlTest do
     assert activity["aspects"]["within"] == "order not known among 2"
 
     # The search and the diagram have it at the class B.
-    {_, search} = List.keyfind(files, "uml/search.js", 0)
-    {"search", [%{"entries" => entries}]} = call(search)
     at = for [name, _, _, path | _] <- entries, into: %{}, do: {name, path}
     assert at["Validation of B"] == at["B"]
 
@@ -143,16 +148,18 @@ defmodule SdmapWebmap.UmlTest do
           reduce: %{},
           do: (all -> Map.merge(all, elements))
 
+    seen_n = number.(seen.key)
+
     code = fn n, class, name, kind, effect ->
-      [n, class, nil, name, kind, nil, [["seen", "sql", "records", "in", effect, nil, 10]]]
+      [n, class, nil, name, kind, nil, [["seen", "sql", "records", "in", effect, nil, seen_n]]]
     end
 
-    check = code.(6, 3, "C.check", "code", 0)
-    validation = code.(4, 4, "Validation of B", "framework", 1)
-    assert elements["9"]["aspects"]["own"] == [[validation, nil], nil]
+    check = code.(check_n, number.("com.x.C"), "C.check", "code", 0)
+    validation = code.(type_n, type_n, "Validation of B", "framework", 1)
+    assert elements["#{run_n}"]["aspects"]["own"] == [[validation, nil], nil]
 
     # What runs there stands in no known order.
-    assert elements["4"]["calls"] ==
+    assert elements["#{type_n}"]["calls"] ==
              [["step", [[check, validation], "order not known among 2"], nil, [], ""]]
 
     # The class diagram draws what runs there to B, not to A.
@@ -253,7 +260,7 @@ defmodule SdmapWebmap.UmlTest do
     a = Enum.find(elements, &(&1.key == "com.x.A"))
     file = "c-" <> binary_part(SdmapSpec.Id.digest(a.id), 0, 20)
     {_, search} = entry_and_box(files, "function", "com.x.A#run()V")
-    run = Enum.find_index(search["entries"], &match?([_, "function", "com.x.A#run()V" | _], &1))
+    run = number_of(search, &match?([_, "function", "com.x.A#run()V" | _], &1))
 
     # Nothing reaches run() from a bean, and still its class's file holds
     # its activity, under its number.
@@ -459,7 +466,7 @@ defmodule SdmapWebmap.UmlTest do
       })
 
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+    number = fn e -> number_of(search, &(Enum.at(&1, 2) == e.key)) end
     across = files |> List.keyfind("uml/across.json", 0) |> elem(1) |> JSON.decode!()
 
     assert %{
@@ -563,7 +570,7 @@ defmodule SdmapWebmap.UmlTest do
       end
 
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+    number = fn e -> number_of(search, &(Enum.at(&1, 2) == e.key)) end
 
     # run calls x (in the lambda body, first), then y; the lambda is not shown.
     assert elements["#{number.(run)}"]["calls"] == [
@@ -627,7 +634,7 @@ defmodule SdmapWebmap.UmlTest do
       })
 
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+    number = fn e -> number_of(search, &(Enum.at(&1, 2) == e.key)) end
 
     elements =
       for {"uml/d/" <> _, content} <- files, {_, [_, d]} = call(content), reduce: %{} do
@@ -681,7 +688,7 @@ defmodule SdmapWebmap.UmlTest do
     files = files(%{input | elements: [run | methods] ++ others, links: calls ++ input.links})
 
     {"search", [index]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn e -> Enum.find_index(index["entries"], &(hd(&1) == e.name)) end
+    number = fn e -> number_of(index, &(hd(&1) == e.name)) end
 
     elements =
       for {"uml/d/" <> _, content} <- files, {_, [_, d]} = call(content), reduce: %{} do
@@ -771,7 +778,7 @@ defmodule SdmapWebmap.UmlTest do
     calls = fn links ->
       files = files(%{input | elements: elements, links: links ++ input.links})
       {"search", [index]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-      number = fn e -> Enum.find_index(index["entries"], &(hd(&1) == e.name)) end
+      number = fn e -> number_of(index, &(hd(&1) == e.name)) end
 
       elements =
         for {"uml/d/" <> _, content} <- files, {_, [_, d]} = call(content), reduce: %{} do
@@ -849,7 +856,7 @@ defmodule SdmapWebmap.UmlTest do
     others = Enum.reject(input.elements, &(&1.id == run.id))
     files = files(%{input | elements: [run, go, log | others], links: links ++ input.links})
     {"search", [index]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn e -> Enum.find_index(index["entries"], &(hd(&1) == e.name)) end
+    number = fn e -> number_of(index, &(hd(&1) == e.name)) end
 
     elements =
       for {"uml/d/" <> _, content} <- files, {_, [_, d]} = call(content), reduce: %{} do
@@ -917,7 +924,7 @@ defmodule SdmapWebmap.UmlTest do
       })
 
     {"search", [index]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn e -> Enum.find_index(index["entries"], &(hd(&1) == e.name)) end
+    number = fn e -> number_of(index, &(hd(&1) == e.name)) end
 
     elements =
       for {"uml/d/" <> _, content} <- files, {_, [_, d]} = call(content), reduce: %{} do
@@ -983,7 +990,7 @@ defmodule SdmapWebmap.UmlTest do
       end
 
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+    number = fn e -> number_of(search, &(Enum.at(&1, 2) == e.key)) end
 
     assert elements["#{number.(run)}"]["calls"] == [
              ["prepare", "Prepare Hello"],
@@ -1080,7 +1087,7 @@ defmodule SdmapWebmap.UmlTest do
 
     {files, elements} = built.(links)
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+    number = fn e -> number_of(search, &(Enum.at(&1, 2) == e.key)) end
 
     # The stub call is the request, in its place; no lane for the stub.
     assert elements["#{number.(run)}"]["calls"] == [
@@ -1173,7 +1180,7 @@ defmodule SdmapWebmap.UmlTest do
       end
 
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+    number = fn e -> number_of(search, &(Enum.at(&1, 2) == e.key)) end
 
     assert elements["#{number.(run)}"]["calls"] == [
              ["alt", "B.go()", [[number.(c_go), number.(c)]]],
@@ -1233,7 +1240,7 @@ defmodule SdmapWebmap.UmlTest do
       end
 
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+    number = fn e -> number_of(search, &(Enum.at(&1, 2) == e.key)) end
 
     alt = [
       "alt",
@@ -1381,7 +1388,7 @@ defmodule SdmapWebmap.UmlTest do
       })
 
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn key -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == key)) end
+    number = fn key -> number_of(search, &(Enum.at(&1, 2) == key)) end
 
     # The parts of the generated class are not listed, the class is.
     assert Enum.sort(search["unlisted"]) ==
@@ -1527,7 +1534,7 @@ defmodule SdmapWebmap.UmlTest do
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
 
     number = fn e ->
-      Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key and Enum.at(&1, 1) == e.type))
+      number_of(search, &(Enum.at(&1, 2) == e.key and Enum.at(&1, 1) == e.type))
     end
 
     diagrams =
@@ -1842,7 +1849,7 @@ defmodule SdmapWebmap.UmlTest do
       })
 
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn key -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == key)) end
+    number = fn key -> number_of(search, &(Enum.at(&1, 2) == key)) end
 
     elements =
       for {"uml/" <> name, content} <- files,
@@ -1863,7 +1870,23 @@ defmodule SdmapWebmap.UmlTest do
            ]
   end
 
-  test "numbers elements by their place in the search index" do
+  test "a new element leaves the numbers of the others" do
+    base = input()
+    a = Enum.find(base.elements, &(&1.name == "A"))
+    new = %{a | id: "new", key: "com.x.AA", name: "AA"}
+
+    [before, later] =
+      for elements <- [base.elements, [new | base.elements]] do
+        files = files(%{base | elements: elements})
+        {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+        for {n, [_, _, key | _]} <- Enum.zip(search["numbers"], search["entries"]), do: {key, n}
+      end
+
+    assert [{"com.x.AA", _}] = later -- before
+    assert before -- later == []
+  end
+
+  test "names elements by their numbers, which the search index has" do
     files = files(input())
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
     entries = search["entries"]
@@ -1880,14 +1903,16 @@ defmodule SdmapWebmap.UmlTest do
           into: %{},
           do: {String.to_integer(n), e}
 
+    entry = Map.new(Enum.zip(search["numbers"], entries))
+
     for {n, e} <- elements do
-      [name, type, key, path, _member] = Enum.at(entries, n)
+      [name, type, key, path, _member] = entry[n]
       assert {name, type, key} == {e["name"], e["type"], e["key"]}
       assert Enum.at(search["paths"], path) != nil
 
       for [dir, other, _type, _heuristic] <- e["links"] do
         assert dir in ["out", "in"]
-        assert other in 0..(length(entries) - 1)
+        assert entry[other]
       end
     end
 
@@ -1916,7 +1941,7 @@ defmodule SdmapWebmap.UmlTest do
 
     files = files(%{base | inferences: inferences})
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
-    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+    number = fn e -> number_of(search, &(Enum.at(&1, 2) == e.key)) end
 
     elements =
       for {"uml/" <> name, content} <- files,
@@ -1953,5 +1978,11 @@ defmodule SdmapWebmap.UmlTest do
       assert files(%{base | elements: shuffle.(base.elements), links: shuffle.(base.links)}) ==
                expected
     end
+  end
+
+  # The number of the first entry of the search index that `fun` takes.
+  defp number_of(search, fun) do
+    Enum.zip(search["entries"], search["numbers"])
+    |> Enum.find_value(fn {entry, n} -> if fun.(entry), do: n end)
   end
 end

@@ -341,6 +341,24 @@ defmodule SdmapCliAcrossTest do
     assert text == File.read!(path)
   end
 
+  test "a web map lists the code of other maps by its name, not by its number" do
+    to = [
+      ["b", nil, nil, nil, "Air", false],
+      ["b", 3, "f", "3", "Shop.pay(…)", false],
+      ["b", 7, "f", "7", "Bank.pay(…)", false]
+    ]
+
+    from = [["b", 2, "pay", false], ["b", 9, "book", false]]
+    lists = {%{"a" => %{"a:5" => to}}, %{"a" => %{"a:5" => from}}}
+    contracts = %{"a" => {"/a/web", %{}}, "b" => {"/b/web", %{}}}
+
+    "SDMAP_ACROSS(" <> json = IO.iodata_to_binary(SdmapCli.Across.web("a", lists, contracts))
+    %{"to" => to, "from" => from} = json |> String.trim_trailing(");\n") |> JSON.decode!()
+
+    assert for([_, n | _] <- to["a:5"], do: n) == [7, 3, nil]
+    assert for([_, n | _] <- from["a:5"], do: n) == [9, 2]
+  end
+
   test "a flow goes on in the maps that offer its contracts", %{tmp_dir: dir} do
     add_maps(dir)
     for map <- ["orders", "payments", "shipping"], do: assert({0, _, _} = run(["run", map]))
