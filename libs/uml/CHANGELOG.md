@@ -120,6 +120,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The frames of code that intercepts a call say `order not known among 2` where
+  nothing tells which runs first, and `one of 3` of the handlers of an error.
+  Before, they stood inside each other as if the order were known.
 - Classes and components of the same name in one diagram (`SdmapUml.Build`, sequence
   diagrams, `SdmapUml.Mermaid.structure/1`) are told apart by their outer class, their
   package or their source, by the new `SdmapUml.Names.apart/3`. `SdmapUml.Structure.Node`

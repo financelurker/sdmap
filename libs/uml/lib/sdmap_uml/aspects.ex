@@ -30,6 +30,10 @@ defmodule SdmapUml.Aspects do
   `HandlerInterceptor`) make one frame, named after the class, whose
   detail lists each method with its phase, in the order the phases run.
 
+  Where nothing tells the order of several (`SdmapSdk.Aspect.Index.among/2`),
+  the detail of each says so: `order not known among 2`, or `one of 3` for the
+  handlers of an error.
+
   Code that intercepts may be intercepted itself: with what
   `SdmapReach.Interceptions.nested/2` gives for the link, the entry has that
   in `round`, and the detail names it: `after_throwing · before Audit.log`.
@@ -94,15 +98,11 @@ defmodule SdmapUml.Aspects do
       end
 
     round = round(nested, by_id)
-    detail = [phase(a) | proceeds(a) ++ names(round) ++ settings(a) ++ unordered(code)]
+    detail = [phase(a) | proceeds(a) ++ names(round) ++ settings(a)]
     runs = if a["heuristic"], do: :possible, else: :always
     json = [label <> mark(runs), (framework? && "framework") || "code", Enum.join(detail, " · ")]
     %{link: link, class: class, method: method, runs: runs, round: round, json: json}
   end
-
-  # What code does that intercepts an interceptor for one thing alone.
-  defp unordered(%{attributes: %{"aspect" => %{"of" => _}}}), do: ["in no fixed order"]
-  defp unordered(_code), do: []
 
   defp round(nested, by_id) do
     by_link = Map.new(nested, &{elem(&1, 0), entry(&1, by_id)})
@@ -111,7 +111,22 @@ defmodule SdmapUml.Aspects do
   end
 
   defp names(round),
-    do: for(%{link: l, json: [n, _, _]} <- round, do: phase(l.attributes) <> " " <> n)
+    do: listed(round, &(phase(&1.link.attributes) <> " " <> hd(&1.json)))
+
+  # The texts of entries. Those whose order is not known are one text, which
+  # says so.
+  defp listed(entries, text) do
+    among = among(entries)
+
+    entries
+    |> Enum.chunk_by(&among[&1.link])
+    |> Enum.flat_map(fn [%{link: link} | _] = same ->
+      case among[link] do
+        nil -> Enum.map(same, text)
+        among -> [Enum.map_join(same, ", ", text) <> " (#{Index.among_text(among)})"]
+      end
+    end)
+  end
 
   @doc "The ids of the code of an entry and of what runs round it."
   @spec ids(entry()) :: [String.t()]
@@ -255,10 +270,45 @@ defmodule SdmapUml.Aspects do
 
     {runs, _place} = by_link |> Map.keys() |> Index.runs()
 
-    runs
-    |> Enum.map(fn {link, runs} -> behind(by_link[link], runs) end)
+    entries = Enum.map(runs, fn {link, runs} -> behind(by_link[link], runs) end)
+    among = among(entries)
+
+    entries
     |> Enum.uniq_by(&{&1.link.from, &1.json})
     |> merge()
+    |> Enum.map(&ordered(&1, among))
+  end
+
+  # Those of the entries that may run and whose order is not known.
+  defp among(entries) do
+    classes = for %{class: {class, _}, link: %{from: id}} <- entries, into: %{}, do: {id, class}
+    for(e <- entries, e.runs != :never, do: e.link) |> Index.among(&classes[&1])
+  end
+
+  @doc "What says of entries at one place that nothing tells the order of some."
+  @spec order_notes([entry()]) :: [String.t()]
+  def order_notes(entries),
+    do:
+      entries
+      |> among()
+      |> Map.values()
+      |> Enum.uniq()
+      |> Enum.sort()
+      |> Enum.map(&Index.among_text/1)
+
+  # A frame says of its code that its order is not known, or that only one of
+  # several runs: behind the phase, or in front of those of several methods, so
+  # that an output that cuts a long text still shows it.
+  defp ordered(%{entries: entries, json: [label, kind, detail]} = frame, among) do
+    texts = for e <- entries, a = among[e.link], uniq: true, do: Index.among_text(a)
+
+    detail =
+      case {entries, String.split(detail, " · ", parts: 2)} do
+        {[_], [phase | rest]} -> [phase | texts ++ rest]
+        _ -> texts ++ [detail]
+      end
+
+    %{frame | json: [label, kind, Enum.join(detail, " · ")]}
   end
 
   # Methods of one class that intercept the same place alike become one
@@ -420,14 +470,14 @@ defmodule SdmapUml.Aspects do
   Callbacks as the web map draws their frame: `[label, "callbacks",
   events, before, after]`, where `events` joins the events and `before`
   and `after` the names of the callbacks (as `entry/2` labels them), with
-  what intercepts them, each with ", ".
+  what intercepts them, each with ", ", and those whose order is not known.
   """
   @spec json(callbacks()) :: [String.t()]
   def json(%{label: label, events: events, before: before, after: later}),
     do: [label, "callbacks", Enum.join(events, ", "), callbacks(before), callbacks(later)]
 
   defp callbacks(entries),
-    do: Enum.map_join(entries, ", ", &Enum.join([hd(&1.json) | names(&1.round)], " · "))
+    do: entries |> listed(&Enum.join([hd(&1.json) | names(&1.round)], " · ")) |> Enum.join(", ")
 
   @doc "Whether a phase runs before the code it intercepts, or around it."
   @spec before?(Link.t()) :: boolean()

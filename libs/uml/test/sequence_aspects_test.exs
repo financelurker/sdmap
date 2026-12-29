@@ -681,26 +681,26 @@ defmodule SdmapUml.SequenceAspectsTest do
   test "what runs where a framework validates an object stands side by side in its frame" do
     inside = %{"Order" => ~w(checkA checkB Address), "Address" => ~w(checkC Order)}
     frame = "rect rgba(127, 127, 127, 0.12)"
-    order = "Validation of Order before #183; in no fixed order"
+    unknown = &"#183; order not known among #{&1}"
 
     assert validated(inside) == [
              frame,
-             "Note over p0,p1: #{order}",
+             "Note over p0,p1: Validation of Order before",
              frame,
-             "Note over p0: Validation of Address before #183; in no fixed order",
+             "Note over p0: Validation of Address before #{unknown.(3)}",
              frame,
-             "Note over p0: #{order}",
+             "Note over p0: Validation of Order before #{unknown.(2)}",
              frame,
              "Note over p0: as above",
              "end",
              "end",
              frame,
-             "Note over p0: K.checkC before",
+             "Note over p0: K.checkC before #{unknown.(2)}",
              "p0->>p2: checkC#40;#41;",
              "end",
              "end",
              frame,
-             "Note over p0: K checkA before #183; checkB before",
+             "Note over p0: K order not known among 3 #183; checkA before #183; checkB before",
              "p0->>p2: checkA#40;#41;",
              "p0->>p2: checkB#40;#41;",
              "end",

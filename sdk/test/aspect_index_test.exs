@@ -362,6 +362,93 @@ defmodule SdmapSdk.Aspect.IndexTest do
            ]
   end
 
+  test "a handler of an error is outside of what else is at its stage, whatever their order" do
+    link = fn name, phase, opts ->
+      Aspect.intercepts(
+        name,
+        "place",
+        [phase: phase, mechanism: "pipeline", stage: "handling"] ++ opts
+      )
+    end
+
+    first = link.("a", "before", order: 1)
+    result = link.("b", "after_returning", order: 2)
+    ordered = link.("c", "after_throwing", order: 5)
+    last = link.("d", "after_throwing", [])
+
+    assert Index.outside_in([first, last, result, ordered]) == [ordered, last, first, result]
+  end
+
+  describe "among/2" do
+    defp among(places) do
+      links =
+        for {name, opts} <- places,
+            do: Aspect.intercepts(name, "place", [mechanism: "pipeline"] ++ opts)
+
+      class = fn name -> if name =~ ".", do: name |> String.split(".") |> hd() end
+      found = Index.among(links, class)
+      assert found == links |> Enum.reverse() |> Index.among(class)
+      Map.new(found, fn {l, among} -> {l.from, among} end)
+    end
+
+    test "tells which of the same stage and order have no order" do
+      assert among([{"a", order: 1, phase: "before"}, {"b", order: 2, phase: "before"}]) == %{}
+      assert among([{"a", stage: "transport"}, {"b", stage: "dispatch"}]) == %{}
+
+      assert among([{"a", order: 1}, {"b", order: 1}, {"c", []}]) ==
+               %{"a" => {:unordered, 2}, "b" => {:unordered, 2}}
+
+      assert among([{"a", []}, {"b", []}, {"c", []}]) |> Map.values() |> Enum.uniq() ==
+               [{:unordered, 3}]
+    end
+
+    test "leaves out those that never meet, and the phases of one class" do
+      assert among([{"a", phase: "before"}, {"b", phase: "after"}]) == %{}
+      assert among([{"a", phase: "after_returning"}, {"b", phase: "after_throwing"}]) == %{}
+
+      assert among([{"a", phase: "after_returning"}, {"b", phase: "after"}]) |> map_size() == 2
+      assert among([{"a", phase: "before"}, {"b", phase: "around"}]) |> map_size() == 2
+
+      assert among([{"A.x", phase: "around"}, {"A.y", phase: "before"}]) == %{}
+      assert among([{"A.x", phase: "before"}, {"A.y", phase: "before"}]) |> map_size() == 2
+    end
+
+    test "one handler of an error runs, whatever their order" do
+      handler = [phase: "after_throwing", stage: "handling"]
+
+      assert among([
+               {"a", [order: 1] ++ handler},
+               {"b", handler},
+               {"c", phase: "before", stage: "handling"}
+             ]) == %{"a" => {:one_of, 2}, "b" => {:one_of, 2}}
+    end
+
+    test "callbacks have an order at an event of one class" do
+      callback = fn name, to, event, order ->
+        Aspect.intercepts(name, to,
+          phase: "before",
+          mechanism: "callback",
+          event: event,
+          order: order
+        )
+      end
+
+      names = fn links -> for {l, a} <- Index.among(links, fn _ -> nil end), do: {l.from, a} end
+
+      persist = callback.("a", "Order", ["persist", "update"], 0)
+      assert names.([persist, callback.("b", "Order", ["persist"], 1)]) == []
+      assert names.([persist, callback.("b", "Order", ["remove"], 0)]) == []
+
+      assert [{"a", {:unordered, 2}}, {"b", {:unordered, 2}}] =
+               [persist, callback.("b", "Item", ["update"], 1)] |> names.() |> Enum.sort()
+    end
+
+    test "says it in words" do
+      assert Index.among_text({:unordered, 2}) == "order not known among 2"
+      assert Index.among_text({:one_of, 7}) == "one of 7"
+    end
+  end
+
   test "a call within one class does not pass a proxy" do
     f = fixture()
     proxy = link(f, f.m.place.id)

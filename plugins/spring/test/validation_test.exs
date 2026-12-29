@@ -203,6 +203,20 @@ defmodule SdmapSpring.ValidationTest do
 
   # The links to a handler method.
   defp handled(parameters, attributes, options \\ []) do
+    {java, found} = web(parameters, attributes, options)
+    calls(java, found) ++ for d <- found.diagnostics, do: {d.code, d.location["element"]}
+  end
+
+  # The orders of the links to a handler method, by the name of what runs.
+  defp ordered(parameters, options) do
+    {java, found} = web(parameters, %{}, options)
+
+    for l <- found.links, into: %{} do
+      {if(e = java.by_id[l.from], do: e.name, else: "Validation of Order"), l.attributes["order"]}
+    end
+  end
+
+  defp web(parameters, attributes, options) do
     handler = method("Web", "post", parameters, attributes)
 
     libraries =
@@ -215,7 +229,7 @@ defmodule SdmapSpring.ValidationTest do
           class("Web", %{"annotations" => options[:annotations] || []}),
           handler,
           constraint("Sku", options[:value] || "1"),
-          order()
+          order() | options[:code] || []
         ],
         libraries,
         options[:layout] || "spring-boot"
@@ -234,7 +248,7 @@ defmodule SdmapSpring.ValidationTest do
     for l <- found.links,
         do: assert(%{"mechanism" => "pipeline", "stage" => "handling"} = l.attributes)
 
-    calls(java, found) ++ for d <- found.diagnostics, do: {d.code, d.location["element"]}
+    {java, found}
   end
 
   test "an object that a handler method takes is checked before it" do
@@ -273,6 +287,34 @@ defmodule SdmapSpring.ValidationTest do
 
     assert handled(sku, %{}, libraries: [library("spring-core", "5.3"), hibernate]) == []
     assert handled(sku, %{}, annotations: [annotation(@validated)]) == []
+  end
+
+  test "objects are checked with their argument, and all at once where a value has a constraint" do
+    order = {"Order", [annotation(@valid)]}
+    sku = {@string, [annotation("Sku")]}
+    size = {@string, [annotation("jakarta.validation.constraints.Size")]}
+    binder = [annotation("org.springframework.web.bind.annotation.InitBinder")]
+
+    ran = fn parameters, version ->
+      ordered(parameters,
+        libraries: [library("spring-core", version), library("hibernate-validator", "8.0")],
+        code: [method("Web", "binder", [], %{"annotations" => binder})],
+        annotations: [annotation("org.springframework.web.bind.annotation.RestController")]
+      )
+    end
+
+    # A binder comes before the check of its object.
+    assert ran.([order], "7.0") == %{"binder" => 1, "Validation of Order" => 2}
+    assert ran.([order, {@string, []}], "7.0") == %{"binder" => 1, "Validation of Order" => 2}
+
+    assert ran.([sku, order], "7.0") ==
+             %{"binder" => 1, "isValid" => 2, "Validation of Order" => 2}
+
+    # Before 6.1, each object with its argument; with 6, either.
+    assert ran.([order, size], "5.3") == %{"binder" => 1, "Validation of Order" => 2}
+
+    assert ran.([order, sku], "6.2") ==
+             %{"binder" => 1, "isValid" => 2, "Validation of Order" => 2}
   end
 
   test "without a validator nothing is checked; where one may be, it is possible" do

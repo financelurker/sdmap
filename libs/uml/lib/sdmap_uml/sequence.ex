@@ -1424,7 +1424,8 @@ defmodule SdmapUml.Sequence do
             match?([_, "framework", _], e.json),
             do: hd(e.json) <> " " <> Aspects.phase(e.link.attributes)
 
-      note = Enum.join([cb.label, Enum.join(cb.events, ", ") | framework], " · ")
+      order = Enum.flat_map([cb.before, cb.after], &Aspects.order_notes/1) |> Enum.uniq()
+      note = Enum.join([cb.label, Enum.join(cb.events, ", ") | framework] ++ order, " · ")
       {%{note: note, before: before, after: later}, count}
     end)
   end

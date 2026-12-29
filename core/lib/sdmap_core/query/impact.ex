@@ -50,7 +50,7 @@ defmodule SdmapCore.Query.Impact do
   @max_size 5_000
   @max_visits 100_000
   # How a path starts (see `prune/3`).
-  @from_here %{own: true, loop: false, possible: false, around: false}
+  @from_here %{own: true, loop: false, possible: false, around: false, among: nil, beside: nil}
   @receiving ["requests", "publishes", "writes"]
 
   @typedoc """
@@ -79,7 +79,8 @@ defmodule SdmapCore.Query.Impact do
     * `:effect`: `link`, `via` (the method), `element` (the contract),
       `possible` (it may not run, or is reached by dispatch),
       `receivers` (items of kind `:handler`), `unknown` (`true` if the map
-      cannot tell when it happens);
+      cannot tell when it happens), and on a path `among`
+      (`SdmapCore.Query.Aspects.among/1` of the code it happens in);
     * `:call`: `link`, `element` (the called method), `possible` (reached
       by dispatch, or it may not run), `items`, `unknown`; code that
       intercepts holds what it goes on to among its items (with `inside`,
@@ -1000,7 +1001,8 @@ defmodule SdmapCore.Query.Impact do
   # nil. `own`: the items are of the method the path goes on in, so an
   # early return blocks it; `loop`: inside a loop; `possible`: in code that
   # only may run, `around`: that was so for the code round the call they
-  # are in, and is for what it intercepts (`inside`).
+  # are in, and is for what it intercepts (`inside`); `among` and `beside`:
+  # the same for code whose order is not known (`Aspects.among/1`).
   defp prune(items, opts, ctx) do
     case Enum.split_while(items, &(not &1.hit)) do
       {_, []} ->
@@ -1109,12 +1111,22 @@ defmodule SdmapCore.Query.Impact do
   end
 
   defp within(opts, item) do
-    around = if Map.get(item, :inside, false), do: opts.around, else: opts.possible
-    %{opts | possible: around or item.possible, around: around}
+    {around, beside} =
+      if Map.get(item, :inside, false),
+        do: {opts.around, opts.beside},
+        else: {opts.possible, opts.among}
+
+    %{
+      opts
+      | possible: around or item.possible,
+        around: around,
+        among: Aspects.among(item.link) || beside,
+        beside: beside
+    }
   end
 
   defp strip(%{kind: :effect} = e, opts),
-    do: %{e | receivers: [], possible: e.possible or opts.possible}
+    do: Map.merge(e, %{receivers: [], possible: e.possible or opts.possible, among: opts.among})
 
   defp strip(%{kind: kind} = c, _opts) when kind in [:call, :handler], do: %{c | items: []}
 

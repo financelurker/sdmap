@@ -114,7 +114,7 @@ defmodule SdmapUml.SequenceCallbacksTest do
              "p0->>p1: handle#40;#41;",
              "rect rgba(127, 127, 127, 0.12)",
              "Note over p1,p3: Callbacks #183; Order #183; persist, update #183; " <>
-               "Envers after_returning",
+               "Envers after_returning #183; order not known among 2",
              "p1->>p2: check#40;#41;",
              "p1->>p3: save#40;#41;",
              "p1->>p2: created#40;#41;",
@@ -137,7 +137,7 @@ defmodule SdmapUml.SequenceCallbacksTest do
                "callbacks",
                "persist, update",
                "Listener.check",
-               "Listener.created, Envers"
+               "Listener.created, Envers (order not known among 2)"
              ]
            ]
 
@@ -180,7 +180,7 @@ defmodule SdmapUml.SequenceCallbacksTest do
     assert text =~
              "  rect rgba(127, 127, 127, 0.12)\n" <>
                "  Note over p1: Callbacks #183; Order #183; persist, update #183; " <>
-               "Envers after_returning\n" <>
+               "Envers after_returning #183; order not known among 2\n" <>
                "  p1->>p2: check#40;#41;\n" <>
                "  alt Repo.save()\n" <>
                "  Note over p1: no implementation in the map\n" <>

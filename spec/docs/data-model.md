@@ -2266,8 +2266,8 @@ A chain of interactions is followed like this:
    the matching `side`; for a link with `scope`, only if the method is
    within that scope). Leaving code along a link with `clients`, it
    passes the code that intercepts each of those clients first, then
-   that of the contract with `side: out`. They run from the outside in: by `stage`, then by
-   `order`, then by element id; `before` and `around` before the place, the others after
+   that of the contract with `side: out`. They run from the outside in: by `stage` (those that handle an error
+   first within `handling`), then by `order`, then by element id; `before` and `around` before the place, the others after
    it, `after_throwing` only if it fails. Their code is followed like any
    other; code with a [step](#steps-of-a-control-flow) `proceed` runs the
    place and the code further inside there, and what it does behind that
@@ -2559,7 +2559,17 @@ Further attributes of the link:
   one.
 - `order`: the place among the interceptors of the same place and stage,
   where the code or configuration fixes it (lower first). It is never
-  derived from the order in which an analyzer found them.
+  derived from the order in which an analyzer found them. Links without
+  `order` come after those with one. The order of several with the same
+  `stage` and `order`, or without one, is not known: readers sort them by
+  element id and say so. That does not hold for two that never both run, for
+  one that runs before the place and one after it, and for methods of one
+  class, which run as their phases say. Of the links with `stage: handling`
+  and `phase: after_throwing` at one place, one runs for an error, also for one
+  of the others at that stage: they are outside of those, whatever their
+  `order`. With
+  `mechanism: callback`, `order` counts within the `to` of the link: the order
+  of the callbacks of several entities at one event is not known either.
 - `global: true`: as `binding: global`; kept for maps that use it alone.
 - `heuristic: true`: the analyzer cannot tell statically whether it runs,
   such as for a pointcut that depends on the values passed.

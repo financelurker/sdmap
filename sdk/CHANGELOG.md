@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSdk.Aspect.Index.among/2` tells which of the code that intercepts one
+  place has an order that nothing tells, and of which only one runs;
+  `among_text/1` says it in words. `outside_in/1` puts the handlers of an
+  error outside of what else is at their stage.
 - `SdmapSdk.Aspect.framework_interceptors/3` takes `of` for an interceptor that a
   framework provides once for each type, and `SdmapSdk.Aspect.provided?/1` tells
   such interceptors. `SdmapSdk.Aspect.Index` says what intercepts them.

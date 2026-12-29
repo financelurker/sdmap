@@ -368,7 +368,8 @@ defmodule SdmapSdk.Aspect.Index do
   @doc """
   `intercepts` links from the outside in, as they run round a place: by
   stage (`stage/1`), those at a step (`at_steps/2`) before those of what it
-  calls, then by `order` (links without one last), then by
+  calls, the handlers of an error (`stage: handling`, `after_throwing`) before
+  what else is at their stage, then by `order` (links without one last), then by
   the id of the code that runs, then by `SdmapSdk.Link.sort_key/1`.
   """
   @spec outside_in([Link.t()]) :: [Link.t()]
@@ -382,8 +383,98 @@ defmodule SdmapSdk.Aspect.Index do
     order = link.attributes["order"]
 
     {@stages[stage(link)], if(execution?(link), do: 1, else: 0),
+     if(error_handler?(link), do: 0, else: 1),
      if(is_integer(order), do: {0, order}, else: {1, 0})}
   end
+
+  # A handler of an error (`stage: handling`, `after_throwing`). It also
+  # handles the errors of what else runs at its stage, such as code that
+  # gets the arguments, so it is outside of that.
+  defp error_handler?(link),
+    do: stage(link) == "handling" and link.attributes["phase"] == "after_throwing"
+
+  @typedoc """
+  How code stands to others that intercept the same place, and how many
+  they are with it: `:unordered`, nothing tells which of them runs first, or
+  `:one_of`, only one of them runs.
+  """
+  @type among :: {:unordered | :one_of, pos_integer()}
+
+  @doc """
+  Those of the `links` that apply and may run at one place whose order
+  `outside_in/1` only sorts, but does not know. `class` gives the id of the
+  class of a method by the method's id, and `nil` for any other code.
+
+  Of the handlers of an error (`stage: handling`, `after_throwing`), one
+  runs. Of all others of the same stage and `order`, or without one, the
+  order is not known, but for those that never meet (one runs before the
+  place, the other after it, or one after a result, the other after an
+  error) and for methods of one class with different phases, which run as
+  their phases say.
+
+  Callbacks (`mechanism: callback`) meet at each event that they share: those
+  of one class have their `order`, that of several classes is not known.
+  """
+  @spec among([Link.t()], (String.t() -> String.t() | nil)) :: %{Link.t() => among()}
+  def among(links, class) do
+    {handlers, others} = Enum.split_with(links, &error_handler?/1)
+
+    unordered =
+      for same <- at_once(others),
+          links <- meeting(same),
+          not known?(links, class),
+          do: {:unordered, links}
+
+    for {relation, links} <- [{:one_of, handlers} | unordered],
+        n = links |> Enum.uniq_by(& &1.from) |> length(),
+        n > 1,
+        link <- links,
+        reduce: %{} do
+      among -> Map.update(among, link, {relation, n}, &max(&1, {relation, n}))
+    end
+  end
+
+  # Links that nothing sorts: those of one rank, and of callbacks those at
+  # one event.
+  defp at_once(links) do
+    {callbacks, others} = Enum.split_with(links, &(&1.attributes["mechanism"] == "callback"))
+    by_event = for l <- callbacks, e <- List.wrap(l.attributes["event"]), do: {e, l}
+
+    events =
+      for {_event, links} <- Enum.group_by(by_event, &elem(&1, 0), &elem(&1, 1)),
+          same <-
+            if(match?([_], Enum.uniq_by(links, & &1.to)), do: ranked(links), else: [links]),
+          do: same
+
+    ranked(others) ++ events
+  end
+
+  defp ranked(links), do: links |> Enum.group_by(&rank/1) |> Map.values()
+
+  # Links of one rank by whether they may meet: `around` meets all, `after`
+  # those after a result and after an error.
+  defp meeting(links) do
+    by = Enum.group_by(links, &(&1.attributes["phase"] || "around"))
+    of = fn phases -> Enum.flat_map(phases, &Map.get(by, &1, [])) end
+
+    cond do
+      by["around"] -> [links]
+      by["after"] -> [of.(["before"]), of.(["after_returning", "after_throwing", "after"])]
+      true -> Enum.map(["before", "after_returning", "after_throwing"], &of.([&1]))
+    end
+  end
+
+  # Whether all are methods of one class, each phase with one of them.
+  defp known?(links, class) do
+    ran = links |> Enum.map(&{&1.attributes["phase"] || "around", &1.from}) |> Enum.uniq()
+    classes = Enum.uniq_by(ran, fn {_phase, from} -> class.(from) || from end)
+    match?([_], classes) and ran == Enum.uniq_by(ran, &elem(&1, 0))
+  end
+
+  @doc "How a text says `t:among/0`, such as `one of 3`."
+  @spec among_text(among()) :: String.t()
+  def among_text({:unordered, n}), do: "order not known among #{n}"
+  def among_text({:one_of, n}), do: "one of #{n}"
 
   @typedoc "Whether something runs: surely, possibly or never."
   @type runs :: :always | :possible | :never

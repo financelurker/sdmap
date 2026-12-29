@@ -103,6 +103,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The text on `order` of an `intercepts` link says when the order of several is
+  not known, that one handler runs for an error, and that handlers of an error
+  are outside of what else has `stage: handling`. The format is the same.
 - A `condition` and the `over` of a loop write a call with its object and
   arguments (`order.getCustomer().isActive()`, `MapServer.status(arg1)`), and
   a field with its object, instead of `isActive()` and `status(…)`. `…` stands

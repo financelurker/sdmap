@@ -43,6 +43,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - What a method reference reads, writes or requests only for a value or an
   element, as in `tags.forEach(em::persist)`, has `runs: possible`.
+- What runs before a handler method of Spring MVC has the `order` in which Spring
+  runs it: methods for the model, then for each parameter in turn the argument
+  resolver, the advice for its body, the binder, the converter and the
+  validation. Before, a map had no order there, and outputs showed one by element
+  ids that was often wrong.
+- A `ResponseBodyAdvice` with a lower `@Order` runs first; before, the order was
+  the other way round. A `RequestBodyAdvice` runs only before handler methods
+  that read a body, not before all of a controller.
 - The `clients` of a request that a method makes through several HTTP clients
   are sorted, as the specification asks.
 - A method that hands the URL of a request, the topic or queue of a message, the

@@ -132,21 +132,19 @@ defmodule SdmapCore.Query.Aspects do
               do: key
 
         for {node, links} <- SdmapReach.Order.apart(a["control_flow"], at_steps, followed),
-            {runs, _place} = Resolver.runs(links),
-            {link, runs} <- runs,
+            {ran, _place} = ran(links, access),
+            {_, link, _runs} <- ran,
             code = access.element.(link.from),
             code != nil,
-            link = marked(link, runs),
             do: {%{link | attributes: Map.put(link.attributes, "at", node)}, code, false}
     end
   end
 
   def apart(_links, element, access) do
     if Aspect.provided?(element) do
-      {runs, _place} = access |> resolve(element.id) |> Resolver.runs()
+      {ran, _place} = access |> resolve(element.id) |> ran(access)
 
-      for {link, runs} <- runs, code = access.element.(link.from), code != nil do
-        link = marked(link, runs)
+      for {_, link, _runs} <- ran, code = access.element.(link.from), code != nil do
         {%{link | attributes: Map.put(link.attributes, "at", [])}, code, false}
       end
     else
@@ -194,26 +192,74 @@ defmodule SdmapCore.Query.Aspects do
   # is behind the place, and `outer` whether it runs.
   defp framed(nested, access, round, outer) do
     of = Map.new(nested)
-    {links, place} = nested |> Enum.map(&elem(&1, 0)) |> Resolver.runs()
+    {ran, place} = nested |> Enum.map(&elem(&1, 0)) |> ran(access)
 
     steps =
-      for {link, runs} <- links,
+      for {link, known, runs} <- ran,
           code = access.element.(link.from),
           code != nil do
         runs = if outer == :always or runs == :never, do: runs, else: outer
         behind? = if round, do: elem(round, 1), else: not before?(link)
         {first, own, later} = framed(of[link], access, {code.id, behind?}, runs)
         runs = if own == :always or runs == :never, do: runs, else: own
-        {before?(link), {first, {round(marked(link, runs), round), code, false}, later}}
+        {before?(link), {first, {round(marked(known, runs), round), code, false}, later}}
       end
 
     {for({true, step} <- steps, do: step), place, for({false, step} <- steps, do: step)}
   end
 
+  # The links at one place from the outside in, each as it is in the map,
+  # then with whether it runs and how it stands to the others (`among/1`), and
+  # whether it runs, then whether the place does.
+  defp ran(links, access) do
+    {runs, place} = Resolver.runs(links)
+    known = known(for({link, runs} <- runs, runs != :never, do: link), access)
+
+    {for({link, runs} <- runs, do: {link, marked(known[link] || link, runs), runs}), place}
+  end
+
+  @doc """
+  The `links` that intercept one place, each as a step along it, which says
+  how it stands to the others where nothing tells their order
+  (`SdmapSdk.Aspect.Index.among/2`, `among/1`).
+  """
+  @spec known([Link.t()], access()) :: %{Link.t() => Link.t()}
+  def known(links, access) do
+    among =
+      Resolver.among(links, fn id ->
+        case access.element.(id) do
+          %Element{type: "function", parent: class} -> class
+          _ -> nil
+        end
+      end)
+
+    Map.new(links, fn link ->
+      case among[link] do
+        {relation, n} -> {link, put(link, "among", %{Atom.to_string(relation) => n})}
+        nil -> {link, link}
+      end
+    end)
+  end
+
+  @doc """
+  How a step along `link` stands to others at the same place, as `around/3`
+  found it, where nothing tells their order: `%{"unordered" => 2}` or
+  `%{"one_of" => 3}`, else `nil`.
+  """
+  @spec among(Link.t()) :: %{String.t() => pos_integer()} | nil
+  def among(%Link{attributes: a}), do: a["among"]
+
+  @doc "What a text says of `among/1`, such as `one of 3`."
+  @spec among_text(%{String.t() => pos_integer()}) :: String.t()
+  def among_text(%{"one_of" => n}), do: Resolver.among_text({:one_of, n})
+  def among_text(%{"unordered" => n}), do: Resolver.among_text({:unordered, n})
+
+  defp put(link, key, value), do: %{link | attributes: Map.put(link.attributes, key, value)}
+
   defp round(link, nil), do: link
 
   defp round(link, {id, behind?}),
-    do: %{link | attributes: Map.put(link.attributes, "round", [id, behind?])}
+    do: put(link, "round", [id, behind?])
 
   @doc """
   The steps along one link from `from`, as `woven/5` puts them, but where
@@ -397,7 +443,7 @@ defmodule SdmapCore.Query.Aspects do
   defp marked(link, :always), do: link
 
   defp marked(link, runs),
-    do: %{link | attributes: Map.put(link.attributes, "runs", Atom.to_string(runs))}
+    do: put(link, "runs", Atom.to_string(runs))
 
   @doc """
   Whether a step along `link` runs, as `around/3` found it: `:never` or
@@ -519,9 +565,15 @@ defmodule SdmapCore.Query.Aspects do
   def lifecycle(steps, access, scoped \\ fn _ -> [] end) do
     Enum.flat_map(steps, fn {link, _target, possible} = step ->
       {before, later} = Resolver.lifecycle(access, link)
+      known = known(before ++ later, access)
       entities = entities(link)
 
-      run = &(&1 |> code(access, possible, scoped, entities) |> as_likely(runs(link)))
+      run =
+        &(&1
+          |> Enum.map(fn l -> known[l] end)
+          |> code(access, possible, scoped, entities)
+          |> as_likely(runs(link)))
+
       run.(before) ++ [step] ++ run.(later)
     end)
   end

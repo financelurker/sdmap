@@ -140,7 +140,7 @@ defmodule SdmapWebmap.UmlTest do
           reduce: %{},
           do: (all -> Map.merge(all, elements))
 
-    frame = ["Validation of B", "framework", "before · in no fixed order", [[4, 4]], []]
+    frame = ["Validation of B", "framework", "before", [[4, 4]], []]
     assert elements["9"]["aspects"]["own"] == [frame]
 
     assert elements["4"]["calls"] == [

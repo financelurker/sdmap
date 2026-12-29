@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Sequence and activity diagrams say `order not known among 2` of code that
+  intercepts a call where nothing tells which runs first, and `one of 3` of the
+  handlers of an error.
 - An activity diagram shows the condition of a decision whole, a long one on two
   lines. Before, it was cut after 36 characters. Conditions and guards no longer
   cover a step, what stands beside one or each other.

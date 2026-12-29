@@ -5,7 +5,7 @@ defmodule SdmapCore.QueryAspectsTest do
   use ExUnit.Case, async: true
 
   alias SdmapCore.Query
-  alias SdmapCore.Query.{Dispatched, Index}
+  alias SdmapCore.Query.{Aspects, Dispatched, Index}
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapSpec.Contract
 
@@ -932,6 +932,32 @@ defmodule SdmapCore.QueryAspectsTest do
     m = map()
     {:ok, r} = both(m, &Query.path(&1, &2, "POST /orders", "audit_log", []))
     assert r.paths != []
+  end
+
+  test "code whose order nothing tells says so in a chain, the aspects and a path" do
+    m = map()
+    trace = method(m.service, "trace")
+    guards = for i <- [trace, m.guard], do: i.id
+    log = contract("dataset", "sql", "app", "trace_log")
+
+    links =
+      for(id <- guards, do: Aspect.intercepts(id, m.place.id, phase: "before", order: 7)) ++
+        [Link.new("writes", trace.id, log.id) | m.links]
+
+    m = %{m | elements: [trace, log | m.elements], links: links}
+    unknown = %{"unordered" => 2}
+    said = fn items -> for i <- items, a = Aspects.among(i.link), do: {i.link.from, a} end
+    expected = guards |> Enum.sort() |> Enum.map(&{&1, unknown})
+
+    {:ok, _, chain} = both(m, &Query.chain(&1, &2, m.handle.key, []))
+    assert chain.items |> said.() |> Enum.sort() == expected
+
+    {:ok, r} = both(m, &Query.aspects(&1, &2, m.place.key, []))
+    assert r.interceptors.items |> said.() |> Enum.sort() == expected
+
+    {:ok, r} = both(m, &Query.path(&1, &2, m.handle.key, log.key, []))
+    assert [%{items: items}] = r.paths
+    assert %{kind: :target, item: %{among: ^unknown}} = List.last(items)
   end
 
   test "aspects names what intercepts a place and where code intercepts" do
