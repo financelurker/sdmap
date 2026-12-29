@@ -326,9 +326,8 @@ defmodule SdmapUml.Sequence do
         }
 
   # Realization links followed from the calling side, with whether the
-  # message is asynchronous, and the links of the side that offers.
+  # message is asynchronous.
   @uses %{"requests" => false, "publishes" => true}
-  @offers ~w(exposes listens)
 
   @doc "The maximum number of messages in one diagram."
   @spec max_messages() :: pos_integer()
@@ -450,9 +449,8 @@ defmodule SdmapUml.Sequence do
   @doc """
   The contracts that methods use and the methods on the other side: for
   each method that `requests` an operation or `publishes` to a channel,
-  the contract (sorted by name and id) and the methods that `exposes` or
-  `listens` on a contract with the same contract id (sorted by key and
-  id). A message is asynchronous unless a handler's `listens` link has
+  the contract (sorted by name and id) and the methods that offer it
+  (`SdmapReach.offerers/2`). A message is asynchronous unless a handler's `listens` link has
   `synchronous: true`, and a request if its link has `synchronous: false`:
   the method then runs on beside it (`beside`). Each use stands where the code of the method has
   it among its calls (`at`, see `t:crossings/0`): at the end, if the map
@@ -461,21 +459,7 @@ defmodule SdmapUml.Sequence do
   @spec crossings([SdmapSdk.Element.t()], [SdmapSdk.Link.t()]) :: crossings()
   def crossings(elements, links) do
     by_id = Map.new(elements, &{&1.id, &1})
-    contract_id = fn e -> get_in(e.attributes, ["contract", "id"]) || e.id end
-
-    offered =
-      for l <- links,
-          l.type in @offers,
-          contract = by_id[l.to],
-          method = by_id[l.from],
-          contract != nil and method != nil and method.type == "function",
-          reduce: %{} do
-        acc -> Map.update(acc, contract_id.(contract), [method], &[method | &1])
-      end
-
-    listeners = &listeners(links, by_id, contract_id, &1)
-    synchronous = listeners.(&(&1.attributes["synchronous"] == true))
-    possible = listeners.(&SdmapReach.unsure?/1)
+    reach = SdmapReach.access(elements, links)
 
     used =
       for l <- links,
@@ -487,20 +471,17 @@ defmodule SdmapUml.Sequence do
     steps = Enum.group_by(used, fn {l, _contract} -> l.from end)
     places = places(links, steps, by_id)
 
+    offerers =
+      for {_l, contract} <- used, uniq: true, into: %{} do
+        {contract.id,
+         for({_, %{type: "function"}, _} = o <- SdmapReach.offerers(contract, reach), do: o)}
+      end
+
     for {l, contract} <- used, reduce: %{} do
       acc ->
-        handlers =
-          offered
-          |> Map.get(contract_id.(contract), [])
-          |> Enum.uniq()
-          |> Enum.sort_by(&{&1.key, &1.id})
-
-        listening = Map.get(synchronous, contract_id.(contract), MapSet.new())
-
         use =
           contract
-          |> crossing(@uses[l.type], handlers, listening)
-          |> Map.put(:possible, Map.get(possible, contract_id.(contract), MapSet.new()))
+          |> crossing(@uses[l.type], offerers[contract.id])
           |> besides(Concurrent.goes_on?(l))
           |> Map.put(:clients, Map.get(l.attributes, "clients", []))
           |> Map.put(:others, SdmapReach.others(steps[l.from], contract))
@@ -568,29 +549,18 @@ defmodule SdmapUml.Sequence do
     end
   end
 
-  # The methods that listen by links that `fits?` holds for, by contract id.
-  defp listeners(links, by_id, contract_id, fits?) do
-    for l <- links,
-        l.type == "listens" and fits?.(l),
-        contract = by_id[l.to],
-        contract != nil,
-        reduce: %{} do
-      acc ->
-        Map.update(acc, contract_id.(contract), MapSet.new([l.from]), &MapSet.put(&1, l.from))
-    end
-  end
-
   # A request reaches every handler synchronously; a message only those
   # that listen synchronously, and it is asynchronous if there is none.
-  defp crossing(contract, message?, handlers, listening) do
-    ids = MapSet.new(handlers, & &1.id)
-    sync = if message?, do: MapSet.intersection(ids, listening), else: ids
+  defp crossing(contract, message?, offerers) do
+    sync =
+      for {l, m, _} <- offerers, not message? or l.attributes["synchronous"] == true, do: m.id
 
     %{
       contract: contract,
-      async: message? and MapSet.size(sync) == 0,
-      handlers: handlers,
-      synchronous: sync
+      async: message? and sync == [],
+      handlers: for({_, m, _} <- offerers, do: m),
+      synchronous: MapSet.new(sync),
+      possible: for({_, m, true} <- offerers, into: MapSet.new(), do: m.id)
     }
   end
 
@@ -1213,7 +1183,7 @@ defmodule SdmapUml.Sequence do
     {[crossed | acc], count}
   end
 
-  # A listener that may not receive the message.
+  # A handler that may not receive the request or message.
   defp likely(%{method: %{id: id}} = call, %{possible: possible}) do
     if MapSet.member?(possible, id) and Map.get(call, :runs, :always) == :always,
       do: Map.put(call, :runs, :possible),

@@ -26,7 +26,7 @@ defmodule SdmapReach do
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
 
-  @offer_links ~w(exposes listens handles)
+  @offer_links ~w(exposes listens handles offers)
 
   @typedoc """
   How the map is read: `same` gives the contracts of a contract id,
@@ -88,8 +88,8 @@ defmodule SdmapReach do
 
   @doc """
   The code that offers `contract`, where a chain goes on to (`from/2`):
-  the elements other than contracts with an `exposes`, `listens` or
-  `handles` link to one of those contracts, each once, with that link and
+  the elements other than contracts with an `exposes`, `listens`, `handles` or
+  `offers` link to one of those contracts, each once, with that link and
   whether it is only possible (its contract has another contract id, joined
   by a `matches` link, or it is a listener with `heuristic`: whether it
   receives anything is not known). Sorted by possible, link type, key and id.

@@ -393,8 +393,7 @@ defmodule SdmapCore.Query do
   # What a step leads to from an element, each with whether it is reached
   # by dispatch: for code, its calls (each followed by the methods it may be
   # dispatched to) and the contracts it uses; for a contract, the code that
-  # offers a contract of the same id, and for an interaction then the
-  # information it carries.
+  # offers it, and for an interaction then the information it carries.
   # The steps from an element with the code that intercepts them (rule 7)
   # and the callbacks of their data (rule 8), in the order of its code,
   # together with `reads`: for each read its step with what belongs to it.
@@ -409,17 +408,7 @@ defmodule SdmapCore.Query do
       links = Index.links(index, :calls, element.id) ++ Index.links(index, :uses, element.id)
       for l <- Steps.own(links, home, index), step <- Steps.served(l, index, home), do: step
     else
-      {_ends, contracts} = Reach.from(element, Steps.reach(index))
-
-      for c <- contracts,
-          l <- Index.links(index, :offered, c.id),
-          m = Index.element(index, l.from),
-          SdmapSpec.Contract.concept(m.type) == nil do
-        {l, m, false}
-      end
-      |> Enum.uniq_by(fn {l, m, _} -> {l.type, m.id} end)
-      |> Enum.sort_by(fn {l, m, _} -> {l.type, m.key, m.id} end)
-      |> Kernel.++(carried(element, index))
+      Steps.offered(element, Steps.reach(index)) ++ carried(element, index)
     end
   end
 

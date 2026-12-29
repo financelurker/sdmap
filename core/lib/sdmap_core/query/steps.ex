@@ -44,6 +44,19 @@ defmodule SdmapCore.Query.Steps do
         do: {l, Index.element(index, l.to), false}
   end
 
+  @doc """
+  The code that a chain goes on to from a contract (`SdmapReach.offerers/2`).
+  The link of one that only a pattern joins with it has `runs: possible`
+  (`SdmapCore.Query.Aspects.runs/1`).
+  """
+  @spec offered(Element.t(), Reach.access()) :: [Aspects.step()]
+  def offered(contract, reach) do
+    for {link, code, possible} <- Reach.offerers(contract, reach) do
+      runs = if possible, do: %{"runs" => "possible"}, else: %{}
+      {%{link | attributes: Map.merge(link.attributes, runs)}, code, false}
+    end
+  end
+
   @doc "The links of code that a chain in the application `home` follows (rule 9)."
   @spec own([Link.t()], SdmapReach.home(), Index.t()) :: [Link.t()]
   def own(links, nil, _index), do: links

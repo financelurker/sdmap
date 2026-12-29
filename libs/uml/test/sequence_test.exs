@@ -812,6 +812,28 @@ defmodule SdmapUml.SequenceTest do
     assert "p3-)p4: on#40;#41; #40;possible#41;" in messages(d.text)
   end
 
+  test "a method that only a pattern joins with the request says so" do
+    {elements, links} = across()
+    offered = for l <- links, l.type == "exposes", do: l.to
+    asked = Enum.find(elements, &(&1.name == "GET /stock" and &1.id in offered))
+    contract = %{asked.attributes["contract"] | "id" => "GET /{name}"}
+    pattern = %{asked | id: "pattern", attributes: %{"contract" => contract}}
+
+    links =
+      for(
+        l <- links,
+        do: if(l.type == "exposes" and l.to == asked.id, do: %{l | to: pattern.id}, else: l)
+      )
+
+    joined = [Link.new("matches", asked.id, pattern.id) | links]
+    [d | _] = SdmapUml.sequences([pattern | elements], joined, 5)
+    assert "p5->>p4: get#40;#41; #40;possible#41;" in messages(d.text)
+
+    # Nothing else joins them.
+    [d | _] = SdmapUml.sequences([pattern | elements], links, 5)
+    refute d.text =~ "get#40;"
+  end
+
   test "an entry whose link names the calls that serve it shows only these" do
     {elements, links} = sample_app()
     endpoint = Enum.find(elements, &(&1.name == "GET /owners/{id}"))

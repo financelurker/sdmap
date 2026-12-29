@@ -36,7 +36,7 @@ defmodule SdmapCli.Diagram do
 
   alias SdmapCli.Diagram.Abstract
   alias SdmapCore.Query
-  alias SdmapCore.Query.{Dispatched, Index, Maps}
+  alias SdmapCore.Query.{Dispatched, Index, Maps, Steps}
   alias SdmapSdk.Element
   alias SdmapUml.{Mermaid, Sequence, Signature, Structure}
 
@@ -87,7 +87,6 @@ defmodule SdmapCli.Diagram do
   @structure_types ~w(function unit data_type)
 
   @uses ~w(requests publishes)
-  @offers ~w(exposes listens)
 
   @doc """
   Writes the diagram of `entry`, from the query index in the cache if
@@ -415,8 +414,8 @@ defmodule SdmapCli.Diagram do
   in the cache (see `SdmapCore.QueryStore`). The starts come from
   the entry links; the graph holds what the diagram can reach from them:
   the methods within the depth (synthetic methods, which are inlined, do
-  not count), with all their calls, the contracts they use and every
-  method that offers a contract of the same contract id, the classes
+  not count), with all their calls, the contracts they use and the
+  methods that offer them (`SdmapReach.offerers/2`), the classes
   of these methods and the data types that represent them (for the
   calls that prepare a message, see `SdmapUml.Prepare`). `SdmapUml.Sequence` reads nothing else, so the diagram
   is the same as from the whole map.
@@ -757,13 +756,7 @@ defmodule SdmapCli.Diagram do
 
     {reached, overrides} = dispatched(index, calls)
 
-    offers =
-      for l <- uses,
-          contract = Index.element(index, l.to),
-          c <- Index.contracts(index, Index.contract_id(contract)),
-          o <- Index.links(index, :in, c.id),
-          o.type in @offers,
-          do: o
+    {offers, matches} = offers(index, uses)
 
     next =
       for(
@@ -774,10 +767,7 @@ defmodule SdmapCli.Diagram do
         target = Index.element(index, id),
         do: {target, if(synthetic?(target), do: budget, else: budget - 1)}
       ) ++
-        for o <- offers,
-            target = Index.element(index, o.from),
-            target.type == "function",
-            do: {target, budget - 1}
+        for({_o, target} <- offers, do: {target, budget - 1})
 
     {queue, budgets} =
       Enum.reduce(next, {queue, budgets}, fn {target, b}, {queue, budgets} ->
@@ -791,7 +781,29 @@ defmodule SdmapCli.Diagram do
     # the last level.
     called_uses = for l <- calls, u <- Index.links(index, :out, l.to), u.type in @uses, do: u
 
+    offers = Enum.map(offers, &elem(&1, 0)) ++ matches
     walk(queue, read, budgets, calls ++ overrides ++ uses ++ called_uses ++ offers ++ acc)
+  end
+
+  # The links that offer the contracts of `uses`, each with its method, and
+  # what joins these contracts with those of another id.
+  defp offers(index, uses) do
+    contracts = for l <- uses, do: Index.element(index, l.to)
+
+    offers =
+      for contract <- contracts,
+          {o, target, _possible} <- SdmapReach.offerers(contract, Steps.reach(index)),
+          target.type == "function",
+          do: {o, target}
+
+    matches =
+      for contract <- contracts,
+          c <- Index.contracts(index, Index.contract_id(contract)),
+          l <- Index.links(index, :in, c.id) ++ Index.links(index, :out, c.id),
+          l.type == "matches",
+          do: l
+
+    {offers, matches}
   end
 
   # The ids of the methods that the dispatched calls reach, where the index

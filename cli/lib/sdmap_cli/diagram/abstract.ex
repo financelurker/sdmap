@@ -49,6 +49,7 @@ defmodule SdmapCli.Diagram.Abstract do
   """
 
   alias SdmapCli.Query.Impact
+  alias SdmapCore.Query.Aspects, as: Runs
   alias SdmapCore.Query.Flow
   alias SdmapReach.{Blocks, Concurrent}
   alias SdmapSdk.Element
@@ -487,9 +488,10 @@ defmodule SdmapCli.Diagram.Abstract do
   end
 
   defp offered(use, {offer, uses}, from, state) do
-    text =
-      if Map.get(use, :possible), do: use.element.name <> " (possible)", else: use.element.name
+    runs =
+      if Map.get(use, :possible), do: :possible, else: Runs.runs(offer.link)
 
+    text = use.element.name <> Aspects.mark(runs)
     {to, state} = shown_lifeline(state, offer)
     {inner, state} = uses(uses, to, state, offer)
 
@@ -559,10 +561,7 @@ defmodule SdmapCli.Diagram.Abstract do
   defp received(%{possible: true} = listener),
     do: received(Map.delete(listener, :possible)) <> " (possible)"
 
-  defp received(%{link: link}),
-    do:
-      "message" <>
-        SdmapUml.Aspects.mark(if(SdmapReach.unsure?(link), do: :possible, else: :always))
+  defp received(%{link: link}), do: "message" <> Aspects.mark(Runs.runs(link))
 
   @verbs %{"reads" => "read", "writes" => "write", "requires" => "require"}
 

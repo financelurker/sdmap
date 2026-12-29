@@ -6,7 +6,7 @@ defmodule SdmapCore.QueryTest do
   use ExUnitProperties
 
   alias SdmapCore.Query
-  alias SdmapCore.Query.Index
+  alias SdmapCore.Query.{Aspects, Index}
   alias SdmapSdk.{Element, Link}
 
   defp el(type, key, opts \\ []), do: Element.new(type, "app", key, opts)
@@ -1203,6 +1203,40 @@ defmodule SdmapCore.QueryTest do
         Query.chain(index, [], "interaction:html ns POST /owners/{}/edit", [])
 
       assert from_index == page
+    after
+      Index.delete(index)
+    end
+  end
+
+  test "what only a pattern joins with a contract offers it only possibly" do
+    asking = contract("operation", "call", "http", "GET /shops/all", source: "shop")
+    served = contract("operation", "call", "http", "GET /shops/all")
+    pattern = contract("operation", "call", "http", "GET /shops/{name}")
+    [ask, all, one] = for name <- ~w(ask all one), do: el("function", "shop.S##{name}()V")
+
+    links = [
+      Link.new("requests", ask.id, asking.id),
+      Link.new("exposes", all.id, served.id),
+      Link.new("exposes", one.id, pattern.id),
+      Link.new("matches", served.id, pattern.id)
+    ]
+
+    elements = [asking, served, pattern, ask, all, one]
+    index = Index.new(elements, links)
+
+    try do
+      for opts <- [[], [abstract: fn _id -> nil end]] do
+        {:ok, _, page} = Query.chain(elements, links, ask.key, opts)
+        offers = for %{link: %{type: "exposes"}} = s <- page.items, do: s
+        runs = &Aspects.runs(&1.link)
+
+        assert for(s <- offers, do: {s.element.id, runs.(s)}) == [
+                 {all.id, :always},
+                 {one.id, :possible}
+               ]
+
+        assert {:ok, _, ^page} = Query.chain(index, [], ask.key, opts)
+      end
     after
       Index.delete(index)
     end
