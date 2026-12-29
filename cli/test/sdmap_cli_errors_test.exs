@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 defmodule SdmapCliErrorsTest do
-  use ExUnit.Case, async: true
+  # Not async: a build here prints to standard error, which `capture_io(:stderr)`
+  # captures for every process at once (see SdmapCliEffectsTest).
+  use ExUnit.Case, async: false
 
   import ExUnit.CaptureIO
 

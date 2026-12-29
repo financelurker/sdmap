@@ -86,7 +86,7 @@ defmodule SdmapSpring.TransactionsTest do
       SdmapTest.CallCount.total(
         [Transactions, SdmapJavaFlow.Classes, Enum, Map, MapSet, :lists, :maps],
         fn ->
-          transactions = Transactions.new(java, links, aspects)
+          transactions = Transactions.new(java, links, Transactions.settings(java, aspects))
           assert {writes, calls} = Transactions.unstored(transactions, writes, links, [table])
           assert length(calls) == div(n, 2)
           refute Enum.any?(writes, &Map.has_key?(&1.attributes, "persists"))
@@ -111,10 +111,14 @@ defmodule SdmapSpring.TransactionsTest do
       aspects = [link("intercepts", Aspect.id(artifact, "spring", "transaction"), key.(n))]
 
       SdmapTest.CallCount.total([Transactions, SdmapReach.CalleesFirst, Enum, Map, MapSet], fn ->
-        transactions = Transactions.new(java, links, aspects, requested)
+        transactions =
+          Transactions.new(java, links, Transactions.settings(java, aspects), requested)
+
         assert Transactions.writing(transactions, hd(methods)) == [key.(1)]
         assert Transactions.of(transactions, List.last(methods)) == [:writes]
-        assert Transactions.new(java, links, aspects).writing == MapSet.new()
+
+        assert Transactions.new(java, links, Transactions.settings(java, aspects)).writing ==
+                 MapSet.new()
       end)
     end
 

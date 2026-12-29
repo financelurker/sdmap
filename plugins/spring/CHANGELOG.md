@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A change of a stored object is found, too, where another JAR of the map has the entity
+  or the method that loads it, and a transaction that begins in another JAR counts for
+  the methods it calls.
 - `writes` and `calls` links have `persists: possible` where a relational table is
   written in a transaction that only reads, such as `save` in a method with
   `@Transactional(readOnly = true)`.
@@ -139,6 +142,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The transactions of all methods, and the changes of stored objects in them, are read
+  once for all JARs of the map instead of once for each JAR.
 - Writes that JPA cascades, writes of join and collection tables, reads of
   associations that a query loads afterwards (`EAGER`), and the writes of
   `deleteByName` have `runs: possible`: they happen only for objects that exist.
