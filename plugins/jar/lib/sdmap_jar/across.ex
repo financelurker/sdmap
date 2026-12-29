@@ -60,7 +60,7 @@ defmodule SdmapJar.Across do
       for %Element{id: id, attributes: a} <- elements,
           is_map_key(names, id),
           into: %{},
-          do: {id, Conditional.methods(ControlFlow.nodes(a["control_flow"]))}
+          do: {id, Conditional.methods(ControlFlow.nodes(a["control_flow"]), &own?(&1, known))}
 
     elements = for e <- elements, not is_map_key(moved, e.id), do: renamed(e, names[e.id])
 
@@ -104,6 +104,8 @@ defmodule SdmapJar.Across do
       ids: Map.new(methods, &{{&1.source, &1.key}, &1.id})
     }
   end
+
+  defp own?(%{"method" => key}, known), do: is_map_key(known.owner, key |> ref() |> elem(0))
 
   defp id(known, {class, _, _} = ref), do: known.ids[{known.owner[class], key(ref)}]
 

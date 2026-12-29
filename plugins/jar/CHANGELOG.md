@@ -167,6 +167,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A lambda or method reference that a library gets has `runs: possible`, unless the
+  library is known to run it in any case (`TransactionTemplate.execute`) or the
+  method shows it (`Mono.fromRunnable(λ).block()`). Before, all of them counted as
+  surely run, also in a `Mono` that nothing subscribes to.
 - Conditions name the object and the arguments of a call
   (`StringUtils.isBlank(name)` instead of `isBlank(…)`), also in classes compiled
   without the names of variables (`arg1 == null`).

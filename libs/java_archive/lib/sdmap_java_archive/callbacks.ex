@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapJavaArchive.Callbacks do
+  @moduledoc """
+  Which calls of libraries, other than the JDK, surely run a function that
+  they get: a `TransactionTemplate` runs its callback before it returns. A
+  `RowMapper` runs only if there are rows, and a library that is not named
+  here may keep the function or drop it.
+
+  A new library needs an entry here only if it runs what it gets in any case.
+  Without one, what a function does counts as possible.
+  """
+
+  # What runs each function that it gets, each time it returns normally.
+  @runs ~r"""
+  ^(
+    org\.springframework\.(
+      transaction\.support\.Transaction(Template|Operations)\#execute
+      |transaction\.reactive\.TransactionalOperator\#create
+      |orm\.(hibernate\d\.HibernateTemplate|jpa\.\w+)\#execute
+      |jdbc\.core\.(\w+\.)*\w+\#execute\(
+      |jms\.core\.Jms(Messaging)?(Template|Operations)\#(send|sendAndReceive|execute)\(
+      |web\.client\.Rest(Template|Operations)\#execute\(
+      |security\.config\.
+    )
+    |org\.hibernate\.(\w+\.)*(Session|SharedSessionContract|StatelessSession)\#do(Returning)?Work\(
+    |org\.neo4j\.driver\.(\w+\.)*Session\#(execute(Read|Write)|(read|write)Transaction)\(
+    |org\.apache\.http\.(\w+\.)*\w*HttpClient\#execute\(
+    |org\.apache\.hc\.client5\.http\.(\w+\.)*\w*HttpClient\#execute\(
+  )
+  """x
+
+  # Of a call that also gets others, the types that it surely runs.
+  @types [
+    {~r/^org\.springframework\.jdbc\.core\.(\w+\.)*\w+#(query|update)/,
+     ~w(ResultSetExtractor PreparedStatementCreator PreparedStatementSetter)}
+  ]
+
+  alias SdmapJavaArchive.Descriptor
+
+  @doc """
+  Whether a call of the method surely runs the function that it gets as
+  argument `n`.
+
+      iex> SdmapJavaArchive.Callbacks.runs?("org.springframework.transaction.support.TransactionTemplate#execute(Lorg/springframework/transaction/support/TransactionCallback;)Ljava/lang/Object;", 0)
+      true
+      iex> SdmapJavaArchive.Callbacks.runs?("org.springframework.jdbc.core.JdbcTemplate#query(Ljava/lang/String;Lorg/springframework/jdbc/core/RowMapper;)Ljava/util/List;", 1)
+      false
+      iex> SdmapJavaArchive.Callbacks.runs?("com.example.Retry#call(Ljava/lang/Runnable;)V", 0)
+      false
+  """
+  @spec runs?(String.t(), non_neg_integer()) :: boolean()
+  def runs?(key, n) do
+    key =~ @runs or
+      Enum.any?(@types, fn {methods, types} -> key =~ methods and type(key, n) in types end)
+  end
+
+  defp type(key, n) do
+    [_, descriptor] = String.split(key, "(", parts: 2)
+
+    with {:ok, {types, _returns}} <- Descriptor.method("(" <> descriptor),
+         type when is_binary(type) <- Enum.at(types, n),
+         do: type |> String.split(".") |> List.last(),
+         else: (_ -> nil)
+  end
+end

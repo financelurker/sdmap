@@ -405,6 +405,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every output shows as `possible` what was shown as sure without a reason: lambdas
+  that a library may not run, such as in a reactive chain that the method only
+  returns, tables that JPA writes or reads only for objects that exist, and what
+  `deleteByName` finds.
 - The tree of `sdmap query path` shows up to 60 characters of a condition instead of
   40, so that conditions that differ at their end can be told apart there. The list
   below it has all of them whole.

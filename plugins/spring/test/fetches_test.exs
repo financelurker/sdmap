@@ -63,8 +63,16 @@ defmodule SdmapSpring.FetchesTest do
             %{
               "via" => [%{"entity" => "Order", "path" => "customer.home.region"}],
               "lifecycle" => [%{"entity" => "Region", "events" => ["load"]}],
-              "heuristic" => true
+              "heuristic" => true,
+              "runs" => "possible"
             }} in reads(["load"], %{"heuristic" => true})
+  end
+
+  test "only an access by key surely reads them" do
+    runs = fn attrs -> for {_, a} <- reads(["load"], attrs), uniq: true, do: a["runs"] end
+    assert runs.(%{}) == ["possible"]
+    assert runs.(%{"by_key" => true}) == [nil]
+    assert runs.(%{"by_key" => true, "runs" => "possible"}) == ["possible"]
   end
 
   test "saving loads nothing, and an access past the life of objects neither" do

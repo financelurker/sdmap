@@ -321,7 +321,7 @@ defmodule SdmapSpring.Data do
 
     access =
       (access ++ Enum.flat_map(access, &cascades(ctx, &1)))
-      |> Enum.map(&with_operations(ctx, &1))
+      |> Enum.map(&(ctx |> with_operations(&1) |> without_key()))
       |> merge_access()
 
     new_operations =
@@ -1016,6 +1016,12 @@ defmodule SdmapSpring.Data do
 
   defp with_operations(_ctx, access), do: access
 
+  # `by_key` only tells how what is loaded with an entity is read.
+  defp without_key({type, method, table, attrs}) when is_map(attrs),
+    do: {type, method, table, Map.delete(attrs, "by_key")}
+
+  defp without_key(access), do: access
+
   # All that the accesses do. A write that does not tell leaves it open for
   # the link; a read that says no more than that it reads does not.
   defp join_operations(attrs, "writes", a, b) when a == nil or b == nil,
@@ -1074,11 +1080,23 @@ defmodule SdmapSpring.Data do
           %{}
           |> Lifecycle.put(ctx.lifecycles, repo.entity, events)
           |> with_objects(ctx, repo, method, name, events)
+          |> put_key(name == "findById" and not overridden?(ctx, repo, name))
+          |> found_first(type, name, events)
 
         for(table <- repo.tables, do: {type, method, table, attrs}) ++
           property_reads(ctx, repo, method, name)
     end
   end
+
+  defp put_key(attrs, true), do: Map.put(attrs, "by_key", true)
+  defp put_key(attrs, false), do: attrs
+
+  # `deleteByName` removes the objects that it finds, which may be none.
+  defp found_first(attrs, "writes", name, ["load", "remove"])
+       when name not in ~w(deleteById deleteAll deleteAllById),
+       do: Map.put(attrs, "runs", "possible")
+
+  defp found_first(attrs, _type, _name, _events), do: attrs
 
   # What a method that Spring Data implements does to which object: its
   # argument for `save` and `delete`, the one with the given key for
@@ -1117,7 +1135,10 @@ defmodule SdmapSpring.Data do
       cond do
         not (data_interface?(owner) or is_map_key(ctx.java.classes, owner)) ->
           events = Lifecycle.call_events(owner, name)
-          Lifecycle.put(attrs, ctx.lifecycles, made.entity, events)
+
+          attrs
+          |> Lifecycle.put(ctx.lifecycles, made.entity, events)
+          |> put_key(by_key?(events, name))
 
         Enum.any?(repos[made.entity] || [], &overridden?(ctx, &1, name)) ->
           attrs
@@ -1128,6 +1149,7 @@ defmodule SdmapSpring.Data do
           attrs
           |> Lifecycle.put(ctx.lifecycles, made.entity, events)
           |> given(ctx, made, name, descriptor, events)
+          |> put_key(name == "findById")
       end
 
     {type, method, table, attrs}
@@ -1655,10 +1677,15 @@ defmodule SdmapSpring.Data do
 
       class ->
         events = Lifecycle.call_events(owner, name)
-        attrs = Lifecycle.put(attrs, ctx.lifecycles, class, events)
+
+        attrs =
+          attrs |> Lifecycle.put(ctx.lifecycles, class, events) |> put_key(by_key?(events, name))
+
         for table <- ctx.entities[class], do: {type, element, table, attrs}
     end
   end
+
+  defp by_key?(events, name), do: events == ["load"] and name != "loadAll"
 
   # The artifact's code with the classes of the whole map as types, by
   # name (the artifact's own first, else the first by id): entities and

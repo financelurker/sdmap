@@ -1598,7 +1598,9 @@ sets it once all analyzers have found their links.
 An analyzer sets `runs: possible` on a `calls` link to code that the method
 only gives to other code, such as a lambda or a method reference, if that runs
 it only for a value or an element and the method does not show that there is
-one: `orders.forEach(λ)`, `given.ifPresent(λ)`.
+one: `orders.forEach(λ)`, `given.ifPresent(λ)`. It also sets it where a library
+gets the code and the analyzer does not know that the library runs it in any case,
+such as a retry policy or a chain of a `Mono` that the method does not start.
 
 An analyzer sets it on one of the other links if it stands for such code, or
 for calls of code that makes the access (reads or writes the data, sends the
@@ -1611,6 +1613,9 @@ know that each class it may have does it. Without `runs`, a call that
 ends normally has made the access. Ways that end with an exception do
 not count. The `spring` analyzer sets it for the methods of generic DAOs and
 services, and for entities that a method hands on to the code that stores them.
+It also sets it for what happens only to objects that a query finds or that an
+object has: writes that JPA cascades, join and collection tables, the
+associations that a query loads afterwards, and the objects of a `deleteByName`.
 All analyzers of Java code set it for a query, a URL, a topic, a queue or a path
 that a method hands on to the code that uses it.
 

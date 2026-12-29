@@ -13,7 +13,9 @@ defmodule SdmapJar.Lambdas do
       `r.run()` names the lambda's code. If one of several lambdas may be
       the one called, the node lists them as `handed`.
     * **Given away.** A call whose code is not in the source counts as
-      running what it gets. A method of the source runs it only if its own
+      running what it gets, but one of a library surely only where that is
+      known (see `SdmapJavaArchive.Conditional`): else the link has
+      `runs: possible`. A method of the source runs it only if its own
       code calls it or gives it away: of `fold(ok, err)`, what `fold` calls.
     * **Lazy.** An operator of a stream that gives a stream runs nothing:
       its lambda runs at the call that ends the stream. If the method does
@@ -125,7 +127,7 @@ defmodule SdmapJar.Lambdas do
     [never, kept] = for r <- [0, 1], do: for({key, ^r} <- ranks, into: MapSet.new(), do: key)
 
     {%{flow | "nodes" => nodes},
-     %{never: never, kept: kept, possible: Conditional.methods(nodes)}}
+     %{never: never, kept: kept, possible: Conditional.methods(nodes, &(target(&1, ctx) != nil))}}
   end
 
   def flow(flow, _lambdas, _known),
