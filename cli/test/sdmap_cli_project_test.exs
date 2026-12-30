@@ -513,6 +513,44 @@ defmodule SdmapCliProjectTest do
     assert Task.await(server) == 2
   end
 
+  test "a question while a map loads does not let go of it", %{tmp_dir: dir} do
+    add_maps(dir)
+    {:ok, [{"app", path} | _] = targets} = Project.all()
+
+    {:ok, maps} =
+      Maps.start_link(
+        plugins: SdmapCli.plugins(),
+        max_memory: 1,
+        project: &View.project_with_shadows/3
+      )
+
+    {:loaded, map} = Maps.source(maps, "app", path)
+    {:ok, _answer} = SdmapCore.Server.current(map)
+    :sys.suspend(map)
+    loading = Task.async(fn -> Maps.load_all(maps, targets) end)
+    waiting(map, 1)
+
+    # The check of a question comes just after the map is loaded, before
+    # `load_all/2` has said so.
+    :sys.suspend(maps)
+    asking = Task.async(fn -> Maps.check_memory(maps) end)
+    waiting(maps, 1)
+    :sys.resume(map)
+    waiting(maps, 2)
+    :sys.resume(maps)
+
+    assert Task.await(asking) == []
+    assert {:error, message} = Task.await(loading)
+    assert message =~ "MB with these maps, more than --max-memory 1:"
+  end
+
+  defp waiting(pid, n) do
+    if Process.info(pid, :message_queue_len) != {:message_queue_len, n} do
+      Process.sleep(5)
+      waiting(pid, n)
+    end
+  end
+
   test "a map that grows past --max-memory is answered from disk", %{tmp_dir: dir} do
     add_maps(dir)
     {:ok, targets} = Project.all()

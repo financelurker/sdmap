@@ -96,12 +96,15 @@ defmodule SdmapCli.Server.Maps do
   defp load(maps, name, path) do
     before = :erlang.memory(:total)
 
-    with {:ok, pid} <- GenServer.call(maps, {:server, name, path}),
-         {:ok, _answer} <- Server.current(pid) do
-      :erlang.garbage_collect()
-      GenServer.call(maps, {:loaded, name, max(:erlang.memory(:total) - before, 0)})
-    else
-      _ -> :skipped
+    case GenServer.call(maps, {:load, name, path}) do
+      {:ok, pid} ->
+        loaded? = match?({:ok, _answer}, Server.current(pid))
+        :erlang.garbage_collect()
+        bytes = if loaded?, do: max(:erlang.memory(:total) - before, 0)
+        GenServer.call(maps, {:loaded, name, bytes})
+
+      {:disk, _note} ->
+        :skipped
     end
   end
 
@@ -138,7 +141,7 @@ defmodule SdmapCli.Server.Maps do
 
   @doc """
   Lets go of the maps that were loaded again by a question since the last
-  check (not by `reload/3`) if the server takes more than `max_memory`;
+  check (not by `load_all/2` or `reload/3`, which check on their own) if the server takes more than `max_memory`;
   the names of those it let go of.
   """
   @spec check_memory(GenServer.server()) :: [String.t()]
@@ -160,42 +163,24 @@ defmodule SdmapCli.Server.Maps do
 
   @impl true
   def handle_call({:server, name, path}, _from, state) do
-    case state.maps[name] do
-      %{pid: pid} ->
-        {:reply, {:ok, pid}, state}
+    {answer, state} = server(name, path, state)
+    {:reply, answer, state}
+  end
 
-      :too_big ->
-        {:reply, {:disk, too_big_note(name, state.max)}, state}
+  def handle_call({:load, name, path}, {loader, _tag}, state) do
+    case server(name, path, state) do
+      {{:ok, _pid} = answer, state} ->
+        {:reply, answer, put_in(state.maps[name].loader, loader)}
 
-      nil ->
-        if state.only == nil or name in state.only do
-          {:ok, pid} =
-            Server.start_link(config: path, plugins: state.plugins, project: state.project)
-
-          maps = Map.put(state.maps, name, %{pid: pid, key: nil, mb: 0})
-          {:reply, {:ok, pid}, %{state | maps: maps}}
-        else
-          {:reply, {:disk, []}, state}
-        end
+      {answer, state} ->
+        {:reply, answer, state}
     end
   end
 
   def handle_call({:loaded, name, bytes}, _from, state) do
-    mb = div(bytes, 1_048_576)
-    total = div(:erlang.memory(:total), 1_048_576)
-
     case state.maps[name] do
-      %{pid: pid} = entry ->
-        if state.max != nil and total > state.max do
-          Logger.warning("#{name} takes #{mb} MB, more than --max-memory #{state.max} in all")
-          {:reply, {:too_big, mb, total, state.max}, let_go(state, name, pid)}
-        else
-          key = Server.status(pid).key
-          {:reply, {:ok, mb}, put_in(state.maps[name], %{entry | key: key, mb: mb})}
-        end
-
-      _gone ->
-        {:reply, :skipped, state}
+      %{pid: _} = entry -> loaded(name, %{entry | loader: nil}, bytes, state)
+      _gone -> {:reply, :skipped, state}
     end
   end
 
@@ -217,7 +202,10 @@ defmodule SdmapCli.Server.Maps do
   def handle_call(:check_memory, _from, state) do
     if div(:erlang.memory(:total), 1_048_576) > state.max do
       reloaded =
-        for {name, %{pid: pid, key: key}} <- Enum.sort_by(state.maps, &elem(&1, 0)),
+        for {name, %{pid: pid, key: key, loader: loader}} <-
+              Enum.sort_by(state.maps, &elem(&1, 0)),
+            # One that is being loaded is checked when that is done.
+            not (loader != nil and Process.alive?(loader)),
             Server.status(pid).key != key,
             do: {name, pid}
 
@@ -225,6 +213,42 @@ defmodule SdmapCli.Server.Maps do
       {:reply, Enum.map(reloaded, &elem(&1, 0)), state}
     else
       {:reply, [], state}
+    end
+  end
+
+  defp server(name, path, state) do
+    case state.maps[name] do
+      %{pid: pid} ->
+        {{:ok, pid}, state}
+
+      :too_big ->
+        {{:disk, too_big_note(name, state.max)}, state}
+
+      nil ->
+        if state.only == nil or name in state.only do
+          {:ok, pid} =
+            Server.start_link(config: path, plugins: state.plugins, project: state.project)
+
+          {{:ok, pid}, put_in(state.maps[name], %{pid: pid, key: nil, mb: 0, loader: nil})}
+        else
+          {{:disk, []}, state}
+        end
+    end
+  end
+
+  # `bytes` is nil if there was no map to load.
+  defp loaded(name, entry, nil, state), do: {:reply, :skipped, put_in(state.maps[name], entry)}
+
+  defp loaded(name, entry, bytes, state) do
+    mb = div(bytes, 1_048_576)
+    total = div(:erlang.memory(:total), 1_048_576)
+
+    if state.max != nil and total > state.max do
+      Logger.warning("#{name} takes #{mb} MB, more than --max-memory #{state.max} in all")
+      {:reply, {:too_big, mb, total, state.max}, let_go(state, name, entry.pid)}
+    else
+      entry = %{entry | key: Server.status(entry.pid).key, mb: mb}
+      {:reply, {:ok, mb}, put_in(state.maps[name], entry)}
     end
   end
 
