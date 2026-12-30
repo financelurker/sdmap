@@ -113,7 +113,12 @@ its tables with their columns, types and primary keys.
   data, a request or a message, also through other methods; the panel says
   how many others are left out. A lambda's body is followed into
   too, so a request it makes is an arrow to its handler, as from the
-  method itself. Branches and loops are not shown.
+  method itself. Frames show when steps run, the same as in `sdmap diagram`:
+  `opt` and `alt` under a condition, `loop` again, `critical` until an exception
+  that a `catch` part may handle, `break` before the method ends or the loop is
+  left early, and `par` at the same time. A call in two branches stands in both.
+  A branch that only throws, with no step of its own to show, is left out. Where
+  the branches cannot be told, a note says so.
   A flow longer than 22 steps goes on in sections side by side, and stops
   after 200 steps.
 - **What is not known:** where the analysis reports that something is missing (the

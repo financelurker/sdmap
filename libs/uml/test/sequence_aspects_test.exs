@@ -454,7 +454,10 @@ defmodule SdmapUml.SequenceAspectsTest do
 
     round =
       element.("round", %{
-        "control_flow" => %{"nodes" => nodes, "edges" => []},
+        "control_flow" => %{
+          "nodes" => nodes ++ [%{"kind" => "final"}],
+          "edges" => for(i <- 0..5, do: %{"from" => i, "to" => i + 1})
+        },
         "steps" => [%{"kind" => "proceed", "layer" => "x", "nodes" => [3]}]
       })
 
@@ -462,13 +465,18 @@ defmodule SdmapUml.SequenceAspectsTest do
       for {to, i} <- [{a, 1}, {b, 2}, {c, 3}],
           do: Link.new("calls", round.id, to.id, %{"order" => i})
 
-    calls = Sequence.calls(links)[round.id]
+    post = element("operation", "http - POST /x", name: "POST /x")
+    exposes = Link.new("exposes", round.id, post.id)
+    {_, _, text} = diagram([a, b, c, round, post], [exposes | links], 2)
+
+    assert Regex.scan(~r/->>p\d: (\w)#40;/, text, capture: :all_but_first) == [
+             ~w(a),
+             ~w(b),
+             ~w(c),
+             ~w(a)
+           ]
+
     proceeds = Sequence.proceeds([a, b, c, round], links)
-
-    assert Sequence.with_proceed(calls, proceeds[round.id]) ==
-             [a.id, b.id, :proceed, c.id, {:again, a.id}]
-
-    assert Sequence.with_proceed(calls, nil) == calls
 
     sides = for l <- links, do: Sequence.sides(proceeds[round.id], l)
     assert sides == [[:ahead, :behind], [:ahead], [:behind]]

@@ -290,7 +290,7 @@ defmodule SdmapCliClientsTest do
   defp requested(calls) do
     Enum.flat_map(calls, fn
       ["request", label | _] -> [label]
-      ["par", parts] -> for [part, calls] <- parts, do: {part, requested(calls)}
+      ["frame", "par", parts] -> for [part, calls] <- parts, do: {part, requested(calls)}
       _call -> []
     end)
   end

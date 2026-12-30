@@ -7,6 +7,16 @@ defmodule SdmapWebmap.UmlTest do
 
   alias SdmapSdk.{Aspect, Element, Link}
 
+  # A control flow in which each node comes after the one before it.
+  defp in_a_row(nodes) do
+    nodes = Enum.reject(nodes, &(&1["kind"] == "final")) ++ [%{"kind" => "final"}]
+
+    %{
+      "nodes" => nodes,
+      "edges" => for(i <- 2..length(nodes)//1, do: %{"from" => i - 2, "to" => i - 1})
+    }
+  end
+
   defp input do
     artifact = Element.new("artifact", "s", "artifact", name: "app 1.0")
     pkg = Element.new("namespace", "s", "com.x", parent: artifact.id, layers: ["java"])
@@ -691,7 +701,7 @@ defmodule SdmapWebmap.UmlTest do
       call.(z.key, %{})
     ]
 
-    flow = %{"nodes" => nodes, "edges" => for(i <- 0..4, do: %{"from" => i, "to" => i + 1})}
+    flow = in_a_row(nodes)
     run = %{run | attributes: %{"control_flow" => flow}}
 
     calls =
@@ -711,7 +721,7 @@ defmodule SdmapWebmap.UmlTest do
     [n_x, n_y, n_z, n_b] = Enum.map([x, y, z, b], number)
 
     assert elements["#{number.(run)}"]["calls"] == [
-             ["par", [["in parallel", [[n_x, n_b]]], ["meanwhile", [[n_y, n_b]]]]],
+             ["frame", "par", [["in parallel", [[n_x, n_b]]], ["meanwhile", [[n_y, n_b]]]]],
              ["note", "waits for x()"],
              [n_z, n_b]
            ]
@@ -725,7 +735,7 @@ defmodule SdmapWebmap.UmlTest do
     ask = Element.new("operation", "s", "grpc - S/Ask", name: "S/Ask")
 
     nodes = for key <- ["stub", next.key], do: %{"kind" => "call", "method" => key}
-    flow = %{"nodes" => [%{"kind" => "initial"} | nodes], "edges" => []}
+    flow = in_a_row([%{"kind" => "initial"} | nodes])
     run = %{run | attributes: %{"control_flow" => flow}}
     others = Enum.reject(input.elements, &(&1.id == run.id))
 
@@ -738,7 +748,7 @@ defmodule SdmapWebmap.UmlTest do
       files(%{input | elements: [run, next, ask | others], links: links ++ input.links})
       |> Enum.map_join(fn {name, content} -> if name =~ "uml/d/", do: content, else: "" end)
 
-    assert text =~ ~s(["par",[["in parallel")
+    assert text =~ ~s(["frame","par",[["in parallel")
     assert text =~ ~s(["meanwhile")
   end
 
@@ -767,7 +777,7 @@ defmodule SdmapWebmap.UmlTest do
     nodes =
       for m <- [go, save], do: %{"kind" => "call", "method" => m.key, "dispatch" => true}
 
-    flow = %{"nodes" => [%{"kind" => "initial"} | nodes], "edges" => []}
+    flow = in_a_row([%{"kind" => "initial"} | nodes])
     run = %{run | attributes: %{"control_flow" => flow}}
     intercepts = &SdmapSdk.Aspect.intercepts(log.id, &1.id, phase: "before", mechanism: "weaving")
 
@@ -850,7 +860,7 @@ defmodule SdmapWebmap.UmlTest do
       %{"kind" => "call", "method" => go.key}
     ]
 
-    run = %{run | attributes: %{"control_flow" => %{"nodes" => nodes, "edges" => []}}}
+    run = %{run | attributes: %{"control_flow" => in_a_row(nodes)}}
 
     at = fn node, more ->
       SdmapSdk.Aspect.intercepts(
@@ -907,10 +917,8 @@ defmodule SdmapWebmap.UmlTest do
       method.("B#round",
         parent: b.id,
         attributes: %{
-          "control_flow" => %{
-            "nodes" => [%{"kind" => "initial"}, key.(log.key), key.("x.P#go()V"), key.(log.key)],
-            "edges" => []
-          },
+          "control_flow" =>
+            in_a_row([%{"kind" => "initial"}, key.(log.key), key.("x.P#go()V"), key.(log.key)]),
           "steps" => [%{"layer" => "spring", "kind" => "proceed", "nodes" => [2]}]
         }
       )
@@ -1062,7 +1070,7 @@ defmodule SdmapWebmap.UmlTest do
       %{"kind" => "call", "method" => y.key, "line" => 4}
     ]
 
-    run = put_in(run.attributes["control_flow"], %{"nodes" => nodes})
+    run = put_in(run.attributes["control_flow"], in_a_row(nodes))
 
     links = [
       Link.new("calls", run.id, y.id, %{"order" => 1}),
@@ -1217,7 +1225,7 @@ defmodule SdmapWebmap.UmlTest do
         layers: ["java"],
         attributes: %{
           "access" => ["public"],
-          "control_flow" => %{"nodes" => nodes, "edges" => []}
+          "control_flow" => in_a_row(nodes)
         }
       )
     end

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Frames.read/2`: the branches, loops and error paths of a method as frames
+  for any notation. `lines/5` writes the same frames for Mermaid.
 - `SdmapUml.Aspects.unstored/1`: the callbacks of a write in a transaction that only
   reads are only possible. `callbacks/3` has the `access` that they belong to.
 - `entry` and `leaves` of `SdmapUml.sequences/4`: the contracts that the flow of an
@@ -235,8 +237,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `SdmapUml.Sequence.proceeds/2`, `with_proceed/2` and
-  `SdmapUml.Aspects.code/1`: where methods go on to what they intercept,
+- `SdmapUml.Sequence.proceeds/2` and `SdmapUml.Aspects.code/1`: where methods go on to what they intercept,
   among their calls, and the code of a frame, for diagrams drawn elsewhere.
 
 - `SdmapUml.Lambdas`: which calls run a lambda of the method (`calls/1`),

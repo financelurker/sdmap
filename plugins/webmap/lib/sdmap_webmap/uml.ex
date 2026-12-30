@@ -52,9 +52,9 @@ defmodule SdmapWebmap.Uml do
   """
 
   alias SdmapLifecycle.Report
-  alias SdmapReach.{CallTargets, Concurrent, Order}
+  alias SdmapReach.{Blocks, CallTargets, Concurrent, Order}
   alias SdmapSpec.CanonicalJson
-  alias SdmapUml.Layout
+  alias SdmapUml.{Frames, Layout}
   alias SdmapUml.Layout.{Box, Line, Path}
   alias SdmapWebmap.{Activity, Numbers, Structures}
   alias SdmapWebmap.Activity.{EffectSets, Shared}
@@ -240,9 +240,9 @@ defmodule SdmapWebmap.Uml do
         numbers,
         beans,
         {SdmapUml.Sequence.dispatches(full_elements, full_links, targets), dispatch, variants},
-        builders,
-        requests,
-        {aspects, proceeds, code.effects, structure_numbers}
+        {builders, requests},
+        {aspects, proceeds, code.effects, structure_numbers},
+        input.shared
       )
 
     step.(4)
@@ -1111,8 +1111,8 @@ defmodule SdmapWebmap.Uml do
   # ["prepare", the label of the step], whether or not the page shows
   # the methods.
   #
-  # A method whose calls make requests or publish (see `SdmapUml.Requests`)
-  # lists its calls in the order of its control flow, each such call as
+  # A method lists its calls in the order of its control flow, each that
+  # makes requests or publishes (see `SdmapUml.Requests`) as
   # ["request", technology and contract with the messages it sends (and
   # "(heuristic)" for links found by a heuristic), the messages it
   # receives, [the shown methods that handle it, each as a call], and
@@ -1132,23 +1132,17 @@ defmodule SdmapWebmap.Uml do
   # a call of the map, a mark if they do not always let it run]. An interceptor
   # that a framework provides has one such step for all that intercepts it.
   #
-  # What a method starts in parallel is ["par", [[what the part is, its
-  # calls], …]], as `SdmapUml.Sequence` has it, and ["note", text] says
-  # what the method waits for.
-  defp calls(links, by_id, numbers, beans, dispatching, builders, requests, round) do
+  # What runs only under a condition, again, until an exception or in
+  # parallel is ["frame", what it is, such as "opt", [[when a part runs, its
+  # calls], …]], as `SdmapUml.Frames` and `SdmapUml.Sequence` have it.
+  # ["ends", text, whether by an exception] says how the calls before it end,
+  # and ["note", text] what the method waits for.
+  defp calls(links, by_id, numbers, beans, dispatching, making, round, shared?) do
     {dispatches, dispatch, variants} = dispatching
+    {builders, requests} = making
     {%{at_steps: at_steps} = aspects, proceeds, effects, structures} = round
 
-    ordered =
-      for {id, calls} <-
-            with_others(SdmapUml.Sequence.calls(links), Map.keys(proceeds) ++ Map.keys(at_steps)),
-          into: %{} do
-        calls = SdmapUml.Sequence.with_proceed(calls, proceeds[id])
-
-        {id,
-         SdmapUml.Sequence.with_at_steps(calls, with(%{behind: b} <- at_steps[id], do: b) || %{})}
-      end
-
+    ordered = SdmapUml.Sequence.calls(links)
     ids = Map.new(numbers, fn {id, n} -> {n, id} end)
 
     env = %{
@@ -1173,14 +1167,18 @@ defmodule SdmapWebmap.Uml do
         for({c, b} <- beans, match?(%{type: "component"}, by_id[ids[b]]), into: %{}, do: {c, b})
     }
 
-    froms = Map.keys(ordered) ++ Map.keys(requests.links)
+    # A method that goes on, or with steps that something intercepts, may call
+    # no other method of the map.
+    froms = Enum.flat_map([ordered, requests.links, proceeds, at_steps], &Map.keys/1)
 
     plain =
-      for from <- Enum.uniq(froms),
-          Map.has_key?(numbers, from),
-          match?(%{type: "function"}, by_id[from]),
-          into: %{},
-          do: {from, calls_json(from, env, beans)}
+      froms
+      |> Enum.uniq()
+      |> Enum.filter(&(is_map_key(numbers, &1) and match?(%{type: "function"}, by_id[&1])))
+      |> map_once({env, beans}, shared?, fn from, {env, beans} ->
+        {from, calls_json(from, env, beans)}
+      end)
+      |> Map.new()
 
     provided =
       for {id, _entries} <- aspects.provided,
@@ -1201,10 +1199,6 @@ defmodule SdmapWebmap.Uml do
     {Map.merge(plain, provided), on}
   end
 
-  # A method that goes on, or with steps that something intercepts, may call
-  # no other method of the map.
-  defp with_others(calls, ids), do: ids |> Map.new(&{&1, []}) |> Map.merge(calls)
-
   # The packages of the application, for the names it hides.
   defp roots(by_id) do
     for %{type: "namespace", key: k} <- Map.values(by_id),
@@ -1216,7 +1210,7 @@ defmodule SdmapWebmap.Uml do
     env = %{env | caller: env.by_id[from]}
 
     from
-    |> method_calls(env)
+    |> method_calls(env, [from])
     |> prepare_steps()
     |> uniq_calls()
     |> Enum.flat_map(&call_json(&1, env, beans))
@@ -1235,47 +1229,82 @@ defmodule SdmapWebmap.Uml do
         do: {Integer.to_string(n), list}
   end
 
-  defp method_calls(from, env) do
-    method = env.by_id[from]
-    placement = SdmapUml.Requests.place(method, env.requests)
+  # The calls of a method in the order of its control flow, in the frames of its
+  # branches and loops (`SdmapUml.Frames`), with the calls that make requests in
+  # their place. `seen` are the method and, for a lambda, those round it.
+  defp method_calls(id, env, seen) do
+    method = env.by_id[id]
+    flow = method.attributes["control_flow"] || %{}
+    nodes = flow["nodes"] || []
 
-    if placement.calls == %{} and placement.behind == %{},
-      do: visible_calls(from, env, [from]),
-      else: flow_calls(method, placement, env)
+    at = %{
+      method: method,
+      seen: seen,
+      placement: SdmapUml.Requests.place(method, env.requests),
+      proceeds: Order.proceeds(method.attributes),
+      steps: Activity.Aspects.at_steps(env.aspects, id),
+      concurrent: Concurrent.read(flow),
+      places: Order.places(flow),
+      runs: if(nodes == [], do: %{}, else: Order.runs(flow))
+    }
+
+    steps =
+      for {node, i} <- Enum.with_index(nodes),
+          [key] <- [[if(node["kind"] in ["call", "create"], do: node["method"])]],
+          key != nil or is_map_key(at.steps, i) or is_map_key(at.placement.behind, i),
+          do: step_calls(node, key, i, at, env)
+
+    (steps ++ unplaced(id, Order.calls_and_creates(flow), env, seen))
+    |> Enum.reject(&match?({_, {_, _, {_, []}}}, &1))
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(&elem(&1, 1))
+    |> Concurrent.arrange(at.concurrent)
+    |> in_frames(method)
   end
 
-  # The calls in the order of the method's control flow, with the calls
-  # that make requests in their place.
-  defp flow_calls(method, placement, env) do
-    proceeds = SdmapReach.Order.proceeds(method.attributes)
+  # A step for `Concurrent.arrange/2` with the calls at the node `i`, and
+  # where it stands: a lambda's body where it runs.
+  defp step_calls(node, key, i, %{method: %{id: id} = method, seen: seen} = at, env) do
+    calls = placed_calls(key, i, {{id, {node, i}}, seen}, at.placement, env)
+    handed = Enum.flat_map(node["handed"] || [], &call_of(env.by_key[&1], {id, nil}, seen, env))
+    calls = at_step(at.steps[i], node, calls ++ handed) ++ proceed(i == at.proceeds, id)
 
-    flow = method.attributes["control_flow"]
-    concurrent = Concurrent.read(flow)
-    places = Order.places(flow)
+    starts? =
+      Concurrent.starts?(at.concurrent, key) or async?(env.by_key[key], method, env) or
+        unanswered?(at.placement, i)
 
-    at_steps = Activity.Aspects.at_steps(env.aspects, method.id)
+    {place, _how} = at.places[key] || {i, nil}
+    run = Map.get(at.runs, i, i)
+    {{run, i}, {if(starts?, do: place, else: run), starts?, {run, calls}}}
+  end
 
-    for {node, i} <- Enum.with_index(flow["nodes"]),
-        key = if(node["kind"] == "call", do: node["method"]),
-        key != nil or is_map_key(at_steps, i) or is_map_key(placement.behind, i) do
-      calls = placed_calls(key, i, method, placement, env)
-      calls = at_step(at_steps[i], node, calls) ++ proceed(i == proceeds, method.id)
-      {at, _how} = places[key] || {i, nil}
+  # The calls that no node of the control flow makes, such as those that code
+  # outside the map makes, each behind the call before it.
+  defp unplaced(id, nodes, env, seen) do
+    env.ordered
+    |> Map.get(id, [])
+    |> Enum.with_index()
+    |> Enum.flat_map_reduce(-1, fn {to, n}, last ->
+      target = env.by_id[to]
 
-      starts? =
-        Concurrent.starts?(concurrent, key) or async?(env.by_key[key], method, env) or
-          unanswered?(placement, i)
+      case target && nodes[target.key] do
+        nil -> {[{{last, {n}}, {nil, false, {nil, call_of(target, {id, nil}, seen, env)}}}], last}
+        [node | _] -> {[], node}
+      end
+    end)
+    |> elem(0)
+  end
 
-      {if(starts?, do: at, else: i), starts?, calls}
+  defp call_of(nil, _site, _seen, _env), do: []
+
+  defp call_of(target, site, seen, env) do
+    prepared = SdmapUml.Prepare.step(target.key, env.builders)
+
+    cond do
+      prepared -> [{:prepare, [prepared]}]
+      target.id in seen -> []
+      true -> visible_call(site, target.id, target, env, seen)
     end
-    |> arranged(concurrent)
-  end
-
-  # The first place of a method in a flow, by its key, if anything there
-  # runs in parallel.
-  defp place(concurrent, flow) do
-    places = if Concurrent.none?(concurrent), do: %{}, else: Order.places(flow)
-    fn key -> with {at, _how} <- places[key], do: at end
   end
 
   defp async?(nil, _method, _env), do: false
@@ -1283,31 +1312,82 @@ defmodule SdmapWebmap.Uml do
   defp async?(called, method, env),
     do: Activity.Aspects.async?(env.aspects, called.id, called.parent, method, env.by_id)
 
-  # The calls of the steps, those in parallel together.
-  defp arranged(steps, concurrent) do
+  # The calls of the steps, as `Concurrent.arrange/2` gives them: those in
+  # parallel together, others in the blocks of the control flow.
+  defp in_frames(steps, method) do
     steps
-    |> Enum.reject(&(elem(&1, 2) == []))
-    |> Concurrent.arrange(concurrent)
-    |> together()
-  end
-
-  defp together(steps) do
-    Enum.flat_map(steps, fn
-      {:step, calls} -> calls
-      {:parallel, parts} -> [{:par, for({kind, steps} <- parts, do: {kind, together(steps)})}]
-      {note, calls} -> [{:note, note, List.flatten(calls)}]
+    |> Enum.chunk_by(&match?({:step, _}, &1))
+    |> Enum.flat_map(fn
+      [{:step, _} | _] = steps -> steps |> Enum.map(&elem(&1, 1)) |> in_blocks(method)
+      others -> Enum.map(others, &aside(&1, method))
     end)
   end
 
-  defp placed_calls(nil, i, _method, placement, _env), do: behind(placement.behind[i])
+  defp aside({:parallel, parts}, method) do
+    {:frame, "par",
+     for({kind, steps} <- parts, do: {SdmapUml.Sequence.part(kind), in_frames(steps, method)})}
+  end
 
-  defp placed_calls(key, i, method, placement, env),
-    do: placed_call(key, i, method, placement, env) ++ behind(placement.behind[i])
+  defp aside({note, places}, _method), do: {:note, note, all_calls(places)}
 
-  defp placed_call(_key, i, _method, %{joined: joined}, _env) when is_map_key(joined, i), do: []
+  defp all_calls(places), do: Enum.flat_map(places, &elem(&1, 1))
 
-  defp placed_call(key, i, method, placement, env),
-    do: flow_call(key, placement.calls[i], {method.id, i}, env)
+  defp in_blocks(places, method) do
+    at = Enum.group_by(places, &elem(&1, 0), &elem(&1, 1))
+    nodes = at |> Map.keys() |> List.delete(nil)
+
+    case nodes != [] && Blocks.read(method.attributes["control_flow"], nodes) do
+      false -> all_calls(places)
+      nil -> [{:text, Frames.no_blocks()} | all_calls(places)]
+      blocks -> in_blocks(places, at, blocks, method)
+    end
+  end
+
+  # What no block has stands before or behind them: the calls that no node makes,
+  # and those at nodes that the code never gets to, as far as the map tells.
+  defp in_blocks(places, at, blocks, method) do
+    shown = MapSet.new(Blocks.nodes(blocks))
+    {before, rest} = Enum.split_while(places, fn {i, _} -> i not in shown end)
+    rest = Enum.reject(rest, fn {i, _} -> i in shown end)
+    calls = blocks |> Frames.read(method) |> Enum.flat_map(&at_nodes(&1, at))
+    apart(before) ++ calls ++ apart(rest)
+  end
+
+  defp at_nodes({:node, i}, at), do: Enum.concat(at[i])
+
+  defp at_nodes({:frame, name, parts}, at) do
+    parts = for {text, on} <- parts, do: {text, Enum.flat_map(on, &at_nodes(&1, at))}
+    [{:frame, name, parts}]
+  end
+
+  defp at_nodes(ends, _at), do: [ends]
+
+  defp apart(places) do
+    Enum.flat_map(places, fn
+      {nil, calls} -> calls
+      {_node, calls} -> [{:frame, "opt", [{"condition unknown", calls}]}]
+    end)
+  end
+
+  defp placed_calls(key, i, caller, placement, env),
+    do: placed_call(key, i, caller, placement, env) ++ behind(placement.behind[i])
+
+  defp placed_call(nil, _i, _caller, _placement, _env), do: []
+  defp placed_call(_key, i, _caller, %{joined: joined}, _env) when is_map_key(joined, i), do: []
+
+  defp placed_call(key, i, {site, seen}, placement, env) do
+    case placement.calls[i] do
+      [_ | _] = links ->
+        [{:request, links}]
+
+      nil ->
+        prepared = SdmapUml.Prepare.step(key, env.builders)
+
+        if prepared,
+          do: [{:prepare, [prepared]}],
+          else: call_of(env.by_key[key], site, seen, env)
+    end
+  end
 
   # Whether the method goes on before a request made there is answered.
   defp unanswered?(%{calls: calls, behind: behind}, i),
@@ -1322,57 +1402,30 @@ defmodule SdmapWebmap.Uml do
 
   defp proceed(here?, id), do: if(here?, do: [{:proceed, id}], else: [])
 
-  defp flow_call(_key, [_ | _] = links, _site, _env), do: [{:request, links}]
-
-  defp flow_call(key, nil, {from, _} = site, env) do
-    target = env.by_key[key]
-    prepared = SdmapUml.Prepare.step(key, env.builders)
-
-    cond do
-      prepared -> [{:prepare, [prepared]}]
-      target == nil or target.id == from -> []
-      true -> visible_call(site, target.id, target, env, [from])
-    end
-  end
-
-  # Each call once, except steps that prepare a message and requests,
-  # which stand where they happen, and calls before and behind the place
-  # where the code goes on to what it intercepts (the first, if a method
-  # that it calls, such as a lambda, has it too).
-  defp uniq_calls(calls), do: calls |> uniq_calls(MapSet.new()) |> elem(0)
-
-  defp uniq_calls(calls, seen) do
-    {kept, seen} =
+  # Each call once in a row of steps, except steps that prepare a message and
+  # requests, which stand where they happen. A row ends where a frame or the
+  # place where the code goes on to what it intercepts (the first, if a method
+  # that it calls, such as a lambda, has it too) stands between.
+  defp uniq_calls(calls, seen \\ %{}) do
+    {kept, _seen} =
       Enum.reduce(calls, {[], seen}, fn
-        {kind, _} = c, {acc, seen} when kind in [:prepare, :request] ->
-          {[c | acc], seen}
-
-        {:at_step, _step, _node, _calls} = c, {acc, seen} ->
-          {[c | acc], seen}
-
-        {:note, _, _} = c, {acc, seen} ->
-          {[c | acc], seen}
-
-        {:par, parts}, {acc, seen} ->
-          {parts, seen} =
-            Enum.map_reduce(parts, seen, fn {kind, calls}, seen ->
-              {calls, seen} = uniq_calls(calls, seen)
-              {{kind, calls}, seen}
-            end)
-
-          case Enum.reject(parts, &match?({_kind, []}, &1)) do
-            [] -> {acc, seen}
-            parts -> {[{:par, parts} | acc], seen}
-          end
+        {:frame, name, parts}, {acc, seen} ->
+          round = Map.take(seen, [:proceed])
+          parts = for {text, calls} <- parts, do: {text, uniq_calls(calls, round)}
+          parts = Enum.reject(parts, &match?({_text, []}, &1))
+          if parts == [], do: {acc, seen}, else: {[{:frame, name, parts} | acc], round}
 
         {:proceed, _} = c, {acc, seen} ->
-          if :proceed in seen, do: {acc, seen}, else: {[c | acc], MapSet.new([:proceed])}
+          if seen[:proceed], do: {acc, seen}, else: {[c | acc], %{proceed: true}}
+
+        c, {acc, seen} when is_binary(c) or elem(c, 0) in [:alt, :on, :state] ->
+          if seen[c], do: {acc, seen}, else: {[c | acc], Map.put(seen, c, true)}
 
         c, {acc, seen} ->
-          if MapSet.member?(seen, c), do: {acc, seen}, else: {[c | acc], MapSet.put(seen, c)}
+          {[c | acc], seen}
       end)
 
-    {Enum.reverse(kept), seen}
+    Enum.reverse(kept)
   end
 
   # The names of the messages each contract carries: those it takes
@@ -1418,13 +1471,15 @@ defmodule SdmapWebmap.Uml do
   defp call_json({:on, method, class}, env, beans),
     do: [target_json(env.by_id[class], env.by_id[method], env, beans)]
 
-  defp call_json({:par, parts}, env, beans) do
+  defp call_json({:frame, name, parts}, env, beans) do
     parts =
-      for {kind, calls} <- parts,
-          do: [SdmapUml.Sequence.part(kind), Enum.flat_map(calls, &call_json(&1, env, beans))]
+      for {text, calls} <- parts, do: [text, Enum.flat_map(calls, &call_json(&1, env, beans))]
 
-    [["par", parts]]
+    [["frame", name, parts]]
   end
+
+  defp call_json({:ends, how, text}, _env, _beans), do: [["ends", text, how in [:throw, :fail]]]
+  defp call_json({:text, text}, _env, _beans), do: [["note", text]]
 
   defp call_json({:note, kind, calls}, env, _beans) do
     case Enum.flat_map(calls, &names_of(&1, env)) do
@@ -1587,7 +1642,7 @@ defmodule SdmapWebmap.Uml do
   defp names_of({:at_step, _step, _node, calls}, env),
     do: Enum.flat_map(calls, &names_of(&1, env))
 
-  defp names_of({:par, parts}, env),
+  defp names_of({:frame, _name, parts}, env),
     do: for({_kind, calls} <- parts, call <- calls, name <- names_of(call, env), do: name)
 
   defp names_of(_call, _env), do: []
@@ -1659,79 +1714,20 @@ defmodule SdmapWebmap.Uml do
   defp target_label(class, _method, _owner, env),
     do: SdmapReach.Dispatch.class_name(env.dispatch, class)
 
-  defp visible_calls(id, env, seen) do
-    method = env.by_id[id]
-    flow = method.attributes["control_flow"]
-    concurrent = Concurrent.read(flow)
-    place = place(concurrent, flow)
-    starts? = &(Concurrent.starts?(concurrent, &1.key) or async?(&1, method, env))
-    nodes = List.to_tuple(flow["nodes"] || [])
-
-    for step <- Map.get(env.ordered, id, []) do
-      visible_step(step, id, env, seen, {place, starts?, nodes})
-    end
-    |> arranged(concurrent)
-  end
-
-  # Beside a call that the sequence shows itself, the step says no more.
-  defp visible_step({:at_step, i, step}, _id, env, _seen, {_place, _starts?, nodes}) do
-    node = elem(nodes, i)
-    {nil, false, at_step(step, if(!env.by_key[node["method"]], do: node), [])}
-  end
-
-  defp visible_step(step, id, env, seen, {place, starts?, _nodes}) do
-    to = if is_tuple(step), do: elem(step, 1), else: step
-    target = env.by_id[to]
-
-    cond do
-      step == :proceed ->
-        {nil, false, [{:proceed, id}]}
-
-      target == nil or to in seen ->
-        {nil, false, []}
-
-      prepared = SdmapUml.Prepare.step(target.key, env.builders) ->
-        {nil, false, [{:prepare, [prepared]}]}
-
-      true ->
-        calls = visible_call(id, to, target, env, seen)
-        called = %{"kind" => "call", "method" => target.key}
-        round = SdmapUml.Interceptors.round(env.aspects, id, to)
-        {place.(target.key), starts?.(target), at_step({round, []}, called, calls)}
-    end
-  end
-
-  # The calls of a lambda body: in the order of its control flow, with
-  # its requests in their place, if it makes any.
-  defp lambda_calls(lambda, env, seen) do
-    placement = SdmapUml.Requests.place(lambda, env.requests)
-
-    if placement.calls == %{} and placement.behind == %{},
-      do: visible_calls(lambda.id, env, seen),
-      else: flow_calls(lambda, placement, env)
-  end
-
-  # `site` is the id of the calling method, or with the index of the
-  # call's node in its control flow.
-  defp visible_call(site, to, target, env, seen) do
-    id = with {id, _} <- site, do: id
-    methods = Map.get(env.dispatches, {id, to})
-
+  # `site` is the id of the calling method and the node of its control flow
+  # that makes the call with its index, or nil.
+  defp visible_call({id, node}, to, target, env, seen) do
     if "synthetic" in Map.get(target.attributes, "access", []) do
-      lambda_calls(target, env, [to | seen])
+      method_calls(to, env, [to | seen])
     else
-      case dispatched(site, target, is_list(methods), env) do
-        [] ->
-          plain_call(to, target, methods, env)
+      methods = Map.get(env.dispatches, {id, to})
 
-        sites ->
-          Enum.flat_map(sites, &site_calls(&1, to, target, env))
+      case dispatched(node, target, env.by_id[id], is_list(methods), env) do
+        :plain -> plain_call(to, target, methods, env)
+        call -> [call]
       end
     end
   end
-
-  defp site_calls(:plain, to, target, env), do: plain_call(to, target, nil, env)
-  defp site_calls(call, _to, _target, _env), do: [call]
 
   defp plain_call(to, target, methods, env) do
     cond do
@@ -1742,30 +1738,22 @@ defmodule SdmapWebmap.Uml do
     end
   end
 
-  # The dispatched calls of `target` that the caller's control flow
-  # makes (at `site`'s node only, if given), in its order, each with
-  # what it runs: :plain for a call that runs `target` itself (or, unless
-  # it is an extension point, nothing the map knows). Empty if all are
-  # :plain or the flow makes none.
-  defp dispatched(site, target, extension?, env) do
-    {id, at} = with id when is_binary(id) <- site, do: {id, nil}
-    caller = env.by_id[id]
-    nodes = get_in(caller.attributes, ["control_flow", "nodes"]) || []
-
-    sites =
-      for {%{"kind" => "call", "method" => key, "dispatch" => true} = n, i} <-
-            Enum.with_index(nodes),
-          key == target.key and at in [nil, i],
-          do:
-            site_call(
-              SdmapReach.Dispatch.targets(env.dispatch, target, n, caller, env.this),
-              target,
-              {caller.parent, i},
-              mode(extension?, n, env)
-            )
-
-    if Enum.all?(sites, &(&1 == :plain)), do: [], else: sites
+  # What the node of a dispatched call of `target` runs: :plain if that is
+  # `target` itself (or, unless it is an extension point, nothing the map
+  # knows), and for any other node.
+  defp dispatched(
+         {%{"kind" => "call", "dispatch" => true, "method" => key} = node, i},
+         %{key: key} = target,
+         caller,
+         extension?,
+         env
+       ) do
+    env.dispatch
+    |> SdmapReach.Dispatch.targets(target, node, caller, env.this)
+    |> site_call(target, {caller.parent, i}, mode(extension?, node, env))
   end
+
+  defp dispatched(_node, _target, _caller, _extension?, _env), do: :plain
 
   # How a call with no or one target shows: :this for a call on `this`
   # where the method runs for an object of a class below its own.
@@ -1789,8 +1777,8 @@ defmodule SdmapWebmap.Uml do
   defp prepare_steps(calls) do
     calls
     |> Enum.reduce([], fn
-      {:par, parts}, acc ->
-        [{:par, for({kind, calls} <- parts, do: {kind, prepare_steps(calls)})} | acc]
+      {:frame, name, parts}, acc ->
+        [{:frame, name, for({text, calls} <- parts, do: {text, prepare_steps(calls)})} | acc]
 
       {:prepare, more}, [{:prepare, before} | acc] ->
         [{:prepare, SdmapUml.Prepare.join(before, more)} | acc]
@@ -1982,8 +1970,8 @@ defmodule SdmapWebmap.Uml do
       ["step", place, text, calls, mark] ->
         ["step", place, text, leading_calls(calls, ctx), mark]
 
-      ["par", parts] ->
-        ["par", for([what, calls] <- parts, do: [what, leading_calls(calls, ctx)])]
+      ["frame", name, parts] ->
+        ["frame", name, for([text, calls] <- parts, do: [text, leading_calls(calls, ctx)])]
 
       call ->
         call
@@ -2029,8 +2017,9 @@ defmodule SdmapWebmap.Uml do
       ["get", _field, _class] -> []
       ["set", _field, _class] -> []
       ["alt", _called, targets | _labels] -> ways(targets)
-      ["par", parts] -> parts |> in_parts() |> ways()
+      ["frame", _name, parts] -> parts |> in_parts() |> ways()
       ["note", _text] -> []
+      ["ends", _text, _thrown] -> []
       ["prepare", _text] -> []
       _call -> [:shown]
     end)
@@ -2088,14 +2077,17 @@ defmodule SdmapWebmap.Uml do
 
   defp proceeding(["proceed", methods, _count]), do: methods
   defp proceeding(["step", _place, _text, calls, _mark]), do: Enum.flat_map(calls, &proceeding/1)
-  defp proceeding(["par", parts]), do: parts |> in_parts() |> Enum.flat_map(&proceeding/1)
+
+  defp proceeding(["frame", _name, parts]),
+    do: parts |> in_parts() |> Enum.flat_map(&proceeding/1)
+
   defp proceeding(_call), do: []
 
   # The methods called by alts without a target, each as a call.
   defp unreached(calls) do
     Enum.flat_map(calls, fn
       ["alt", _called, [], _labels, _places, n] -> [[n]]
-      ["par", parts] -> parts |> in_parts() |> unreached()
+      ["frame", _name, parts] -> parts |> in_parts() |> unreached()
       ["step", _place, _text, calls, _mark] -> unreached(calls)
       _call -> []
     end)
@@ -2106,7 +2098,7 @@ defmodule SdmapWebmap.Uml do
     do:
       Enum.flat_map(calls, fn
         ["alt" | _] -> []
-        ["par", parts] -> plain_calls(in_parts(parts))
+        ["frame", _name, parts] -> plain_calls(in_parts(parts))
         ["step", _place, _text, calls, _mark] -> plain_calls(calls)
         call -> [call]
       end)
