@@ -71,7 +71,9 @@ defmodule SdmapJavaIo.QueuesTest do
 
     assert uses(context, "Retrying.work") == [
              {"listens", "Retrying#run", :sure},
-             {"publishes", "Retrying#add", :sure}
+             {"publishes", "Retrying#add", :sure},
+             # What failed goes back into the queue, in a `catch`.
+             {"publishes", "Retrying#run", :sure}
            ]
   end
 
