@@ -110,8 +110,43 @@ function sample(count, numbers) {
   return picks;
 }
 
+// The activities of a map in which something runs through a text or a box or
+// covers one: an edge a step, a condition, what stands beside a step or the
+// guard of an edge, and each of these another.
+async function covered(page, name) {
+  const files = ["f", "c"].flatMap((dir) => {
+    const at = path.join(mapsDir, name, "uml", dir);
+    return fs.existsSync(at) ? fs.readdirSync(at).sort().map((f) => (dir === "c" ? "c-" : "") + f.replace(".js", "")) : [];
+  });
+  const out = [];
+  for (const h of files) {
+    await page.waitForFunction((h) => SDMAP_UML.activityFiles(h)[h], h);
+    out.push(...await page.evaluate((h) => SDMAP_UML.activityFiles()[h].flatMap((m) => {
+      const lay = SDMAP_UML.activityLayout(h, m), found = {};
+      const middle = (o) => [o.x - o.w / 2, o.y - o.h / 2, o.x + o.w / 2, o.y + o.h / 2];
+      const corner = (o) => [o.x, o.y, o.x + o.w, o.y + o.h];
+      const meet = (a, b) => a[0] < b[2] - 2 && b[0] < a[2] - 2 && a[1] < b[3] - 2 && b[1] < a[3] - 2;
+      const steps = lay.nodes.map(middle), others = lay.objects.map(corner), texts = lay.texts.map(middle);
+      const boxes = steps.concat(others, texts, lay.borders.map(corner));
+      boxes.forEach((a, i) => boxes.slice(0, i).forEach((b) => { if (meet(a, b)) found["one covers another"] = true; }));
+      lay.edges.forEach((e) => e.pts.slice(1).forEach((q, i) => {
+        const o = e.pts[i], piece = [Math.min(o[0], q[0]) - 2, Math.min(o[1], q[1]) - 2, Math.max(o[0], q[0]) + 2, Math.max(o[1], q[1]) + 2];
+        if (others.concat(texts).some((b) => meet(piece, b))) found["an edge runs through a text"] = true;
+      }));
+      return Object.keys(found).map((what) => h + " " + m + ": " + what);
+    }), h));
+  }
+  return out;
+}
+
 for (const name of maps) {
   test.describe(name, () => {
+    test("draws no line of an activity through a text or a box", async ({ page }) => {
+      const errors = await open(page, name);
+      expect(await covered(page, name)).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+
     test("renders cleanly at every zoom level", async ({ page }) => {
       const errors = await open(page, name);
       await shot(page, name, "0-fit");

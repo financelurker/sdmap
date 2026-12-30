@@ -474,16 +474,23 @@
     searchIndex: function () { return searchIndex; },
     place: function (n) { return place(n); },
     flowMode: function (mode) { if (mode) setFlowMode(mode); return flowMode; },
-    // The loaded bean files and their activities, for tests.
-    activityFiles: function () {
+    // The loaded bean files and their activities, for tests, which may ask
+    // for the file `h`.
+    activityFiles: function (h) {
       var out = {};
+      if (h) loadActivities(h);
       Object.keys(activities).forEach(function (h) { out[h] = Object.keys(activities[h]).sort(); });
       return out;
     },
-    // The layout of an activity of a loaded bean file, rounded, for tests.
+    // The layout of an activity of a loaded bean file, rounded, and its
+    // texts as boxes, the conditions and the guards, for tests.
     activityLayout: function (h, m) {
       var a = activities[h] && activities[h][m];
-      return a ? JSON.parse(JSON.stringify(activityLayout(a), function (k, v) { return typeof v === "number" ? Math.round(v * 100) / 100 : v; })) : null;
+      if (!a) return null;
+      var lay = activityLayout(a), texts = [];
+      lay.nodes.forEach(function (o, i) { if (a.nodes[i][0] === "decision") texts.push(conditionBox(a.nodes[i], o, o.left)); });
+      lay.texts = texts.concat(guards(lay.edges));
+      return JSON.parse(JSON.stringify(lay, function (k, v) { return typeof v === "number" ? Math.round(v * 100) / 100 : v; }));
     }
   };
 
@@ -3918,16 +3925,20 @@
     var lh = metrics.line_height, cw = metrics.char_width, clear = 2 * lh;
     var hs = nodeSize(a.nodes[g.head]), hw = hs[0], hh = hs[1];
     var loop = g.kind === "loop", b = groupBody(a, g, loop ? hw / 4 : 0, hh + (loop ? 1.6 : 2.4) * lh, [-hw / 2, hw / 2 + (loop ? 0 : conditionWidth(a.nodes[g.head]))]), geo = b.geo;
-    var far, bottom, passes = clearOf(geo.nodes);
+    var far, bottom, passes;
+    // What no edge may run through, and how far left (but for the head) and
+    // right it reaches.
+    var blocks = function () { return standing(a.nodes, geo).concat(guards(geo.edges), guards(b.ends)); };
+    var leftmost = function () { return blocks().reduce(function (x, m) { return m === geo.nodes[g.head] ? x : Math.min(x, m.x - m.w / 2); }, b.minX); };
+    var rightmost = function () { return blocks().reduce(function (x, m) { return Math.max(x, m.x + m.w / 2); }, b.maxX); };
     geo.nodes[g.head] = { x: 0, y: hh / 2, w: hw, h: hh };
     if (g.aside) {
       // Left of the way on, entered from the head's left corner.
-      b = groupBody(a, g, -hw / 2 - clear - b.maxX, hh + 2.4 * lh);
+      b = groupBody(a, g, -hw / 2 - clear - rightmost(), hh + 2.4 * lh);
       b.geo.nodes[g.head] = geo.nodes[g.head];
       geo = b.geo;
-      passes = clearOf(geo.nodes);
-      var bx = b.geo.nodes[g.entry[1]].x;
-      geo.edges[geo.edges.length - 1].pts = [[-hw / 2, hh / 2], [bx, hh / 2], [bx, hh + 2.4 * lh]];
+      var entry = b.geo.nodes[g.entry[1]], bx = entry.x;
+      geo.edges[geo.edges.length - 1].pts = [[-hw / 2, hh / 2], [bx, hh / 2], [bx, entry.y - entry.h / 2]];
       geo.edges[geo.edges.length - 1].label = [-hw / 2 - cw, hh / 2 - cw];
       geo.edges[geo.edges.length - 1].anchor = "end";
       bottom = b.maxY + 1.5 * lh;
@@ -3937,13 +3948,20 @@
       // Back to the head: from the right corner of a condition where
       // nothing stands right of it, and where its condition has room left
       // of it, else from below the node.
-      var lane = Math.max(b.maxX, hw / 2) + clear, low = b.maxY, free = besideSteps(a, geo);
+      var low = b.maxY, free = besideSteps(a, geo), lane = rightmost() + clear;
+      passes = clearOf(blocks());
+      // The condition of a decision it leaves on the right moves to its left.
+      b.ends.forEach(function (e) {
+        var from = e.from;
+        if (!from || a.nodes[e.v][0] !== "decision" || !passes([[from.x + from.w / 2, from.y], [lane, from.y]]) || !free(conditionBox(a.nodes[e.v], from, true))) return;
+        from.left = true;
+        b.minX = Math.min(b.minX, from.x - from.w / 2 - conditionWidth(a.nodes[e.v]));
+      });
+      passes = clearOf(blocks());
+      lane = rightmost() + clear;
       var ways = b.ends.map(function (e) {
         var from = e.from;
-        if (from && a.nodes[e.v][0] === "decision" && !b.beside(from) && free(conditionBox(a.nodes[e.v], from, true))) {
-          // Its condition moves to its left.
-          from.left = true;
-          b.minX = Math.min(b.minX, from.x - from.w / 2 - conditionWidth(a.nodes[e.v]));
+        if (from && from.left) {
           return { pts: [[from.x + from.w / 2, from.y], [lane, from.y]], guard: e.guard, label: [from.x + from.w / 2 + cw, from.y - cw] };
         }
         var src = e.pts[0], y = src[1] + 1.2 * lh, way = [src, [src[0], y], [lane, y]];
@@ -3962,7 +3980,7 @@
       });
       // [done]: down on the left, from below the head or past its left
       // side, and below the body to the middle.
-      var doneX = Math.min(-hw / 4, b.minX - clear), below = doneX > -hw / 2 + cw;
+      var doneX = Math.min(-hw / 4, leftmost() - clear), below = doneX > -hw / 2 + cw;
       if (!below) doneX = Math.min(doneX, -hw / 2 - cw);
       bottom = Math.max(b.maxY, low) + clear;
       var start = below ? [[doneX, hh]] : [[-hw / 2, hh / 2], [doneX, hh / 2]];
@@ -3978,6 +3996,7 @@
       // from above, the way past it into its left corner.
       var join = has(g.join), js = join ? nodeSize(a.nodes[g.join]) : [0, 0], my = bottom + js[1] / 2;
       if (join) geo.nodes[g.join] = { x: 0, y: my, w: js[0], h: js[1] };
+      passes = clearOf(blocks());
       b.ends.forEach(function (e) {
         var pts = e.pts.slice(0, -1), last = e.pts[e.pts.length - 1];
         // An end that runs round the side of the body goes from its
@@ -3998,7 +4017,7 @@
         geo.edges.push(join ? { pts: pts, guard: e.guard, to: g.join, label: e.label, anchor: e.anchor }
           : { pts: pts, guard: e.guard, plain: true, to: -1, label: e.label, anchor: e.anchor });
       });
-      var leftX = Math.min(-hw / 2, b.minX) - clear;
+      var leftX = Math.min(-hw / 2, leftmost()) - clear;
       var past = join ? [[leftX, my], [-js[0] / 2, my]] : [[leftX, bottom], [0, bottom]];
       geo.edges.push({ pts: [[-hw / 2, hh / 2], [leftX, hh / 2]].concat(past), guard: g.exit[2], plain: !join, to: join ? g.join : -1,
         label: [-hw / 2 - cw, hh / 2 - cw], anchor: "end" });
@@ -4006,6 +4025,7 @@
       far = { L: Math.max(-leftX, hw / 2 + ((g.exit[2] || "").length + 3) * cw), R: Math.max(b.maxX, hw / 2 + conditionWidth(a.nodes[g.head])) };
     }
     // Wide enough for every edge it draws, each without steps.
+    passes = clearOf(blocks());
     geo.edges.forEach(function (e) {
       e.pts = straight(e.pts, passes);
       e.pts.forEach(function (q) { far.L = Math.max(far.L, -q[0]); far.R = Math.max(far.R, q[0]); });
@@ -4030,6 +4050,9 @@
     nd.__group = geo;
     nd.__head = a.nodes[g.head];
     nd.__size = [2 * (Math.max(far.L, far.R) + cw), bottom];
+    // What stands beside the head may be higher than it.
+    var over = geo.objects.reduce(function (m, o) { return Math.max(m, -o.y, o.y + o.h - bottom); }, 0);
+    nd.__room = { L: nd.__size[0] / 2, R: nd.__size[0] / 2, H: bottom + 2 * over };
     return nd;
   }
 
@@ -4119,23 +4142,62 @@
     return { x: m.x + (left ? -1 : 1) * (s[0] / 2 + p + w / 2), y: m.y - m.h / 2 + s[1] / 2 - p - h / 2, w: w, h: h };
   }
 
-  // A function that tells whether a box covers no node, no condition,
-  // nothing that stands beside a node and no guard.
-  function besideSteps(a, geo) {
+  // The boxes no edge may run through and no text may cover: the nodes,
+  // their conditions and what stands beside them.
+  function standing(nodes, geo) {
     var all = [];
     Object.keys(geo.nodes).forEach(function (v) {
-      var m = geo.nodes[v];
+      var m = geo.nodes[v], nd = nodes[v].__head || nodes[v];
       all.push(m);
-      if (a.nodes[v][0] === "decision") all.push(conditionBox(a.nodes[v], m));
+      // That of a group stands beside its head, in the middle of its top.
+      if (nd[0] === "decision") all.push(conditionBox(nd, m, m.left));
+      // The guards at the head of a group may stand higher than it.
+      if (nodes[v].__group) guards(nodes[v].__group.edges).forEach(function (b) { b.x += m.x; b.y += m.y - m.h / 2; all.push(b); });
     });
     geo.objects.forEach(function (o) { all.push({ x: o.x + o.w / 2, y: o.y + o.h / 2, w: o.w, h: o.h }); });
-    geo.edges.forEach(function (e) {
-      if (!e.guard || !e.label) return;
-      var w = guardWidth(e.guard), f = metrics.font_size;
-      all.push({ x: e.label[0] + (e.anchor ? -w : w) / 2, y: e.label[1] - 0.3 * f, w: w, h: f });
+    return all;
+  }
+
+  // The guards that have a place, as boxes.
+  function guards(edges) {
+    return edges.filter(function (e) { return e.guard && e.label; }).map(function (e) {
+      var w = guardWidth(e.guard), h = metrics.line_height;
+      return { x: e.label[0] + (e.anchor ? -w : w) / 2, y: e.label[1] - 0.3 * h, w: w, h: h };
     });
-    var passes = clearOf(all);
-    return function (b) { return passes([[b.x - b.w / 2, b.y - b.h / 2], [b.x + b.w / 2, b.y + b.h / 2]]); };
+  }
+
+  // A function that tells whether no edge runs through a box, given by two of
+  // its corners. The pieces that run down are found by their x, the others by
+  // their y, so that it looks only at those in the width or height of the box.
+  function betweenEdges(edges) {
+    var runs = [[], []];
+    edges.forEach(function (e) {
+      e.pts.forEach(function (q, i) {
+        var o = e.pts[i - 1];
+        if (!o) return;
+        var k = Math.abs(o[0] - q[0]) < 1e-6 ? 0 : 1;
+        runs[k].push([q[k], Math.min(o[1 - k], q[1 - k]), Math.max(o[1 - k], q[1 - k])]);
+      });
+    });
+    runs.forEach(function (list) { list.sort(function (a, b) { return a[0] - b[0]; }); });
+    return function (box) {
+      return runs.every(function (list, k) {
+        var from = box[0][k] + 1, to = box[1][k] - 1, lo = 0, hi = list.length;
+        while (lo < hi) { var mid = (lo + hi) >> 1; if (list[mid][0] <= from) lo = mid + 1; else hi = mid; }
+        for (; lo < list.length && list[lo][0] < to; lo++) if (list[lo][1] < box[1][1 - k] - 1 && list[lo][2] > box[0][1 - k] + 1) return false;
+        return true;
+      });
+    };
+  }
+
+  // A function that tells whether a box covers nothing that stands there,
+  // no edge and no guard.
+  function besideSteps(a, geo) {
+    var passes = clearOf(standing(a.nodes, geo).concat(guards(geo.edges))), between = betweenEdges(geo.edges);
+    return function (b) {
+      var box = [[b.x - b.w / 2, b.y - b.h / 2], [b.x + b.w / 2, b.y + b.h / 2]];
+      return passes(box) && between(box);
+    };
   }
 
   // The body of a group laid out as an activity of its own, between two
@@ -4156,13 +4218,9 @@
     var sl = activityLayout({ nodes: sub, edges: edges, regions: [[all, exit]], params: [], result: null });
     var gap = (g.kind === "loop" ? 1.6 : 2.4) * metrics.line_height;
     var entry = sl.nodes[1], dx = bx - entry.x, dy = top - (entry.y - entry.h / 2), s0 = sl.nodes[0], first = top;
-    // What stands beside the first step may be higher than it: below the
-    // head (`under`) it starts no higher than the body, elsewhere no higher
-    // than the group.
-    sl.objects.forEach(function (o) {
-      var from = under && o.x + dx < under[1] && o.x + o.w + dx > under[0] ? top : 0;
-      first = Math.max(first, top + from - o.y - dy);
-    });
+    // What stands beside the first step may be higher than it. It starts no
+    // higher than the body: beside the head run the edges that pass it.
+    sl.objects.forEach(function (o) { first = Math.max(first, top + top - o.y - dy); });
     // Nor may an edge back to the first step run through the head.
     if (under) sl.edges.forEach(function (e) {
       if (e.to === 1) e.pts.forEach(function (q, i) {
@@ -4200,9 +4258,6 @@
     });
     // Into the body, straight down from the head.
     b.geo.edges.push({ pts: [[bx, top - gap], [bx, first]], guard: g.entry[2], to: g.entry[1] });
-    b.beside = function (m) {
-      return g.body.some(function (v2) { var o = b.geo.nodes[v2]; return o !== m && o.x - o.w / 2 > m.x && Math.abs(o.y - m.y) < (o.h + m.h) / 2; });
-    };
     return b;
   }
 
@@ -4504,8 +4559,12 @@
     }
     var minX = Infinity, maxX = -Infinity;
     for (i = 0; i < total; i++) { minX = Math.min(minX, xs[i] - info[i].L); maxX = Math.max(maxX, xs[i] + info[i].R); }
-    // The frame holds the guard at the end of each way (see placeGuards).
-    edges.forEach(function (e) { if (e[2]) maxX = Math.max(maxX, xs[e[1]] + p + guardWidth(e[2]) - M); });
+    // The frame holds the guards at both ends of each way (see placeGuards).
+    edges.forEach(function (e) {
+      if (!e[2]) return;
+      maxX = Math.max(maxX, xs[e[1]] + p + guardWidth(e[2]) - M);
+      minX = Math.min(minX, xs[e[0]] - p - guardWidth(e[2]) + M);
+    });
     if (!(minX < Infinity)) { minX = 0; maxX = 0; }
 
     // The frame, its title and on its borders the parameters, the
@@ -4816,6 +4875,8 @@
         });
       });
       if (end - base < lh / 2) { base = b0; end = lowest; }
+      // Below the guards that stand where the edges leave (see GUARD_BELOW).
+      base = Math.max(base, Math.min(end, b0 + 0.6 * lh));
       best.forEach(function (gi, t) {
         // The lowest quarter of the gap stays free for the guards above
         // the nodes below, as does the room of a second line there.
@@ -5110,21 +5171,27 @@
       out.forEach(function (e) {
         if (count[e.side] > 1) return;
         var s = e.side, q = e.pts[0];
-        e.label = [q[0] + s * p, q[1] + 0.9 * lh];
+        e.label = [q[0] + s * p, q[1] + GUARD_BELOW * lh];
         if (s < 0) e.anchor = "end";
       });
     });
   }
 
+  // How far below the node its edge leaves the foot of a guard stands, in
+  // lines: a turn of the edge runs below the text, not through it.
+  var GUARD_BELOW = 0.8;
+  // How many lines down each piece of an edge a guard looks for a place.
+  var GUARD_LINES = 40;
+
   // Each guard stands where neither a node nor what stands beside one nor
-  // another guard covers it, if there is such a place: at the start of its
-  // edge (see guardsAtStart), at its end or where it turns down for the
-  // first time, right or left of it. Others of a row of nodes may be higher
+  // an edge nor another guard covers it, if there is such a place: at the
+  // start of its edge (see guardsAtStart), at its end or where it turns down
+  // for the first time, right or left of it, else further down it. Others of a row of nodes may be higher
   // than the one at the edge, so it may also stand beside the row (`row`:
   // its top and bottom). In a group there are no rows.
   function placeGuards(lay, nodes, row, leaves) {
     if (!lay.edges.some(function (e) { return e.guard; })) return;
-    var p = metrics.padding, lh = metrics.line_height, boxes = {}, clear = {}, placed = {};
+    var p = metrics.padding, lh = metrics.line_height, boxes = {}, clear = {}, placed = {}, lower = [];
     // Columns as wide as the widest guard: what is near a guard is in the
     // one or two that it stands in. Few nodes need no more than one.
     var wide = Object.keys(lay.nodes).length + lay.objects.length < 50 ? Infinity : guardWidth({ length: ACTIVITY_GUARD_COLS });
@@ -5134,44 +5201,64 @@
       return out;
     };
     var box = function (m) { columns(m.x - m.w / 2, m.w).forEach(function (k) { (boxes[k] || (boxes[k] = [])).push(m); }); };
-    Object.keys(lay.nodes).forEach(function (v) {
-      var m = lay.nodes[v], nd = nodes[v].__head || nodes[v];
-      box(m);
-      if (nd[0] !== "decision") return;
-      // Its condition, as drawActivityNode puts it beside it; that of a
-      // group stands beside its head, in the middle of its top.
-      box(conditionBox(nd, m, m.left));
-    });
-    lay.objects.forEach(function (o) { box({ x: o.x + o.w / 2, y: o.y + o.h / 2, w: o.w, h: o.h }); });
+    standing(nodes, lay).forEach(box);
+    var between = betweenEdges(lay.edges);
+    (lay.borders || []).forEach(function (o) { box({ x: o.x + o.w / 2, y: o.y + o.h / 2, w: o.w, h: o.h }); });
+    // The first free place further down a piece of the edge, line by line.
+    var further = function (e, free) {
+      for (var i = 1; i < e.pts.length; i++) {
+        var a = e.pts[i - 1], b = e.pts[i], lines = Math.min(GUARD_LINES, (b[1] - a[1]) / lh);
+        for (var l = 1; l < lines; l++) for (var s = 0; s < 2; s++) {
+          var c = [a[0] + (s ? -p : p), a[1] + (l + GUARD_BELOW) * lh, s ? "end" : undefined, true];
+          if (free(c)) return c;
+        }
+      }
+      return null;
+    };
     lay.edges.forEach(function (e) {
       if (!e.guard) return;
       var w = guardWidth(e.guard), end = e.pts[e.pts.length - 1], at = [];
-      if (e.label) at.push([e.label[0], e.label[1], e.anchor]);
-      if (e.label && row) at.push([e.label[0], row(e.from)[1] + 0.9 * lh, e.anchor]);
-      if (!row || !leaves(e.to)) [p, -p].forEach(function (dx) {
+      if (e.label) at.push([e.label[0], e.label[1], e.anchor, true]);
+      if (e.label && row) at.push([e.label[0], row(e.from)[1] + GUARD_BELOW * lh, e.anchor, true]);
+      [p, -p].forEach(function (dx) {
         var side = dx < 0 ? "end" : undefined;
-        at.push([end[0] + dx, end[1] - p, side]);
-        if (row) at.push([end[0] + dx, row(e.to)[0] - p, side]);
-        if (e.pts.length > 3) at.push([e.pts[2][0] + dx, e.pts[2][1] + lh, side]);
-        at.push([e.pts[0][0] + dx, e.pts[0][1] + 0.9 * lh, side]);
+        if (!row || !leaves(e.to)) {
+          at.push([end[0] + dx, end[1] - p, side]);
+          if (row) at.push([end[0] + dx, row(e.to)[0] - p, side]);
+        }
+        for (var i = e.pts.length > 3 ? 2 : 0; i >= 0; i -= 2) at.push([e.pts[i][0] + dx, e.pts[i][1] + GUARD_BELOW * lh, side, true]);
       });
       var from = function (c) { return c[2] ? c[0] - w : c[0]; };
-      var c = at.find(function (c) {
+      var free = function (c) {
         var x = from(c), y = Math.round(c[1] / lh), text = [[x, c[1] - 0.8 * lh], [x + w, c[1] + 0.2 * lh]];
-        return (!row || x >= lay.frame[0] && x + w <= lay.frame[0] + lay.frame[2]) && columns(x, w).every(function (k) {
+        return (!row || leaves(0) || x >= lay.frame[0] && x + w <= lay.frame[0] + lay.frame[2]) && between(text) && columns(x, w).every(function (k) {
           return (clear[k] || (clear[k] = clearOf(boxes[k] || [])))(text) && [y - 1, y, y + 1].every(function (l) {
-            return (placed[k + ":" + l] || []).every(function (o) { return o[0] >= x + w || o[0] + o[1] <= x || Math.abs(o[2] - c[1]) >= 0.8 * lh; });
+            return (placed[k + ":" + l] || []).every(function (o) { return o === mine || o[0] >= x + w || o[0] + o[1] <= x || Math.abs(o[2] - c[1]) >= 0.8 * lh; });
           });
         });
-      }) || at[0];
+      };
+      var c = at.find(free) || further(e, free) || at[0];
       if (!c) return;
-      columns(from(c), w).forEach(function (k) {
-        var key = k + ":" + Math.round(c[1] / lh);
-        (placed[key] || (placed[key] = [])).push([from(c), w, c[1]]);
-      });
+      var mine = [from(c), w, c[1]];
+      var put = function () {
+        columns(mine[0], w).forEach(function (k) {
+          var key = k + ":" + Math.round(mine[2] / lh);
+          (placed[key] || (placed[key] = [])).push(mine);
+        });
+      };
+      put();
       e.label = c.slice(0, 2);
       e.anchor = c[2];
+      // Below what it starts at, it gets some space if there is some: text is
+      // higher in some browsers.
+      if (c[3]) lower.push(function () {
+        var l = [c[0], c[1] + 0.2 * lh, c[2]];
+        if (!free(l)) return;
+        mine[2] = e.label[1] = l[1];
+        put();
+      });
     });
+    lower.forEach(function (down) { down(); });
   }
 
   // The width of a guard as it is drawn.
