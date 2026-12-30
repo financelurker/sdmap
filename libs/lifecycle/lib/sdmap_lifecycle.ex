@@ -82,12 +82,12 @@ defmodule SdmapLifecycle do
     |> Enum.sort_by(&Link.sort_key/1)
   end
 
-  # The same for each entry whose link names what methods behind it call for it
+  # The same for each entry whose link names what methods behind it do for it
   # (`SdmapReach.Entries`). Only functions that lead to such a method can
   # do something else there, the others are as in `base`.
   defp serving(entries, base, model) do
     called = for l <- entries, {_, %{}} = called <- [called(l)], uniq: true, do: called
-    named = for {_from, calls} <- called, {id, _ids} <- calls, uniq: true, do: id
+    named = for {_from, named} <- called, id <- Model.named(named), uniq: true, do: id
     callers = for {id, steps} <- model.steps, to <- steps, do: {to, id}
     leading = Origins.leading(named, Enum.group_by(callers, &elem(&1, 0), &elem(&1, 1)))
 
@@ -95,19 +95,19 @@ defmodule SdmapLifecycle do
     ways = for {id, steps} <- model.steps, is_map_key(leading, id), do: {id, steps}
     ways = ways(ways, leading)
 
-    for {from, calls} = key <- called,
-        narrowed = Model.narrowed(model, dispatched, calls),
+    for {from, named} = key <- called,
+        narrowed = Model.narrowed(model, dispatched, named),
         narrowed != %{},
         into: %{} do
       own = ways(narrowed, Map.merge(leading, narrowed))
-      {key, evaluate([from], Map.merge(ways, own), Model.with_steps(model, narrowed), base)}
+      {key, evaluate([from], Map.merge(ways, own), Model.for_entry(model, narrowed, named), base)}
     end
   end
 
   defp ways(steps, leading),
     do: Map.new(steps, fn {id, to} -> {id, Enum.filter(to, &is_map_key(leading, &1))} end)
 
-  defp called(%Link{from: from, attributes: attributes}), do: {from, attributes["calls"]}
+  defp called(%Link{from: from} = link), do: {from, SdmapReach.named(link)}
 
   # What each function does that the entries lead to along `ways`.
   defp evaluate(from, ways, model, known) do

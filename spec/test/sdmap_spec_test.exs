@@ -527,29 +527,36 @@ defmodule SdmapSpecTest do
       assert [{"/links/0/attributes/lines", _} | _] = with_lines.([])
     end
 
-    test "check the calls that serve an entry" do
+    test "check the calls and uses that serve an entry" do
       map = example(:map)
       [calls | rest] = map["links"]
       [a, b] = Enum.take(Enum.map(map["elements"], & &1["id"]), 2) |> Enum.sort()
 
-      with_calls = fn list ->
-        link = %{calls | "type" => "exposes", "attributes" => %{"calls" => list}}
+      for name <- ["calls", "uses"] do
+        path = "/links/0/attributes/#{name}"
 
-        case SdmapSpec.validate(:map, %{map | "links" => [link | rest]}) do
-          :ok -> []
-          {:error, errors} -> for {"/links/0/attributes/calls" <> _, _} = e <- errors, do: e
+        # The errors there, by what follows the name of the attribute.
+        with_list = fn list ->
+          link = %{calls | "type" => "exposes", "attributes" => %{name => list}}
+
+          case SdmapSpec.validate(:map, %{map | "links" => [link | rest]}) do
+            :ok ->
+              []
+
+            {:error, errors} ->
+              for {at, text} <- errors,
+                  String.starts_with?(at, path),
+                  do: {String.replace_prefix(at, path, ""), text}
+          end
         end
+
+        assert with_list.(%{a => [a, b], b => []}) == []
+        assert [{"/" <> ^a, "must be sorted"}] = with_list.(%{a => [b, a]})
+        assert [{"/" <> _, _} | _] = with_list.(%{a => [a, a]})
+        assert [{"/" <> _, _} | _] = with_list.(%{a => ["x"]})
+        assert [{"", "must have ids as keys"}] = with_list.(%{"x" => [a]})
+        assert [{"", _} | _] = with_list.([a])
       end
-
-      assert with_calls.(%{a => [a, b], b => []}) == []
-
-      assert [{"/links/0/attributes/calls/" <> ^a, "must be sorted"}] =
-               with_calls.(%{a => [b, a]})
-
-      assert [{"/links/0/attributes/calls/" <> _, _} | _] = with_calls.(%{a => [a, a]})
-      assert [{"/links/0/attributes/calls/" <> _, _} | _] = with_calls.(%{a => ["x"]})
-      assert [{"/links/0/attributes/calls", "must have ids as keys"}] = with_calls.(%{"x" => [a]})
-      assert [{"/links/0/attributes/calls", _} | _] = with_calls.([a])
     end
 
     test "check the beans that an entry is called on" do

@@ -179,6 +179,6 @@ defmodule SdmapWebmap.Lineage do
   # The entries with the methods that serve them.
   defp entries(elements, links) do
     for p <- SdmapUml.Sequence.entry_points(elements, links),
-        do: %{entry: p.element.id, method: p.method.id, calls: if(is_map(p.calls), do: p.calls)}
+        do: %{entry: p.element.id, method: p.method.id, calls: p.calls}
   end
 end

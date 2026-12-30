@@ -1,0 +1,239 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapJavaIo.Queues do
+  @moduledoc """
+  Analyzer `java_queue`: the queues over which threads of an application hand
+  objects to each other, as `channel` contracts of the technology
+  [`queue`](../../../../spec/docs/technologies/queue.md).
+
+      waiting.put(order);                    // publishes OrderController.waiting
+      while (true) pack(waiting.take());     // listens
+
+  `SdmapJavaFlow.Queues` finds them. A method that puts objects in
+  `publishes`, the one that works with what is taken `listens`; where one of
+  several queues or one of several methods is meant, only possibly
+  (`runs: possible`, or `heuristic` for a listener).
+
+  Of the method that listens, only what may run after it took an object
+  belongs to the message: `calls` and `uses` of its link name that. What a
+  thread does once before its loop is left out.
+
+  Where too many queues are possible, the method gets the note `open_queue`.
+  """
+
+  @behaviour SdmapSdk.Analyzer
+
+  alias SdmapJavaFlow.Queues
+  alias SdmapReach.Origins
+  alias SdmapSdk.{Analyzer.Contribution, ClassName, ControlFlow, Element, Enrichment, Link, Ui}
+  alias SdmapSpec.Contract
+
+  @effects ~w(publishes reads reads_resource requests writes)
+
+  @impl true
+  def type, do: "java_queue"
+
+  @impl true
+  def sdk_version, do: "0.1.0"
+
+  @impl true
+  def requires, do: ["jar"]
+
+  @impl true
+  def provides,
+    do: ["channel:queue", "function.diagnostics", "listens:queue", "publishes:queue"]
+
+  @doc "Reads the methods, and what the other analyzers found that they use."
+  @impl true
+  def reads, do: ["artifact", "calls", "function", "library" | @effects]
+
+  @doc "Applies if a method makes or uses a queue made for several threads."
+  @impl true
+  def applies?(input), do: Queues.any?(input.elements)
+
+  @impl true
+  def validate_options(options) do
+    errors =
+      for key <- options |> Map.keys() |> Enum.sort(),
+          do: {"/" <> key, "is not an option of the java_queue analyzer"}
+
+    if errors == [], do: :ok, else: {:error, errors}
+  end
+
+  @impl true
+  def analyze(input) do
+    methods = for %{type: "function"} = m <- input.elements, do: m
+    %{queues: queues, open: open} = Queues.find(methods, input.links)
+    methods = if queues ++ open == [], do: %{}, else: Map.new(methods, &{&1.id, &1})
+    homes = homes(queues, methods, input.elements)
+
+    found =
+      for queue <- queues,
+          {{home, namespace}, uses} <- applications(queue, methods, homes),
+          do: {channel(queue.name, home, namespace), uses}
+
+    publishes =
+      for {channel, uses} <- found,
+          put <- uses.puts,
+          attributes = if(put.sure, do: %{}, else: %{"runs" => "possible"}),
+          do: Link.new("publishes", put.method, channel.id, placed(attributes, put, methods))
+
+    {:ok,
+     %Contribution{
+       elements: Enum.map(found, &elem(&1, 0)),
+       links: publishes ++ listens(found, publishes ++ input.links, methods, input.elements),
+       enrichments: notes(open, methods)
+     }}
+  end
+
+  # Who takes from each queue, and which `links` follow from that.
+  defp listens(found, links, methods, elements) do
+    takers = for {_channel, uses} <- found, take <- uses.takes, into: %{}, do: {take.method, true}
+    keys = Map.new(elements, &{&1.id, &1.key})
+
+    links_of =
+      links
+      |> Enum.filter(&(is_map_key(takers, &1.from) and &1.type in ["calls" | @effects]))
+      |> Enum.group_by(& &1.from)
+
+    for {channel, uses} <- found, take <- uses.takes do
+      attributes = if take.sure, do: %{}, else: %{"heuristic" => true}
+      links = Map.get(links_of, take.method, [])
+      attributes = Map.merge(attributes, following(take, methods[take.method], links, keys))
+      Link.new("listens", take.method, channel.id, attributes)
+    end
+  end
+
+  # ---- The applications that a queue belongs to ----
+
+  # The applications of each source with a method that uses a queue.
+  defp homes(queues, methods, elements) do
+    sources =
+      for queue <- queues,
+          use <- queue.puts ++ queue.takes,
+          into: MapSet.new(),
+          do: methods[use.method].source
+
+    for %{type: "artifact", source: source} = artifact <- elements,
+        source in sources,
+        into: %{},
+        do: {source, SdmapSql.homes(artifact, elements)}
+  end
+
+  # A module that several applications bundle has a queue in each of them, for
+  # the methods that run there.
+  defp applications(queue, methods, homes) do
+    homes_of = &Map.get(homes, methods[&1.method].source, [])
+    all = (queue.puts ++ queue.takes) |> Enum.flat_map(homes_of) |> Enum.uniq()
+    own = &Enum.filter(&1, fn use -> &2 in homes_of.(use) end)
+
+    found =
+      for home <- all,
+          uses = %{puts: own.(queue.puts, home), takes: own.(queue.takes, home)},
+          uses.puts != [] and uses.takes != [],
+          do: {home, uses}
+
+    # Else the map does not show that they run together: that of who puts.
+    if found == [], do: Enum.map(Enum.take(all, 1), &{&1, queue}), else: found
+  end
+
+  defp channel(name, home, namespace) do
+    shown = name |> String.split(".") |> List.last() |> ClassName.dotted()
+
+    Element.new("channel", home.source, Contract.key("queue", namespace, name),
+      name: String.replace(shown, "#", "."),
+      parent: home.id,
+      layers: ["messaging"],
+      attributes: %{"contract" => Contract.attribute("message", "queue", namespace, name)}
+    )
+  end
+
+  defp placed(attributes, use, methods) do
+    nodes = nodes(methods[use.method])
+    Link.put_places(attributes, for(i <- use.nodes, do: {Enum.at(nodes, i)["line"], i}))
+  end
+
+  defp nodes(method), do: ControlFlow.nodes(method.attributes["control_flow"])
+
+  # ---- What belongs to the message ----
+
+  # The `calls` and `uses` of the link of a method that listens, where it
+  # does more before it takes an object than after.
+  defp following(take, method, links, keys) do
+    nodes = method |> nodes() |> Enum.with_index()
+    after? = later(take.nodes, method.attributes["control_flow"], nodes)
+    named = for {node, i} <- nodes, key <- called(node), do: {key, i}
+    named = Enum.group_by(named, &elem(&1, 0), &elem(&1, 1))
+
+    {calls, uses} = Enum.split_with(links, &(&1.type == "calls"))
+
+    %{}
+    |> narrowed("calls", method, calls, &(named[keys[&1.to]] || []), after?)
+    |> narrowed("uses", method, uses, &(&1.attributes["nodes"] || []), after?)
+  end
+
+  # What no node shows may run at any time.
+  defp narrowed(attributes, name, method, links, nodes_of, after?) do
+    {kept, left} =
+      Enum.split_with(links, fn link ->
+        nodes = nodes_of.(link)
+        nodes == [] or Enum.any?(nodes, &is_map_key(after?, &1))
+      end)
+
+    ids = fn links -> links |> Enum.map(& &1.to) |> Enum.uniq() |> Enum.sort() end
+
+    if ids.(left) -- ids.(kept) == [],
+      do: attributes,
+      else: Map.put(attributes, name, %{method.id => ids.(kept)})
+  end
+
+  defp called(node), do: Enum.filter([node["method"] | List.wrap(node["handed"])], &is_binary/1)
+
+  # The nodes that may run after one of `taken`, and the lambdas made before
+  # that one of them uses.
+  defp later(taken, flow, nodes) do
+    edges = for %{"from" => from, "to" => to} <- flow["edges"] || [], do: {from, to}
+
+    handlers =
+      for %{"handler" => to, "nodes" => within} <- flow["regions"] || [],
+          from <- within,
+          do: {from, to}
+
+    next = Enum.group_by(edges ++ handlers, &elem(&1, 0), &elem(&1, 1))
+    after? = Origins.leading(Enum.flat_map(taken, &Map.get(next, &1, [])), next)
+
+    lambdas =
+      for {%{"lambda" => _}, i} <- nodes, not is_map_key(after?, i), into: %{}, do: {i, true}
+
+    for {node, i} <- nodes,
+        lambdas != %{} and is_map_key(after?, i),
+        value <- List.wrap(node["on"]) ++ List.wrap(node["from"]) ++ List.wrap(node["value"]),
+        made <- made(value),
+        is_map_key(lambdas, made),
+        into: after?,
+        do: {made, true}
+  end
+
+  defp made(%{"node" => i}), do: [i]
+  defp made(%{"one_of" => values}), do: Enum.flat_map(values, &made/1)
+  defp made(_value), do: []
+
+  # ---- Notes ----
+
+  defp notes(open, methods) do
+    for {id, uses} <- Enum.group_by(open, & &1.method) do
+      nodes = nodes(methods[id])
+
+      notes =
+        for use <- uses, i <- use.nodes do
+          Ui.diagnostic("open_queue", type(),
+            line: Enum.at(nodes, i)["line"],
+            detail: "more than eight queues are possible here; which one is used is not known"
+          )
+        end
+
+      Enrichment.new(id, attributes: %{"diagnostics" => Ui.diagnostics(notes)})
+    end
+  end
+end

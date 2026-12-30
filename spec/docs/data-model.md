@@ -1018,6 +1018,7 @@ the attributes naming files give the full path inside the artifact.
 | `trigger` (technology [`startup`](technologies/startup.md)) | see [contract keys](#contract-elements) | `contract`; one per application, handled by the methods of beans that Spring calls while the application starts |
 | `component` | the class name of the bean | `framework` (`spring`), `stereotypes` (as on the class, see below); it `represents` its class, and the bean of a Spring Data repository also the classes with the code of its fragments (see below) |
 | `channel` (technology `kafka`, `amqp` or `jms`) | see [contract keys](#contract-elements) | `contract`; `kafka`: `topic`; `amqp`: `queue`; `jms`: `destination` (as written in the code; a `${…}` placeholder stays as text) |
+| `channel` (technology [`queue`](technologies/queue.md)) | see [contract keys](#contract-elements) | `contract` |
 | `channel` (technology `spring_event`) | see [contract keys](#contract-elements) | `contract`; `spring_event`: `class` |
 
 The `spring` analyzer also adds the layer `spring` and the attribute
@@ -1419,7 +1420,7 @@ it shows the element or what is reached from it.
 
 | Member | Meaning |
 |---|---|
-| `code` | What it is, matching `^[a-z][a-z0-9_]*$`. In a user interface: `malformed_markup`, `script_not_analyzed`, `style_not_analyzed`, `unresolved_address` (an address that cannot be resolved statically), `unknown_dialect_attribute`, `external_resource` (a reference that is not loaded), `runtime_ui` (interface built at run time from data), `limit_exceeded` (a size or depth limit stopped the analysis), `unserved_request` (a request that no code of the map serves, also one whose constant path does not fit the types of the path variables of the only patterns that would serve it, such as `/owners/new` for an `integer` variable; see [UI flow](#ui-flow)), `unresolved_fragment` (a part included from another document, such as a template's fragment, that cannot be resolved statically or that no document of the artifact defines). Any other analyzer uses codes of its own, such as `unresolved_file_path`, `unresolved_sql` or `external_call` (a call of a library whose effects are not known) |
+| `code` | What it is, matching `^[a-z][a-z0-9_]*$`. In a user interface: `malformed_markup`, `script_not_analyzed`, `style_not_analyzed`, `unresolved_address` (an address that cannot be resolved statically), `unknown_dialect_attribute`, `external_resource` (a reference that is not loaded), `runtime_ui` (interface built at run time from data), `limit_exceeded` (a size or depth limit stopped the analysis), `unserved_request` (a request that no code of the map serves, also one whose constant path does not fit the types of the path variables of the only patterns that would serve it, such as `/owners/new` for an `integer` variable; see [UI flow](#ui-flow)), `unresolved_fragment` (a part included from another document, such as a template's fragment, that cannot be resolved statically or that no document of the artifact defines). Any other analyzer uses codes of its own, such as `unresolved_file_path`, `unresolved_sql`, `external_call` (a call of a library whose effects are not known) or `open_queue` (a place where too many queues are possible to name them) |
 | `analyzer` | The analyzer that reports it, or `core` for what the build itself finds in the map |
 | `path`, `line`, `column` | Where, if known: the file within the artifact, and the line in it or in the source file of a method |
 | `detail` | A short constant text, such as the name of the attribute or an expression as written. Secret detection runs on it; a detail it flags is left out |
@@ -1700,6 +1701,24 @@ entry instead of the called one (which it names too if that stands for
 classes that the map does not hold, see
 [Narrowing a dispatched call](#narrowing-a-dispatched-call)); a list that
 names none of the methods that the call may run leaves open which one runs.
+
+An `exposes`, `listens` or `handles` link may carry the attribute `uses`,
+in the same form: by method, the ids of the contracts that it publishes to,
+requests, reads or writes for this entry, sorted (the list may be empty). A
+method that it does not list uses for the entry all it can. An analyzer writes
+`calls` and `uses` where a method does something before it gets to the entry,
+such as a thread that prepares its work and then waits for messages:
+
+```java
+public void run() {
+    Files.writeString(started, "");       // not for a message
+    while (true) pack(waiting.take());    // for each message
+}
+```
+
+A viewer that follows the message leaves out what the lists do not name;
+one that shows the method itself shows all of it. The build may narrow
+`calls` further where the link has `uses`.
 
 The build derives `calls` for an entry where the code behind it shows the
 objects that a method works on: those that the callers hand to it, that

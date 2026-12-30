@@ -126,8 +126,34 @@ defmodule SdmapLifecycleTest do
         work = Enum.find(elements, &(&1.parent == class.id))
 
         direct = usage([{:find, :a}, {:set, :a, status}, {:save, :a}])
-        assert TestMap.usage(works(:unknown, functions), calls: {:main, [work.id]}) == direct
+        find = Enum.find(elements, &(&1.key == "x.Orders#find()"))
+        calls = {:main, [find.id, work.id]}
+        assert TestMap.usage(works(:unknown, functions), calls: calls) == direct
       end
+    end
+
+    test "leaves out what a method does before it gets to the entry" do
+      log = Element.new("dataset", "app", "sql - log", name: "log")
+      steps = [{:find, :a}, {:set, :a, "PAID"}, {:save, :a}]
+      {elements, links} = TestMap.map(%{main: [{:merge, :b} | steps]})
+      [main, find, save] = for n <- ~w(main find save), do: Enum.find(elements, &(&1.name == n))
+      links = [Link.new("writes", main.id, log.id, %{"nodes" => [0]}) | links]
+
+      accesses = fn attributes ->
+        links =
+          for l <- links, do: if(l.type == "exposes", do: %{l | attributes: attributes}, else: l)
+
+        {elements, _} = TestMap.evaluate({[log | elements], links})
+
+        of =
+          for %{type: "dataset"} = e <- elements, into: %{}, do: {e.name, e.attributes["usage"]}
+
+        for name <- ["log", "orders"], do: length((of[name] || %{})["accesses"] || [])
+      end
+
+      assert accesses.(%{}) == [1, 3]
+      named = %{"calls" => %{main.id => [find.id, save.id]}, "uses" => %{main.id => []}}
+      assert accesses.(named) == [0, 2]
     end
 
     test "names what runs round the method that it reaches" do

@@ -149,13 +149,12 @@ defmodule SdmapUml.Sequence do
 
   @typedoc """
   An entry point: the element reached from outside and the method that
-  serves it, with the ids of the calls that serve it of each method its
-  link names.
+  serves it, with what its link names of what methods call and use for it.
   """
   @type entry :: %{
           required(:element) => SdmapSdk.Element.t(),
           required(:method) => SdmapSdk.Element.t(),
-          optional(:calls) => %{String.t() => [String.t()]} | nil,
+          optional(:calls) => SdmapReach.named() | nil,
           optional(:beans) => [String.t()] | nil
         }
 
@@ -297,7 +296,8 @@ defmodule SdmapUml.Sequence do
   @typedoc """
   The contracts each method uses: a map from a method's id to the
   contracts it requests or publishes to, each with whether its messages
-  are asynchronous, the methods that offer it, and the ids of those that
+  are asynchronous, the methods that offer it, with what each of their
+  links names (`named`), and the ids of those that
   receive a message synchronously (all of them for a request) and of
   those that may not receive it (`possible`), the
   clients the calls go through (`clients` of the links, sorted), the
@@ -314,6 +314,7 @@ defmodule SdmapUml.Sequence do
               contract: SdmapSdk.Element.t(),
               async: boolean(),
               handlers: [SdmapSdk.Element.t()],
+              named: %{String.t() => SdmapReach.named()},
               synchronous: MapSet.t(String.t()),
               possible: MapSet.t(String.t()),
               clients: [String.t()],
@@ -432,7 +433,7 @@ defmodule SdmapUml.Sequence do
       %{
         element: element,
         method: method,
-        calls: Map.get(l.attributes, "calls"),
+        calls: SdmapReach.named(l),
         beans: Map.get(l.attributes, "beans")
       }
     end
@@ -559,6 +560,8 @@ defmodule SdmapUml.Sequence do
       contract: contract,
       async: message? and sync == [],
       handlers: for({_, m, _} <- offerers, do: m),
+      named:
+        for({l, m, _} <- offerers, named = SdmapReach.named(l), into: %{}, do: {m.id, named}),
       synchronous: MapSet.new(sync),
       possible: for({_, m, true} <- offerers, into: MapSet.new(), do: m.id)
     }
@@ -845,7 +848,9 @@ defmodule SdmapUml.Sequence do
   # contract of each; in one of them it uses only that one's (`others` of
   # a use, rule 9 of following a chain).
   defp graph(start, calls, crossings, dispatches, builders, aspects),
-    do: {calls, crossings, dispatches, builders, aspects, start.source}
+    do:
+      {calls, crossings, dispatches, builders, aspects,
+       %{home: start.source, whole: {calls, crossings, dispatches}}}
 
   # The tree and whether calls were left out to stay within the maximum.
   defp cut_tree(method, depth, by_id, graph, max) do
@@ -860,7 +865,7 @@ defmodule SdmapUml.Sequence do
          depth,
          path,
          by_id,
-         {calls, crossings, _dispatches, _builders, aspects, home} = graph,
+         {calls, crossings, _dispatches, _builders, aspects, %{home: home}} = graph,
          count
        ) do
     uses = crossings |> Map.get(id, []) |> Enum.reject(&(home in &1.others))
@@ -1158,8 +1163,10 @@ defmodule SdmapUml.Sequence do
     do: {acc, @max_messages + 1}
 
   defp cross(use, depth, path, by_id, graph, {acc, count}) do
-    behind = put_elem(graph, 5, use.contract.source)
-    {handlers, count} = handle(use.handlers, depth, path, by_id, behind, count + 1)
+    {_, _, _, builders, aspects, %{whole: {calls, crossings, dispatches} = whole}} = graph
+    chain = %{home: use.contract.source, whole: whole}
+    behind = {calls, crossings, dispatches, builders, aspects, chain}
+    {handlers, count} = handle(use, depth, path, by_id, behind, count + 1)
     {frames, count} = leaving(use, depth, path, by_id, graph, count)
 
     crossed =
@@ -1201,9 +1208,10 @@ defmodule SdmapUml.Sequence do
   defp with_frames(node, []), do: node
   defp with_frames(node, frames), do: Map.put(node, :frames, frames)
 
-  # The methods on the other side of a contract, each like a call.
-  defp handle(handlers, depth, path, by_id, graph, count) do
-    handlers
+  # The methods on the other side of a contract, each like a call that makes
+  # what its link names.
+  defp handle(use, depth, path, by_id, graph, count) do
+    use.handlers
     |> Enum.reduce({[], count}, fn target, {acc, count} ->
       cond do
         count >= @max_messages ->
@@ -1213,8 +1221,10 @@ defmodule SdmapUml.Sequence do
           {[%{method: target, recursion: true, calls: []} | acc], count + 1}
 
         true ->
+          inside = entry_graph(graph, %{calls: use.named[target.id]})
+
           {below, count2} =
-            expand(target.id, depth - 1, [target.id | path], by_id, graph, count + 1)
+            expand(target.id, depth - 1, [target.id | path], by_id, inside, count + 1)
 
           {node, count2} =
             framed(
@@ -1660,30 +1670,32 @@ defmodule SdmapUml.Sequence do
     |> Enum.uniq_by(& &1.id)
   end
 
-  # Of an entry whose link names the calls that serve it, each method it
-  # names makes only these, and a dispatched call reaches only the methods
-  # named, or all where the names hold none of them.
-  defp entry_graph({calls, crossings, dispatches, builders, aspects, home}, %{calls: only})
-       when is_map(only) do
-    dispatches =
-      for {{from, _} = at, methods} <- dispatches, into: %{} do
-        named = Enum.filter(methods, &(&1.id in Map.get(only, from, [])))
-        {at, if(named == [], do: methods, else: named)}
-      end
-
-    calls =
-      Enum.reduce(only, calls, fn {id, named}, calls ->
-        serves? = fn to ->
-          to in named or Enum.any?(Map.get(dispatches, {id, to}, []), &(&1.id in named))
-        end
-
-        Map.update(calls, id, [], &Enum.filter(&1, serves?))
-      end)
-
-    {calls, crossings, dispatches, builders, aspects, home}
-  end
+  # Of an entry whose link names what serves it, each method it names makes
+  # only these calls and uses only these contracts, and a dispatched call
+  # reaches only the methods named, or all where the names hold none of them.
+  defp entry_graph(graph, %{calls: only}) when is_map(only),
+    do: Enum.reduce(only, graph, &named/2)
 
   defp entry_graph(graph, _entry), do: graph
+
+  defp named({{:uses, id}, named}, graph) do
+    used = graph |> elem(1) |> Map.get(id, []) |> Enum.filter(&(&1.contract.id in named))
+    put_elem(graph, 1, Map.put(elem(graph, 1), id, used))
+  end
+
+  defp named({id, named}, {calls, crossings, dispatches, builders, aspects, chain}) do
+    {made, dispatches} =
+      calls
+      |> Map.get(id, [])
+      |> Enum.flat_map_reduce(dispatches, fn to, dispatches ->
+        case Enum.filter(Map.get(dispatches, {id, to}, []), &(&1.id in named)) do
+          [] -> {if(to in named, do: [to], else: []), dispatches}
+          methods -> {[to], Map.put(dispatches, {id, to}, methods)}
+        end
+      end)
+
+    {Map.put(calls, id, made), crossings, dispatches, builders, aspects, chain}
+  end
 
   # The frames round the whole diagram: what intercepts the entry method
   # and the entry element (with side "in"), and whether they let it run.

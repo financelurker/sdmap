@@ -8,7 +8,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 Finds the files and folders that Java code reads and writes through the
 JDK and common libraries, as `dataset` contracts of the technology
 [`file`](../../spec/docs/technologies/file.md), and the tables that it reads
-and writes through JDBC. It builds on the `jar`
+and writes through JDBC. It finds the queues over which threads hand objects to
+each other. It builds on the `jar`
 analyzer and reads the bytecode of the artifact's own classes; the
 application's configuration files are read through
 [`sdmap_spring_config`](../../libs/spring_config/). Nothing is executed. It
@@ -20,6 +21,7 @@ applications.
 | `SdmapJavaIo.Analyzer` | analyzer `java_io` (requires `jar`) | Links methods to the files and folders they read and write |
 | `SdmapJavaIo.Jdbc` | analyzer `java_jdbc` (requires `jar`) | Links methods to the tables that they read and write through plain JDBC, see [JDBC](#jdbc) |
 | `SdmapJavaIo.External` | analyzer `java_external` (requires `jar`) | Names the calls of libraries whose effects are not known, see [Other libraries](#other-libraries) |
+| `SdmapJavaIo.Queues` | analyzer `java_queue` (requires `jar`) | Links the methods that hand objects from one thread to another over a queue, see [Queues](#queues) |
 | `SdmapJavaIo.Cli` | analyzer `java_cli` (requires `jar`) | Finds the commands of command line programs and their options, see [Command lines](#command-lines) |
 
 `java_io` applies to an artifact with a method that calls one of these:
@@ -106,6 +108,33 @@ It leaves out ([`SdmapJavaArchive.Outside`](../../libs/java_archive/)):
 - calls that only create or close an object, read or set a property, or build up a value;
 - the JDK, except calls known to leave the program: `Socket`, `URL`,
   `HttpURLConnection`, `HttpClient`, `ProcessBuilder`, JNDI, RMI, and `ImageIO` with a file.
+
+## Queues
+
+The analyzer `java_queue` (`SdmapJavaIo.Queues`) applies to an artifact with a
+method that makes or uses a queue of `java.util.concurrent` (`BlockingQueue`,
+`ConcurrentLinkedQueue`, `SynchronousQueue` and so on), and runs after every
+analyzer that finds effects.
+
+```java
+waiting.put(order);                    // OrderController.place()
+while (true) pack(waiting.take());     // Packer.run(), in its own thread
+```
+
+| Element or link | From |
+|---|---|
+| `channel` (technology [`queue`](../../spec/docs/technologies/queue.md)) | A queue that one method fills and another one empties, named after the field that holds it: `OrderController.waiting`. It is followed from `new` through fields, parameters, results and lambdas ([`SdmapJavaFlow.Queues`](../../libs/java_flow/)) |
+| `publishes` | The method that puts something in → the queue, with its `lines` and `nodes`; `runs: possible` if it is one of several queues |
+| `listens` | The method that works with what is taken → the queue. A method that only returns what it takes stands for its callers. `heuristic: true` if several methods take from the queue, or it is one of several queues. `calls` and `uses` name what may run after the object is taken, if the method does something else before, such as a thread that prepares its work before its loop |
+| Note `open_queue` in `diagnostics` | A method where more than eight queues are possible |
+
+No hand-over, and so left out, are a queue that one method fills and empties, a
+pool (its objects are taken and put back), and lambdas in a queue: the method
+that puts a lambda in already leads to its code. Collections that are not made
+for several threads, such as `ArrayDeque`, are not looked at.
+
+Not found yet: a queue that Spring injects (`@Bean BlockingQueue<Mail> mails()`),
+and what a `catch` block puts in.
 
 ## Command lines
 

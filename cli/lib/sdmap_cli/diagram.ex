@@ -500,7 +500,7 @@ defmodule SdmapCli.Diagram do
       %{
         element: element,
         method: method,
-        calls: Map.get(link.attributes, "calls"),
+        calls: SdmapReach.named(link),
         beans: Map.get(link.attributes, "beans")
       }
     end

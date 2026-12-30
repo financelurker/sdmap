@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A sequence diagram shows of a method behind a contract only what the link of the
+  method names for it (`calls`, `uses`), as it does for the entry of the diagram.
 - `SdmapUml.Frames.read/2`: the branches, loops and error paths of a method as frames
   for any notation. `lines/5` writes the same frames for Mermaid.
 - `SdmapUml.Aspects.unstored/1`: the callbacks of a write in a transaction that only

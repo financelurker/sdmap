@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Holders.taken?/1` tells whether a call takes an object out of a queue.
 - `SdmapJavaArchive.Callbacks` says which calls of libraries surely run a function
   that they get, and `SdmapJavaArchive.Publishers` which functions of a `Mono` or
   `Flux` do.

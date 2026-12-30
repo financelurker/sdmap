@@ -18,6 +18,9 @@ defmodule SdmapJavaIo do
       and finds the commands of command line programs written with
       picocli or Spring Shell, with their options, as `operation`s of the
       technology `cli`.
+    * `SdmapJavaIo.Queues` (type `java_queue`) builds on the `jar` analyzer
+      and finds the queues of `java.util.concurrent` over which threads hand
+      objects to each other, as `channel`s of the technology `queue`.
 
   It reads the bytecode and only parses it; nothing is executed. It needs
   no framework: plain Java programs are covered as well as Spring
@@ -26,5 +29,12 @@ defmodule SdmapJavaIo do
 
   @doc "The plugin modules of this package."
   @spec plugins() :: [module()]
-  def plugins, do: [SdmapJavaIo.Analyzer, SdmapJavaIo.Cli, SdmapJavaIo.External, SdmapJavaIo.Jdbc]
+  def plugins,
+    do: [
+      SdmapJavaIo.Analyzer,
+      SdmapJavaIo.Cli,
+      SdmapJavaIo.External,
+      SdmapJavaIo.Jdbc,
+      SdmapJavaIo.Queues
+    ]
 end

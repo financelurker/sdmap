@@ -296,6 +296,9 @@ defmodule SdmapReach.EntriesTest do
     assert {Enum.sort(sent), map_size(calls)} == {["a", "b"], 1}
     assert {^one, %{}} = entered([%{"calls" => %{}}, %{}])
     assert elem(entered([%{"calls" => %{}}, %{}]), 1) == %{}
+
+    # A method that names what it uses for the entry does more before.
+    assert elem(entered([%{"calls" => %{"send" => ["a"]}, "uses" => %{}}]), 1) == %{}
   end
 
   test "the calls behind a method are those that serve its entries" do

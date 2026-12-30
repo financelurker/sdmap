@@ -36,11 +36,11 @@ defmodule SdmapReach.Chains do
   """
   @type node_id :: String.t() | tuple()
 
-  @typedoc "An entry, the method that serves it, and the calls that serve it, if it names them."
+  @typedoc "An entry, the method that serves it, and what it names (`SdmapReach.named/1`)."
   @type point :: %{
           entry: String.t(),
           method: String.t(),
-          calls: %{String.t() => [String.t()]} | nil
+          calls: SdmapReach.named() | nil
         }
 
   @typedoc """
@@ -349,10 +349,13 @@ defmodule SdmapReach.Chains do
   defp deciding([], _ctx), do: %{before: %{}, sets: %{}}
 
   defp deciding(homes, ctx) do
-    named = for {{_, calls}, _} <- homes, {id, _to} <- calls, uniq: true, do: id
+    named = for {{_, calls}, _} <- homes, {of, _to} <- calls, uniq: true, do: method(of)
     shared = for {_application, methods} <- ctx.foreign, {id, _} <- methods, uniq: true, do: id
     %{before: Origins.leading(named ++ shared, callers(ctx.steps)), sets: sets(named, ctx.steps)}
   end
+
+  defp method({:uses, id}), do: id
+  defp method(id), do: id
 
   # The nodes that a home has for itself, with what each leads to: those on
   # the way from its `methods` to those where it matters that a chain is in
@@ -363,7 +366,9 @@ defmodule SdmapReach.Chains do
     steps = forward(starts, home, foreign, ctx, %{})
 
     deciding =
-      for {id, _to} <- steps, is_map_key(calls, id) or is_map_key(foreign, id), do: id
+      for {id, _to} <- steps,
+          SdmapReach.names?(calls, id) or is_map_key(foreign, id),
+          do: id
 
     Map.take(steps, deciding |> Origins.leading(callers(steps)) |> Map.keys())
   end
@@ -390,6 +395,12 @@ defmodule SdmapReach.Chains do
           _ ->
             to
         end
+
+      to =
+        Enum.filter(
+          to,
+          &(not match?({:contract, _}, &1) or SdmapReach.uses?(calls, node, id(&1)))
+        )
 
       forward(to ++ rest, home, foreign, ctx, Map.put(seen, node, to))
     end
@@ -441,7 +452,8 @@ defmodule SdmapReach.Chains do
   defp called?(step), do: dispatched(step) != nil
 
   # The steps to where methods with nodes of homes use contracts: of a
-  # shared method, only from the homes in whose application it does.
+  # shared method, only from the homes in whose application it does, and only
+  # those named for the entry.
   defp uses(uses, chains, foreign) do
     for %Link{from: method, to: to} <- uses,
         homes = chains.within[method],
@@ -454,8 +466,10 @@ defmodule SdmapReach.Chains do
         do: {from, {:use, method, to}}
   end
 
-  defp uses?({application, _calls}, method, to, foreign),
-    do: to not in Map.get(Map.get(foreign, application, %{}), method, [])
+  defp uses?({application, calls}, method, to, foreign),
+    do:
+      SdmapReach.uses?(calls, method, to) and
+        to not in Map.get(Map.get(foreign, application, %{}), method, [])
 
   defp callers(steps) do
     for({from, to} <- steps, id <- to, uniq: true, do: {id, from})
