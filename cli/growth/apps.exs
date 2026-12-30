@@ -272,7 +272,16 @@ defmodule SdmapCli.Growth.Apps do
            public void write() throws java.io.IOException { Files.writeString(Path.of(File.C#{i}.path), ""); }
            public void append() throws java.io.IOException { add(File.C#{i}); }
            void add(File f) throws java.io.IOException { Files.writeString(Path.of(f.path()), ""); }
-           void ask() throws java.io.IOException { new java.net.URL("http://a/#{i}").openConnection(); }
+           void start() throws java.io.IOException { new ProcessBuilder("a#{i}").start(); }
+           int ask() throws java.io.IOException {
+             var c = (java.net.HttpURLConnection) new java.net.URL("http://a/#{i}").openConnection();
+             c.setRequestMethod("PUT");
+             return c.getResponseCode() + c.getInputStream().read();
+           }
+           void send(java.net.http.HttpClient http) throws Exception {
+             var r = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://b/#{i}"));
+             http.send(r.DELETE().build(), java.net.http.HttpResponse.BodyHandlers.discarding());
+           }
          }
          """},
         {"app.Y#{i}",
@@ -641,6 +650,17 @@ defmodule SdmapCli.Growth.Apps do
          #{@service} public class Payer#{i} {
            Client#{i} client; #{@spring}.kafka.core.KafkaTemplate<String, String> kafka;
            public void pay(Long id) { client.pay(id); kafka.send("paid.#{i}", "" + id); }
+           void ask() {
+             #{@spring}.web.client.RestClient.create("http://svc#{i}").get().uri(b -> b.path("/ask").build());
+           }
+         }
+         """},
+        {"app.Page#{i}",
+         ~s"""
+         import #{@spring}.web.bind.annotation.GetMapping;
+         @#{@spring}.stereotype.Controller public class Page#{i} {
+           @GetMapping("/old#{i}") public String old() { return "forward:/new#{i}"; }
+           @GetMapping("/new#{i}") public String shown() { return "shown"; }
          }
          """}
       ]
@@ -754,7 +774,7 @@ defmodule SdmapCli.Growth.Apps do
   defp frameworks(_shape) do
     simple =
       for {package, names} <- [
-            {"#{@spring}.stereotype", ~w(Service)},
+            {"#{@spring}.stereotype", ~w(Controller Service)},
             {"#{@spring}.context.annotation", ~w(Configuration Bean Primary)},
             {"#{@spring}.boot.autoconfigure", ~w(SpringBootApplication)},
             {"#{@spring}.scheduling.annotation", ~w(Async EnableAsync)},
@@ -779,6 +799,12 @@ defmodule SdmapCli.Growth.Apps do
       [
         annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
         annotation("#{@spring}.core.annotation.Order", "int value();"),
+        {"#{@spring}.web.util.UriBuilder",
+         "public interface UriBuilder { UriBuilder path(String p); java.net.URI build(Object... v); }"},
+        {"#{@spring}.web.client.RestClient",
+         "public interface RestClient { static RestClient create(String u) { return null; } " <>
+           "RequestHeadersUriSpec get(); interface RequestHeadersUriSpec { " <>
+           "Object uri(java.util.function.Function<#{@spring}.web.util.UriBuilder, java.net.URI> f); } }"},
         {"#{@spring}.security.web.SecurityFilterChain",
          "public interface SecurityFilterChain {}"},
         {"#{@spring}.security.config.Customizer",

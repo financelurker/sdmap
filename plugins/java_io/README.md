@@ -21,6 +21,7 @@ applications.
 | `SdmapJavaIo.Analyzer` | analyzer `java_io` (requires `jar`) | Links methods to the files and folders they read and write |
 | `SdmapJavaIo.Jdbc` | analyzer `java_jdbc` (requires `jar`) | Links methods to the tables that they read and write through plain JDBC, see [JDBC](#jdbc) |
 | `SdmapJavaIo.External` | analyzer `java_external` (requires `jar`) | Names the calls of libraries whose effects are not known, see [Other libraries](#other-libraries) |
+| `SdmapJavaIo.Http` | analyzer `java_http` (requires `jar`) | Links methods to the operations that they request with the JDK's own HTTP clients, see [HTTP](#http) |
 | `SdmapJavaIo.Kafka` | analyzer `java_kafka` (requires `jar`) | Links methods to the topics that they send to and listen on with Kafka's own clients, see [Kafka](#kafka) |
 | `SdmapJavaIo.Queues` | analyzer `java_queue` (requires `jar`) | Links the methods that hand objects from one thread to another over a queue, see [Queues](#queues) |
 | `SdmapJavaIo.Cli` | analyzer `java_cli` (requires `jar`) | Finds the commands of command line programs and their options, see [Command lines](#command-lines) |
@@ -137,6 +138,26 @@ for several threads, such as `ArrayDeque`, are not looked at.
 
 Not found yet: a queue that Spring injects (`@Bean BlockingQueue<Mail> mails()`),
 and what a `catch` block puts in.
+
+## HTTP
+
+The analyzer `java_http` (`SdmapJavaIo.Http`) applies to an artifact with a
+method that uses `java.net.http.HttpClient`, `URL` or `HttpURLConnection`. What
+Spring's clients do is found by the [`spring`](../spring/) plugin, with the
+same reading of the URL ([`SdmapSpringConfig.Http`](../../libs/spring_config/)).
+
+```java
+http.send(HttpRequest.newBuilder(uri).DELETE().build(), handler); // DELETE
+
+var c = (HttpURLConnection) new URL(url).openConnection();
+c.setRequestMethod("PUT");
+c.getInputStream();                                               // PUT
+```
+
+| Element or link | From |
+|---|---|
+| `operation` (technology [`http`](../../spec/docs/technologies/http.md)), `requests` | The method and path of a request, followed through the code, with its placeholders resolved. A connection sends its request at the first call that asks for the answer |
+| Warning `unresolved_url` | A URL without a constant part |
 
 ## Kafka
 

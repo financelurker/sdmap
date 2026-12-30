@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A URL to `localhost` or a loopback address names no service any more: its `namespace`
+  stays empty.
 - Dialects are asked whether they apply, and prepare, once for all pages
   instead of for each page.
 - The analyzer reads the HTML files that any analyzer reports (`template`

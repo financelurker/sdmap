@@ -30,9 +30,10 @@ defmodule SdmapJavaArchive.Addresses do
       `/`), Apache Commons IO's `FileUtils.getFile` (with or without a
       parent `File`), `Path.resolve`, `new File(path)`, `new File(parent, child)`,
       and conversions such as `toFile`, `toPath`, `toString`, `toURI`;
-    * URIs: `URI.create`, `new URI(text)`, and Spring's
-      `UriComponentsBuilder` (`fromUriString`, `fromPath`, `fromHttpUrl`,
-      `path`, `pathSegment`, `build`, `toUriString`);
+    * URIs: `URI.create`, `new URI(text)`, `new URL(text)`, and Spring's
+      `UriComponentsBuilder` and `UriBuilder` (`fromUriString`, `fromPath`,
+      `fromHttpUrl`, `host`, `path`, `pathSegment`, `build`, `toUriString`);
+    * HTTP requests with their method (`SdmapJavaArchive.Requests`);
     * Spring's resources, as their location with the prefix Spring gives
       it: `new ClassPathResource(path)` is `classpath:` and the path,
       `new FileSystemResource(path)`, `PathResource` and `FileUrlResource`
@@ -58,7 +59,9 @@ defmodule SdmapJavaArchive.Addresses do
   those that other methods decide, such as a parameter, through the map.
   """
 
-  alias SdmapJavaArchive.Descriptor
+  alias SdmapJavaArchive.{Descriptor, Requests}
+
+  import SdmapJavaArchive.Requests, only: [is_request: 1]
 
   @primitives ~w(boolean byte char short int long float double)
 
@@ -154,6 +157,9 @@ defmodule SdmapJavaArchive.Addresses do
 
   @builders ~w(java.lang.StringBuilder java.lang.StringBuffer)
   @uri_builder "org.springframework.web.util.UriComponentsBuilder"
+  # Of a client, whose builder begins with the base URL of the client.
+  @client_uri "org.springframework.web.util.UriBuilder"
+  @uri_builders [@uri_builder, @client_uri]
   @uri_components "org.springframework.web.util.UriComponents"
   @file_utils "org.apache.commons.io.FileUtils"
   @class_path_resource "org.springframework.core.io.ClassPathResource"
@@ -163,7 +169,8 @@ defmodule SdmapJavaArchive.Addresses do
   @url_resource "org.springframework.core.io.UrlResource"
   @resources [@class_path_resource, @url_resource | @file_resources]
   @resource_utils "org.springframework.util.ResourceUtils"
-  @objects ["java.io.File", "java.net.URI" | @builders ++ @resources]
+  @objects ["java.io.File", "java.net.URI", "java.net.URL" | @builders ++ @resources]
+  @request_entity "org.springframework.http.RequestEntity"
   # Whose constructors take a topic first.
   @of_topic ~w(org.apache.kafka.clients.producer.ProducerRecord
                org.apache.kafka.common.TopicPartition)
@@ -262,7 +269,8 @@ defmodule SdmapJavaArchive.Addresses do
   end
 
   def step({:new, class}, state)
-      when class in @objects or class in @messages or class in [@uri_builder | @of_topic],
+      when class in @objects or class in @messages or
+             class in [@uri_builder, @request_entity | @of_topic],
       do: allocate(state, {:value, []})
 
   def step({:new, class}, state), do: allocate(state, {:object, class})
@@ -353,12 +361,28 @@ defmodule SdmapJavaArchive.Addresses do
         {@class_path_resource, [text | _]} -> join([{:text, "classpath:"}], text)
         {class, [text | _]} when class in @file_resources -> join([{:text, "file:"}], text)
         {@url_resource, [text]} -> text
+        {"java.net.URL", [scheme, host | [_ | _] = rest]} -> url_of(scheme, host, List.last(rest))
         {_class, [text]} -> text
         {_class, []} -> []
         _other -> [:unknown]
       end
 
     %{state | heap: Map.put(state.heap, ref, {:value, value})}
+  end
+
+  def invoke(state, {@request_entity, "<init>", descriptor}, {:ref, ref}, args) do
+    typed = Enum.zip_with(types(descriptor), args, &{&1, text_of(state, &2)})
+    set(state, ref, Requests.created(typed))
+  end
+
+  def invoke(state, {class, _, descriptor} = member, receiver, args) when is_request(class) do
+    on = if receiver != nil, do: text_of(state, receiver)
+
+    case Requests.call(member, on, Enum.map(args, &text_of(state, &1))) do
+      {:new, value} -> allocate(state, {:value, value})
+      {:changed, value} -> change(state, receiver, value, descriptor)
+      nil -> push_result(state, descriptor)
+    end
   end
 
   # Messages: the topic that a record is created with, or that a header names.
@@ -437,22 +461,36 @@ defmodule SdmapJavaArchive.Addresses do
   end
 
   def invoke(state, {@uri_builder, name, _}, nil, [arg | _])
-      when name in ~w(fromUriString fromPath fromHttpUrl) do
+      when name in ~w(fromUriString fromPath fromHttpUrl fromUri) do
     allocate(state, {:value, text_of(state, arg)})
   end
 
-  def invoke(state, {@uri_builder, "path", _}, {:ref, ref} = receiver, [arg]) do
-    appended = text_of(state, arg)
-    state |> update(ref, &join(&1, appended)) |> push(receiver)
+  def invoke(state, {@uri_builder, "newInstance", _}, nil, []),
+    do: allocate(state, {:value, []})
+
+  def invoke(state, {class, name, descriptor}, receiver, [arg])
+      when class in @uri_builders and name in ~w(host path pathSegment) and receiver != nil do
+    on = text_of(state, receiver)
+
+    value =
+      case name do
+        "host" -> with_host(on, text_of(state, arg))
+        "path" -> join(on, text_of(state, arg))
+        "pathSegment" -> Enum.reduce(array_texts(state, arg), on, &join_path(&2, &1))
+      end
+
+    change(state, receiver, value, descriptor)
   end
 
-  def invoke(state, {@uri_builder, "pathSegment", _}, {:ref, ref} = receiver, [arg]) do
-    segments = array_texts(state, arg)
+  def invoke(state, {@client_uri, "build", _}, receiver, _args),
+    do: push(state, {:value, text_of(state, receiver)})
 
-    state
-    |> update(ref, fn v -> Enum.reduce(segments, v, &join_path(&2, &1)) end)
-    |> push(receiver)
-  end
+  def invoke(state, {@client_uri, "replacePath", descriptor}, receiver, _args),
+    do: change(state, receiver, [:unknown], descriptor)
+
+  # What else it takes is no part of the address, such as the query.
+  def invoke(state, {@client_uri, _name, descriptor}, receiver, _args) when receiver != nil,
+    do: change(state, receiver, text_of(state, receiver), descriptor)
 
   def invoke(state, {class, name, descriptor}, {:ref, _} = receiver, _args)
       when class in [@uri_builder, @uri_components] and name not in @identity and
@@ -543,6 +581,27 @@ defmodule SdmapJavaArchive.Addresses do
 
   def invoke(state, {_class, _name, descriptor}, receiver, args),
     do: state |> handed([receiver | args], descriptor) |> push_result(descriptor)
+
+  # An object that a call changes, and gives again if it builds something.
+  defp change(state, receiver, value, descriptor) do
+    known? = match?({:ref, _}, receiver)
+    state = if known?, do: set(state, elem(receiver, 1), value), else: state
+
+    cond do
+      not String.ends_with?(descriptor, "Builder;") -> push_result(state, descriptor)
+      known? -> push(state, receiver)
+      true -> allocate(state, {:value, value})
+    end
+  end
+
+  # A host takes the place of the base URL that the builder of a client begins with.
+  defp with_host([{:parameter, _} | path], host), do: with_host([:unknown | path], host)
+  defp with_host([:unknown | path], host), do: with_host([], join(host, path))
+  defp with_host([], host), do: join([{:text, "http://"}], host)
+  defp with_host(named, _host), do: named
+
+  defp url_of(scheme, host, file),
+    do: scheme |> join([{:text, "://"}]) |> join(host) |> join(file)
 
   # The topic of a message or map after a call sets a header.
   defp header("setHeader", topic, [key, value], state) do

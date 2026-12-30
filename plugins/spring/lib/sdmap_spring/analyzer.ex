@@ -49,6 +49,8 @@ defmodule SdmapSpring.Analyzer do
     * `trigger` (technology `startup`) for the start of the application,
       with `handles` links from the methods of beans that Spring calls
       then (`SdmapSpring.Startup`)
+    * `requests` links from a handler method that returns `forward:` to
+      the operation that answers the path
     * `requests` links from a method that lets Spring Security
       authenticate to the methods of the beans that Spring Security asks
       (`SdmapSpring.Authentication`)
@@ -186,7 +188,7 @@ defmodule SdmapSpring.Analyzer do
   alias SdmapJavaArchive.{Addresses, ClassFile, Containers, Descriptor, Properties, Zip}
   alias SdmapJavaFlow.Texts
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options, Parallel}
-  alias SdmapSpec.Contract
+  alias SdmapSpec.{Contract, PatternPairs}
 
   @path_variable "org.springframework.web.bind.annotation.PathVariable"
   @import_resource "org.springframework.context.annotation.ImportResource"
@@ -235,7 +237,7 @@ defmodule SdmapSpring.Analyzer do
   }
 
   alias SdmapSpringConfig, as: Config
-  alias SdmapSpringConfig.Kafka
+  alias SdmapSpringConfig.{Http, Kafka}
   alias SdmapSpringConfig.Values, as: ConfigValues
   alias SdmapSpringConfig.Yaml
 
@@ -288,7 +290,10 @@ defmodule SdmapSpring.Analyzer do
       "function.errors",
       "function.spring",
       "function.steps",
-      "operation",
+      "operation:grpc",
+      "operation:http",
+      "operation:neo4j",
+      "operation:sql",
       "publishes",
       "reads",
       "reads_config",
@@ -324,7 +329,10 @@ defmodule SdmapSpring.Analyzer do
       "maps",
       "function",
       "function.grpc",
-      "operation",
+      "operation:grpc",
+      "operation:java",
+      "operation:neo4j",
+      "operation:sql",
       "namespace",
       "requests:grpc",
       "resource_file"
@@ -827,6 +835,9 @@ defmodule SdmapSpring.Analyzer do
     http_clients = bean_clients ++ feign_clients
 
     clients = Enum.map(clients, &with_clients(&1, java, http_clients))
+    handlers = for {_, links} <- endpoints, l <- links, into: MapSet.new(), do: l.from
+    facts = Views.facts(java, classes, handlers, &class_bytes(archive, &1))
+    {forwarded, forwards} = forwards(java, served, facts)
 
     file_access = Resources.analyze(java, classes, code, resources, values)
     archive.step.(17)
@@ -950,7 +961,7 @@ defmodule SdmapSpring.Analyzer do
       elements:
         templates ++
           tables ++
-          merge_contracts(Enum.map(endpoints, &elem(&1, 0)) ++ remotes) ++
+          merge_contracts(Enum.map(endpoints, &elem(&1, 0)) ++ remotes ++ forwarded) ++
           jobs ++
           startup.elements ++
           properties ++
@@ -977,6 +988,7 @@ defmodule SdmapSpring.Analyzer do
           Fragments.links(java, components, represents, archive.links) ++
           event_links ++
           requests ++
+          forwards ++
           source_links ++
           grpc_links ++
           http_links ++
@@ -986,7 +998,7 @@ defmodule SdmapSpring.Analyzer do
           file_access.links ++
           aop.links ++ aspect_links,
       enrichments:
-        enrichments(java, classes, endpoints, requests, listens ++ event_links, archive) ++
+        enrichments(java, classes, handlers, facts, requests, listens ++ event_links) ++
           summary_enrichment(java, classes) ++
           HandledErrors.enrichments(java, classes, web_aspects.links) ++
           Enum.map(known_tables, &table_enrichment/1) ++ data.enrichments ++ aop.enrichments,
@@ -1360,7 +1372,7 @@ defmodule SdmapSpring.Analyzer do
   end
 
   defp deployed_endpoints(java, classes, routes, deployment, rest?) do
-    java = %{java | prefix: Web.join(java.prefix, deployment.servlet_path)}
+    java = %{java | prefix: Http.join(java.prefix, deployment.servlet_path)}
     dispatcher = java.prefix
 
     mapped =
@@ -1376,7 +1388,7 @@ defmodule SdmapSpring.Analyzer do
       for {http, path, handler} <- routes,
           reduce: mapped do
         acc ->
-          path = Web.join(java.prefix, path)
+          path = Http.join(java.prefix, path)
           ep = %{http_method: http, path: path, produces: [], consumes: []}
 
           Map.update(acc, {http, path}, {ep, [{handler, %{"heuristic" => true}}]}, fn {ep, hs} ->
@@ -1388,13 +1400,14 @@ defmodule SdmapSpring.Analyzer do
     |> Enum.sort_by(fn {{http, path}, _} -> {path, http} end)
     |> Enum.map(fn {_, {ep, handlers}} ->
       path = ep.path
-      ep = %{ep | path: Web.join(deployment.context_path, ep.path)}
+      ep = %{ep | path: Http.join(deployment.context_path, ep.path)}
       {element, links} = endpoint(java, ep, handlers, served_by(deployment, ep))
       methods = Enum.map(handlers, &elem(&1, 0))
 
       info = %{
         operation: element,
         path: path,
+        context_path: deployment.context_path,
         dispatcher: dispatcher,
         handlers: methods,
         mvc?: Enum.any?(methods, &(not jax_rs?(java, &1)))
@@ -1412,7 +1425,7 @@ defmodule SdmapSpring.Analyzer do
   defp served_by(deployment, _ep), do: deployment
 
   defp add_rest_endpoint({http, path, handler}, acc, prefix) do
-    path = Web.join(prefix, path)
+    path = Http.join(prefix, path)
     ep = %{http_method: http, path: path, produces: [], consumes: [], rest: true}
 
     Map.update(acc, {http, path}, {ep, [{handler, %{}}]}, fn {ep, hs} ->
@@ -2244,6 +2257,57 @@ defmodule SdmapSpring.Analyzer do
     {Enum.map(found, &elem(&1, 0)), Enum.flat_map(found, &elem(&1, 1))}
   end
 
+  # What a handler forwards to (`return "forward:/orders"`), as a request that the
+  # application makes to itself with the method that it got, where one of its
+  # endpoints serves it. Others are files or servlets.
+  defp forwards(java, served, facts) do
+    for {namespace, served} <- Enum.group_by(served, &namespace(elem(&1, 2))),
+        found = Enum.flat_map(served, fn {_, _, info} -> forwarded(info, facts) end),
+        found != [],
+        addresses = for({element, _, _} <- served, do: element.attributes["contract"]["address"]),
+        known = PatternPairs.between("http", Enum.map(found, &elem(&1, 0)), addresses),
+        known = MapSet.new(known, &elem(&1, 0)),
+        {address, forwards} <- Enum.group_by(Enum.uniq(found), &elem(&1, 0), &elem(&1, 1)),
+        address in known do
+      http = hd(forwards).http
+
+      element =
+        Element.new("operation", java.artifact.source, Contract.key("http", namespace, address),
+          name: http["method"] <> " " <> http["path"],
+          parent: java.artifact.id,
+          layers: ["spring"],
+          attributes: %{
+            "contract" => Contract.attribute("call", "http", namespace, address),
+            "http" => http
+          }
+        )
+
+      {element, request_links(forwards, element)}
+    end
+    |> Enum.unzip()
+    |> then(fn {elements, links} -> {elements, Enum.concat(links)} end)
+  end
+
+  defp namespace(info), do: info.operation.attributes["contract"]["namespace"]
+
+  defp forwarded(%{operation: %{attributes: %{"http" => %{"method" => http}}}} = info, facts) do
+    for method <- info.handlers,
+        views = facts[method.id]["views"] || [],
+        %{"kind" => "forward", "target" => "/" <> _ = target} = view <- views do
+      path = Http.join(info.context_path, target)
+      line = view["line"]
+      one? = Enum.count(views, &(&1["line"] == line)) == 1
+
+      {Contract.http_address(http, path),
+       %{
+         http: %{"method" => http, "path" => path},
+         method: method,
+         heuristic: true,
+         at: if(one?, do: {line, nil}, else: {line, nil, :unsure})
+       }}
+    end
+  end
+
   # One link per requesting method, heuristic only if every way it was
   # found is, with the clients it goes through, if any.
   defp request_links(group, element) do
@@ -2939,12 +3003,7 @@ defmodule SdmapSpring.Analyzer do
 
   ## Enrichments
 
-  defp enrichments(java, classes, endpoints, requests, channel_links, archive) do
-    handler_ids =
-      for {_, links} <- endpoints, l <- links, into: MapSet.new(), do: l.from
-
-    views = Views.facts(java, classes, handler_ids, &class_bytes(archive, &1))
-
+  defp enrichments(java, classes, handler_ids, views, requests, channel_links) do
     listener_ids = for l <- channel_links, l.type == "listens", into: MapSet.new(), do: l.from
 
     client_ids = MapSet.new(requests, & &1.from)

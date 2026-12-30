@@ -293,6 +293,22 @@ defmodule SdmapSpec.Contract do
   def relationship_address(type) when is_binary(type), do: "[:" <> type <> "]"
 
   @doc """
+  The namespace of a requested HTTP operation (technology `http`): the host of its
+  URL in lower case, or `nil` for the machine that asks itself (`localhost`,
+  `127.0.0.1`, `::1`), which names no service.
+
+      iex> SdmapSpec.Contract.http_namespace("Inventory.example")
+      "inventory.example"
+      iex> SdmapSpec.Contract.http_namespace("localhost")
+      nil
+  """
+  @spec http_namespace(String.t()) :: String.t() | nil
+  def http_namespace(host) when is_binary(host) do
+    host = String.downcase(host)
+    if host in ~w(localhost 127.0.0.1 ::1 [::1]), do: nil, else: namespace(host)
+  end
+
+  @doc """
   The namespace of a requested gRPC method (technology `grpc`): the host
   that a channel target names, in lower case, without scheme, user info
   and port, or `nil` if the target names no host that a service could

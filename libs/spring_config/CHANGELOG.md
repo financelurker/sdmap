@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSpringConfig.Http`: the requests that a followed URL and method stand for, with
+  their placeholders resolved. The Spring and the Java analyzer both read them there.
 - `SdmapSpringConfig.Values` gives a module the configuration of the applications that
   bundle it (`applications/4`, `bundled/2`, `used/2`), each with its own profiles
   (`profile_name/1`).

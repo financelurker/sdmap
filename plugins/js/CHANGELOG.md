@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A URL to `localhost` or a loopback address names no service any more: its `namespace`
+  stays empty.
 - The analyzer reads the files that embedded code names through their
   source and knows no packaging: it no longer requires `jar` and reads
   JARs no more itself, so the handlers in the HTML files of other

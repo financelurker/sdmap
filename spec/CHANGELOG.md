@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSpec.Contract.http_namespace/1`: the service that the host of a URL names. `localhost`
+  and the loopback addresses name none, because every program has its own.
 - `SdmapSpec.Rules.check/3` takes how to run the parts of the check, so that a caller
   may run them at the same time.
 - Technology `kafka` says how a record goes on whose listener fails: a possible

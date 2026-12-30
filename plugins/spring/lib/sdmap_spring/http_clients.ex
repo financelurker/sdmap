@@ -11,15 +11,17 @@ defmodule SdmapSpring.HttpClients do
       `@PatchExchange` or `@HttpExchange` (with `method`). The path is
       the interface's path (`value`) and the method's, joined; the
       interface's `url`, if it is an absolute URL (after placeholders are
-      resolved), gives the namespace and a path prefix. These requests
-      are read from the annotations and are exact.
+      resolved), gives the namespace and a path prefix; else the base URL of
+      the client does with which the code creates it (`createClient(X.class)`).
+      These requests are read from the annotations and are exact.
     * **`RestTemplate`** (`getForObject`, `postForEntity`, `exchange` with
-      an `HttpMethod` constant, …), **`RestClient`** and **`WebClient`**
+      an `HttpMethod` constant or a `RequestEntity`, …), **`RestClient`** and **`WebClient`**
       (`get()`, `post()`, `method(HttpMethod.X)`, then `uri(…)`): found
       in the bytecode with `SdmapJavaArchive.ClassFile.call_sites/2`. The
       URL is what `SdmapJavaArchive.Addresses` reads of how the code
       assembles it: constants, concatenation, `String.format`,
-      `UriComponentsBuilder`; a value the code computes at run time
+      `UriComponentsBuilder`, also in a lambda (`uri(b -> b.path("/a").build())`);
+      a value the code computes at run time
       becomes `{}`. A field stands for its `@Value` expression, or that of
       the constructor parameter stored in it, and a field or getter of a
       `@ConfigurationProperties` class for its key (`SdmapSpring.CodeValues`). A URL that
@@ -38,15 +40,13 @@ defmodule SdmapSpring.HttpClients do
   is the host of its URL, so that a request to `http://shop/…` meets the
   operations of the application named `shop`.
 
-  Placeholders are resolved with `SdmapSpringConfig.Values`, one request
-  per distinct value over the profiles. Only the host and the path of a
-  URL are used, never its user info, query or fragment
-  (`SdmapSpec.ConfigValue.url/1`).
+  `SdmapSpringConfig.Http` resolves the URLs, one request per distinct value
+  over the profiles.
   """
 
-  alias SdmapJavaArchive.{Addresses, ClassFile}
-  alias SdmapSpec.ConfigValue
-  alias SdmapSpring.{CodeValues, EntityManager, Java, Web}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Requests}
+  alias SdmapSpring.{CodeValues, EntityManager, Java}
+  alias SdmapSpringConfig.Http
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @rest_client "org.springframework.web.client.RestClient"
@@ -55,6 +55,7 @@ defmodule SdmapSpring.HttpClients do
   @rest_operations "org.springframework.web.client.RestOperations"
   @template_builder "org.springframework.boot.web.client.RestTemplateBuilder"
   @exchange "org.springframework.web.service.annotation."
+  @proxies {"org.springframework.web.service.invoker.HttpServiceProxyFactory", "createClient"}
 
   @template_methods %{
     "getForObject" => "GET",
@@ -86,7 +87,8 @@ defmodule SdmapSpring.HttpClients do
   @markers [
     "org/springframework/web/client/Rest",
     "org/springframework/web/reactive/function/client/WebClient",
-    "org/springframework/boot/web/client/RestTemplateBuilder"
+    "org/springframework/boot/web/client/RestTemplateBuilder",
+    "org/springframework/web/service/invoker/HttpServiceProxyFactory"
   ]
 
   @typedoc """
@@ -143,7 +145,7 @@ defmodule SdmapSpring.HttpClients do
 
     context = CodeValues.context(java, read, injected)
 
-    bases = Map.new(parsed, fn {class, c} -> {class.id, base_texts(java, class, c)} end)
+    bases = Map.new(parsed, fn {class, c} -> {class.id, base_texts(java, class, c.methods)} end)
     shared = bases |> Map.values() |> List.flatten() |> Enum.uniq()
     shared = if length(shared) == 1, do: shared, else: []
 
@@ -155,21 +157,23 @@ defmodule SdmapSpring.HttpClients do
 
     calls = Enum.flat_map(parsed, fn {class, c} -> class_calls(context, class, c) end)
 
-    read = fn {http, class, _receiver}, value ->
+    read = fn {http, class, _receiver, begun?}, value ->
       {class, base_texts} = of_class[class]
-      url_requests(http, url_text(context, value), base_texts, values, class)
+      {method, url} = Requests.read(value)
+      url = if begun?, do: after_base(url), else: url
+      url_requests(method || http, url_text(context, url), base_texts, values, class)
     end
 
     code =
-      for {{_http, class, receiver}, place, at, result} <-
+      for {{_http, class, receiver, _begun?}, place, at, result} <-
             CodeValues.placed(context, calls, read),
           {class, _base_texts} = of_class[class],
           do: request(result, place, at, class, receiver)
 
-    {exchanged, problems} = exchange_requests(java, classes, values)
+    exchanged = exchange_requests(java, classes, proxy_bases(java, parsed, of_class), values)
     {unresolved, code} = Enum.split_with(code, &match?({:unresolved_url, _}, &1))
-    {requests, more} = Enum.split_with(code ++ exchanged, &is_map/1)
-    {requests, problems ++ more, Enum.uniq(for({_, u} <- unresolved, do: u))}
+    {requests, problems} = Enum.split_with(code ++ exchanged, &is_map/1)
+    {requests, problems, Enum.uniq(for({_, u} <- unresolved, do: u))}
   end
 
   # The methods whose first argument is a URL, and the verbs of the fluent
@@ -189,7 +193,7 @@ defmodule SdmapSpring.HttpClients do
 
   ## Bytecode
 
-  defp base_texts(java, class, parsed) do
+  defp base_texts(java, class, methods) do
     targets = [
       {@rest_client <> "$Builder", "baseUrl"},
       {@rest_client, "create"},
@@ -198,7 +202,7 @@ defmodule SdmapSpring.HttpClients do
       {@template_builder, "rootUri"}
     ]
 
-    sites = for m <- parsed.methods, site <- ClassFile.call_sites(m, targets), do: site
+    sites = for m <- methods, site <- ClassFile.call_sites(m, targets), do: site
 
     texts =
       Enum.flat_map(sites, fn
@@ -221,9 +225,18 @@ defmodule SdmapSpring.HttpClients do
         element != nil,
         {http, site, on} <- template_calls(m) ++ fluent_calls(m),
         value = context |> CodeValues.followed(element, m) |> EntityManager.assembled(site),
-        value != nil,
-        do: {{http, class.id, receiver(m, on)}, {element, Java.call_place(element, site), value}}
+        value != nil do
+      # A lambda gets the builder of the client, which begins with the base URL.
+      begun? = match?({_, _, "(Ljava/util/function/Function;)" <> _}, site.call)
+      value = if begun?, do: [{:called, value}], else: value
+
+      {{http, class.id, receiver(m, on), begun?},
+       {element, Java.call_place(element, site), value}}
+    end
   end
+
+  defp after_base([:unknown | path]), do: path
+  defp after_base(url), do: url
 
   # The client a call is made on: the receiver of the call itself, or of
   # the verb before `uri`.
@@ -309,21 +322,34 @@ defmodule SdmapSpring.HttpClients do
 
   ## HTTP interfaces
 
-  defp exchange_requests(java, classes, values) do
-    results =
-      for class <- classes,
-          [exchange | _] <- [
-            Java.find(java, Java.annotations(class), @exchange <> "HttpExchange")
-          ],
-          prefix = Java.string(exchange, "value") || "",
-          base = Java.string(exchange, "url"),
-          m <- Java.methods(java, class),
-          {http, path} <- exchange_methods(java, m),
-          result <- resolve(http, Web.join(prefix, path), List.wrap(base), values, class) do
-        with %{} = r <- result, do: Map.merge(r, %{method: m, heuristic: false})
-      end
+  defp exchange_requests(java, classes, proxies, values) do
+    for class <- classes,
+        [exchange | _] <- [Java.find(java, Java.annotations(class), @exchange <> "HttpExchange")],
+        prefix = Java.string(exchange, "value") || "",
+        bases = exchange_bases(Java.string(exchange, "url"), proxies[class.key]),
+        m <- Java.methods(java, class),
+        {http, path} <- exchange_methods(java, m),
+        base <- bases,
+        result <- resolve(http, Http.join(prefix, path), List.wrap(base), values, class) do
+      with %{} = r <- result, do: Map.merge(r, %{method: m, heuristic: false})
+    end
+  end
 
-    {results, []}
+  defp exchange_bases(nil, proxies), do: proxies || [nil]
+  defp exchange_bases(own, _proxies), do: [own]
+
+  # The base URLs of the clients with which the code creates each HTTP interface:
+  # of the method that does it, else of its class; `nil` if it is not known.
+  defp proxy_bases(java, parsed, of_class) do
+    for {class, c} <- parsed,
+        m <- c.methods,
+        %{classes: [_ | _] = made} <- ClassFile.call_sites(m, [@proxies]),
+        reduce: %{} do
+      bases ->
+        own = base_texts(java, class, [m])
+        base = List.first(if own == [], do: elem(of_class[class.id], 1), else: own)
+        Map.update(bases, List.last(made), [base], &Enum.uniq(Enum.sort([base | &1])))
+    end
   end
 
   defp exchange_methods(java, method) do
@@ -334,61 +360,10 @@ defmodule SdmapSpring.HttpClients do
         do: {String.upcase(http), Java.string(a, "value") || Java.string(a, "url") || ""}
   end
 
-  ## Addresses
-
-  # The requests to `url`, joined to the base URL if relative: one per
-  # distinct result over the profiles. Unresolved placeholders give a
-  # problem and the URL as written.
-  defp resolve(http, url, base_texts, values, class) do
-    {urls, problems} = candidates(url, values, class)
-
-    bases =
-      case base_texts do
-        [text] -> text |> candidates(values, class) |> elem(0) |> absolute()
-        _ -> []
-      end
-
-    requests =
-      for {value, sources} <- urls,
-          {namespace, path, base_sources} <- address(value, bases) do
-        %{
-          http_method: http,
-          namespace: namespace,
-          path: path,
-          resolved_from:
-            ConfigValues.resolved_from("address", sources) ++
-              ConfigValues.resolved_from("namespace", base_sources)
-        }
-      end
-
-    Enum.uniq_by(requests, &{&1.namespace, &1.path, &1.http_method}) ++ problems
-  end
-
-  defp candidates(text, values, class) do
-    case ConfigValues.resolve(values, text) do
-      {:ok, candidates} -> {Enum.map(candidates, &{&1.value, &1.sources}), []}
-      {:error, reason} -> {[{text, []}], [{class, text, reason}]}
+  # The requests, and each problem with the class that it is in.
+  defp resolve(http, url, bases, values, class) do
+    for found <- Http.requests(http, url, bases, values) do
+      with {text, reason} <- found, do: {class, text, reason}
     end
   end
-
-  defp absolute(candidates) do
-    for {value, sources} <- candidates, {:ok, url} <- [ConfigValue.url(value)], do: {url, sources}
-  end
-
-  defp address(value, bases) do
-    case ConfigValue.url(value) do
-      {:ok, url} ->
-        [{url.host, Web.join(url.path, ""), []}]
-
-      :error ->
-        relative(strip(value), bases)
-    end
-  end
-
-  defp relative(path, []), do: [{nil, Web.join("", path), []}]
-
-  defp relative(path, bases),
-    do: for({url, sources} <- bases, do: {url.host, Web.join(url.path, path), sources})
-
-  defp strip(path), do: path |> String.split(["?", "#"], parts: 2) |> hd()
 end

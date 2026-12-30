@@ -32,6 +32,7 @@ defmodule SdmapSpring.Web do
   """
 
   alias SdmapSpring.{Java, JaxRs}
+  alias SdmapSpringConfig.Http
 
   @web "org.springframework.web.bind.annotation."
   @controller "org.springframework.stereotype.Controller"
@@ -98,7 +99,7 @@ defmodule SdmapSpring.Web do
 
     spring =
       for {{http, path}, produces, consumes, handler} <- found ++ url_handlers(java, classes),
-          do: {{http, join(java.prefix, path)}, produces, consumes, handler}
+          do: {{http, Http.join(java.prefix, path)}, produces, consumes, handler}
 
     (spring ++ JaxRs.endpoints(java, classes))
     |> Enum.group_by(&elem(&1, 0))
@@ -246,7 +247,7 @@ defmodule SdmapSpring.Web do
         http <- https,
         base_path <- base.paths,
         path <- paths(a) do
-      {http, join(base_path, path), or_default(strings(a, "produces"), base.produces),
+      {http, Http.join(base_path, path), or_default(strings(a, "produces"), base.produces),
        or_default(strings(a, "consumes"), base.consumes)}
     end
   end
@@ -269,29 +270,4 @@ defmodule SdmapSpring.Web do
 
   defp or_default([], default), do: default
   defp or_default(list, _default), do: list
-
-  @doc """
-  Joins a class-level and a method-level path as Spring does.
-
-      iex> SdmapSpring.Web.join("/owners", "/{id}")
-      "/owners/{id}"
-      iex> SdmapSpring.Web.join("owners/", "")
-      "/owners/"
-      iex> SdmapSpring.Web.join("", "")
-      "/"
-  """
-  @spec join(String.t(), String.t()) :: String.t()
-  def join(base, path) do
-    joined =
-      case {base, path} do
-        {b, ""} -> b
-        {"", p} -> p
-        {b, p} -> String.trim_trailing(b, "/") <> "/" <> String.trim_leading(p, "/")
-      end
-
-    case joined do
-      "/" <> _ -> joined
-      other -> "/" <> other
-    end
-  end
 end

@@ -21,6 +21,9 @@ defmodule SdmapJavaIo do
     * `SdmapJavaIo.Kafka` (type `java_kafka`) builds on the `jar` analyzer
       and finds the topics that code sends to and listens on with Kafka's own
       clients, as `channel`s of the technology `kafka`.
+    * `SdmapJavaIo.Http` (type `java_http`) builds on the `jar` analyzer and finds
+      the requests that code makes with the HTTP clients of the JDK, as
+      `operation`s of the technology `http`.
     * `SdmapJavaIo.Queues` (type `java_queue`) builds on the `jar` analyzer
       and finds the queues of `java.util.concurrent` over which threads hand
       objects to each other, as `channel`s of the technology `queue`.
@@ -37,6 +40,7 @@ defmodule SdmapJavaIo do
       SdmapJavaIo.Analyzer,
       SdmapJavaIo.Cli,
       SdmapJavaIo.External,
+      SdmapJavaIo.Http,
       SdmapJavaIo.Jdbc,
       SdmapJavaIo.Kafka,
       SdmapJavaIo.Queues

@@ -31,7 +31,7 @@ defmodule SdmapJavaIo.Kafka do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{ClassFile, Zip}
+  alias SdmapJavaArchive.ClassFile
   alias SdmapJavaFlow.{CallPlaces, Queues, Texts}
   alias SdmapJavaIo.Analyzer
   alias SdmapSdk.{Analyzer.Contribution, ControlFlow, Diagnostic, Element, Link}
@@ -107,15 +107,7 @@ defmodule SdmapJavaIo.Kafka do
     callers =
       input.links |> Enum.filter(&(&1.type == "calls")) |> Enum.group_by(& &1.to, & &1.from)
 
-    jars = for source <- input.sources, source.type == "jar", do: source.id
-
-    using =
-      for artifact <- Enum.sort_by(input.elements, & &1.id),
-          artifact.type == "artifact" and artifact.source in jars,
-          classes = Analyzer.own_classes(input.elements, artifact),
-          using = for({key, class} <- classes, uses?(class), do: {key, class}),
-          using != [],
-          do: {artifact, Enum.sort(using), classes}
+    using = Analyzer.using(input, fn method -> uses(method) != [] or servers?(method) end)
 
     applications =
       using |> Enum.map(&elem(&1, 0)) |> Values.applications(input.elements, input.read)
@@ -158,45 +150,34 @@ defmodule SdmapJavaIo.Kafka do
     end)
   end
 
-  defp uses?(%{methods: methods}),
-    do: Enum.any?(methods, fn {_, method} -> uses(method) != [] or servers?(method) end)
-
   # ---- What the code of an artifact names ----
 
   # The topics that it sends to (`sent`: the channel and `{method, place}`) and
   # those of its consumers (`topics`: the place of the call and the channel).
   defp found(artifact, using, classes, input, {by_id, callers}, applications) do
-    with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
-         {:ok, bytes} <- input.read.(artifact.source, "artifact"),
-         {:ok, entries, _problems} <- Zip.entries(bytes) do
-      archive = %{
-        bytes: bytes,
-        entries: Map.new(entries, &{&1.name, &1}),
-        prefix: prefix,
-        by_id: by_id,
-        classes: classes
-      }
+    case Analyzer.archive(artifact, classes, by_id, input.read) do
+      {:ok, archive} ->
+        texts = Analyzer.texts(archive, callers, &(Analyzer.field_text(archive, &1) != nil))
+        archive = Map.put(archive, :texts, texts)
 
-      texts = Analyzer.texts(archive, callers, &(Analyzer.field_text(archive, &1) != nil))
-      archive = Map.put(archive, :texts, texts)
+        calls =
+          for {key, %{methods: methods}} <- using,
+              {:ok, bytes} <- [Analyzer.class_bytes(archive, key)],
+              {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @takes)],
+              m <- parsed.methods,
+              method = methods["#{key}##{m.name}#{m.descriptor}"],
+              method != nil,
+              places = CallPlaces.read(method),
+              site <- Texts.sites(texts, method, m),
+              at = CallPlaces.place(places, site),
+              {kind, value} <- named(site, method, at),
+              do: {kind, {method, at, value}}
 
-      calls =
-        for {key, %{methods: methods}} <- using,
-            {:ok, bytes} <- [Analyzer.class_bytes(archive, key)],
-            {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @takes)],
-            m <- parsed.methods,
-            method = methods["#{key}##{m.name}#{m.descriptor}"],
-            method != nil,
-            places = CallPlaces.read(method),
-            site <- Texts.sites(texts, method, m),
-            at = CallPlaces.place(places, site),
-            {kind, value} <- named(site, method, at),
-            do: {kind, {method, at, value}}
+        values = Values.read_archive(archive.bytes, archive.files, archive.prefix, applications)
+        told(artifact, Texts.placed(texts, calls, &text(archive, &1, &2)), values)
 
-      values = Values.read_archive(bytes, entries, prefix, applications)
-      told(artifact, Texts.placed(texts, calls, &text(archive, &1, &2)), values)
-    else
-      _ -> %{sent: [], topics: [], diagnostics: []}
+      _ ->
+        %{sent: [], topics: [], diagnostics: []}
     end
   end
 

@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the generic class, the one that binds the entity and the caller are in different JARs
   of the map. If several JARs have different classes with the name, each may be the one
   that runs, so the access is possible.
+- `forward:` leads on to the handler that answers the path.
+- `@HttpExchange` interfaces get the base URL of the client that their proxy is created with.
+- Requests of `RequestEntity`, and URLs built in `uri(builder -> …)`.
 - What happens to a Kafka record whose listener throws: `@RetryableTopic` with its
   `@DltHandler`, the topic of a `DeadLetterPublishingRecoverer`, and the code that an
   error handler runs. All of it is only possible.
@@ -79,6 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An `@HttpExchange` interface without a URL is no longer left out.
 - Code in a JAR that an application bundles uses the application's configuration files:
   its HTTP paths, the topics, clusters and URLs it names, and what it needs from the
   environment.
@@ -171,6 +175,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A request to `localhost` or a loopback address names no service any more: its `namespace`
+  stays empty, and it meets the endpoint of any service in the map.
 - A map of many JARs is analyzed faster: the classes, their types and validation rules
   and the callers of all methods are indexed once, not again for each JAR. Only for a
   JAR with a class that another one has by the same name, that index is made again.

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Requests` reads the URL and the method of requests that builders put
+  together: `java.net.http.HttpRequest`, `HttpURLConnection` and Spring's `RequestEntity`.
+- `SdmapJavaArchive.Addresses` knows `URL`, `UriBuilder` and more methods of
+  `UriComponentsBuilder` (`host`, `path`, `pathSegment`, `fromUri`).
 - `SdmapJavaArchive.Addresses` knows the topic of a `TopicPartition`, and the elements of
   `Set.of` and `Collections.singleton`.
 - `Holders.taken?/1` tells whether a call takes an object out of a queue.
@@ -32,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaArchive.Outside` no longer names opening a `URLConnection`: it is known which
+  request the connection sends.
 - `SdmapJavaArchive.Constants.only_final/1` no longer keeps comparisons with static
   fields of the JDK that hold a number, a date or the like, such as `Boolean.TRUE`,
   `BigDecimal.ZERO` or `Integer.TYPE`.
