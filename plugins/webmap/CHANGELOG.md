@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- No line of an activity runs through a condition, a guard, an effect or an object any more,
+  and no guard covers another text: the ways back into a loop and past a branch go round all
+  that stands beside the steps, and a guard looks for a free place along its line.
 - Component diagrams, activities and sequences say "conditional" of an effect that the
   called code causes on some of its ways only. Before, it looked as if it always happened.
   The line below a contract shows how sure the effect is and "deeper" even where its
