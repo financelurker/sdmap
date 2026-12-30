@@ -74,7 +74,7 @@ defmodule SdmapJavaArchive.DataFlowTest do
   defp uses(instructions) do
     pcs = 0..(length(instructions) - 1)
     code = instructions |> Enum.with_index() |> Map.new(fn {i, pc} -> {pc, {i, pc + 1}} end)
-    DataFlow.uses([%{pcs: Enum.to_list(pcs), next: []}], code, MapSet.new(), "(LA;LB;)V", true)
+    DataFlow.uses([%{pcs: Enum.to_list(pcs), next: [], caught: []}], code, "(LA;LB;)V", true)
   end
 
   @all {:invoke, {"T", "all", "([Ljava/lang/Object;)V"}, :static}
@@ -93,6 +93,39 @@ defmodule SdmapJavaArchive.DataFlowTest do
     # Past a few elements: unknown.
     many = Enum.flat_map(0..6, &put.(&1, {:load, 0}))
     assert %{30 => %{from: [:unknown]}} = uses([{:int, 7}, :new_array] ++ many ++ [@all])
+  end
+
+  test "a handler knows what the variables may hold where the code that it guards fails" do
+    take = {:invoke, {"T", "take", "(LA;)V"}, :static}
+
+    # a = A; try { a = B; c = A; b = null } catch (…) { take(a); take(b); take(c) }
+    guarded = [{:load, 0}, {:store, 2}, {:load, 1}, {:store, 2}, {:load, 0}, {:store, 3}]
+    tried = guarded ++ [:null, {:store, 1}]
+    handler = [:pop, {:load, 2}, take, {:load, 1}, take, {:load, 3}, take]
+
+    code =
+      (tried ++ handler) |> Enum.with_index() |> Map.new(fn {i, pc} -> {pc, {i, pc + 1}} end)
+
+    uses = fn caught ->
+      blocks = [
+        %{pcs: Enum.to_list(0..7), next: [], caught: caught},
+        %{pcs: Enum.to_list(8..14), next: [], caught: []}
+      ]
+
+      uses = DataFlow.uses(blocks, code, "(LA;LB;)V", true)
+      for pc <- [10, 12, 14], do: uses[pc] && uses[pc].from
+    end
+
+    # The last instruction in reach fails before it stores: `b` is as it was.
+    assert uses.([{1, 2, 8}]) == [
+             [{:one_of, [{:parameter, 0}, {:parameter, 1}]}],
+             [{:parameter, 1}],
+             [:unknown]
+           ]
+
+    # Only code behind the first assignment, or none that runs.
+    assert uses.([{1, 4, 6}]) == [[{:parameter, 1}], [{:parameter, 1}], [:unknown]]
+    assert uses.([]) == [nil, nil, nil]
   end
 
   test "a constructor's call of the one of its superclass has its arguments" do
@@ -208,7 +241,7 @@ defmodule SdmapJavaArchive.DataFlowTest do
     {class, results} = objects("Held")
     [owner, not_found] = both = ["io.sdmap.flow.Owner", "io.sdmap.flow.NotFound"]
 
-    # Not: what other code gets (`shown`, `lostInCatch`), may
+    # Not: what other code gets (`shown`), may
     # change (`addedByLibrary`, `throughView`) or puts there (`unknown`).
     assert results == [
              {"fromField", "List#get", Enum.sort(both)},
@@ -218,6 +251,8 @@ defmodule SdmapJavaArchive.DataFlowTest do
              {"list", "List#get", both},
              {"handedOn", "ArrayList#<init>", [owner]},
              {"handedOn", "List#get", [owner]},
+             {"lostInCatch", "ArrayList#<init>", [owner]},
+             {"lostInCatch", "List#get", [owner]},
              {"sized", "List#get", [owner]},
              {"made", "HashMap#<init>", [not_found]},
              {"made", "Map#computeIfAbsent", [not_found]},
@@ -325,8 +360,8 @@ defmodule SdmapJavaArchive.DataFlowTest do
   property "each setter gets exactly the value given to it, on the right object" do
     check all(steps <- list_of(step(), min_length: 1, max_length: 12)) do
       {code, size, expected} = program(steps)
-      blocks = [%{pcs: Enum.to_list(0..(size - 1)), next: []}]
-      uses = DataFlow.uses(blocks, code, MapSet.new(), @object, true)
+      blocks = [%{pcs: Enum.to_list(0..(size - 1)), next: [], caught: []}]
+      uses = DataFlow.uses(blocks, code, @object, true)
       for {pc, use} <- expected, do: assert(uses[pc] == use)
     end
   end
@@ -350,12 +385,12 @@ defmodule SdmapJavaArchive.DataFlowTest do
       code = instrs |> Enum.with_index() |> Map.new(fn {i, pc} -> {pc, {i, pc + 1}} end)
 
       blocks = [
-        %{pcs: Enum.to_list(0..cond_pc), next: [1, 2]},
-        %{pcs: Enum.to_list((cond_pc + 1)..(then_end - 1)), next: [2]},
-        %{pcs: [tail_pc, tail_pc + 1], next: []}
+        %{pcs: Enum.to_list(0..cond_pc), next: [1, 2], caught: []},
+        %{pcs: Enum.to_list((cond_pc + 1)..(then_end - 1)), next: [2], caught: []},
+        %{pcs: [tail_pc, tail_pc + 1], next: [], caught: []}
       ]
 
-      uses = DataFlow.uses(blocks, code, MapSet.new(), @object, true)
+      uses = DataFlow.uses(blocks, code, @object, true)
       assert uses[tail_pc + 1].from == [{:one_of, Enum.sort([va, vb])}]
     end
   end

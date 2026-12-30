@@ -118,6 +118,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `unsure?/1` reads `runs: possible` of a `listens` link.
 - `SdmapReach.Entries` follows, from a class that several sources have, the calls into
   its own source. Before, it went on in the last of them, and could fail there.
 - `SdmapReach.offerers/2` also finds what offers an interaction (`offers`).

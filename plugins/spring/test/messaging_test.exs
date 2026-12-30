@@ -60,6 +60,58 @@ defmodule SdmapSpring.MessagingTest do
     end
   end
 
+  test "a listener on a class gives a message to one of several handlers" do
+    kafka = "org.springframework.kafka.annotation."
+    rabbit = "org.springframework.amqp.rabbit.annotation."
+
+    listener = fn package, name, queue, handlers ->
+      class =
+        class(package, name, %{
+          "annotations" => [
+            annotation(rabbit <> "RabbitListener", %{"queues" => [queue]}),
+            annotation(kafka <> "KafkaListener", %{"topics" => [queue]})
+          ]
+        })
+
+      [class | for({sig, annotations} <- handlers, do: method(class, sig, annotations))]
+    end
+
+    on_kafka = annotation(kafka <> "KafkaHandler")
+    on_rabbit = annotation(rabbit <> "RabbitHandler")
+
+    a = artifact()
+    p = Element.new("namespace", "app", "org.example", parent: a.id)
+
+    own = annotation(kafka <> "KafkaListener", %{"topics" => ["own"]})
+
+    {c, n} =
+      analyze(
+        [a, p] ++
+          listener.(p, "Several", "several", [
+            {"text(Ljava/lang/String;)V", [on_kafka]},
+            {"other(Ljava/lang/Object;)V", [on_kafka]},
+            {"alone(Ljava/lang/Object;)V", [on_rabbit]}
+          ]) ++
+          listener.(p, "Own", "class", [
+            {"text(Ljava/lang/String;)V", [on_kafka]},
+            {"both(Ljava/lang/Object;)V", [on_kafka, own]}
+          ])
+      )
+
+    listens =
+      for %{type: "listens"} = l <- c.links,
+          do: {n[l.from] |> String.split(".") |> List.last(), n[l.to], l.attributes["runs"]}
+
+    assert Enum.sort(listens) == [
+             {"Own#both(Ljava/lang/Object;)V", "class", "possible"},
+             {"Own#both(Ljava/lang/Object;)V", "own", nil},
+             {"Own#text(Ljava/lang/String;)V", "class", "possible"},
+             {"Several#alone(Ljava/lang/Object;)V", "several", nil},
+             {"Several#other(Ljava/lang/Object;)V", "several", "possible"},
+             {"Several#text(Ljava/lang/String;)V", "several", "possible"}
+           ]
+  end
+
   test "finds the channels a listener assigns or declares itself" do
     a = artifact()
     p = Element.new("namespace", "app", "org.example", parent: a.id)

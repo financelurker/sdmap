@@ -76,10 +76,16 @@ defmodule SdmapJavaArchive.DataFlow do
           | %{loaded: value()}
 
   @typedoc """
-  The blocks of a method: for each, the pcs of its instructions and the
-  indexes of the blocks it may go on to.
+  The blocks of a method: for each, the pcs of its instructions, the indexes
+  of the blocks it may go on to, and the handlers of exceptions (`caught`)
+  that guard some of it: the index of the handler's block, and the pcs from
+  which on and before which it does.
   """
-  @type block :: %{pcs: [non_neg_integer()], next: [non_neg_integer()]}
+  @type block :: %{
+          pcs: [non_neg_integer()],
+          next: [non_neg_integer()],
+          caught: [{non_neg_integer(), non_neg_integer(), non_neg_integer()}]
+        }
 
   @doc """
   The uses of the calls in `blocks` by the pc of the call; a constructor's
@@ -87,16 +93,16 @@ defmodule SdmapJavaArchive.DataFlow do
   reference captures under its pc as arguments, and what a return of a
   value returns, a store to a field stores and a jump tests under its pc,
   as the object whose field is read or stored to. `code` maps each pc to its
-  instruction, `handlers` start blocks whose stack holds an exception, and
+  instruction, and
   `descriptor` and `static?` give the parameters' slots. The loads of a
   variable at the pcs `loads` get the value they push.
   """
-  @spec uses([block()], map(), MapSet.t(), String.t(), boolean(), MapSet.t()) ::
+  @spec uses([block()], map(), String.t(), boolean(), MapSet.t()) ::
           %{non_neg_integer() => use()}
-  def uses(blocks, code, handlers, descriptor, static?, loads \\ MapSet.new())
-  def uses([], _code, _handlers, _descriptor, _static?, _loads), do: %{}
+  def uses(blocks, code, descriptor, static?, loads \\ MapSet.new())
+  def uses([], _code, _descriptor, _static?, _loads), do: %{}
 
-  def uses(blocks, code, handlers, descriptor, static?, loads) do
+  def uses(blocks, code, descriptor, static?, loads) do
     blocks = List.to_tuple(blocks)
 
     entry = %{
@@ -107,20 +113,20 @@ defmodule SdmapJavaArchive.DataFlow do
       loads: loads
     }
 
-    uses = uses(blocks, code, handlers, entry)
+    uses = uses(blocks, code, entry)
 
     # An array in a variable that other code may change is unknown.
     {uses, entry} =
       if uses[:array] && uses[:changed] do
         entry = %{entry | arrays?: false}
-        {uses(blocks, code, handlers, entry), entry}
+        {uses(blocks, code, entry), entry}
       else
         {uses, entry}
       end
 
     uses
     |> Map.drop([:array, :changed])
-    |> tested(fn -> uses(blocks, code, handlers, %{entry | reads?: true}) end)
+    |> tested(fn -> uses(blocks, code, %{entry | reads?: true}) end)
   end
 
   # The uses with the values of jumps by the reads that gave them (`reads`).
@@ -140,17 +146,8 @@ defmodule SdmapJavaArchive.DataFlow do
     end)
   end
 
-  defp uses(blocks, code, handlers, entry) do
-    start = %{0 => entry}
-
-    start =
-      Enum.reduce(0..(tuple_size(blocks) - 1), start, fn i, acc ->
-        if MapSet.member?(handlers, i),
-          do: Map.put(acc, i, %{entry | locals: %{}, stack: [:unknown]}),
-          else: acc
-      end)
-
-    case settle(blocks, code, start, 0) do
+  defp uses(blocks, code, entry) do
+    case settle(blocks, code, %{0 => entry}, %{}, 0) do
       {:ok, states} ->
         Enum.reduce(states, %{}, fn {i, state}, acc ->
           {_out, uses} = run(elem(blocks, i).pcs, code, state, acc)
@@ -163,25 +160,66 @@ defmodule SdmapJavaArchive.DataFlow do
   end
 
   # Rounds of the blocks in order until no state at a block's start changes.
-  defp settle(_blocks, _code, _states, round) when round > @max_rounds, do: :error
+  # `seen` has the state that each block ran from last: from the same one, it
+  # tells nothing new.
+  defp settle(blocks, code, states, seen, round)
+  defp settle(_blocks, _code, _states, _seen, round) when round > @max_rounds, do: :error
 
-  defp settle(blocks, code, states, round) do
-    new =
-      Enum.reduce(0..(tuple_size(blocks) - 1), states, fn i, acc ->
-        flow_out(acc, elem(blocks, i), Map.get(acc, i), code)
+  defp settle(blocks, code, states, seen, round) do
+    {new, seen_now} =
+      Enum.reduce(0..(tuple_size(blocks) - 1), {states, seen}, fn i, {acc, seen} ->
+        case acc do
+          %{^i => state} when not is_map_key(seen, i) or :erlang.map_get(i, seen) != state ->
+            {flow_out(acc, elem(blocks, i), state, code), Map.put(seen, i, state)}
+
+          _ ->
+            {acc, seen}
+        end
       end)
 
-    if new == states, do: {:ok, new}, else: settle(blocks, code, new, round + 1)
+    if new == states, do: {:ok, new}, else: settle(blocks, code, new, seen_now, round + 1)
   end
 
-  defp flow_out(states, _block, nil, _code), do: states
+  defp flow_out(states, %{caught: []} = block, state, code) do
+    {out, _uses} = run(block.pcs, code, state, %{})
+    if out, do: flow_into(states, block.next, out), else: states
+  end
 
   defp flow_out(states, block, state, code) do
-    case run(block.pcs, code, state, %{}) do
-      {nil, _} -> states
-      {out, _} -> flow_into(states, block.next, out)
+    {steps, {out, _stored}} =
+      Enum.map_reduce(block.pcs, {state, :none}, fn pc, {s, stored} ->
+        {{pc, s, stored}, {s && elem(run([pc], code, s, %{}), 0), stored(code[pc])}}
+      end)
+
+    states = Enum.reduce(block.caught, states, &flow_to_handler(&2, &1, steps))
+    if out, do: flow_into(states, block.next, out), else: states
+  end
+
+  # The variable that an instruction sets.
+  defp stored({{kind, slot}, _next}) when kind in [:store, :iinc], do: {:slot, slot}
+  defp stored(_instruction), do: :none
+
+  # An exception may leave a block before each of the instructions that the
+  # handler guards: with the variables of the first, and with each that is set
+  # since. Only these are joined, so a long block costs one step for each.
+  defp flow_to_handler(states, {handler, start, stop}, steps) do
+    case for({pc, s, _} = step <- steps, s != nil and pc >= start and pc < stop, do: step) do
+      [] ->
+        states
+
+      [{_pc, first, _stored} | rest] ->
+        states = flow_into(states, [handler], %{first | stack: [:unknown]})
+
+        Map.update!(states, handler, fn at ->
+          %{at | locals: Enum.reduce(rest, at.locals, &join_stored/2)}
+        end)
     end
   end
+
+  defp join_stored({_pc, s, {:slot, slot}}, locals),
+    do: Map.put(locals, slot, join(Map.get(locals, slot, :unknown), s.locals[slot]))
+
+  defp join_stored(_step, locals), do: locals
 
   defp flow_into(states, next, out) do
     Enum.reduce(next, states, fn t, acc -> Map.update(acc, t, out, &join_state(&1, out)) end)

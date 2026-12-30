@@ -1591,14 +1591,16 @@ defmodule SdmapSpring.Analyzer do
     "jms" => {"jms", "destination"}
   }
 
-  defp publishes(true), do: :may_publish
-  defp publishes(_possible), do: "publishes"
+  defp type(type, true), do: {:possible, type}
+  defp type(type, false), do: type
 
-  # Without the methods that only may publish where they surely do, too.
+  # Without what is only possible for a method where it is sure, too.
   defp surest(links) do
-    sure = for {"publishes", m, _, _} <- links, into: MapSet.new(), do: m.id
-    Enum.reject(links, fn {type, m, _, _} -> type == :may_publish and m.id in sure end)
+    sure = for {type, m, _, _} <- links, is_binary(type), into: MapSet.new(), do: {type, m.id}
+    Enum.reject(links, &(match?({{:possible, _}, _, _, _}, &1) and possibly(&1) in sure))
   end
+
+  defp possibly({{:possible, type}, m, _, _}), do: {type, m.id}
 
   # The sends whose channel the code does not say, and the others.
   defp senders(java, classes, listeners, code, templates, failures) do
@@ -1657,14 +1659,18 @@ defmodule SdmapSpring.Analyzer do
   # and namespace over the profiles. The namespace of a Kafka topic is its
   # cluster (see `kafka_cluster/2`).
   defp channels(java, listeners, classes, values, senders, publish_templates) do
+    chosen = Messaging.chosen(java, classes)
+
     uses =
       for(
         {system, channel, m} <- listeners,
         channel != :unnamed,
-        do: {system, channel, m, "listens", false, {nil, nil}}
+        do:
+          {system, channel, m, type("listens", {system, channel, m.id} in chosen), false,
+           {nil, nil}}
       ) ++
         for s <- senders,
-            do: {s.system, s.channel, s.method, publishes(s.possible), s.heuristic, s.at}
+            do: {s.system, s.channel, s.method, type("publishes", s.possible), s.heuristic, s.at}
 
     class_of = Map.new(classes, &{&1.key, &1})
 
@@ -1712,16 +1718,15 @@ defmodule SdmapSpring.Analyzer do
     links =
       for {key, group} <- groups,
           {type, m, heuristic, places} <-
-            group |> Enum.map(& &1.link) |> Enum.uniq() |> merge_heuristic() |> surest() do
+            group |> Enum.map(& &1.link) |> Enum.uniq() |> merge_heuristic() |> surest(),
+          name = with({:possible, name} <- type, do: name) do
         attributes =
           heuristic
           |> use_attributes(places, m)
-          |> with_templates(java, type, m, places, publish_templates)
+          |> with_templates(java, name, m, places, publish_templates)
 
-        if type == :may_publish,
-          do:
-            Link.new("publishes", m.id, elements[key].id, Map.put(attributes, "runs", "possible")),
-          else: Link.new(type, m.id, elements[key].id, attributes)
+        possible = if name == type, do: %{}, else: %{"runs" => "possible"}
+        Link.new(name, m.id, elements[key].id, Map.merge(attributes, possible))
       end
 
     problems = for %{problem: {class, _, _} = p} <- found, class != nil, uniq: true, do: p

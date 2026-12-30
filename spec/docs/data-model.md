@@ -1691,6 +1691,10 @@ A `listens` link may carry attributes that say when the listener runs:
   (`@TransactionalEventListener`).
 - `condition`: the condition under which the listener runs, as written in
   the code (such as a SpEL expression); it is not evaluated.
+- `runs: possible`: the framework gives each message to one of several
+  methods, and the map does not tell to which, such as the methods with
+  `@KafkaHandler` or `@RabbitHandler` of a class that listens, chosen by the
+  type of the message.
 
 An `exposes`, `listens` or `handles` link may carry the attribute
 `calls`: an object that maps the id of a method to the ids of the methods

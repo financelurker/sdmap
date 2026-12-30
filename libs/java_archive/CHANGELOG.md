@@ -93,6 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In a `catch` and behind it, the values of calls (`on`, `from`), fields and returns are
+  known: a handler starts with what the variables may hold where the code that it
+  guards may fail, instead of with nothing, not even `this`.
 - Of a very long method the calls after the first 10,000 instructions count, too, and
   so do copies and addresses after the first 1,000. Super classes are followed at
   any depth.

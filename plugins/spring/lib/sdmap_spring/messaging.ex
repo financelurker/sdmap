@@ -119,6 +119,28 @@ defmodule SdmapSpring.Messaging do
         do: {class.id, m, topic <> (Java.string(retry, "dltTopicSuffix") || "-dlt")}
   end
 
+  @doc """
+  The listeners among those of `listeners/2` that a listener on their class
+  chooses from by the type of the message (`@KafkaHandler`, `@RabbitHandler`),
+  by system, channel and the id of the method: only one of them runs.
+  """
+  @spec chosen(Java.t(), [SdmapSdk.Element.t()]) ::
+          MapSet.t({String.t(), channel(), String.t()})
+  def chosen(java, classes) do
+    for class <- classes,
+        {system, type, container, handler} <- @listeners,
+        handler != nil,
+        annotation <- find(java, Java.annotations(class), type, container),
+        [_, _ | _] = methods <- [handlers(java, class, handler)],
+        channel <- channels(system, annotation),
+        m <- methods,
+        into: MapSet.new(),
+        do: {system, channel, m.id}
+  end
+
+  defp handlers(java, class, handler),
+    do: for(m <- Java.methods(java, class), Java.has?(java, Java.annotations(m), handler), do: m)
+
   defp channels("kafka", annotation) do
     partitions = Java.values(annotation, "topicPartitions")
 
@@ -187,8 +209,7 @@ defmodule SdmapSpring.Messaging do
         else:
           for(
             a <- find(java, Java.annotations(class), type, container),
-            m <- Java.methods(java, class),
-            Java.has?(java, Java.annotations(m), handler),
+            m <- handlers(java, class, handler),
             do: {a, m}
           )
 

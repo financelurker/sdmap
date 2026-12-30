@@ -49,4 +49,26 @@ defmodule SdmapJavaArchive.ConditionsGrowthTest do
 
     assert twice < 2.2 * once
   end
+
+  # `try { a = 0; b = 1; … } catch …`: a variable of its own for each.
+  defp guarded(n) do
+    code =
+      for i <- 0..(n - 1), {instruction, k} <- [{{:int, i}, 0}, {{:store, i}, 1}], into: %{} do
+        {2 * i + k, {instruction, 2 * i + k + 1}}
+      end
+
+    blocks = [
+      %{pcs: Enum.to_list(0..(2 * n - 1)), next: [], caught: [{1, 0, 2 * n}]},
+      %{pcs: [], next: [], caught: []}
+    ]
+
+    DataFlow.uses(blocks, code, "()V", true)
+  end
+
+  test "what a handler knows of the variables grows with the code that it guards" do
+    [once, twice] =
+      for n <- [200, 400], do: SdmapTest.CallCount.total([DataFlow], fn -> guarded(n) end)
+
+    assert twice < 2.2 * once
+  end
 end

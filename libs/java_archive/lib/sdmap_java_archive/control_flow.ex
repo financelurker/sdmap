@@ -1022,8 +1022,6 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   # With the values that the loads at the pcs `unnamed` push.
   defp data_flow(flow, blocks, succs, handlers, block_at, unnamed) do
-    handler_blocks = MapSet.new(handlers, fn {_, _, h, _} -> block_at[h] end)
-
     blocks
     |> Enum.zip(succs)
     |> Enum.map(fn {b, ways} ->
@@ -1032,13 +1030,12 @@ defmodule SdmapJavaArchive.ControlFlow do
       caught =
         for {start, stop, h, _} <- handlers,
             Enum.any?(pcs, &(&1 >= start and &1 < stop)),
-            do: block_at[h]
+            do: {block_at[h], start, stop}
 
-      %{pcs: pcs, next: Enum.uniq(Enum.map(ways, &elem(&1, 0)) ++ caught)}
+      %{pcs: pcs, next: ways |> Enum.map(&elem(&1, 0)) |> Enum.uniq(), caught: Enum.uniq(caught)}
     end)
     |> SdmapJavaArchive.DataFlow.uses(
       flow.code,
-      handler_blocks,
       flow.descriptor,
       flow.static,
       MapSet.new(unnamed)
