@@ -83,10 +83,13 @@ defmodule SdmapSpring.ImportResourceTest do
 
   # The two modules with `StoredNotices` and `LogAudit` as beans by the
   # XML files in `core` only, which `Base` has in `annotations`; without the
-  # repository, whose entity has no table here.
+  # repositories, whose entity has no table here, and what uses them.
   defp imported_modules(annotations) do
     input = modules()
-    elements = Enum.reject(input.elements, &(&1.key =~ "web.Member"))
+
+    elements =
+      Enum.reject(input.elements, &(&1.key =~ ~r/web\.(Member|Cleanup)|core\.(Members|Tables)/))
+
     input = %{input | elements: elements}
     notices = Enum.find(input.elements, &(&1.key == @m <> "core.StoredNotices"))
 

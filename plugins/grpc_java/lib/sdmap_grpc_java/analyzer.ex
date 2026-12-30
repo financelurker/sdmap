@@ -137,7 +137,7 @@ defmodule SdmapGrpcJava.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapGrpcJava.{Code, Descriptors, Generated, Interceptions, Messages}
-  alias SdmapJavaArchive.{ClassFile, Zip}
+  alias SdmapJavaArchive.{ClassFile, Others, Zip}
   alias SdmapJavaFlow.{Classes, Texts}
 
   alias SdmapSdk.{
@@ -223,6 +223,11 @@ defmodule SdmapGrpcJava.Analyzer do
   @impl true
   def analyze(input) do
     limits = Zip.limits(input.options)
+    Others.with_reader(input.elements, input.read, limits, &analyze(input, limits, &1))
+  end
+
+  defp analyze(input, limits, others) do
+    all = Map.new(input.elements, &{&1.id, &1})
 
     artifacts = for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
 
@@ -231,7 +236,7 @@ defmodule SdmapGrpcJava.Analyzer do
           source.type == "jar",
           artifact = artifacts[source.id],
           artifact != nil,
-          do: analyze_artifact(artifact, input, limits)
+          do: analyze_artifact(artifact, input, %{limits: limits, others: others, all: all})
 
     elements = results |> Enum.flat_map(& &1.elements) |> Enum.sort_by(& &1.id)
     messages = for %{type: "data_type"} = e <- elements, do: e.attributes["java"]["class"]
@@ -265,14 +270,14 @@ defmodule SdmapGrpcJava.Analyzer do
 
   @empty %{elements: [], links: [], enrichments: [], diagnostics: []}
 
-  defp analyze_artifact(artifact, input, limits) do
+  defp analyze_artifact(artifact, input, shared) do
     source = artifact.source
     loc = %{"source" => source, "item" => "artifact"}
 
     with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
          {:ok, bytes} <- input.read.(source, "artifact"),
-         {:ok, entries, _problems} <- Zip.entries(bytes, limits) do
-      archive = %{bytes: bytes, entries: entries, prefix: prefix, limits: limits, loc: loc}
+         {:ok, entries, _problems} <- Zip.entries(bytes, shared.limits) do
+      archive = Map.merge(shared, %{bytes: bytes, entries: entries, prefix: prefix, loc: loc})
       elements = Enum.filter(input.elements, &(&1.source == source))
       build(artifact, elements, archive, input.links)
     else
@@ -332,7 +337,7 @@ defmodule SdmapGrpcJava.Analyzer do
       if applying != [] or Enum.any?(code, &Code.builds_channel?/1),
         do: flow(own_classes, elements, existing)
 
-    channels = Code.channels(code, by_key, fn -> texts(flow, elements, archive) end)
+    channels = Code.channels(code, by_key, fn -> texts(flow, archive) end)
 
     facts = %{
       implementations: implementations,
@@ -430,10 +435,11 @@ defmodule SdmapGrpcJava.Analyzer do
   end
 
   # The same for the targets of channels.
-  defp texts(flow, elements, archive) do
+  defp texts(flow, archive) do
     entries = Map.new(archive.entries, &{&1.name, &1})
-    by_id = Map.new(elements, &{&1.id, &1})
-    Texts.context(flow.java, by_id, flow.callers, &read_class(archive, entries, &1))
+    own = &read_class(archive, entries, &1)
+    read = Others.beside(archive.others, archive.loc["source"], own)
+    Texts.context(flow.java, archive.all, flow.callers, read)
   end
 
   # The methods among `classes` that apply interceptors.

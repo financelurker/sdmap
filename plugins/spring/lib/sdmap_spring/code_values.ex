@@ -16,7 +16,8 @@ defmodule SdmapSpring.CodeValues do
 
   The context holds the artifact's code (`SdmapSpring.Java`), a function
   that reads a class file, and, for `SdmapJavaFlow.Texts`, the callers of
-  each method by its id (from the `calls` links, `callers_of/1`).
+  each method by its id (from the `calls` links, `callers_of/1`). The callers may be in
+  any JAR of the map (`SdmapJavaArchive.Others`).
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
@@ -57,7 +58,7 @@ defmodule SdmapSpring.CodeValues do
       read: read,
       callers: java.callers,
       texts:
-        Texts.context(java, java.by_id, java.callers, read, known?, beans, &EntityManager.gives/1)
+        Texts.context(java, java.all, java.callers, read, known?, beans, &EntityManager.gives/1)
     }
   end
 

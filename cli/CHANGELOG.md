@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Queries and diagrams follow code into the JARs that an application bundles: repositories,
+  tables and URLs that a caller names, filters and controller advice.
 - Queries and diagrams follow elements of a Reactor sink from `tryEmitNext` to the functions
   that work with them.
 - The analyzer `java_http`: queries and diagrams follow requests of the JDK's own HTTP

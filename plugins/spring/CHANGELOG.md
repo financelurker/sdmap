@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What an application uses of a JAR that it bundles, or the other way round: the methods of
+  Spring Data on a repository of another JAR, and texts such as a table, a URL or a topic
+  that a caller in another JAR gives.
+- Filters, handler interceptors, controller advice, converters and argument resolvers run
+  round the endpoints of all JARs of their application (`SdmapSpring.WebParts`). One that
+  the application may not have only may run.
 - What a caller stores or loads through a generic DAO or service is found, too, where
   the generic class, the one that binds the entity and the caller are in different JARs
   of the map. If several JARs have different classes with the name, each may be the one
@@ -83,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `getReferenceById`, `getById` and `getOne` of Spring Data only may read the table: they
+  return a reference, which reads it when the code uses more of it than its key.
 - An `@HttpExchange` interface without a URL is no longer left out.
 - Code in a JAR that an application bundles uses the application's configuration files:
   its HTTP paths, the topics, clusters and URLs it names, and what it needs from the

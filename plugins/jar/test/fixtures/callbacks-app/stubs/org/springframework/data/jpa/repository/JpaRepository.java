@@ -8,4 +8,6 @@ import org.springframework.data.repository.CrudRepository;
 /** Placeholder with the real name. */
 public interface JpaRepository<T, ID> extends CrudRepository<T, ID> {
     void flush();
+
+    T getReferenceById(ID id);
 }

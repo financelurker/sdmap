@@ -94,6 +94,10 @@ defmodule SdmapSpring.Arguments do
   """
   @type first :: %{body: non_neg_integer() | nil, bound: non_neg_integer() | nil}
 
+  @doc "The interface of the converters that `runs/4` looks for."
+  @spec converter() :: String.t()
+  def converter, do: @converter
+
   @doc "The place of what happens for the parameter `i`; `n` counts within it."
   @spec at(non_neg_integer(), :resolve | :read | :binder | :convert | :validate) :: place()
   def at(i, what, n \\ 0)

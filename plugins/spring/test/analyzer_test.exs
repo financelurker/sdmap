@@ -1457,6 +1457,30 @@ defmodule SdmapSpring.AnalyzerTest do
              |> Enum.all?(&(&1["heuristic"] == true))
     end
 
+    test "a method that returns a reference only may read, unless it is the repository's own" do
+      input = shop_with_tables()
+
+      reads = fn change ->
+        elements =
+          for e <- input.elements do
+            if e.key =~ "OrderRepository#findById(",
+              do: change.(%{e | key: String.replace(e.key, "findById", "getReferenceById")}),
+              else: e
+          end
+
+        input = %{input | elements: elements}
+
+        for {"OrderRepository#getReferenceById" <> _, table, a} <-
+              data_links(analyze(input), input, "reads"),
+            do: {table, a["runs"]}
+      end
+
+      assert reads.(& &1) == [{"shop.orders", "possible"}]
+
+      own = &%{&1 | attributes: Map.delete(&1.attributes, "inherited")}
+      assert reads.(own) == [{"shop.orders", nil}]
+    end
+
     test "writes tell what they do, and inherited methods to which object" do
       input = shop_with_tables()
 

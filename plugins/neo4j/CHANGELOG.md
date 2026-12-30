@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Cypher that a caller in another JAR of the map gives is found.
 - The Cypher of a call of a branch (`eu ? a : b`),
   a lambda, a method's result, a field, a collection or a call through an
   interface or an inherited method is found as well, not only one that is

@@ -165,7 +165,8 @@ defmodule SdmapSpring.Data do
 
   @typedoc """
   What an artifact has for `through_daos/6`: the accesses whose entity its code
-  leaves `open`, the `calls` of its methods, the `homes` whose tables it uses, what
+  leaves `open`, the `calls` of its methods, those of them on interfaces of other
+  artifacts (`foreign`), which may be repositories, the `homes` whose tables it uses, what
   is `stored` in the tables of each, and the `bases` of its repositories
   (`SdmapSpring.RepositoryBase`). It goes from process to process, so a method is
   only its ID.
@@ -173,6 +174,7 @@ defmodule SdmapSpring.Data do
   @type found :: %{
           open: [tuple()],
           calls: [tuple()],
+          foreign: [tuple()],
           homes: [String.t()],
           stored: [map()],
           bases: [RepositoryBase.t()]
@@ -290,6 +292,7 @@ defmodule SdmapSpring.Data do
     found = %{
       open: results |> Enum.flat_map(& &1.open) |> Enum.uniq() |> Enum.map(&by_id/1),
       calls: Enum.map(hd(results).calls, &by_id/1),
+      foreign: Enum.map(hd(results).foreign, &by_id/1),
       homes: Enum.map(homes, fn {home, _} -> home.id end),
       stored: Enum.map(results, & &1.stored),
       bases: bases
@@ -300,8 +303,9 @@ defmodule SdmapSpring.Data do
 
   @doc """
   The accesses that the methods of the artifacts make through generic DAOs and
-  services (`SdmapSpring.Daos`), for `join/2`, and the warnings of them, for each of
-  `groups` (`SdmapSpring.Java.together/2`).
+  services (`SdmapSpring.Daos`), or with the methods of Spring Data on a repository of
+  another artifact, for `join/2`, and the warnings of them, for each of `groups`
+  (`SdmapSpring.Java.together/2`).
   The generic class, the one that binds the entity and the caller may each be in
   another artifact, so what is known of all is found once, and a group adds only its
   own classes. `found` has by source what `analyze/8` found in each artifact, and
@@ -316,7 +320,7 @@ defmodule SdmapSpring.Data do
           SdmapJavaFlow.Classes.in_fields()
         ) :: [{[{String.t(), Element.t(), String.t(), map()}], [Diagnostic.t()]}]
   def through_daos(base, groups, found, elements, links, injected) do
-    if Enum.all?(found, fn {_, one} -> one.open == [] end) do
+    if Enum.all?(found, fn {_, one} -> one.open == [] and one.foreign == [] end) do
       Enum.map(groups, fn _ -> {[], []} end)
     else
       methods = for e <- elements, e.type == "function", into: %{}, do: {e.id, e}
@@ -325,7 +329,8 @@ defmodule SdmapSpring.Data do
       found =
         for {source, one} <- found, into: %{} do
           open = Enum.map(one.open, method)
-          {source, %{one | open: open, calls: Enum.map(one.calls, method)}}
+          foreign = Enum.map(one.foreign, method)
+          {source, %{one | open: open, calls: Enum.map(one.calls, method), foreign: foreign}}
         end
 
       class_by_id = for e <- elements, e.type == "unit", into: %{}, do: {e.id, e}
@@ -336,7 +341,10 @@ defmodule SdmapSpring.Data do
       classes = Map.values(class_by_id)
       index = Daos.index(java, classes, open, calls, injected, Java.versions(base))
       objects = objects(class_by_id, links, entity_java)
-      ctx = Map.put(objects, :bases, Enum.flat_map(all, & &1.bases))
+      repos = for r <- repositories(java, classes, %{}), r.store == nil, do: {r.class.key, r}
+
+      ctx =
+        Map.merge(objects, %{bases: Enum.flat_map(all, & &1.bases), repositories: Map.new(repos)})
 
       for group <- groups do
         java = Java.view(base, group)
@@ -364,9 +372,12 @@ defmodule SdmapSpring.Data do
         stored <- hd(found).stored,
         ctx = Map.merge(ctx, stored),
         {open, calls} = {Enum.flat_map(found, & &1.open), Enum.flat_map(found, & &1.calls)},
-        access <-
+        foreign = Enum.flat_map(found, & &1.foreign),
+        through =
           Daos.access(index, java, ctx.entities, &entity_argument(java, &1), open, calls),
-        access = through_dao(ctx, by_entity, access),
+        access <-
+          Enum.map(through, &through_dao(ctx, by_entity, &1)) ++
+            Enum.flat_map(foreign, fn {method, call} -> inherited(ctx, method, call) end),
         access <- [access | cascades(ctx, access)],
         uniq: true,
         do: ctx |> with_operations(access) |> without_key()
@@ -421,6 +432,7 @@ defmodule SdmapSpring.Data do
     by_name = Map.new(repos, &{&1.class.key, &1})
     found = Enum.flat_map(classes, &code_access(ctx, &1, by_name, read))
     {queries, found} = Enum.split_with(found, &match?({:query, _, _}, &1))
+    {foreign, found} = Enum.split_with(found, &match?({:foreign, _, _}, &1))
     {code_access, open, calls, projections} = split_found(found)
 
     {access, unresolved_sql} =
@@ -486,7 +498,8 @@ defmodule SdmapSpring.Data do
         repository_warnings(ctx, all) ++ ambiguous ++ Tables.unresolved(unresolved_sql),
       projections: projections,
       open: open,
-      calls: calls
+      calls: calls,
+      foreign: for({:foreign, method, call} <- foreign, do: {method, call})
     }
   end
 
@@ -1192,6 +1205,7 @@ defmodule SdmapSpring.Data do
           |> with_objects(ctx, repo, method, name, events)
           |> put_key(name == "findById" and not overridden?(ctx, repo, name))
           |> found_first(type, name, events)
+          |> on_use(name, is_map_key(method.attributes, "inherited"))
 
         for(table <- repo.tables, do: {type, method, table, attrs}) ++
           property_reads(ctx, repo, method, name)
@@ -1207,6 +1221,13 @@ defmodule SdmapSpring.Data do
        do: Map.put(attrs, "runs", "possible")
 
   defp found_first(attrs, _type, _name, _events), do: attrs
+
+  # These methods of Spring Data return a reference, which reads the table only
+  # when the code uses more of it than its key.
+  defp on_use(attrs, name, true) when name in ~w(getReferenceById getById getOne),
+    do: Map.put(attrs, "runs", "possible")
+
+  defp on_use(attrs, _name, _inherited?), do: attrs
 
   # What a method that Spring Data implements does to which object: its
   # argument for `save` and `delete`, the one with the given key for
@@ -1400,6 +1421,7 @@ defmodule SdmapSpring.Data do
           m = CodeValues.followed(ctx.values, element, m),
           access <-
             inherited_calls(ctx, m, element, by_name) ++
+              foreign_calls(ctx, m, element) ++
               jdbc_calls(m, element) ++
               jdbc_queries(m, element) ++
               jpa_access(jpa?, ctx, m, element) ++
@@ -1496,17 +1518,42 @@ defmodule SdmapSpring.Data do
   # what the method of a custom base class does (`SdmapSpring.RepositoryBase`,
   # heuristic), else, unless a fragment has it, by the name.
   defp inherited_calls(ctx, m, element, repos) do
-    for {kind, {owner, name, _} = call} <- m.sequence,
+    for {kind, {owner, _, _} = call} <- m.sequence,
         kind in [:call, :lambda],
         repo = repos[owner],
         repo != nil,
-        not Enum.any?(repo.methods, &(method_name(&1) == name)),
-        {type, attrs} <- inherited_types(ctx, repo, name),
-        table <- repo.tables,
+        access <- inherited(ctx, element, call, repo, repo.tables),
         uniq: true,
-        do:
-          {type, element, table,
-           Texts.put_places(attrs, Java.call_places(element, call), element)}
+        do: access
+  end
+
+  # The same on a repository of another artifact, with the tables of the caller's.
+  defp inherited(ctx, element, {owner, _, _} = call) do
+    case ctx.repositories do
+      %{^owner => repo} -> inherited(ctx, element, call, repo, ctx.entities[repo.entity] || [])
+      _ -> []
+    end
+  end
+
+  defp inherited(ctx, element, {_, name, _} = call, repo, tables) do
+    own? = Enum.any?(repo.methods, &(method_name(&1) == name))
+
+    for false <- [own?],
+        {type, attrs} <- inherited_types(ctx, repo, name),
+        table <- tables do
+      placed = Texts.put_places(attrs, Java.call_places(element, call), element)
+      {type, element, table, on_use(placed, name, not is_map_key(attrs, "heuristic"))}
+    end
+  end
+
+  # The calls that may be on a repository of another artifact.
+  defp foreign_calls(%{java: java}, m, element) do
+    for {kind, {owner, _, _} = call} <- m.sequence,
+        kind in [:call, :lambda],
+        not is_map_key(java.classes, owner),
+        match?(%{attributes: %{"kind" => "interface"}}, java.types[owner]),
+        uniq: true,
+        do: {:foreign, element, call}
   end
 
   # A base class's interface is implemented by a class of the artifact

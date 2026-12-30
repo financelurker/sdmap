@@ -243,7 +243,7 @@ defmodule SdmapSpring.ValidationTest do
       mvc?: true
     }
 
-    found = WebAspects.analyze(java, Java.classes(java), fn _ -> :error end, [served], [])
+    found = WebAspects.analyze(java, Java.classes(java), [], fn _ -> :error end, [served], [])
 
     for l <- found.links,
         do: assert(%{"mechanism" => "pipeline", "stage" => "handling"} = l.attributes)

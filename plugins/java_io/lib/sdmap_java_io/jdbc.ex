@@ -35,7 +35,7 @@ defmodule SdmapJavaIo.Jdbc do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{Addresses, ClassFile}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Others}
   alias SdmapJavaFlow.{CallPlaces, Reaching, Texts}
   alias SdmapJavaIo.Analyzer
   alias SdmapSdk.{Analyzer.Contribution, Link}
@@ -82,7 +82,10 @@ defmodule SdmapJavaIo.Jdbc do
   end
 
   @impl true
-  def analyze(input) do
+  def analyze(input),
+    do: Others.with_reader(input.elements, input.read, &analyze(input, &1))
+
+  defp analyze(input, others) do
     by_id = Map.new(input.elements, &{&1.id, &1})
 
     callers =
@@ -90,7 +93,7 @@ defmodule SdmapJavaIo.Jdbc do
 
     results =
       for {artifact, using, classes} <- Analyzer.using(input, &(statements(&1) != [])),
-          found = found(artifact, using, classes, input, by_id, callers),
+          found = found(artifact, using, classes, {input, others}, by_id, callers),
           {home, ns} <- SdmapSql.homes(artifact, input.elements),
           do: contribution(found, home, ns, tables(artifact, ns, input, by_id))
 
@@ -127,8 +130,8 @@ defmodule SdmapJavaIo.Jdbc do
   ## The statements
 
   # What the statements say: `{method, place, fact}`.
-  defp found(artifact, using, classes, input, by_id, callers) do
-    case Analyzer.archive(artifact, classes, by_id, input.read) do
+  defp found(artifact, using, classes, {input, others}, by_id, callers) do
+    case Analyzer.archive(artifact, classes, by_id, input.read, others) do
       {:ok, archive} ->
         texts = Analyzer.texts(archive, callers, fn _ -> false end, &gives/1)
 

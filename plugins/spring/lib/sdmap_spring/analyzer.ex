@@ -185,7 +185,7 @@ defmodule SdmapSpring.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapAspectJ.LoadTime
-  alias SdmapJavaArchive.{Addresses, ClassFile, Containers, Descriptor, Properties, Zip}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Containers, Descriptor, Others, Properties, Zip}
   alias SdmapJavaFlow.Texts
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options, Parallel}
   alias SdmapSpec.{Contract, PatternPairs}
@@ -233,7 +233,8 @@ defmodule SdmapSpring.Analyzer do
     Views,
     War,
     Web,
-    WebAspects
+    WebAspects,
+    WebParts
   }
 
   alias SdmapSpringConfig, as: Config
@@ -383,7 +384,10 @@ defmodule SdmapSpring.Analyzer do
   @impl true
   def analyze(input) do
     limits = Zip.limits(input.options)
+    Others.with_reader(input.elements, input.read, limits, &analyze(input, limits, &1))
+  end
 
+  defp analyze(input, limits, others) do
     artifacts =
       for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
 
@@ -394,6 +398,7 @@ defmodule SdmapSpring.Analyzer do
     bundled = Map.values(Map.take(artifacts, ids))
     applications = ConfigValues.applications(bundled, input.elements, input.read, limits)
     hosts = host_switches(applications, index)
+    web_parts = WebParts.index(applications, &Java.view(base, artifacts[&1]))
     imported = imported_beans(ids, index, input, limits)
 
     results =
@@ -401,7 +406,7 @@ defmodule SdmapSpring.Analyzer do
         source, input, shared ->
           step = &input.progress.(&1, @steps, "steps")
           step.(0)
-          {own, others} = Enum.split_with(imported, &(elem(&1, 0) == source.id))
+          {own, further} = Enum.split_with(imported, &(elem(&1, 0) == source.id))
           applications = Map.get(applications, source.id, [])
 
           java =
@@ -411,9 +416,16 @@ defmodule SdmapSpring.Analyzer do
                 xml_aop: Enum.flat_map(own, &elem(&1, 1).aop)
             }
             |> with_xml_beans(Enum.flat_map(own, &elem(&1, 1).beans))
-            |> with_xml_beans(Enum.flat_map(others, &elem(&1, 1).beans))
+            |> with_xml_beans(Enum.flat_map(further, &elem(&1, 1).beans))
 
-          analyze_artifact(java, input, limits, shared.packaging, applications, step)
+          archive = %{
+            packaging: shared.packaging,
+            applications: applications,
+            others: others,
+            web_parts: web_parts
+          }
+
+          analyze_artifact(java, input, limits, Map.put(archive, :step, step))
       end)
 
     {elements, additions} = results |> Enum.flat_map(& &1.elements) |> elements(input.elements)
@@ -492,7 +504,10 @@ defmodule SdmapSpring.Analyzer do
     callers = CodeValues.callers_of(input.links)
 
     %{
-      base: %{base | java: %{base.java | callers: callers}},
+      base: %{
+        base
+        | java: %{base.java | callers: callers, all: Map.new(input.elements, &{&1.id, &1})}
+      },
       packaging: Enum.filter(input.elements, &(&1.type in ["artifact", "library"]))
     }
   end
@@ -656,7 +671,7 @@ defmodule SdmapSpring.Analyzer do
     end
   end
 
-  defp analyze_artifact(java, input, limits, packaging, applications, step) do
+  defp analyze_artifact(java, input, limits, archive) do
     source = java.artifact.source
     loc = %{"source" => source, "item" => "artifact"}
 
@@ -664,7 +679,7 @@ defmodule SdmapSpring.Analyzer do
          {:ok, entries, _problems} <- Zip.open(bytes, limits, loc) do
       prefix = Zip.classpath_root(java.artifact.attributes["layout"])
 
-      archive = %{
+      own = %{
         bytes: bytes,
         entries: entries,
         by_name: entries |> Enum.reverse() |> Map.new(&{&1.name, &1}),
@@ -672,13 +687,10 @@ defmodule SdmapSpring.Analyzer do
         prefix: prefix,
         loc: loc,
         links: input.links,
-        elements: input.elements,
-        packaging: packaging,
-        applications: applications,
-        step: step
+        elements: input.elements
       }
 
-      build(java, archive)
+      build(java, Map.merge(archive, own))
     else
       {:error, %Diagnostic{} = d} -> %{elements: [], links: [], enrichments: [], diagnostics: [d]}
     end
@@ -837,7 +849,10 @@ defmodule SdmapSpring.Analyzer do
 
     clients = Enum.map(clients, &with_clients(&1, java, http_clients))
     handlers = for {_, links} <- endpoints, l <- links, into: MapSet.new(), do: l.from
-    facts = Views.facts(java, classes, handlers, &class_bytes(archive, &1))
+
+    {web_parts, unsure} = web_parts(java, archive, served)
+    with_parts = %{java | conditional: MapSet.union(java.conditional, unsure)}
+    facts = Views.facts(java, classes ++ web_parts, handlers, &class_bytes(archive, &1))
     {forwarded, forwards} = forwards(java, served, facts)
 
     file_access = Resources.analyze(java, classes, code, resources, values)
@@ -893,8 +908,9 @@ defmodule SdmapSpring.Analyzer do
 
     web_aspects =
       WebAspects.analyze(
-        java,
+        with_parts,
         classes,
+        web_parts,
         &class_bytes(archive, &1),
         Enum.map(served, &elem(&1, 2)),
         war_filters
@@ -2338,6 +2354,18 @@ defmodule SdmapSpring.Analyzer do
   end
 
   # An EAR holds its classes in its modules.
+  # What the other artifacts of the application have for the endpoints, if any.
+  defp web_parts(_java, _archive, []), do: {[], MapSet.new()}
+
+  defp web_parts(java, archive, _served) do
+    applications = for {application, _files} <- archive.applications, do: application
+    WebParts.of_others(archive.web_parts, java.artifact.source, applications)
+  end
+
+  defp class_bytes(%{loc: %{"source" => own}} = archive, %{source: other} = class)
+       when other != own,
+       do: archive.others.(class)
+
   defp class_bytes(archive, class) do
     case archive.prefix do
       nil -> {:error, :no_classes}
