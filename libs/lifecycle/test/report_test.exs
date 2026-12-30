@@ -63,10 +63,10 @@ defmodule SdmapLifecycle.ReportTest do
     assert report(orders, orders, ~w(GET DELETE SQL PUT POST)) == [
              {"accesses",
               [
-                "- create or update: POST (stays even if an exception follows, App.java:9)",
+                "- create or update: POST (stays even if an error follows, App.java:9)",
                 "- update: PUT (possible)",
-                "- delete: DELETE (possible: an exception always follows, App.java:7)",
-                "- delete: GET (possible: an exception always follows, App.java:7; what was written stays)",
+                "- delete: DELETE (possible: an error always follows, App.java:7)",
+                "- delete: GET (possible: an error always follows, App.java:7; what was written stays)",
                 "- read: GET",
                 "- writes, kind not known: SQL"
               ]}

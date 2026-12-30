@@ -48,7 +48,8 @@ defmodule SdmapLifecycle.State do
             limits: nil,
             open: nil,
             unstored: %{},
-            wrote: %{}
+            wrote: %{},
+            failed: nil
 
   @type t :: %__MODULE__{}
 
@@ -372,7 +373,8 @@ defmodule SdmapLifecycle.State do
       limits: one.limits || other.limits,
       open: one.open || other.open,
       unstored: Map.merge(one.unstored, other.unstored),
-      wrote: Map.merge(one.wrote, other.wrote, fn _, a, b -> MapSet.union(a, b) end)
+      wrote: Map.merge(one.wrote, other.wrote, fn _, a, b -> MapSet.union(a, b) end),
+      failed: one.failed || other.failed
     }
   end
 

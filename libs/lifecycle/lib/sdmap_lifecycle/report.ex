@@ -373,7 +373,7 @@ defmodule SdmapLifecycle.Report do
   defp stays(%{"stays" => _, "reason" => "rejected"}, _access), do: ["what was written stays"]
 
   defp stays(%{"stays" => at}, access),
-    do: ["stays even if an exception follows" <> place(at, access)]
+    do: ["stays even if an error follows" <> place(at, access)]
 
   defp stays(_found, _access), do: []
 
@@ -387,7 +387,7 @@ defmodule SdmapLifecycle.Report do
     "outside" => "code outside the map gets the object",
     "transaction" => "in a transaction that only reads or may be rolled back",
     "recursion" => "the code calls itself",
-    "rejected" => "an exception always follows",
+    "rejected" => "an error always follows",
     "size" => "the code is too large to follow",
     "unsaved" => "no save of this value was found"
   }

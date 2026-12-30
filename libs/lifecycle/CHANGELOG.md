@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- What surely happens is told of entries that end without an exception and do not answer
+  with an error. What is written on a way with an error answer is possible, and stays.
 - An access that the analyzer is not sure of is only possible.
 - A call of an interface or abstract method is followed like a direct one
   where the map knows the object and it runs one method, such as a service

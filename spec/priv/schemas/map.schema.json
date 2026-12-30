@@ -631,6 +631,7 @@
         "of": {"$ref": "#/$defs/flow_value"},
         "same_as": {"$ref": "#/$defs/flow_value"},
         "throws_if": {"$ref": "#/$defs/flow_test"},
+        "outcome": {"const": "error"},
         "objects": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/flow_value"}},
         "receives": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_value"}},
         "arguments": {

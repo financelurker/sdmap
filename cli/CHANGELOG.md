@@ -132,6 +132,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   round the call or at the step.
 
 ### Changed
+
+- An answer with an error (`sendError`, `ResponseEntity.notFound()`) counts as an error:
+  a dataset says what surely happens without one, and what stays although one follows.
 - `sdmap query` and the diagrams show what a query of JPA reads or writes where it
   is executed. One of several queries, such as
   `(all ? em.createQuery(a) : em.createQuery(b)).executeUpdate()`, has the

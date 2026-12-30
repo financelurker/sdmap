@@ -119,7 +119,7 @@ defmodule SdmapJar.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJar.{Across, Files, Handed, Kept, Lambdas, LoadTime, Woven}
+  alias SdmapJar.{Across, Answers, Files, Handed, Kept, Lambdas, LoadTime, Woven}
 
   alias SdmapJavaArchive.{
     Applications,
@@ -1761,7 +1761,7 @@ defmodule SdmapJar.Analyzer do
           "property" => property(method.property),
           "fluent" => fluent(method, chains),
           "stores" => stores(method),
-          "control_flow" => method.control_flow,
+          "control_flow" => Answers.mark(method, class, returns),
           "steps" => steps(method.control_flow)
         })
     )

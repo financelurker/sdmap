@@ -74,7 +74,7 @@ defmodule SdmapLifecycle.Plan do
 
   @spec new(Element.t(), Model.t()) :: t()
   def new(%Element{id: id} = function, model) do
-    flow = function.attributes["control_flow"] || %{"nodes" => [], "edges" => []}
+    flow = answering(function.attributes["control_flow"] || %{"nodes" => [], "edges" => []})
     nodes = Enum.with_index(flow["nodes"], &{&2, &1})
     next = Enum.group_by(flow["edges"], & &1["from"])
     steps = Map.get(model.steps, id, [])
@@ -129,6 +129,30 @@ defmodule SdmapLifecycle.Plan do
       undoes?: Enum.any?(nodes, fn {i, node} -> is_map_key(handlers, i) and calls?(node) end)
     }
   end
+
+  # The error answer in `try { response.sendError(503); } catch (Exception e) {}`:
+  # what follows an exception of it follows the error answer.
+  defp answering(%{"regions" => [_ | _] = regions} = flow) do
+    at = List.to_tuple(flow["nodes"])
+    failed? = &match?(%{"kind" => "call", "outcome" => "error"}, elem(at, &1))
+    passes? = &(elem(at, &1)["kind"] != "throw" and not calls?(elem(at, &1)))
+
+    {own, others} =
+      Enum.split_with(regions, fn %{"nodes" => inside} ->
+        Enum.any?(inside, failed?) and Enum.all?(inside, &(failed?.(&1) or passes?.(&1)))
+      end)
+
+    edges =
+      for r <- own,
+          i <- r["nodes"],
+          failed?.(i),
+          i != r["handler"],
+          do: %{"from" => i, "to" => r["handler"]}
+
+    %{flow | "regions" => others, "edges" => flow["edges"] ++ edges}
+  end
+
+  defp answering(flow), do: flow
 
   defp calls?(%{"kind" => "call"} = node),
     do: node["constructor"] != true and node["standard_library"] != true
@@ -229,8 +253,22 @@ defmodule SdmapLifecycle.Plan do
 
   defp going_on(regions, nodes, next, id, model) do
     accesses = Map.get(model.accesses, id, [])
-    ends = for {i, %{"kind" => "return"}} <- nodes, do: i
-    back = for {from, edges} <- next, %{"to" => to} <- edges, do: {to, from}
+    # A way that answers with an error ends as one that throws. What a function
+    # returns to other code is no answer.
+    failed =
+      for {i, %{"outcome" => "error"} = node} <- nodes,
+          node["kind"] == "call" or id in model.answering,
+          into: %{},
+          do: {i, true}
+
+    ends = for {i, %{"kind" => "return"}} <- nodes, not is_map_key(failed, i), do: i
+
+    back =
+      for {from, edges} <- next,
+          not is_map_key(failed, from),
+          %{"to" => to} <- edges,
+          do: {to, from}
+
     thrown = for r <- regions, i <- r["nodes"] || [], do: {r["handler"], i}
     ways = Enum.group_by(thrown ++ back, &elem(&1, 0), &elem(&1, 1))
     on = Origins.leading(Enum.flat_map(accesses, & &1.nodes) ++ ends, ways)

@@ -517,6 +517,90 @@ defmodule SdmapLifecycleTest do
     end
   end
 
+  describe "an answer with an error" do
+    defp written(steps, more \\ %{}, opts \\ []) do
+      {usage, needs} = TestMap.usage(Map.put(more, :main, [{:find, :a} | steps]), opts)
+      {usage["accesses"] -- [access(["read"])], usage["fields"], needs}
+    end
+
+    defp in_a_transaction(find, _table) do
+      attributes = %{"aspect" => %{"concerns" => ["transaction"]}}
+      aspect = Element.new("component", "app", "x.Tx", name: "Tx", attributes: attributes)
+      %{id: main} = TestMap.function(%{find | key: "x.App"}, "main")
+      {[aspect], [Link.new("intercepts", aspect.id, main, %{"phase" => "around"})]}
+    end
+
+    test "is no end of the entry: what the other ways do is sure" do
+      for refused <- [[:refuse], [:fail, :return], [{:call, :no, :a}, :return]] do
+        no = %{no: [{:call, :more, :given}], more: [:fail]}
+        steps = [{:hidden, refused, []}, {:save, :a}]
+        assert {[write], _, _} = written(steps, no)
+        assert write == access(["update"])
+      end
+    end
+
+    test "is a value like any other for whoever calls a function that returns one" do
+      {[write], _, _} = written([{:call, :no, :a}, {:save, :a}], %{no: [:refuse]})
+      assert write == access(["update"])
+    end
+
+    test "is an end like any other for whoever calls the function, also where it catches" do
+      {writes, _, _} =
+        written([{:call, :try, :a}], %{try: [{:try, [{:save, :given}], [:refuse]}]})
+
+      assert [%{"runs" => "possible"}] = writes
+
+      # So it is of an entry that other code calls too.
+      again = %{again: [{:call, :main, :given}]}
+      {writes, _, _} = written([{:try, [{:save, :a}], [:refuse]}], again)
+      assert [%{"runs" => "possible"}] = writes
+    end
+
+    test "may be all that a handler gives" do
+      for handler <- [[:refuse], [:fail], [{:try, [:fail], []}]] do
+        assert {[write], _, _} = written([{:try, [{:save, :a}], handler}])
+        assert write == access(["update"])
+      end
+
+      # Another exception there is caught too, and the entry goes on.
+      handler = [{:try, [{:hidden, [:throw], []}, :fail], []}]
+      assert {[%{"runs" => "possible"}], _, _} = written([{:try, [{:save, :a}], handler}])
+    end
+
+    test "leaves what was written, also in a transaction" do
+      for more <- [[], [more: &in_a_transaction/2]] do
+        {writes, _, _} = written([{:save, :a}, {:hidden, [:fail, :return], []}], %{}, more)
+        assert [%{"stays" => %{"function" => "main"}} = write] = writes
+        refute write["runs"]
+      end
+    end
+
+    test "does not end the function: what comes after it stays too" do
+      {writes, _, _} = written([{:hidden, [:fail], []}, {:save, :a}])
+      assert [%{"stays" => _} = write] = writes
+      refute write["runs"]
+    end
+
+    test "shows what only runs with it as possible, with the change" do
+      pay = [{:set, :a, "PAID"}, {:save, :a}]
+      {writes, [field], needs} = written([{:if, :a, :in, ["NEW"], [:fail | pay], []}])
+      assert [%{"runs" => "possible", "reason" => "rejected", "stays" => _}] = writes
+      assert [%{"runs" => "possible", "reason" => "rejected", "to" => to}] = field["changes"]
+      assert to == status("PAID")
+      # Without an error, it was another one before.
+      assert [%{"dataset" => "orders", "not_in" => [new]}] = needs
+      assert new == status("NEW")
+    end
+
+    test "of an entry that gives no other leaves nothing sure" do
+      for steps <- [[{:save, :a}, :refuse], [{:save, :a}, :fail]] do
+        {accesses, _, _} = written(steps)
+        assert [%{"operations" => ["read"]}, %{"reason" => "rejected", "stays" => _}] = accesses
+        assert Enum.all?(accesses, &(&1["runs"] == "possible"))
+      end
+    end
+  end
+
   describe "an exception after a write" do
     defp stays(kinds, function, line),
       do: Map.put(access(kinds), "stays", %{"function" => function, "line" => line})

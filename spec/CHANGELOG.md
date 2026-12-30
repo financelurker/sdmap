@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `outcome: "error"` on a `call` or `return` of a `control_flow`: there, the handler of
+  a request answers with an error.
 - Technology `reactor`: sinks of Project Reactor in memory, through which code hands elements
   to the functions of a `Flux` or `Mono`.
 - `SdmapSpec.Contract.http_namespace/1`: the service that the host of a URL names. `localhost`
@@ -162,6 +164,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An entry that answers with an error counts as one that ends with an exception, for
+  `runs`, `stays`, `needs` and the reason `rejected` of the data lifecycle.
 - `heuristic: true` says that the analyzer is not sure of a link, since the input does
   not tell it. A link that the code tells, however it is assembled, does not carry it.
 - A `listens` link may have `runs: possible`, where the framework gives each message to
