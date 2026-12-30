@@ -13,23 +13,25 @@ defmodule SdmapJavaArchive.Passed do
 
   @doc """
   The parameters in `found`, or pairs of one and a fact about it, with those
-  that methods of `classes` pass to one of them, over any number of methods.
-  It grows with the calls that pass a parameter, for each different fact.
+  that methods pass to one of them, over any number of methods, as `passing/1`
+  tells of one or several sets of classes. It grows with the calls that pass a
+  parameter, for each different fact.
   """
-  @spec on([parameter() | {parameter(), term()}], [map()]) :: MapSet.t()
-  def on([], _classes), do: MapSet.new()
-
-  def on(found, classes) do
-    passing =
-      for class <- classes,
-          %{control_flow: %{"nodes" => nodes}} = method <- class.methods,
-          %{"method" => key, "from" => from} = node when is_list(from) <- nodes,
-          is_binary(key) and not is_map_key(node, "lambda"),
-          {%{"parameter" => n}, at} <- Enum.with_index(from),
-          do: {{key, at}, {"#{class.name}##{method.name}#{method.descriptor}", n}}
-
+  @spec on([parameter() | {parameter(), term()}], [{parameter(), parameter()}]) :: MapSet.t()
+  def on(found, passing) do
     passing = Enum.group_by(passing, &elem(&1, 0), &elem(&1, 1))
     found |> follow(passing, %{}) |> Map.keys() |> MapSet.new()
+  end
+
+  @doc "Each parameter that a call gets with the one of its caller that it passes on."
+  @spec passing([map()]) :: [{parameter(), parameter()}]
+  def passing(classes) do
+    for class <- classes,
+        %{control_flow: %{"nodes" => nodes}} = method <- class.methods,
+        %{"method" => key, "from" => from} = node when is_list(from) <- nodes,
+        is_binary(key) and not is_map_key(node, "lambda"),
+        {%{"parameter" => n}, at} <- Enum.with_index(from),
+        do: {{key, at}, {"#{class.name}##{method.name}#{method.descriptor}", n}}
   end
 
   defp follow([], _passing, seen), do: seen

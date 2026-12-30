@@ -47,7 +47,7 @@ defmodule SdmapJar.Kept do
   """
   @type entry ::
           {:lambda, String.t(), Hierarchy.ref()}
-          | {:object, String.t(), :itself | :element}
+          | {:object, String.t(), :itself | :element | {:held, String.t()}}
           | {:held, Hierarchy.ref()}
 
   @typedoc """
@@ -58,7 +58,8 @@ defmodule SdmapJar.Kept do
   @type t :: %{
           fields: %{{String.t(), String.t()} => [entry()]},
           returns: %{String.t() => [entry() | {:field, {String.t(), String.t()}}]},
-          parameters: %{{String.t(), non_neg_integer()} => [use()]}
+          parameters: %{{String.t(), non_neg_integer()} => [use()]},
+          on_parameters: tuple()
         }
 
   @typedoc """
@@ -85,9 +86,12 @@ defmodule SdmapJar.Kept do
   @to_run ["run()V", "call()Ljava/lang/Object;", "get()Ljava/lang/Object;"]
   @max_depth 4
 
-  @doc "What the methods of `classes` keep, return and call."
-  @spec read([map()], Hierarchy.t()) :: t()
-  def read(classes, hierarchy) do
+  @doc """
+  What the methods of `classes` keep, return and call, with the parameters that
+  they pass on (see `SdmapJavaArchive.Passed.passing/1`).
+  """
+  @spec read([map()], Hierarchy.t(), [{Passed.parameter(), Passed.parameter()}]) :: t()
+  def read(classes, hierarchy, passing) do
     own = MapSet.new(classes, & &1.name)
 
     facts =
@@ -102,15 +106,68 @@ defmodule SdmapJar.Kept do
     passed =
       for {at, entry} <- grouped[:passed] || [],
           {field, how} <- stores[at] || [],
-          entry <- as(entry, how, hierarchy),
+          entry <- as(entry, how),
           do: {field, entry}
+
+    on_parameters =
+      {grouped[:calls] || [], grouped[:given] || [], passing}
 
     %{
       fields: by_key((grouped[:kept] || []) ++ passed),
       returns: by_key(grouped[:returns]),
-      parameters:
-        by_key((grouped[:calls] || []) ++ Enum.to_list(Passed.on(grouped[:given] || [], classes)))
+      parameters: uses(on_parameters, own),
+      on_parameters: on_parameters
     }
+  end
+
+  # What the methods do with their parameters, those of the classes `own` with
+  # the methods that they pass them to.
+  defp uses({calls, given, passing}, own) do
+    calls = for {at, {type, signature}} <- calls, type not in own, do: {at, signature}
+    given = for {at, {class, type}} <- given, class not in own, do: {at, {:given, type}}
+    by_key(calls ++ Enum.to_list(Passed.on(given, passing)))
+  end
+
+  @doc """
+  What several sources keep, together: a parameter that a method passes to one of
+  another source is followed there. `names` are the classes of all of them.
+  """
+  @spec merge([t()], MapSet.t(String.t())) :: t()
+  def merge(all, names) do
+    join = fn part ->
+      by_key(for kept <- all, {at, found} <- kept[part], one <- found, do: {at, one})
+    end
+
+    on_parameters =
+      List.to_tuple(for i <- 0..2, do: Enum.flat_map(all, &elem(&1.on_parameters, i)))
+
+    %{
+      fields: join.(:fields),
+      returns: join.(:returns),
+      parameters: uses(on_parameters, names),
+      on_parameters: on_parameters
+    }
+  end
+
+  @doc """
+  The fields that keep, and the keys of the methods that return, an object of one
+  of the `classes`.
+  """
+  @spec giving(t(), MapSet.t(String.t())) :: MapSet.t({String.t(), String.t()} | String.t())
+  def giving(kept, classes) do
+    fields = giving(kept.fields, fn _field -> false end, classes)
+    MapSet.union(fields, giving(kept.returns, &(&1 in fields), classes))
+  end
+
+  defp giving(given, field?, classes) do
+    for {at, entries} <- given,
+        Enum.any?(entries, fn
+          {:object, class, _how} -> class in classes
+          {:field, field} -> field?.(field)
+          _ -> false
+        end),
+        into: MapSet.new(),
+        do: at
   end
 
   defp by_key(pairs) do
@@ -155,6 +212,10 @@ defmodule SdmapJar.Kept do
         do: target
   end
 
+  # An object that the object of a library got as a value of a type.
+  defp held_code({:object, class, {:held, type}}, _as, hierarchy),
+    do: Hierarchy.handed(hierarchy, class, type)
+
   defp held_code(_entry, _as, _hierarchy), do: []
 
   @doc """
@@ -183,6 +244,7 @@ defmodule SdmapJar.Kept do
     do: Enum.flat_map(@to_run, &method(hierarchy, class, &1))
 
   defp given_code({:held, _target}, _as, _hierarchy), do: []
+  defp given_code({:object, _class, {:held, _type}}, _as, _hierarchy), do: []
 
   # The objects that a method puts into a collection of its own.
   defp elements(%{"node" => i} = value, ctx, depth)
@@ -255,6 +317,7 @@ defmodule SdmapJar.Kept do
     do: if(signature == name <> descriptor, do: [target], else: [])
 
   defp target({:held, _target}, _ref, _place), do: []
+  defp target({:object, _class, {:held, _type}}, _ref, _place), do: []
 
   defp target({:object, class, _how}, {_, name, descriptor}, place),
     do: method(place.hierarchy, class, name <> descriptor)
@@ -302,6 +365,7 @@ defmodule SdmapJar.Kept do
     do: kept.fields |> Map.get(field, []) |> Enum.filter(&how?(&1, how))
 
   # A call on a collection reaches none of its elements.
+  defp how?({:object, _class, {:held, _type}}, _asked), do: true
   defp how?({:object, _class, how}, asked), do: how == asked
   defp how?(_lambda, _asked), do: true
 
@@ -378,20 +442,20 @@ defmodule SdmapJar.Kept do
 
   defp registered(value, type, field, ctx) do
     for entry <- made(value, ctx, @max_depth),
-        held <- as(entry, {:held, type}, ctx.hierarchy),
+        held <- as(entry, {:held, type}),
         do: {:kept, field, held}
   end
 
   # A kept entry as a field has it: an element of it, or the code that the
   # object in it holds, which it got as a parameter of a type.
-  defp as(entry, :itself, _hierarchy), do: [entry]
-  defp as(entry, :element, _hierarchy), do: [element(entry)]
-  defp as({:lambda, _signature, target}, {:held, _type}, _hierarchy), do: [{:held, target}]
+  defp as(entry, :itself), do: [entry]
+  defp as(entry, :element), do: [element(entry)]
+  defp as({:lambda, _signature, target}, {:held, _type}), do: [{:held, target}]
 
-  defp as({:object, class, :itself}, {:held, type}, hierarchy),
-    do: for(target <- Hierarchy.handed(hierarchy, class, type), do: {:held, target})
+  defp as({:object, class, :itself}, {:held, _type} = held),
+    do: [{:object, class, held}]
 
-  defp as(_entry, {:held, _type}, _hierarchy), do: []
+  defp as(_entry, {:held, _type}), do: []
 
   # The arguments of a call with the types of the parameters.
   defp typed(%{"method" => key, "from" => from}) do
@@ -441,14 +505,14 @@ defmodule SdmapJar.Kept do
       for %{"kind" => "call", "method" => key, "on" => %{"parameter" => n}} <- nodes,
           [type, signature] = String.split(key, "#", parts: 2),
           type not in own,
-          do: {:calls, {self, n}, signature}
+          do: {:calls, {self, n}, {type, signature}}
 
     given =
       for %{"kind" => kind, "method" => key, "from" => _} = node <- nodes,
           kind in ["call", "create"] and not is_map_key(node, "lambda"),
           {%{"parameter" => n}, type} <- typed(node),
           class(key) not in own and type != "java.lang.Object",
-          do: {:given, {self, n}, {:given, type}}
+          do: {:given, {self, n}, {class(key), type}}
 
     called ++ given
   end
@@ -503,7 +567,7 @@ defmodule SdmapJar.Kept do
 
       for {entries, type} <- [{on, class(key)} | given],
           entry <- entries,
-          held <- as(entry, {:held, type}, ctx.hierarchy),
+          held <- as(entry, {:held, type}),
           do: held
     else
       []
@@ -517,6 +581,7 @@ defmodule SdmapJar.Kept do
       class(key) =~
         ~r/^java\.util\.(concurrent\.)?[A-Za-z]*(Collections?|Deque|List|Map|Queue|Set)$/
 
+  defp element({:object, _class, {:held, _type}} = held), do: held
   defp element({:object, class, _how}), do: {:object, class, :element}
   defp element(lambda), do: lambda
 end

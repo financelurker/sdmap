@@ -7,13 +7,16 @@ defmodule SdmapJavaArchive.ConcurrentTest do
   # Counts the calls of the functions of the module, in every process.
   use ExUnit.Case, async: false
 
-  alias SdmapJavaArchive.{Concurrent, Hierarchy}
+  alias SdmapJavaArchive.{Concurrent, Hierarchy, Passed}
 
   @submit "(Ljava/lang/Runnable;)Ljava/util/concurrent/Future;"
   @join "java.util.concurrent.CompletableFuture#join()Ljava/lang/Object;"
 
+  defp read(classes),
+    do: Concurrent.read(classes, Hierarchy.new(classes), Passed.passing(classes))
+
   defp mark(nodes) do
-    known = Concurrent.read([], Hierarchy.new([]))
+    known = read([])
     Concurrent.mark(%{"nodes" => nodes}, known)["nodes"]
   end
 
@@ -45,7 +48,7 @@ defmodule SdmapJavaArchive.ConcurrentTest do
     future = "Lcom/google/common/util/concurrent/ListenableFuture;"
     guava = "com.google.common.util.concurrent."
     stub = %{name: "o.Stub", super: "java.lang.Object", interfaces: [], access: ["public"]}
-    known = Concurrent.read([Map.put(stub, :methods, [])], Hierarchy.new([]))
+    known = read([Map.put(stub, :methods, [])])
     lambda = call("o.A#lambda$0()V", %{"lambda" => true})
     ask = call("o.Stub#ask()" <> future, %{})
     get = call(guava <> "ListenableFuture#get()Ljava/lang/Object;", %{"on" => %{"node" => 0}})
@@ -103,7 +106,7 @@ defmodule SdmapJavaArchive.ConcurrentTest do
       ]
     end
 
-    known = Concurrent.read(chain.(50), Hierarchy.new([]))
+    known = read(chain.(50))
     create = %{"kind" => "create", "class" => "o.Task", "method" => "o.Task#<init>()V"}
     first = call("o.A#m1(Ljava/lang/Runnable;)V", %{"from" => [%{"node" => 0}]})
 
@@ -113,16 +116,67 @@ defmodule SdmapJavaArchive.ConcurrentTest do
     count = fn n ->
       classes = chain.(n)
 
-      SdmapTest.CallCount.total([Concurrent, SdmapJavaArchive.Passed], fn ->
-        Concurrent.read(classes, Hierarchy.new([]))
+      SdmapTest.CallCount.total([Concurrent, Passed], fn ->
+        read(classes)
       end)
     end
 
     assert count.(200) < 2.5 * count.(100)
   end
 
+  test "what starts beside a method is found in the classes of several sources" do
+    class = fn name, super, methods ->
+      %{name: name, super: super, interfaces: [], access: ["public"], methods: methods}
+    end
+
+    method = fn name, nodes ->
+      %{name: name, descriptor: "(Ljava/lang/Runnable;)V", control_flow: %{"nodes" => nodes}}
+    end
+
+    given = %{"from" => [%{"parameter" => 0}]}
+
+    core = [
+      class.("o.Job", "java.lang.Thread", []),
+      class.("o.Pool", "java.lang.Object", [
+        method.("later", [submit("java.util.concurrent.ExecutorService")])
+      ])
+    ]
+
+    web = [
+      class.("w.Mail", "o.Job", []),
+      class.("w.Web", "java.lang.Object", [
+        method.("own", [call("o.Pool#later(Ljava/lang/Runnable;)V", given)])
+      ])
+    ]
+
+    one = read(web)
+
+    all =
+      Concurrent.merge([one, read(core)], Hierarchy.new(web ++ core), Passed.passing(web ++ core))
+
+    more = Concurrent.more(all, one)
+
+    marks = fn nodes ->
+      %{"nodes" => nodes} =
+        %{"nodes" => nodes} |> Concurrent.mark(one) |> Concurrent.again(all, more)
+
+      Enum.map(nodes, &Map.take(&1, ["parallel", "waits_for"]))
+    end
+
+    mail = %{"kind" => "create", "class" => "w.Mail", "method" => "w.Mail#<init>()V"}
+    on = %{"on" => %{"node" => 0}}
+
+    assert marks.([mail, call("w.Mail#start()V", on), call("w.Mail#join()V", on)]) ==
+             [%{}, %{"parallel" => true}, %{"waits_for" => [1]}]
+
+    # A method that starts what it gets, over two sources.
+    own = call("w.Web#own(Ljava/lang/Runnable;)V", %{"from" => [%{"node" => 0}]})
+    assert marks.([mail, own]) == [%{}, %{"parallel" => true}]
+    assert Concurrent.more(all, all) == MapSet.new()
+  end
+
   test "a flow without nodes stays as it is" do
-    assert Concurrent.mark(nil, Concurrent.read([], Hierarchy.new([]))) == nil
+    assert Concurrent.mark(nil, read([])) == nil
   end
 
   test "marking grows with the nodes" do

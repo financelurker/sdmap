@@ -4,8 +4,9 @@
 #
 # Builds modules-core.jar and modules-web.jar, two modules of one
 # application as plain JARs: the web module calls the core module, extends
-# a class of it, gets a bean of it injected, implements an interface of it
-# and has the repository of an entity of it; the core module reads a table.
+# a class of it, gets a bean of it injected, implements an interface of it,
+# has the repository of an entity of it and hands tasks to threads by classes
+# of it; the core module reads a table.
 # The Spring and JPA types are the placeholders of ../callbacks-app,
 # ../order-app and ../injection-app; they are compiled but not packaged.
 #

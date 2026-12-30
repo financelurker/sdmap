@@ -119,8 +119,8 @@ defmodule SdmapJar.Analyzer do
 
   alias SdmapJar.{Across, Files, Handed, Kept, Lambdas, LoadTime, Woven}
   alias SdmapJavaArchive.{Chains, ClassFile, Concurrent, Constants, Creation, Descriptor}
-  alias SdmapJavaArchive.{Endings, Fields, Hierarchy, Implied, Objects, Properties}
-  alias SdmapJavaArchive.{Reflection, Switches, Weaving, Zip}
+  alias SdmapJavaArchive.{Endings, Fields, Hierarchy, Implied, Objects, Passed}
+  alias SdmapJavaArchive.{Properties, Reflection, Switches, Weaving, Zip}
   alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Link, Options, Parallel}
   alias SdmapSpec.Contract
 
@@ -175,10 +175,11 @@ defmodule SdmapJar.Analyzer do
   defp option_error(key, _value), do: [{"/" <> key, "is not an option of the jar analyzer"}]
 
   # The words of the heap that parses a class, and of the one that analyzes
-  # all of them for each byte of their files, but at most 1.6 GB: an archive
-  # may claim any size.
+  # all of them for each byte of their files, and of the one that joins several
+  # sources for each element, but at most 1.6 GB: an archive may claim any size.
   @class_words 400_000
   @words_per_byte 12
+  @words_per_element 1_500
   @max_words 200_000_000
 
   @impl true
@@ -210,6 +211,8 @@ defmodule SdmapJar.Analyzer do
         end
       )
 
+    diagnostics = Enum.flat_map(results, & &1.diagnostics)
+
     {elements, links} =
       external_in_sources(
         Enum.flat_map(results, & &1.elements),
@@ -218,15 +221,21 @@ defmodule SdmapJar.Analyzer do
 
     {elements, links} =
       case for(%{across: %{} = across} <- results, do: across) do
-        [_, _ | _] = across -> Across.join(elements, links, across)
-        _ -> {elements, links}
+        [_, _ | _] = across ->
+          # As in `make_room/1`: joining, too, replaces much of what is there.
+          room = min(@words_per_element * length(elements), @max_words)
+          Process.flag(:min_heap_size, room)
+          Across.join(elements, links, across)
+
+        _ ->
+          {elements, links}
       end
 
     {:ok,
      %Contribution{
        elements: elements |> Constants.only_final() |> with_steps() |> with_containers(),
        links: links,
-       diagnostics: Enum.flat_map(results, & &1.diagnostics)
+       diagnostics: diagnostics
      }}
   end
 
@@ -451,10 +460,10 @@ defmodule SdmapJar.Analyzer do
 
   # What SdmapJar.Across reads of a source: its classes as the hierarchy
   # needs them, and the calls of each method that it could not resolve.
-  defp across(source, {classes, resolved, gained}) do
+  defp across(source, {classes, resolved, gained, kept, concurrent}) do
     slim =
       for class <- classes do
-        methods = Enum.map(class.methods, &Map.take(&1, [:name, :descriptor, :access]))
+        methods = Enum.map(class.methods, &Map.take(&1, [:name, :descriptor, :access, :property]))
 
         class
         |> Map.take([:name, :kind, :access, :super, :interfaces])
@@ -470,7 +479,14 @@ defmodule SdmapJar.Analyzer do
           into: %{},
           do: {method_key(own), refs}
 
-    %{id: source, classes: slim, open: open}
+    %{
+      id: source,
+      classes: slim,
+      open: open,
+      kept: kept,
+      concurrent: concurrent,
+      uses: Across.uses(classes)
+    }
   end
 
   # The open calls with their places among the calls links of a caller
@@ -916,8 +932,12 @@ defmodule SdmapJar.Analyzer do
     overriding = Hierarchy.overrides(hierarchy)
     code = {resolved, method_calls, hierarchy, Lambdas.read(classes, hierarchy, overriding)}
 
+    passing = Passed.passing(classes)
+    kept = Kept.read(classes, hierarchy, passing)
+    concurrent = Concurrent.read(classes, hierarchy, passing)
+
     {own_methods, gained, lambda_ranks} =
-      own_methods(source, classes, code, class_elements, chains)
+      own_methods(source, classes, code, {class_elements, kept, concurrent}, chains)
 
     inherited_methods =
       for {_ref, {:ok, {class, name, descriptor} = target}} <- resolved,
@@ -973,17 +993,15 @@ defmodule SdmapJar.Analyzer do
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
 
     {elements, Enum.uniq(calls ++ overrides ++ lambdas ++ references ++ copies), warnings ++ cut,
-     {classes, resolved, gained}}
+     {classes, resolved, gained, kept, concurrent}}
   end
 
   # The elements of the methods with code, their control flows resolved,
   # the calls that methods gain (see SdmapJar.Handed) beyond their own, and
   # the lambdas that never run, that they only keep, and that may not run
   # (see SdmapJar.Lambdas).
-  defp own_methods(source, classes, code, class_elements, chains) do
+  defp own_methods(source, classes, code, {class_elements, kept, concurrent}, chains) do
     {resolved, method_calls, hierarchy, lambdas} = code
-    kept = Kept.read(classes, hierarchy)
-    concurrent = Concurrent.read(classes, hierarchy)
 
     for class <- classes, method <- class.methods, reduce: {%{}, %{}, %{}} do
       {elements, gained, lambda_ranks} ->

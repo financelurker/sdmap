@@ -128,6 +128,11 @@ over the classes of all sources (`SdmapJar.Across`):
   method declared there, not an inherited method without code.
 - A method that overrides or implements a method of another source gets
   its `overrides` or `implements` link.
+- An object of a class of another source, or of one that extends such a
+  class, that a method hands to a thread, an executor or another library
+  leads to the methods that run (`new Mail().start()` with `Mail extends
+  Step` and `Step extends Thread` of another module), beside the method where
+  a thread starts them.
 
 A class that several sources hold counts for the first source by id. A
 map with one `jar` source is analyzed as before.
