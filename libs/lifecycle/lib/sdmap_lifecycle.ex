@@ -266,7 +266,8 @@ defmodule SdmapLifecycle do
 
     %{
       link: link,
-      accesses: accesses(state, kept),
+      # What a listener writes before its sender goes on may be in a transaction of the sender.
+      accesses: accesses(state, kept, link.attributes["synchronous"] != true),
       fields: state |> fields(model) |> maybe_lost(loose || %Loose{}),
       needs: needs(state, model)
     }
@@ -318,15 +319,16 @@ defmodule SdmapLifecycle do
 
   defp stored(sure, _dataset, _kinds, _state), do: sure
 
-  defp accesses(state, kept) do
+  defp accesses(state, kept, own?) do
     returned = if state, do: state.accesses, else: %{}
 
     for(
       {{dataset, kinds}, sure} <- returned,
       do: {dataset, kinds, stored(sure, dataset, kinds, state)}
     ) ++
-      for {{dataset, kinds}, place} <- kept,
-          do: {dataset, kinds, {:possible, if(kinds != ["read"], do: {"rejected", place})}}
+      for {{of, kinds}, {place, stays?, _saved}} <- kept,
+          dataset = if(is_tuple(of), do: elem(of, 1), else: of),
+          do: {dataset, kinds, {:kept, if(kinds != ["read"], do: place), stays? and own?}}
   end
 
   # ---- The fields ----
@@ -516,31 +518,35 @@ defmodule SdmapLifecycle do
   defp accesses(found) do
     for {{contract, kinds}, sure} <-
           Enum.group_by(found, &{elem(&1, 0), elem(&1, 1)}, &elem(&1, 2)) do
-      # Of a write that stays after an exception, the reader learns too.
-      kept = Enum.find(sure, &match?({:possible, {"rejected", _}}, &1))
-      base = %{"entry" => contract, "operations" => kinds}
+      {kept, ended} = Enum.split_with(sure, &match?({:kept, _, _}, &1))
+      # Where the entry does not get to its end, only a write that stays counts.
+      stays = for {:kept, place, true} when place != nil <- kept, do: %{"stays" => at(place)}
 
-      if :sure in sure and kept == nil,
-        do: base,
-        else: Map.merge(base, possibly(kept || Enum.min_by(sure, &{&1 == {:possible, nil}, &1})))
+      %{"entry" => contract, "operations" => kinds}
+      |> Map.merge(possibly(runs(ended, kept)))
+      |> Map.merge(List.first(stays) || %{})
     end
     |> Enum.uniq()
     |> Enum.sort_by(&{&1["entry"], &1["operations"]})
   end
+
+  defp runs([], [{:kept, place, _} | _]), do: {:possible, place && {"rejected", place}}
+
+  defp runs(ended, _kept),
+    do: if(:sure in ended, do: :sure, else: Enum.min_by(ended, &{&1 == {:possible, nil}, &1}))
 
   defp possibly(:sure), do: %{}
   defp possibly({:possible, nil}), do: %{"runs" => "possible"}
 
   defp possibly({:possible, why}), do: Map.put(why(why), "runs", "possible")
 
-  defp why({reason, {function, line}}) when function != nil,
-    do: %{
-      "reason" => reason,
-      "at" =>
-        if(line, do: %{"function" => function, "line" => line}, else: %{"function" => function})
-    }
+  defp why({reason, {function, _} = place}) when function != nil,
+    do: %{"reason" => reason, "at" => at(place)}
 
   defp why({reason, _}), do: %{"reason" => reason}
+
+  defp at({function, nil}), do: %{"function" => function}
+  defp at({function, line}), do: %{"function" => function, "line" => line}
 
   defp by_field(found) do
     found

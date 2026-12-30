@@ -48,21 +48,25 @@ defmodule SdmapLifecycle.ReportTest do
   end
 
   test "a dataset tells its accesses in words, writes first" do
+    stays = %{"stays" => %{"function" => @run.id, "line" => 9}}
+
     orders =
       dataset([
         access("GET", ["read"]),
         access("DELETE", ["delete"], because("rejected", %{"runs" => "possible"})),
         access("SQL", []),
         access("PUT", ["update"], %{"runs" => "possible"}),
-        access("POST", ["create", "update"])
+        access("POST", ["create", "update"], stays),
+        access("GET", ["delete"], because("rejected", Map.put(stays, "runs", "possible")))
       ])
 
     assert report(orders, orders, ~w(GET DELETE SQL PUT POST)) == [
              {"accesses",
               [
-                "- create or update: POST",
+                "- create or update: POST (stays even if an exception follows, App.java:9)",
                 "- update: PUT (possible)",
-                "- delete: DELETE (possible: an exception may follow, and what was written stays, App.java:7)",
+                "- delete: DELETE (possible: an exception always follows, App.java:7)",
+                "- delete: GET (possible: an exception always follows, App.java:7; what was written stays)",
                 "- read: GET",
                 "- writes, kind not known: SQL"
               ]}

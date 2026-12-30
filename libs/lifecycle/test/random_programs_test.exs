@@ -92,6 +92,14 @@ defmodule SdmapLifecycle.RandomProgramsTest do
              "#{inspect(kinds)} is not sure"
     end
 
+    # What only comes before an exception is in no run that returns.
+    {before, others} = Enum.split_with(usage["accesses"], &(&1["reason"] == "rejected"))
+    others = Enum.flat_map(others, & &1["operations"])
+
+    for %{"operations" => kinds} <- before, kind <- kinds, kind not in others do
+      refute Enum.any?(returned, fn {_, run} -> kind in run.did end), "#{kind} may return"
+    end
+
     for field <- usage["fields"] || [],
         %{"from" => from, "to" => to} = change <- field["changes"] || [],
         change["runs"] == nil,
@@ -157,7 +165,8 @@ defmodule SdmapLifecycle.RandomProgramsTest do
         [
           {4, tuple({constant(:if), v, member_of([:in, :not_in]), tested, inner, inner})},
           {1, tuple({constant(:hidden), inner, inner})},
-          {1, tuple({constant(:loop), inner})}
+          {1, tuple({constant(:loop), inner})},
+          {2, tuple({constant(:try), inner, inner})}
         ]
       else
         []
@@ -216,8 +225,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
   end
 
   defp play_all({:if, v, how, statuses, yes, no}, worlds, program) do
-    taken? = &(&1.objects[&1.vars[v]] in statuses == (how == :in))
-    {taken, others} = Enum.split_with(worlds, taken?)
+    {taken, others} = Enum.split_with(worlds, &taken?(&1, v, how, statuses))
     inside(taken, &play(yes, &1, program)) ++ inside(others, &play(no, &1, program))
   end
 
@@ -230,6 +238,23 @@ defmodule SdmapLifecycle.RandomProgramsTest do
       once = play(steps, worlds, program)
       worlds ++ once ++ play(steps, Enum.filter(once, &(&1.ends == nil)), program)
     end)
+  end
+
+  # A `return` alone throws none.
+  defp play_all({:try, [:return | _], _handler}, worlds, program),
+    do: play_all(:return, worlds, program)
+
+  # An exception may come at any place, and the handler may be the one for it.
+  defp play_all({:try, [], _handler}, worlds, _program), do: worlds
+
+  defp play_all({:try, steps, handler}, worlds, program) do
+    inside(worlds, &play(steps, &1, program)) ++
+      inside(worlds, fn worlds ->
+        broken =
+          for w <- during(steps, worlds, program), w.ends != :returned, do: caught(w)
+
+        play(handler, Enum.uniq(broken), program)
+      end)
   end
 
   # An object that the map does not know may be of a class that it does not
@@ -270,6 +295,57 @@ defmodule SdmapLifecycle.RandomProgramsTest do
           do: %{done | ends: if(done.ends == :thrown, do: :thrown)}
     end)
   end
+
+  # All worlds on the way through steps, the first ones included.
+  defp during(steps, worlds, program) do
+    {_, all} =
+      Enum.reduce(steps, {worlds, worlds}, fn step, {worlds, all} ->
+        going = Enum.filter(worlds, &(&1.ends == nil))
+        done = play_all(step, going, program)
+        {done, Enum.uniq(all ++ within(step, going, program) ++ done)}
+      end)
+
+    all
+  end
+
+  defp within({:if, v, how, statuses, yes, no}, worlds, program) do
+    {taken, others} = Enum.split_with(worlds, &taken?(&1, v, how, statuses))
+    inside(taken, &during(yes, &1, program)) ++ inside(others, &during(no, &1, program))
+  end
+
+  defp within({:hidden, yes, no}, worlds, program),
+    do: inside(worlds, &during(yes, &1, program)) ++ inside(worlds, &during(no, &1, program))
+
+  defp within({:loop, steps}, worlds, program) do
+    once = play_all({:loop, steps}, worlds, program)
+    inside(Enum.filter(once, &(&1.ends == nil)), &during(steps, &1, program))
+  end
+
+  defp within({:try, [], _handler}, _worlds, _program), do: []
+  defp within({:try, [:return | _], _handler}, _worlds, _program), do: []
+
+  defp within({:try, steps, handler}, worlds, program),
+    do:
+      inside(worlds, fn worlds ->
+        first = during(steps, worlds, program)
+        first ++ during(handler, Enum.map(first, &caught/1), program)
+      end)
+
+  defp within({:call, function, v}, worlds, program) do
+    inside(worlds, fn worlds ->
+      worlds = for w <- worlds, do: %{w | vars: %{given: w.vars[v]}}
+      during(program[function], worlds, program)
+    end)
+    |> Enum.map(&%{&1 | ends: nil})
+  end
+
+  defp within(_step, _worlds, _program), do: []
+
+  defp taken?(world, v, how, statuses),
+    do: world.objects[world.vars[v]] in statuses == (how == :in)
+
+  # A handler knows the names from before the steps whose exceptions it catches.
+  defp caught(%{frames: [{vars, _outer} | _]} = world), do: %{world | ends: nil, vars: vars}
 
   # Names given in a branch, loop or call end with it.
   defp inside(worlds, fun) do

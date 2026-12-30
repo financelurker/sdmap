@@ -325,7 +325,8 @@ user interface that carry it and the screens and fields that present it.
 For a table it also says which entry creates, updates, deletes or reads its
 records (`accesses`) and from which value to which it takes a field such as
 a status (`values of status`), and for an entry what it `runs after`: the
-data that has to be there first, and the entries that store it.
+data that has to be there first, and the entries that store it. An access without
+`(possible …)` surely happens when the entry gets to its end.
 The answer is Markdown, with technologies as stereotypes (`«sql»`), and
 shows only the sections that have items; `--details` adds to each item
 the methods it comes through, its id and its key, in double quotes, to

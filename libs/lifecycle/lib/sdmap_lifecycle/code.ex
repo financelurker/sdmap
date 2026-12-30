@@ -17,16 +17,23 @@ defmodule SdmapLifecycle.Code do
   # The fields and records that a function may touch before it is too much.
   @max_fields 32
 
+  @typep access :: {String.t(), [String.t()]}
+  @typep place :: {String.t(), non_neg_integer() | nil}
+
   @typedoc """
   `state` is what holds where the function returns, nil if it never does, and
-  `value` what it returns. `kept` has the accesses that it may have
-  made before an exception, each with the place.
+  `value` what it returns. `kept` has the accesses that it may have made
+  before an exception, each with the place, and whether what it wrote stays:
+  not behind a transaction. A write of an object that the function gets has
+  that, and how it was saved: the caller knows more of it.
   """
   @type result :: %{
           state: State.t() | nil,
           value: Value.t(),
           rejects?: boolean(),
-          kept: %{{String.t(), [String.t()]} => {String.t(), non_neg_integer() | nil} | nil}
+          kept: %{
+            (access() | {{term(), String.t()}, [String.t()]}) => {place(), boolean(), map() | nil}
+          }
         }
 
   @typedoc """
@@ -46,6 +53,16 @@ defmodule SdmapLifecycle.Code do
           Model.t()
         ) ::
           {result() | {:open, State.why()}, saves()}
+  def run(%{hinders: nil, handled: [_ | _] = handled} = plan, known, loose, model) do
+    # Only before an exception leaves the function, but the map would lack it.
+    found =
+      Enum.find_value(handled, fn {step, line} ->
+        if loose[step] && not Loose.none?(loose[step]), do: {"catch", line}
+      end)
+
+    run(%{plan | handled: [], hinders: found}, known, loose, model)
+  end
+
   def run(%{hinders: {"no_code", _}} = plan, _known, loose, model) do
     accesses = Map.get(model.accesses, plan.id, [])
     value = &Value.read(&1, %{}, plan.class, model)
@@ -107,7 +124,17 @@ defmodule SdmapLifecycle.Code do
     state = State.join(for({_, state, _} <- walk.returns, do: state), :return, ctx.model)
     value = returned(walk.returns, state, ctx)
     state = state && limited(state, Enum.reverse(walk.rejected))
-    beside(%{state: state, value: value, rejects?: walk.rejected != [], kept: walk.kept}, ctx)
+    kept = left(walk.kept, ctx)
+    beside(%{state: state, value: value, rejects?: walk.rejected != [], kept: kept}, ctx)
+  end
+
+  defp left(kept, _ctx) when kept == %{}, do: kept
+
+  defp left(kept, ctx) do
+    if ctx.plan.undoes? or Plan.undone?(ctx.plan.id, ctx.model),
+      do:
+        Map.new(kept, fn {access, {place, _stays?, saved}} -> {access, {place, false, saved}} end),
+      else: kept
   end
 
   # Where the function may as well throw as return, for all that is known of
@@ -252,9 +279,43 @@ defmodule SdmapLifecycle.Code do
     do: walk |> keep(state, place) |> Map.update!(:rejected, &[{nil, place} | &1])
 
   defp keep(walk, state, place) do
-    later = for {{_, dataset}, saved} <- state.later, do: {dataset, saved.access.kinds}
-    done = Map.new(Map.keys(state.accesses) ++ later, &{&1, place})
-    %{walk | kept: Map.merge(done, walk.kept)}
+    more =
+      for {key, dataset, saved} <- kept_of(state),
+          into: %{},
+          do: {key, {place, not is_map_key(state.unstored, dataset), saved}}
+
+    kept(walk, more)
+  end
+
+  defp kept_of(state) do
+    for({{dataset, _} = access, _} <- state.accesses, do: {access, dataset, nil}) ++
+      for {{_, dataset} = of, saved} <- state.later,
+          do: {{of, saved.access.kinds}, dataset, saved}
+  end
+
+  # The first place counts, but one where it stays before others.
+  defp kept(walk, more) do
+    first = fn _, new, old -> if elem(new, 1) and not elem(old, 1), do: new, else: old end
+    %{walk | kept: Map.merge(more, walk.kept, first)}
+  end
+
+  # What a called function wrote before an exception, of the objects of the caller.
+  defp kept_here(kept, into, model) do
+    before = %{into.before | accesses: %{}, later: %{}}
+
+    for {{of, kinds} = key, {place, stays?, saved}} <- kept, reduce: %{} do
+      here ->
+        found =
+          with true <- saved != nil,
+               {:cont, state} <- later({of, saved}, before, into, model) do
+            kept_of(state)
+          else
+            false -> [{key, of, nil}]
+            {:halt, nil} -> [{{elem(of, 1), kinds}, elem(of, 1), nil}]
+          end
+
+        for {key, _dataset, saved} <- found, into: here, do: {key, {place, stays?, saved}}
+    end
   end
 
   defp act(%{"kind" => "read"} = node, _i, state, walk, ctx) do
@@ -556,8 +617,6 @@ defmodule SdmapLifecycle.Code do
         true -> walk
       end
 
-    walk = %{walk | kept: Map.merge(result.kept, walk.kept)}
-
     into = %{
       on: on,
       given: given,
@@ -566,6 +625,8 @@ defmodule SdmapLifecycle.Code do
       rows: rows(result.state, given, i),
       before: before
     }
+
+    walk = kept(walk, kept_here(result.kept, into, ctx.model))
 
     cond do
       result.state == nil ->

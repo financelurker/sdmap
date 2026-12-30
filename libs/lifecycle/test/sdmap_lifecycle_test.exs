@@ -326,6 +326,14 @@ defmodule SdmapLifecycleTest do
       assert paid == status("PAID")
     end
 
+    test "does not say that it stays after an exception" do
+      {usage, _} =
+        usage([{:find, :a}, {:save, :a}, {:hidden, [:throw], []}], reading(ids(["save"])))
+
+      assert [%{"reason" => "transaction"} = write] = usage["accesses"] -- [access(["read"])]
+      refute write["stays"]
+    end
+
     test "stores all but what goes to relational tables" do
       in_a_file = fn elements ->
         Enum.map(elements, fn
@@ -504,13 +512,120 @@ defmodule SdmapLifecycleTest do
     end
   end
 
-  test "a write before an exception may stay" do
-    {usage, _} = usage([{:find, :a}, {:save, :a}, {:hidden, [:throw], []}])
+  describe "an exception after a write" do
+    defp stays(kinds, function, line),
+      do: Map.put(access(kinds), "stays", %{"function" => function, "line" => line})
 
-    assert usage["accesses"] == [
-             access(["read"]),
-             possible(["update"], "rejected", "main", 5)
-           ]
+    test "leaves the write sure, which stays" do
+      {usage, _} = usage([{:find, :a}, {:save, :a}, {:hidden, [:throw], []}])
+      assert usage["accesses"] == [access(["read"]), stays(["update"], "main", 5)]
+    end
+
+    test "also stays if a called function throws, with what it does to the object it gets" do
+      store = [{:save, :given}, {:hidden, [:throw], []}]
+
+      for {first, kind, line} <- [
+            {{:make, :a, "NEW", :no_id}, "create", 3},
+            {{:find, :a}, "update", 3}
+          ] do
+        {usage, _} = TestMap.usage(%{main: [first, {:call, :store, :a}], store: store})
+        assert stays([kind], "store", line) in usage["accesses"]
+        assert usage["accesses"] -- [access(["read"]), stays([kind], "store", line)] == []
+      end
+    end
+
+    test "may undo it where a handler calls something, such as a rollback" do
+      tried = fn object, handler ->
+        [{:try, [{:save, object}, {:hidden, [:throw], []}], handler}]
+      end
+
+      # Also where the exception goes on to a caller.
+      programs = [
+        &%{main: [{:find, :a} | tried.(:a, &1)], undo: []},
+        &%{main: [{:find, :a}, {:call, :store, :a}], store: tried.(:given, &1), undo: []}
+      ]
+
+      for program <- programs do
+        {usage, _} = TestMap.usage(program.([:throw]))
+        assert [%{"stays" => _} = write] = usage["accesses"] -- [access(["read"])]
+        refute write["runs"]
+        {usage, _} = TestMap.usage(program.([{:call, :undo, :none}, :throw]))
+        assert usage["accesses"] == [access(["read"]), access(["update"])]
+      end
+    end
+
+    test "may undo it in the transaction of a sender that waits for the listener" do
+      steps = [{:find, :a}, {:save, :a}, {:hidden, [:throw], []}]
+
+      waiting =
+        &Enum.map(&1, fn
+          %{type: "listens"} = l -> put_in(l.attributes["synchronous"], true)
+          other -> other
+        end)
+
+      {usage, _} = usage(steps, role: "listens", order: waiting)
+      assert usage["accesses"] == [access(["read"]), access(["update"])]
+      {usage, _} = usage(steps, role: "listens")
+      assert stays(["update"], "main", 5) in usage["accesses"]
+    end
+
+    test "is all there is where every way with the write ends so" do
+      {usage, _} = usage([{:find, :a}, {:hidden, [{:save, :a}, :throw], []}])
+      only = Map.merge(possible(["update"], "rejected", "main", 5), stays(["update"], "main", 5))
+      assert usage["accesses"] == [access(["read"]), only]
+    end
+
+    test "undoes it in a transaction" do
+      aspect = %{"concerns" => ["transaction"], "mechanism" => "proxy", "phase" => "around"}
+
+      transaction =
+        Element.new("aspect", "app", "t", name: "t", attributes: %{"aspect" => aspect})
+
+      written = fn steps, function ->
+        {elements, links} = TestMap.map(%{main: [{:find, :a}, {:call, :store, :a}], store: steps})
+        id = Enum.find(elements, &(&1.key == "x.App##{function}()")).id
+        links = [Link.new("intercepts", transaction.id, id, %{"stage" => "invocation"}) | links]
+        {elements, _} = TestMap.evaluate({[transaction | elements], links})
+        orders = Enum.find(elements, &(&1.name == "orders"))
+        for a <- orders.attributes["usage"]["accesses"], a["operations"] != ["read"], do: a
+      end
+
+      for function <- ["main", "store"] do
+        assert [%{"operations" => ["update"]} = access] =
+                 written.([{:save, :given}, {:hidden, [:throw], []}], function)
+
+        refute access["runs"] || access["stays"]
+
+        # The map still has what never gets stored.
+        assert [%{"runs" => "possible", "reason" => "rejected"} = access] =
+                 written.([{:hidden, [{:save, :given}, :throw], []}], function)
+
+        refute access["stays"]
+      end
+    end
+  end
+
+  describe "a handler of exceptions" do
+    defp tried(handler, more \\ %{}) do
+      {usage, _} =
+        TestMap.usage(Map.put(more, :main, [{:find, :a}, {:try, [{:save, :a}], handler}]))
+
+      usage["accesses"]
+    end
+
+    test "that always throws leaves what comes before it sure" do
+      sure = [access(["read"]), access(["update"])]
+      assert tried([:throw]) == sure
+      assert tried([{:hidden, [:throw], [{:call, :log, :a}, :throw]}], %{log: []}) == sure
+    end
+
+    test "that may go on, or writes itself, makes it possible" do
+      log = [{:make, :b, "NEW", :no_id}, {:save, :b}]
+
+      for handler <- [[], [{:hidden, [:throw], []}], [{:call, :log, :a}, :throw]],
+          access <- tried(handler, %{log: log}),
+          do: assert(%{"runs" => "possible", "reason" => "catch"} = access)
+    end
   end
 
   test "a condition that the map does not tell makes a change possible, not wrong" do

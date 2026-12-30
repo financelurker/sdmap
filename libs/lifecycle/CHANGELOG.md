@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or may be rolled back (`persists`) is possible, with the reason `transaction`.
 - `SdmapLifecycle.Report` says these results in words, the same for every
   output.
+- `stays` tells where an exception may follow a write that no transaction undoes then.
 - `SdmapLifecycle.usage/4` finds what the entries of a map do to its stored
   data: the kinds of access, how they change the values of a field, and which
   values they need before.
@@ -39,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A write is sure if an entry cannot get to its end without it, also where a `catch` that
+  always throws on is round it, or where an exception may follow it.
+- A write in a transaction no longer counts as one that stays after an exception.
 - A function that reaches more than 256 accesses no longer loses the others: up to 1,024
   are kept. A dataset that is left out says so (`more`), as does a field where a function
   reaches more than 32 fields with values.

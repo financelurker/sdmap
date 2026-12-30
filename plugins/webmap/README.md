@@ -377,7 +377,8 @@ its tables with their columns, types and primary keys.
   or receives the element is listed with the element itself as its entry.
   For a table, the panel also says which entry creates, updates, deletes
   or reads its records, and from which value to which it takes a field
-  such as a status; for an entry, what it runs after: the data it needs
+  such as a status, `possible` where it may not although the entry gets to
+  its end; for an entry, what it runs after: the data it needs
   first and the entries that store it (see
   [`libs/lifecycle`](../../libs/lifecycle/README.md)). A class lists the
   messages and methods whose
