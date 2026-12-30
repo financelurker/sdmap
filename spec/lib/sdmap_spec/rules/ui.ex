@@ -215,7 +215,7 @@ defmodule SdmapSpec.Rules.Ui do
 
   defp diagnostic_key(d) do
     {d["path"] || "", d["line"] || 0, d["column"] || 0, d["code"], d["analyzer"],
-     d["detail"] || ""}
+     d["detail"] || "", d["library"] || ""}
   end
 
   defp feedback_key(f), do: {f["kind"], f["side"] || "", f["key"] || "", f["text"] || ""}

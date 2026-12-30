@@ -6816,7 +6816,12 @@
         var v = e.attributes[k];
         return v !== null && v !== "" && !(Array.isArray(v) && v.length === 0) && k !== "graph" && k !== "maven";
       });
-      if (e.gaps) html += lists.list({ title: "Notes of the analysis", items: e.gaps, text: String, html: escapeHtml });
+      if (e.gaps) html += lists.list({
+        // Many places in one line are [line, places] (see SdmapUml.Gaps).
+        title: "Notes of the analysis", items: e.gaps, text: String, fold: true,
+        html: function (g) { return escapeHtml(Array.isArray(g) ? g[0] : g); },
+        below: function (g) { return Array.isArray(g) ? g[1] : []; }
+      });
       html += graphSection(e) + mavenSection(e);
       if (keys.length) {
         html += "<h3>Details</h3><dl>";

@@ -104,7 +104,9 @@ id12  via id12`; entries add the realizing methods).
   `## triggered by` lists the entries that reach it; `## effects` every
   table, request and message it sets off, also across contracts (indented
   under the request or message they lie behind). `--details` adds ids and
-  keys in double quotes that other queries take as ELEMENT. Both cover the whole map, without a depth. For the
+  keys in double quotes that other queries take as ELEMENT. `## notes of the analysis`
+  names what the map does not know there; `--notes` lists each call of a library whose
+  effects are not known. Both cover the whole map, without a depth. For the
   decisions between a trigger and an effect, run `sdmap query path TRIGGER
   EFFECT` (`◇ c1`, full text under `conditions`).
   `sdmap query path "POST /orders" orders` then shows what must hold for one

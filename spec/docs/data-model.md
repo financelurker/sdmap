@@ -1415,7 +1415,7 @@ used no file, and an interaction that only a script creates would be
 missing without a trace. An element for which something is not known, or
 where a limit cut the analysis, therefore has the attribute
 `diagnostics`, sorted by `path`, `line`, `column`, `code`, `analyzer`,
-then `detail`. What is about a whole file or artifact is at the element of
+`detail`, then `library`. What is about a whole file or artifact is at the element of
 the artifact. A viewer SHOULD name the diagnostics of an element wherever
 it shows the element or what is reached from it.
 
@@ -1425,6 +1425,7 @@ it shows the element or what is reached from it.
 | `analyzer` | The analyzer that reports it, or `core` for what the build itself finds in the map |
 | `path`, `line`, `column` | Where, if known: the file within the artifact, and the line in it or in the source file of a method |
 | `detail` | A short constant text, such as the name of the attribute or an expression as written. Secret detection runs on it; a detail it flags is left out |
+| `library` | The library that the code calls there and whose effects are not known, as the name of its package or module, such as `com.amazonaws.services.s3`. A viewer MAY name such places together, by their libraries. Optional |
 
 A diagnostic in a shared area is recorded once, at the area. Diagnostics
 are facts about the input, the same for every build of it; problems of a

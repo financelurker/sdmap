@@ -58,7 +58,8 @@ defmodule SdmapCli.Query.Impact do
   under the effect that leads there; where the code right behind another
   one makes it too, a line names it there (`repeated`). With `details`
   in the result, each item adds the methods that make it (`via`), its id
-  and its key, in double quotes; `color`: whether to use ANSI colors.
+  and its key, in double quotes; with `notes`, each note of the analysis stands
+  for itself; `color`: whether to use ANSI colors.
   """
   @spec impact_text(map(), label(), pos_integer(), boolean()) :: [String.t()]
   def impact_text(result, label, limit, color \\ false) do
@@ -67,6 +68,7 @@ defmodule SdmapCli.Query.Impact do
       |> state(color)
       |> Map.merge(%{
         details: Map.get(result, :details, false),
+        notes: Map.get(result, :notes, false),
         repeated: Map.get(result, :repeated, []),
         lookup: Map.get(result, :lookup, fn _id -> nil end),
         across: Map.get(result, :across),
@@ -90,17 +92,39 @@ defmodule SdmapCli.Query.Impact do
   # What the analysis reports about the code and the contracts that the answer
   # goes through: mostly what the map does not know, so it may miss something.
   defp gap_lines(result, limit, st) do
-    gaps = Map.get(result, :gaps, [])
-    lines = for e <- Enum.take(gaps, limit), text <- gap_texts(e, st.label), do: "- " <> text
+    gaps =
+      result |> Map.get(:gaps, []) |> gap_texts(st.label, if(st.notes, do: nil, else: "--notes"))
+
+    lines = for text <- Enum.take(gaps, limit), do: "- " <> text
     lines ++ more_line(length(gaps), limit, "- ")
   end
 
-  @doc "What the analysis reports about an element, each with its name."
-  @spec gap_texts(Element.t(), label()) :: [String.t()]
-  def gap_texts(e, label) do
-    name = if e.type == "function", do: label.(e), else: "«#{stereotype(e)}» #{display(e)}"
-    for text <- Gaps.texts(e), do: "#{name}: #{Query.text(text)}"
+  @doc """
+  What the analysis reports about elements, each with its name: by weight, the
+  calls of libraries in one line (`SdmapUml.Gaps.brief/1`), which says that `option`
+  lists them; without one, each place for itself.
+  """
+  @spec gap_texts([Element.t()], label(), String.t() | nil) :: [String.t()]
+  def gap_texts(elements, label, option) do
+    named =
+      for e <- elements do
+        {e, if(e.type == "function", do: label.(e), else: "«#{stereotype(e)}» #{display(e)}")}
+      end
+
+    if option,
+      do: named |> Gaps.brief() |> Enum.map(&brief_text(&1, option)),
+      else: named |> Gaps.all() |> Enum.map(&Query.text/1)
   end
+
+  # The names of many libraries together may be longer than one text may be.
+  defp brief_text({text, _places}, option) do
+    text
+    |> String.replace_suffix(")", ", list them with #{option})")
+    |> String.split(", ")
+    |> Enum.map_join(", ", &Query.text/1)
+  end
+
+  defp brief_text(text, _option), do: Query.text(text)
 
   @doc "An element with what the analysis reports about it, in JSON."
   @spec gap_json(Element.t()) :: map()
@@ -436,7 +460,12 @@ defmodule SdmapCli.Query.Impact do
   def path_text(%{paths: []}, _label, _limit, _color), do: []
 
   def path_text(result, label, limit, color) do
-    st = %{state(label, color) | mark: Map.get(result, :mark, "← target")}
+    st = %{
+      state(label, color)
+      | mark: Map.get(result, :mark, "← target"),
+        notes: Map.get(result, :notes, false)
+    }
+
     header = paint(st, :heading, "path") <> "\t#{name(result.from, st)} → #{name(result.to, st)}"
     single? = length(result.paths) == 1
 
@@ -468,7 +497,7 @@ defmodule SdmapCli.Query.Impact do
   defp indent(lines), do: Enum.map(lines, &("  " <> &1))
 
   defp state(label, color),
-    do: %{label: label, color: color, ids: %{}, order: [], mark: "← target"}
+    do: %{label: label, color: color, ids: %{}, order: [], mark: "← target", notes: false}
 
   # ANSI colors, only the 16 standard ones, so that the terminal's own
   # scheme decides the shades: headings bold, writes red, reads blue,

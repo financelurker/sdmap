@@ -339,6 +339,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- "Notes of the analysis" in the side panel name all libraries with unknown effects in
+  one line that unfolds to each place.
 - Component diagrams and activities read what the methods reach from one computation;
   each made its own before. The files stay the same.
 - What runs at a call beside its flow, in an activity or a sequence, stands in lines

@@ -398,7 +398,10 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   artifact, package and class the element is in, and under each item the
   methods it comes through (`via "Orders.save"`) and its id and key
   (`id "0b84ee98", key "sql io.sdmap:order-app orders"`): in double
-  quotes, so that either can be copied into another query. For the decisions between a trigger and an effect, ask `path`. It
+  quotes, so that either can be copied into another query. `notes of the
+  analysis` names what the map does not know of the code on the way: first each
+  place where one effect is not known, then all libraries with unknown effects
+  in one line; `--notes` lists each of their calls. For the decisions between a trigger and an effect, ask `path`. It
   reads the whole map in every view; the view only names the methods. A
   class or a bean stands for its methods and a data type (such as a gRPC
   message) for the operations that carry it. A package or an artifact is

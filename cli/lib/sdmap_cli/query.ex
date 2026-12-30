@@ -124,6 +124,7 @@ defmodule SdmapCli.Query do
       view: :string,
       color: :string,
       details: :boolean,
+      notes: :boolean,
       no_cross: :boolean,
       from_map: :string,
       to_map: :string
@@ -158,6 +159,7 @@ defmodule SdmapCli.Query do
          view: opts[:view],
          color: color,
          details: Keyword.get(opts, :details, false),
+         notes: Keyword.get(opts, :notes, false),
          config: opts[:config],
          maps: maps(opts),
          from_map: opts[:from_map],
@@ -224,17 +226,28 @@ defmodule SdmapCli.Query do
       :depth,
       :technology,
       :exported,
+      :notes,
       :color,
       :details,
       :cross
     ],
-    "find" => [:direction, :depth, :technology, :exported, :color, :details, :no_cross],
-    "entries" => [:direction, :depth, :color, :details, :no_cross],
-    "links" => [:technology, :exported, :color, :details, :no_cross],
+    "find" => [:direction, :depth, :technology, :exported, :notes, :color, :details, :no_cross],
+    "entries" => [:direction, :depth, :notes, :color, :details, :no_cross],
+    "links" => [:technology, :exported, :notes, :color, :details, :no_cross],
     "chain" => [:type, :direction, :technology, :exported, :color, :details],
     "impact" => [:type, :direction, :depth, :technology, :exported],
     "path" => [:type, :direction, :technology, :exported, :details],
-    "aspects" => [:type, :direction, :depth, :technology, :exported, :color, :details, :no_cross],
+    "aspects" => [
+      :type,
+      :direction,
+      :depth,
+      :technology,
+      :exported,
+      :notes,
+      :color,
+      :details,
+      :no_cross
+    ],
     "views" => [
       :limit,
       :type,
@@ -242,6 +255,7 @@ defmodule SdmapCli.Query do
       :depth,
       :technology,
       :exported,
+      :notes,
       :view,
       :color,
       :details,
@@ -253,6 +267,7 @@ defmodule SdmapCli.Query do
       :depth,
       :technology,
       :exported,
+      :notes,
       :view,
       :color,
       :details,
@@ -264,12 +279,23 @@ defmodule SdmapCli.Query do
       :depth,
       :technology,
       :exported,
+      :notes,
       :view,
       :color,
       :details,
       :cross
     ],
-    "complete" => [:type, :direction, :depth, :technology, :exported, :color, :details, :no_cross]
+    "complete" => [
+      :type,
+      :direction,
+      :depth,
+      :technology,
+      :exported,
+      :notes,
+      :color,
+      :details,
+      :no_cross
+    ]
   }
 
   # The options of path alone.
@@ -1010,7 +1036,14 @@ defmodule SdmapCli.Query do
 
     with {:ok, from, _found} <- resolved(q, from_map, from_ref),
          {:ok, to, found} <- resolved(q, to_map, to_ref),
-         impact = %{q | command: "impact", limit: @max_limit, details: false, color: "never"},
+         impact = %{
+           q
+           | command: "impact",
+             limit: @max_limit,
+             details: false,
+             notes: false,
+             color: "never"
+         },
          ways = %{
            pairs: q.across.pairs,
            leaves: fn map, id ->
@@ -1259,14 +1292,14 @@ defmodule SdmapCli.Query do
     opts = [depth: q.depth, limit: q.limit, abstract: whole.owner]
 
     with {:ok, start, page} <- Query.chain(whole.elements, whole.links, q.arg, opts),
-         do: chained(start, page, found)
+         do: chained(q, start, page, found)
   end
 
   defp respond(%{command: "chain"} = q, found) do
     opts = [depth: q.depth, limit: q.limit]
 
     with {:ok, start, page} <- Query.chain(found.elements, found.links, q.arg, opts),
-         do: chained(start, page, found)
+         do: chained(q, start, page, found)
   end
 
   # Impact and path read the whole map, in any view: the methods that hold
@@ -1282,6 +1315,7 @@ defmodule SdmapCli.Query do
           limit: q.limit,
           color: color?(q),
           details: q.details,
+          notes: q.notes,
           lookup: lookup(found)
         })
 
@@ -1308,6 +1342,7 @@ defmodule SdmapCli.Query do
           label: labeler(found),
           limit: q.limit,
           depth: q.depth,
+          notes: q.notes,
           color: color?(q)
         })
 
@@ -1336,12 +1371,17 @@ defmodule SdmapCli.Query do
 
   # What the analysis reports about the elements that a chain leads to follows
   # its steps. The whole map says it, a view may leave such an element out.
-  defp chained(start, page, %{whole: whole} = found) do
-    label = labeler(found)
+  # The text says them by weight (see `ImpactOutput.gap_texts/3`), JSON each.
+  defp chained(q, start, page, %{whole: whole} = found) do
+    elements = Query.gaps(whole.elements, whole.links, start)
 
     gaps =
-      for e <- Query.gaps(whole.elements, whole.links, start),
-          do: %{gap: e, depth: 1, label: label}
+      if q.format == "json",
+        do: elements,
+        else:
+          ImpactOutput.gap_texts(elements, labeler(found), if(q.notes, do: nil, else: "--notes"))
+
+    gaps = for gap <- gaps, do: %{gap: gap, depth: 1}
 
     {:ok, page.items ++ gaps, page.total + length(gaps)}
   end
@@ -1885,7 +1925,7 @@ defmodule SdmapCli.Query do
         do: "attribute\t#{text(k)} = #{text(CanonicalJson.encode!(v))}"
       ) ++
       for(
-        gap <- Gaps.texts(e) ++ Enum.flat_map(d.notes, &ImpactOutput.gap_texts(&1, d.label)),
+        gap <- Gaps.texts(e) ++ ImpactOutput.gap_texts(d.notes, d.label, nil),
         do: "note\t#{text(gap)}"
       ) ++
       ["links out\t" <> counts(d.links_out), "links in\t" <> counts(d.links_in)] ++
@@ -1933,12 +1973,8 @@ defmodule SdmapCli.Query do
       "→ map #{text(step.map)}: «#{text(step.technology)}» #{text(step.name)}#{note}"
   end
 
-  defp result_text("chain", %{gap: element, depth: depth, label: label}),
-    do:
-      for(
-        line <- ImpactOutput.gap_texts(element, label),
-        do: String.duplicate("  ", depth - 1) <> "note: " <> line
-      )
+  defp result_text("chain", %{gap: text, depth: depth}),
+    do: String.duplicate("  ", depth - 1) <> "note: " <> text
 
   defp result_text("chain", %{shown: _} = step) do
     line = [String.duplicate("  ", step.depth - 1) <> step.link.type, element_line(step.shown)]

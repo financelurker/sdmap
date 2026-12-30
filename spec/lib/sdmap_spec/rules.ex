@@ -88,8 +88,8 @@ defmodule SdmapSpec.Rules do
     * Only a `screen`, `area` or `ui_element` has the attributes `ui` and
       `embedded_code`.
       `embedded_code` is sorted by `path`, `offset` and `kind`;
-      `diagnostics` by `path`, `line`, `column`, `code`, `analyzer`, then
-      `detail`. The `source_order` of the `ui` attributes of the children
+      `diagnostics` by `path`, `line`, `column`, `code`, `analyzer`,
+      `detail`, then `library`. The `source_order` of the `ui` attributes of the children
       of one element are `0`, `1`, `2`, … without gaps or repeats.
     * An `overrides` or `implements` link leads from a `function` to another
       `function`; its `via`, if given, is sorted. Only an `implements` link

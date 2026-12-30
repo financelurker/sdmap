@@ -216,8 +216,9 @@ defmodule SdmapSdk.Ui do
   @doc """
   A diagnostic of an element: `code` (a word, such as
   `unresolved_address`), the `analyzer` that reports it, and the options
-  `:path`, `:line`, `:column` and `:detail` (`nil` left out). The detail is
-  a short constant text as written, never code or a configuration value.
+  `:path`, `:line`, `:column`, `:detail` and `:library` (`nil` left out). The
+  detail is a short constant text as written, never code or a configuration
+  value. The library is the one whose effects are not known, for a call of it.
 
       iex> SdmapSdk.Ui.diagnostic("script_not_analyzed", "html", line: 4, path: "a.html")
       %{"code" => "script_not_analyzed", "analyzer" => "html", "path" => "a.html", "line" => 4}
@@ -227,7 +228,8 @@ defmodule SdmapSdk.Ui do
     check_word!(code, "code")
 
     for {k, v} <-
-          [code: code, analyzer: analyzer] ++ Keyword.take(opts, ~w(path line column detail)a),
+          [code: code, analyzer: analyzer] ++
+            Keyword.take(opts, ~w(path line column detail library)a),
         v != nil,
         into: %{},
         do: {Atom.to_string(k), v}
@@ -235,14 +237,14 @@ defmodule SdmapSdk.Ui do
 
   @doc """
   The entries of the attribute `diagnostics`, without repeats and sorted
-  by `path`, `line`, `column`, `code`, `analyzer`, then `detail`.
+  by `path`, `line`, `column`, `code`, `analyzer`, `detail`, then `library`.
   """
   @spec diagnostics([map()]) :: [map()]
   def diagnostics(entries), do: entries |> Enum.uniq() |> Enum.sort_by(&diagnostic_key/1)
 
   defp diagnostic_key(d) do
     {d["path"] || "", d["line"] || 0, d["column"] || 0, d["code"], d["analyzer"],
-     d["detail"] || ""}
+     d["detail"] || "", d["library"] || ""}
   end
 
   @doc """

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `query chain`, `impact` and `path` take `--notes`, which lists each note of the analysis.
 - The analyzer `java_queue`: queries and diagrams lead on from the code that puts an object into
   a queue of `java.util.concurrent` to the thread that takes it out.
 - The CLI bundles the analyzer `java_external`: every output names the calls of
@@ -407,6 +408,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query chain`, `impact` and `path` and the sequence diagrams of beans name all
+  libraries with unknown effects in one line, after the places where one effect is not
+  known. JSON still has each place.
+- `diagram` repeats only the warnings about the code that it shows.
 - In sequence diagrams, what runs at a call beside its flow stands in lines instead
   of one long text: the event once (`also possible on persist:`), and below it a line
   for each.

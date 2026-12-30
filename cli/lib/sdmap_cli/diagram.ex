@@ -34,7 +34,7 @@ defmodule SdmapCli.Diagram do
   diagram is the same.
   """
 
-  import SdmapCli.Query.Impact, only: [gap_texts: 2]
+  import SdmapCli.Query.Impact, only: [gap_texts: 3]
 
   alias SdmapCli.Diagram.Abstract
   alias SdmapCore.Query
@@ -266,7 +266,6 @@ defmodule SdmapCli.Diagram do
 
     case SdmapCore.build_map(config_path, plugins, cache) do
       {:ok, _config, built} ->
-        diagnostics = Enum.map(built.diagnostics, &[SdmapCli.format(&1), "\n"])
         code = if Enum.any?(built.diagnostics, &(&1.severity == :error)), do: 1, else: 0
 
         query = %{
@@ -280,7 +279,7 @@ defmodule SdmapCli.Diagram do
         query = SdmapCli.Query.crossing(query, plugins, source_of)
 
         SdmapCli.Query.crossed(query, fn ->
-          similar_table(built, entry, diagnostics, code, query)
+          similar_table(built, entry, code, query)
         end)
 
       {:error, diagnostics} ->
@@ -288,23 +287,29 @@ defmodule SdmapCli.Diagram do
     end
   end
 
-  defp similar_table(built, entry, diagnostics, code, query) do
+  defp similar_table(built, entry, code, query) do
     case Query.resolve(built.elements, entry) do
       {:ok, element} ->
         if SdmapCli.Similar.structure?(element),
           do:
             {code, similar_markdown(built, element, query),
-             [diagnostics, no_estimates(built.map, query)]},
+             [reported(built, [element]), no_estimates(built.map, query)]},
           else:
             {2, [],
-             [diagnostics, "error: #{inspect(entry)} is no class, table or message of the map\n"]}
+             [
+               reported(built, []),
+               "error: #{inspect(entry)} is no class, table or message of the map\n"
+             ]}
 
       {:error, {:not_found, _}} ->
         {2, [],
-         [diagnostics, "error: no element #{inspect(entry)} in the map [unknown_element]\n"]}
+         [
+           reported(built, []),
+           "error: no element #{inspect(entry)} in the map [unknown_element]\n"
+         ]}
 
       {:error, {:ambiguous, _, candidates}} ->
-        {2, [], [diagnostics, SdmapCli.Query.ambiguous_text(entry, candidates)]}
+        {2, [], [reported(built, []), SdmapCli.Query.ambiguous_text(entry, candidates)]}
     end
   end
 
@@ -930,25 +935,39 @@ defmodule SdmapCli.Diagram do
     end
   end
 
+  # What the build reports, for a diagram of `shown`: errors, what is about no element
+  # of the map, such as an artifact that cannot be read, and what is about one of these
+  # elements or its class. The rest is about code that the diagram does not show.
+  defp reported(found, shown) do
+    shown =
+      for %Element{} = e <- shown, ref <- [e.id, e.key, e.parent], into: MapSet.new(), do: ref
+
+    for %{location: at} = d <- found.diagnostics,
+        about = at["element"] || at["method"] || at["class"],
+        d.severity == :error or about == nil or about in shown,
+        do: [SdmapCli.format(d), "\n"]
+  end
+
   defp draw(found, entry, depth, structures?) do
-    diagnostics = Enum.map(found.diagnostics, &[SdmapCli.format(&1), "\n"])
     stale = SdmapCli.Query.stale_warning(found.stale)
 
     case found.starts.(entry) do
       {:ok, starts} ->
-        out = sequences(found, starts, depth, structures?)
+        graph = found.graph.(starts, depth)
+        out = sequences(found, starts, depth, graph, structures?)
+        shown = Enum.flat_map(starts, &[&1.element | methods(&1, depth, graph)])
+        diagnostics = reported(found, shown)
         code = if Enum.any?(found.diagnostics, &(&1.severity == :error)), do: 1, else: 0
         {code, out, [diagnostics, stale]}
 
       {:error, message} ->
-        {2, [], [diagnostics, stale, "error: ", message, "\n"]}
+        {2, [], [reported(found, []), stale, "error: ", message, "\n"]}
     end
   end
 
   # The diagrams of the starts; with structures, as Markdown.
-  defp sequences(found, starts, depth, structures?) do
-    {by_id, calls, crossings, dispatches, builders, aspects} =
-      graph = found.graph.(starts, depth)
+  defp sequences(found, starts, depth, graph, structures?) do
+    {by_id, calls, crossings, dispatches, builders, aspects} = graph
 
     sequence =
       &Sequence.mermaid(&1, depth, by_id, calls, crossings, dispatches, builders, aspects)
@@ -975,7 +994,6 @@ defmodule SdmapCli.Diagram do
   defp draw_abstract(found, abstract, entry, diagram_opts) do
     depth = Keyword.get(diagram_opts, :depth, 1)
     structures? = Keyword.get(diagram_opts, :structures, false)
-    diagnostics = Enum.map(found.diagnostics, &[SdmapCli.format(&1), "\n"])
     stale = SdmapCli.Query.stale_warning(found.stale)
 
     opts = [
@@ -993,10 +1011,13 @@ defmodule SdmapCli.Diagram do
         total = page.total + length(steps) - length(page.items)
         out = Abstract.mermaid(start, shown, steps, total, gaps(abstract, start))
 
+        elements = [start | Enum.flat_map(page.items, &[Map.get(&1, :via), &1.element])]
+        diagnostics = reported(found, elements)
+
         out =
           if structures? do
             methods =
-              [start | Enum.flat_map(page.items, &[Map.get(&1, :via), &1.element])]
+              elements
               |> Enum.filter(&match?(%Element{type: "function"}, &1))
               |> Enum.uniq_by(& &1.id)
 
@@ -1016,18 +1037,18 @@ defmodule SdmapCli.Diagram do
             {:ok, _} -> "no element #{inspect(ref)} in the map [unknown_element]"
           end
 
-        {2, [], [diagnostics, stale, "error: ", message, "\n"]}
+        {2, [], [reported(found, []), stale, "error: ", message, "\n"]}
 
       {:error, {:ambiguous, ref, candidates}} ->
-        {2, [], [diagnostics, stale, SdmapCli.Query.ambiguous_text(ref, candidates)]}
+        {2, [], [reported(found, []), stale, SdmapCli.Query.ambiguous_text(ref, candidates)]}
     end
   end
 
   # What the analysis could not tell of the code behind the diagram.
   defp gaps(abstract, start) do
-    for e <- Query.gaps(abstract.elements, abstract.links, start),
-        text <- gap_texts(e, &in_class(&1, abstract.elements)),
-        do: text
+    abstract.elements
+    |> Query.gaps(abstract.links, start)
+    |> gap_texts(&in_class(&1, abstract.elements), "sdmap query chain --notes")
   end
 
   # A method with its class, as in the answers of `query`.
@@ -1065,7 +1086,6 @@ defmodule SdmapCli.Diagram do
 
   # The class diagram of the structure that `entry` names.
   defp draw_structure(found, entry) do
-    diagnostics = Enum.map(found.diagnostics, &[SdmapCli.format(&1), "\n"])
     stale = SdmapCli.Query.stale_warning(found.stale)
     code = if Enum.any?(found.diagnostics, &(&1.severity == :error)), do: 1, else: 0
     access = found.structures.()
@@ -1076,6 +1096,8 @@ defmodule SdmapCli.Diagram do
       |> Enum.map(&(represented(&1, access) || &1))
       |> Enum.uniq_by(& &1.id)
       |> Enum.sort_by(&{&1.key, &1.id})
+
+    diagnostics = reported(found, shown)
 
     case shown do
       [] ->

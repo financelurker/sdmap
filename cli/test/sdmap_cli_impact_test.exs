@@ -229,6 +229,40 @@ defmodule SdmapCliImpactTest do
     assert need == "- orders.status = NEW: «http» POST /orders"
   end
 
+  test "the calls of libraries are one note, after what hides one effect; --notes has each" do
+    note = fn line, detail, more ->
+      Map.merge(%{"code" => "x", "analyzer" => "x", "line" => line, "detail" => detail}, more)
+    end
+
+    names = for i <- 1..22, do: "com.example.library_with_a_long_name#{100 + i}"
+
+    calls =
+      for {name, i} <- Enum.with_index(names),
+          do: note.(i + 9, "calls #{i}", %{"library" => name})
+
+    notes = calls ++ [note.(40, "the SQL is not known", %{})]
+    code = Element.new("function", "app", "x.App#pay()", name: "pay()")
+    code = %{code | attributes: %{"diagnostics" => notes}}
+    {:ok, result} = SdmapCore.Query.impact([code], [], code.key, [])
+    text = &Enum.drop_while(&1, fn line -> line != "## notes of the analysis" end)
+
+    assert ["## notes of the analysis", "", "- pay(): line 40: the SQL is not known", line] =
+             text.(Impact.impact_text(result, & &1.name, 50))
+
+    assert line ==
+             "- 22 libraries with unknown effects: #{Enum.join(Enum.take(names, 20), ", ")}, " <>
+               "2 more (22 calls, list them with --notes)"
+
+    each = text.(Impact.impact_text(Map.put(result, :notes, true), & &1.name, 50))
+    assert length(each) == 25
+    assert "- pay(): line 10: calls 1" in each
+
+    assert {:ok, %{notes: true}} = SdmapCli.Query.check([notes: true], ["chain", "x"])
+
+    assert {:error, "query show has no option --notes"} =
+             SdmapCli.Query.check([notes: true], ["show", "x"])
+  end
+
   test "path says which exceptions skip the effects behind the call that may throw them" do
     # try { check(); audit.save(); orders.save(); } catch (IOException e) { }
     call = &%{"kind" => "call", "method" => "x.App##{&1}()", "line" => &2}

@@ -94,6 +94,25 @@ test("the items below an item stand under it, and the filter finds them", async 
   expect(await texts(page, "li b")).toEqual(["pay", "order", "customer"]);
 });
 
+test("the items below a folded item show once it is unfolded or the filter finds them", async ({ page }) => {
+  await panel(page, 1, 1);
+  await page.evaluate(() => {
+    const body = document.getElementById("uml-panel-body");
+    const lists = SDMAP_LIST.create(document.getElementById("uml-panel"), document.getElementById("uml-filter"), body);
+    lists.show("notes", () => lists.list({
+      title: "Notes", items: ["no SQL", ["2 libraries", ["calls a", "calls b"]]], text: String, fold: true,
+      html: (it) => "<b>" + (Array.isArray(it) ? it[0] : it) + "</b>", below: (it) => Array.isArray(it) ? it[1] : []
+    }));
+  });
+  expect(await texts(page, "li b")).toEqual(["no SQL", "2 libraries"]);
+  await page.click("summary");
+  expect(await texts(page, "li b")).toEqual(["no SQL", "2 libraries", "calls a", "calls b"]);
+  await page.click("summary");
+  await page.fill("#uml-filter", "calls b");
+  expect(await texts(page, "li b")).toEqual(["2 libraries", "calls a", "calls b"]);
+  await expect(page.locator("#uml-panel-body details")).toHaveCount(0);
+});
+
 // Shows entries [name, class] in a list with names, and returns how often it
 // asked for the names of an entry.
 const named = (page, items) => page.evaluate((items) => {

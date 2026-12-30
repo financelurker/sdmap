@@ -97,7 +97,8 @@ of its `diagnostics`:
     lines 254, 259: calls `AmazonS3.doesBucketExistV2`, `AmazonS3.createBucket`
     (com.amazonaws.services.s3); the effects are not known
 
-One text names all calls of a class of the library in the method. The entry is a
+One text names all calls of a class of the library in the method. `library` names its
+package, so that a viewer can name many such calls together. The entry is a
 fact about the code, so a build does not report it as a warning.
 
 It leaves out ([`SdmapJavaArchive.Outside`](../../libs/java_archive/)):

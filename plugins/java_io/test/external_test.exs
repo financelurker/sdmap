@@ -62,6 +62,20 @@ defmodule SdmapJavaIo.ExternalTest do
            }
   end
 
+  test "names the library of each call, the class if it is in no package" do
+    store = unit("app.Store")
+    calls = [{"#{@s3}#listBuckets()Ljava/util/List;", 1}, {"Client#send()V", 2}]
+    {:ok, c} = External.analyze(input([store, method(store, "save", calls)]))
+
+    assert [%{attributes: %{"diagnostics" => found}}] = c.enrichments
+
+    assert for(d <- found, do: {d["library"], d["detail"]}) == [
+             {"com.amazonaws.services.s3",
+              "calls `AmazonS3.listBuckets` (com.amazonaws.services.s3); the effects are not known"},
+             {"Client", "calls `Client.send`; the effects are not known"}
+           ]
+  end
+
   test "a call at which another analyzer found something is known, one beside it is not" do
     store = unit("app.Store")
     delete = "#{@s3}#deleteObject(Ljava/lang/String;Ljava/lang/String;)V"
