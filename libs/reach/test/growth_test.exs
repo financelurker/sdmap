@@ -7,7 +7,8 @@ defmodule SdmapReach.GrowthTest do
   # Counts the calls of the functions of a module, in every process.
   use ExUnit.Case, async: false
 
-  alias SdmapReach.{CallTargets, Chains, Dispatch, Interceptions, Origins, Passing, Returns}
+  alias SdmapReach.{CallTargets, Chains, Dispatch, Entries}
+  alias SdmapReach.{Interceptions, Origins, Passing, Returns}
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapTest.CallCount
 
@@ -49,6 +50,24 @@ defmodule SdmapReach.GrowthTest do
 
   test "the entries of n methods that each serve one of n callers grow with n" do
     assert origins(&narrowed/1) < 2.5
+  end
+
+  test "the objects of n variables, each made of the one before in two branches, grow with n" do
+    # By a method of the map, and by one outside it, which may give back what it gets.
+    for pick <- ["x.App#pick(Lx/Port;Lx/Port;)Lx/Port;", "y.Lib#pick(Lx/Port;Lx/Port;)Lx/Port;"] do
+      [small, large] =
+        for n <- [4, 8] do
+          {elements, links} = one_after_another(n, pick)
+          by_id = Map.new(elements, &{&1.id, &1})
+
+          CallCount.total([Dispatch, Entries], fn ->
+            {_, links, targets, index} = CallTargets.settled(elements, links, by_id)
+            assert {[_ | _], _} = Entries.calls(links, targets, index)
+          end)
+        end
+
+      assert large / small < 2.5
+    end
   end
 
   test "what sets off an aspect round n methods, each called by n others, grows with n" do
@@ -164,6 +183,50 @@ defmodule SdmapReach.GrowthTest do
 
     {[port, one, run, runs | Enum.concat(elements)],
      [Link.new("implements", runs.id, run.id) | Enum.concat(injects)]}
+  end
+
+  # An entry that runs Port.run() on the last of n variables: each is what `pick`
+  # gives for the one before, taken twice, in one of two branches.
+  defp one_after_another(n, pick) do
+    [port, app | made] =
+      units =
+      [class("x.Port", %{"kind" => "interface"}), class("x.App")] ++
+        for name <- ["x.A", "x.B"], do: class(name, %{"interfaces" => ["x.Port"]})
+
+    run = method(port, "run", %{"access" => ["abstract"]})
+    runs = for c <- made, do: method(c, "run", %{"control_flow" => %{"nodes" => []}})
+    before = &%{"one_of" => [%{"node" => 2 * &1}, %{"node" => 2 * &1 + 1}]}
+
+    picks =
+      for i <- 1..n, _ <- 1..2 do
+        value = before.(i - 1)
+        %{"kind" => "call", "method" => pick, "on" => nil, "from" => [value, value]}
+      end
+
+    call = %{"kind" => "call", "method" => run.key, "dispatch" => true, "on" => before.(n)}
+    new = for c <- made, do: %{"kind" => "create", "class" => c.key}
+    go = method(app, "go", %{"control_flow" => %{"nodes" => new ++ picks ++ [call]}})
+    either = %{"one_of" => [%{"parameter" => 0}, %{"parameter" => 1}]}
+    back = %{"control_flow" => %{"nodes" => [%{"kind" => "return", "value" => either}]}}
+
+    own =
+      Element.new("function", "s", "x.App#pick(Lx/Port;Lx/Port;)Lx/Port;",
+        name: "pick()",
+        parent: app.id,
+        attributes: Map.put(back, "parameters", ["x.Port", "x.Port"])
+      )
+
+    contract = Element.new("operation", "s", "http GET /", name: "GET /")
+
+    links =
+      [
+        Link.new("exposes", go.id, contract.id),
+        Link.new("calls", go.id, run.id, %{"dispatch" => true})
+      ] ++
+        for(r <- runs, do: Link.new("overrides", r.id, run.id)) ++
+        if(pick == own.key, do: [Link.new("calls", go.id, own.id)], else: [])
+
+    {units ++ [run, go, own, contract | runs], links}
   end
 
   # As `growth/3`, for the entries that methods are set off from.

@@ -298,6 +298,7 @@ defmodule SdmapReach.Entries do
       blank: %{},
       opened: %{},
       known: known,
+      evaluated: %{},
       seen: %{},
       visits: 0,
       todo: []
@@ -407,7 +408,7 @@ defmodule SdmapReach.Entries do
   defp run(%{todo: [id | todo]} = state, ctx) do
     # Calls that stay blank are found again.
     blank = Map.delete(state.blank, id)
-    state = %{state | todo: todo, visits: state.visits + 1, blank: blank}
+    state = %{state | todo: todo, visits: state.visits + 1, blank: blank, evaluated: %{}}
     m = ctx.index.by_id[id]
 
     flow = ctx.flows[id]
@@ -600,8 +601,22 @@ defmodule SdmapReach.Entries do
   # ---- Values ----
 
   # The objects that a value can be; what the entry does not tell is what
-  # the whole map does.
+  # the whole map does. Many ways through the code may lead to the same value:
+  # it is looked at once, until more is known of a place (`evaluated`).
   defp eval(value, m, state, ctx, depth) do
+    question = {m.id, value, depth}
+
+    case state.evaluated do
+      %{^question => found} ->
+        {found, state}
+
+      _ ->
+        {found, state} = evaluate(value, m, state, ctx, depth)
+        {found, put_in(state.evaluated[question], found)}
+    end
+  end
+
+  defp evaluate(value, m, state, ctx, depth) do
     case seen(value, m, state, ctx, depth) do
       {:any, state} -> known(state, {m.id, value}, fn -> everywhere(value, m, ctx) end)
       found -> found
@@ -720,6 +735,7 @@ defmodule SdmapReach.Entries do
         %{
           state
           | values: Map.put(state.values, place, new),
+            evaluated: %{},
             todo: Enum.sort(again) ++ state.todo
         }
     end
