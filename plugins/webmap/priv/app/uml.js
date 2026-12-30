@@ -6739,10 +6739,11 @@
     return [border(a, inside(a, b) ? from : to), border(b, inside(b, a) ? to : from)];
   }
 
-  // From a line of a box to another one of it, left of the texts between them.
+  // From a line of a box to another one of it, left of the texts between them
+  // and up to just before those of the two: a text may reach out a little.
   function beside(a, b) {
-    var x = a.x - a.h / 4, ay = center(a).y, by = center(b).y;
-    return [{ x: a.x, y: ay }, { x: x, y: ay }, { x: x, y: by }, { x: b.x, y: by }];
+    var x = a.x - a.h / 4, gap = a.h / 8, ay = center(a).y, by = center(b).y;
+    return [{ x: a.x - gap, y: ay }, { x: x, y: ay }, { x: x, y: by }, { x: b.x - gap, y: by }];
   }
 
   function inside(a, b) {
