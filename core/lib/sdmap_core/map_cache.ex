@@ -300,22 +300,39 @@ defmodule SdmapCore.MapCache do
       )
   end
 
+  @doc "The content of the file of an entry, for `put/3`."
+  @spec pack(Id.t(), entry()) :: iodata()
+  def pack(key, entry) do
+    # A header line, canonical JSON with the format, the key and the SHA-256
+    # of the body; then the body, the entry in the external term format.
+    # `:deterministic` makes the same entry give the same bytes.
+    body =
+      :erlang.term_to_binary(
+        {entry.elements, entry.links, entry.analyzers, entry.inferencers, entry.inferences,
+         entry.diagnostics, entry.call_targets},
+        [:deterministic]
+      )
+
+    header = %{"format" => @format, "key" => key, "sha256" => sha256(body)}
+    [CanonicalJson.encode!(header), "\n", body]
+  end
+
   @doc """
-  Writes the entry for `key` into the cache in `dir`, replacing older
-  entries. The caller has checked that its elements and links form a
+  Writes the entry for `key`, as `pack/2` gives it, into the cache in `dir`,
+  replacing older entries. The caller has checked that its elements and links form a
   valid map; `fetch/2` relies on it. The file is written under a temporary
   name and then renamed, so that a concurrent reader never sees a partial
   file. Returns a warning if it cannot be written; the build goes on
   without it.
   """
-  @spec put(Path.t(), Id.t(), entry()) :: :ok | {:error, Diagnostic.t()}
-  def put(dir, key, entry) do
+  @spec put(Path.t(), Id.t(), iodata()) :: :ok | {:error, Diagnostic.t()}
+  def put(dir, key, packed) do
     name = file_name(key)
     tmp = Path.join(dir, ".#{name}.#{System.unique_integer([:positive])}.tmp")
 
     with :ok <- File.mkdir_p(dir),
          :ok <- ignore_file(dir),
-         :ok <- File.write(tmp, encode(key, entry)),
+         :ok <- File.write(tmp, packed),
          :ok <- File.rename(tmp, Path.join(dir, name)) do
       prune(dir, name)
     else
@@ -350,20 +367,5 @@ defmodule SdmapCore.MapCache do
       {:ok, names} -> names
       {:error, _} -> []
     end
-  end
-
-  # A header line, canonical JSON with the format, the key and the SHA-256
-  # of the body; then the body, the entry in the external term format.
-  # `:deterministic` makes the same entry give the same bytes.
-  defp encode(key, entry) do
-    body =
-      :erlang.term_to_binary(
-        {entry.elements, entry.links, entry.analyzers, entry.inferencers, entry.inferences,
-         entry.diagnostics, entry.call_targets},
-        [:deterministic]
-      )
-
-    header = %{"format" => @format, "key" => key, "sha256" => sha256(body)}
-    [CanonicalJson.encode!(header), "\n", body]
   end
 end

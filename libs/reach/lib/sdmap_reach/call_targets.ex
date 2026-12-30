@@ -37,27 +37,25 @@ defmodule SdmapReach.CallTargets do
     elements
     |> Dispatch.index_of(links, Map.new(elements, &{&1.id, &1}))
     |> found(elements, links)
-    |> with_conditional(elements, links)
+    |> with_conditional(Surely.conditional_links(elements, links))
   end
+
+  @doc "`targets` with the links that `SdmapReach.Surely.conditional_links/2` found."
+  @spec with_conditional(t(), Surely.links()) :: t()
+  def with_conditional(targets, conditional), do: %{targets | conditional: conditional}
 
   @doc """
   The elements and links as aspects change where callers go on
   (`SdmapReach.Returns.settle/4`), what their calls run, and the index of
   both (`index/2`), for the steps that follow. `by_id` has the elements.
 
-  Where the change leaves alone what the calls run, that is found once.
+  Where the change leaves alone what the calls run, that is found once. The
+  steps that follow do not ask which links code follows only under a
+  condition; `with_conditional/2` adds these.
   """
   @spec settled([Element.t()], [Link.t()], %{String.t() => Element.t()}) ::
           {[Element.t()], [Link.t()], t(), Dispatch.t()}
   def settled(elements, links, by_id) do
-    {elements, links, targets, index} = settle(elements, links, by_id)
-    {elements, links, with_conditional(targets, elements, links), index}
-  end
-
-  defp with_conditional(targets, elements, links),
-    do: %{targets | conditional: Surely.conditional_links(elements, links)}
-
-  defp settle(elements, links, by_id) do
     index = Dispatch.index_of(elements, links, by_id)
     targets = found(index, elements, links)
 

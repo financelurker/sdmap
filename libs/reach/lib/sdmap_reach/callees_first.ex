@@ -16,6 +16,27 @@ defmodule SdmapReach.CalleesFirst do
     from |> Enum.reduce(state, &visit/2) |> Map.fetch!(:groups) |> Enum.reverse()
   end
 
+  @doc """
+  The same groups in waves: those of one wave lead only to groups of earlier
+  waves, so that they can be worked on at the same time.
+
+      iex> SdmapReach.CalleesFirst.waves(["a", "b"], %{"a" => ["c"], "b" => ["a", "c"]})
+      [[{["c"], false}], [{["a"], false}], [{["b"], false}]]
+  """
+  @spec waves([node], %{node => [node]}) :: [[{[node], boolean()}]] when node: term()
+  def waves(from, steps) do
+    {waves, _} =
+      Enum.reduce(order(from, steps), {%{}, %{}}, fn {nodes, _} = group, {waves, wave_of} ->
+        below = for node <- nodes, to <- Map.get(steps, node, []), n = wave_of[to], do: n + 1
+        wave = Enum.max(below, fn -> 0 end)
+        {Map.update(waves, wave, [group], &[group | &1]), into(nodes, wave, wave_of)}
+      end)
+
+    for n <- 0..(map_size(waves) - 1)//1, do: Enum.reverse(waves[n])
+  end
+
+  defp into(nodes, wave, wave_of), do: Enum.reduce(nodes, wave_of, &Map.put(&2, &1, wave))
+
   defp visit(node, %{number: number} = s) when is_map_key(number, node), do: s
 
   defp visit(node, s) do

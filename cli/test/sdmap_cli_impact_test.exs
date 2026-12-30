@@ -59,6 +59,26 @@ defmodule SdmapCliImpactTest do
     {code, stdout, stderr}
   end
 
+  test "a build gives the same map and the same cache on one core and on several", context do
+    dir = Path.dirname(context.config)
+    online = System.schedulers_online()
+    on_exit(fn -> :erlang.system_flag(:schedulers_online, online) end)
+
+    [one, several] =
+      for cores <- [1, max(online, 2)] do
+        :erlang.system_flag(:schedulers_online, min(cores, System.schedulers()))
+        File.rm_rf!(Path.join(dir, "sdmap/cache"))
+        {0, _, _} = run(["build", "--config", context.config])
+        [cache] = Path.wildcard(Path.join(dir, "sdmap/cache/map-*"))
+        json = Path.wildcard(Path.join(dir, "sdmap/json/**/*.json"))
+        assert json != []
+        for file <- [cache | json], do: {file, File.read!(file)}
+      end
+
+    assert one == several
+    assert Enum.any?(several, fn {_, content} -> content =~ ~s("usage":) end)
+  end
+
   test "every output says of a table that only SQL names it, and its schema if need be",
        context do
     dir = Path.join(Path.dirname(context.config), "known-from")

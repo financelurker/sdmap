@@ -31,6 +31,12 @@ defmodule SdmapLifecycle.RandomProgramsTest do
     end
   end
 
+  property "several processes find the same as one" do
+    check all(program <- program(), max_runs: 200) do
+      assert TestMap.usage(program, shared: true) == TestMap.usage(program)
+    end
+  end
+
   # ---- What the map says of a run ----
 
   defp assert_told(start, run, usage, needs) do

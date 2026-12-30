@@ -87,7 +87,7 @@ defmodule SdmapCore.Build do
   }
 
   alias SdmapSdk.Analyzer.{Contribution, Input, SnapshotSource}
-  alias SdmapSdk.{Containers, Diagnostic, Element, Enrichment, Graph, Link, Steps, Ui}
+  alias SdmapSdk.{Containers, Diagnostic, Element, Enrichment, Graph, Link, Parallel, Steps, Ui}
 
   @typedoc """
   What a build reports through its option `progress` as it goes, for a
@@ -229,8 +229,7 @@ defmodule SdmapCore.Build do
           map_document(config, manifest, analysis, elements, links)
         end)
 
-      :ok = timed("map check", fn -> check_built(map, origin, progress(opts)) end)
-      put_warnings = put(config, origin, analysis)
+      put_warnings = check_and_put(map, analysis, origin, config, progress(opts))
 
       diagnostics =
         cache_diagnostics ++
@@ -260,20 +259,31 @@ defmodule SdmapCore.Build do
 
   # A map from the cache was checked before it was put there; only its head,
   # which comes from the configuration and the snapshot, is new.
-  defp check_built(map, {:cache, _key}, progress),
-    do: check_map(%{Map.delete(map, "inferences") | "elements" => [], "links" => []}, progress)
+  defp check_and_put(map, _analysis, {:cache, _key}, _config, progress) do
+    head = %{Map.delete(map, "inferences") | "elements" => [], "links" => []}
+    :ok = timed("map check", fn -> check_map(head, false, progress) end)
+    []
+  end
 
-  defp check_built(map, _origin, progress), do: check_map(map, progress)
+  # Only a checked map goes into the cache. If another process copies little of
+  # it, it is packed while it is checked.
+  defp check_and_put(map, analysis, origin, config, progress) do
+    packing = Parallel.async(fn -> pack(origin, analysis) end, analysis.shared?)
+    :ok = timed("map check", fn -> check_map(map, analysis.shared?, progress) end)
+    put(config, origin, Parallel.await(packing))
+  end
 
-  # Only a checked map goes into the cache.
-  defp put(config, {:analyzed, key}, analysis) do
-    case timed("cache write", fn -> MapCache.put(config.cache_dir, key, analysis) end) do
+  defp pack({:analyzed, key}, analysis), do: MapCache.pack(key, analysis)
+  defp pack(:analyzed, _analysis), do: nil
+
+  defp put(config, {:analyzed, key}, packed) do
+    case timed("cache write", fn -> MapCache.put(config.cache_dir, key, packed) end) do
       :ok -> []
       {:error, warning} -> [warning]
     end
   end
 
-  defp put(_config, _origin, _analysis), do: []
+  defp put(_config, :analyzed, nil), do: []
 
   defp timed(step, fun) do
     started = System.monotonic_time(:millisecond)
@@ -363,7 +373,7 @@ defmodule SdmapCore.Build do
     read = reader(config.snapshot_dir, manifest, read_cache)
     readers = {read, file_reader(plugins, sources, read)}
 
-    {elements, links, targets, analyzers, diagnostics} =
+    {elements, links, targets, shared?, analyzers, diagnostics} =
       try do
         analyze(config, plugins, sources, readers, progress)
       after
@@ -377,6 +387,7 @@ defmodule SdmapCore.Build do
       elements: DatasetNames.qualify(elements),
       links: links,
       call_targets: targets,
+      shared?: shared?,
       analyzers: analyzers,
       inferencers: inferred.inferencers,
       inferences: inferred.inferences,
@@ -563,15 +574,22 @@ defmodule SdmapCore.Build do
     progress.({:map, :started})
     %Found{elements: elements, links: links, by_id: by_id} = state.found
 
+    shared? = Enum.all?(state.done, &(:persistent_term.get(shared(self(), &1), nil) != nil))
+
     {elements, links, targets, index} =
       SdmapReach.CallTargets.settled(elements, links, by_id)
 
-    {links, cut} = SdmapReach.Entries.calls(links, targets, index)
+    find = fn -> SdmapReach.Surely.conditional_links(elements, links) end
+    conditional = Parallel.async(find, shared?)
+    calls = Parallel.async(fn -> SdmapReach.Entries.calls(links, targets, index) end, shared?)
+    evaluated = SdmapLifecycle.evaluated(elements, links, targets, index.by_id, shared?)
+    {links, cut} = Parallel.await(calls)
     elements = SdmapReach.Errors.settle(elements, links, targets, index.by_id)
-    {elements, links} = SdmapLifecycle.usage(elements, links, targets, index.by_id)
+    {elements, links} = SdmapLifecycle.usage(elements, links, evaluated, shared?)
+    targets = SdmapReach.CallTargets.with_conditional(targets, Parallel.await(conditional))
     cut = Enum.map(cut, &cut(&1, by_id))
     elements = Gaps.put(elements, Enum.map(cut, &{&1, "core"}) ++ state.gaps)
-    {elements, links, targets, analyzers, state.diagnostics ++ cut}
+    {elements, links, targets, shared?, analyzers, state.diagnostics ++ cut}
   end
 
   defp cut(%Link{from: from, to: to}, by_id) do
@@ -1244,8 +1262,8 @@ defmodule SdmapCore.Build do
   defp services(services), do: %{"services" => services}
 
   # The steps above guarantee a valid map; a failure here is a bug.
-  defp check_map(map, progress) do
-    case validate_map(map, progress) do
+  defp check_map(map, shared?, progress) do
+    case validate_map(map, shared?, progress) do
       :ok ->
         :ok
 
@@ -1256,8 +1274,12 @@ defmodule SdmapCore.Build do
 
   # `SdmapSpec.validate(:map, map)`, one element and link at a time so that
   # it can report its progress: the map without them against the schema,
-  # each of them against the schema of its array's items, then the rules.
-  defp validate_map(map, progress) do
+  # each of them against the schema of its array's items, then the rules, which
+  # count only for a map that fits the schema. If another process copies little
+  # of the map (`shared?`), the rules are checked at the same time.
+  defp validate_map(map, shared?, progress) do
+    at_once = &Parallel.stream(&1, fn part -> part.() end)
+    rules = Parallel.async(fn -> SdmapSpec.Rules.check(:map, map, at_once) end, shared?)
     schema = SdmapSpec.schema(:map)
 
     checkers =
@@ -1303,7 +1325,7 @@ defmodule SdmapCore.Build do
     errors = schema_errors(whole, %{map | "elements" => [], "links" => []}, "") ++ item_errors
 
     case errors do
-      [] -> SdmapSpec.Rules.check(:map, map)
+      [] -> Parallel.await(rules)
       errors -> {:error, errors |> Enum.uniq() |> Enum.sort()}
     end
   end

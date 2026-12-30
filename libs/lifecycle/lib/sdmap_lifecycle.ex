@@ -24,45 +24,76 @@ defmodule SdmapLifecycle do
 
   alias SdmapLifecycle.{Code, Loose, Model, Plan, State, Table}
   alias SdmapReach.{CalleesFirst, CallTargets, Origins}
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.{Element, Link, Parallel}
 
   @entries ~w(exposes listens handles offers)
 
+  # Another process gets at least so many functions at once, if there are.
+  @few 16
+
+  @typedoc "What functions do for any entry (`evaluated/5`)."
+  @opaque evaluated :: {entries :: MapSet.t(), results :: tuple(), Model.t()} | nil
+
   @doc """
-  The elements and links with what entries do to stored data. `targets` is
-  what the calls of the whole map run.
+  What each function does that entries lead to, for `usage/3`. `targets` is what
+  the calls of the whole map run. What the links of entries say of the methods
+  behind them (`SdmapReach.Entries`) does not count yet. With `shared?`, most of
+  what is given lies where every process reads it without a copy of its own, and
+  functions are evaluated in several processes; the result is the same.
   """
-  @spec usage([Element.t()], [Link.t()], CallTargets.t(), %{String.t() => Element.t()}) ::
-          {[Element.t()], [Link.t()]}
-  def usage(elements, links, targets, by_id) do
+  @spec evaluated(
+          [Element.t()],
+          [Link.t()],
+          CallTargets.t(),
+          %{String.t() => Element.t()},
+          boolean()
+        ) :: evaluated()
+  def evaluated(elements, links, targets, by_id, shared? \\ false) do
     entries =
       if Enum.any?(links, &(&1.type in ["reads", "writes"])), do: entries(links, by_id), else: []
 
     from = entries |> Enum.map(& &1.from) |> Enum.concat(saving(links, by_id)) |> Enum.uniq()
 
-    if from == [] do
-      {elements, links}
-    else
-      model = Model.new(elements, links, targets, by_id)
-      base = evaluate(from, model.steps, model, {%{}, %{}, %{}, MapSet.new()})
-      serving = serving(entries, base, model)
-
-      done =
-        Map.new(entries, fn %{from: from} = link ->
-          {results, loose, _saves, _cut} = Map.get(serving, called(link), base)
-          {Link.sort_key(link), entry(link, results[from], loose[from], model)}
-        end)
-
-      # The datasets and fields that the bounds of `Loose` left out somewhere.
-      cut =
-        for {_, _, _, cut} <- [base | Map.values(serving)], reduce: MapSet.new() do
-          all -> MapSet.union(all, cut)
-        end
-
-      {with_usage(elements, done, cut, model),
-       links |> with_needs(done) |> with_saves(elem(base, 2))}
+    if from != [] do
+      model = Model.new(elements, links, targets, by_id, shared?)
+      {MapSet.new(entries, &Link.sort_key/1), base(from, model, shared?), model}
     end
   end
+
+  @doc "The elements and links with what entries do to stored data."
+  @spec usage([Element.t()], [Link.t()], evaluated(), boolean()) :: {[Element.t()], [Link.t()]}
+  def usage(elements, links, evaluated, shared? \\ false)
+  def usage(elements, links, nil, _shared?), do: {elements, links}
+
+  def usage(elements, links, {entries, base, model}, shared?) do
+    entries =
+      for %{type: type} = l when type in @entries <- links, Link.sort_key(l) in entries, do: l
+
+    serving = serving(entries, base, model)
+
+    done =
+      Map.new(entries, fn %{from: from} = link ->
+        {results, loose, _saves, _cut} = Map.get(serving, called(link), base)
+        {Link.sort_key(link), entry(link, results[from], loose[from], model)}
+      end)
+
+    # The datasets and fields that the bounds of `Loose` left out somewhere.
+    cut =
+      for {_, _, _, cut} <- [base | Map.values(serving)], reduce: MapSet.new() do
+        all -> MapSet.union(all, cut)
+      end
+
+    {with_usage(elements, done, cut, model, shared?),
+     links |> with_needs(done) |> with_saves(elem(base, 2))}
+  end
+
+  # What each function does for any entry.
+  defp base(from, model, true),
+    do: Parallel.with_workers(model, &evaluate(from, model.steps, model, nothing(), &1))
+
+  defp base(from, model, false), do: evaluate(from, model.steps, model, nothing(), nil)
+
+  defp nothing, do: {%{}, %{}, %{}, MapSet.new()}
 
   # The code that calls functions without code that create or update a record.
   defp saving(links, by_id) do
@@ -107,7 +138,9 @@ defmodule SdmapLifecycle do
         narrowed != %{},
         into: %{} do
       own = ways(narrowed, Map.merge(leading, narrowed))
-      {key, evaluate([from], Map.merge(ways, own), Model.for_entry(model, narrowed, named), base)}
+
+      {key,
+       evaluate([from], Map.merge(ways, own), Model.for_entry(model, narrowed, named), base, nil)}
     end
   end
 
@@ -116,36 +149,86 @@ defmodule SdmapLifecycle do
 
   defp called(%Link{from: from} = link), do: {from, SdmapReach.named(link)}
 
-  # What each function does that the entries lead to along `ways`.
-  defp evaluate(from, ways, model, known) do
-    for {group, circle?} <- CalleesFirst.order(from, ways), reduce: known do
-      {results, loose, saves, cut} ->
-        functions = for id <- group, is_binary(id), function = model.by_id[id], do: function
-        plans = Map.new(functions, &{&1.id, Plan.new(&1, model)})
+  # What each function does that the entries lead to along `ways`. Those of one
+  # wave do not depend on each other. `map` maps in processes that hold the
+  # model (`SdmapSdk.Parallel.with_workers/2`), or is nil.
+  defp evaluate(from, ways, model, known, map) do
+    Enum.reduce(CalleesFirst.waves(from, ways), known, fn wave, known ->
+      wave |> functions(known, model, map) |> Enum.reduce(known, &with_function/2)
+    end)
+  end
 
-        returned = &returned(results[&1])
-        own = for id <- group, do: loosely(id, plans[id], loose, returned, model)
-        found = Enum.reduce(own, %Loose{}, &Loose.union/2)
-        all = %{found | cut: MapSet.new()}
-        cut = MapSet.union(found.cut, cut)
+  defp with_function({results, loose, saves, cut}, {all_results, all_loose, all_saves, all_cut}) do
+    {Map.merge(all_results, results), Map.merge(all_loose, loose), Map.merge(all_saves, saves),
+     MapSet.union(all_cut, cut)}
+  end
 
-        loose =
-          if circle?,
-            do: Map.merge(loose, Map.new(group, &{&1, Loose.forget(all, model)})),
-            else: Map.put(loose, hd(group), all)
+  # Calls of which `function/3` only puts together what is known stay here: handing
+  # that to another process takes longer. The others get what is known of
+  # the functions that they call, once for each chunk.
+  defp functions(wave, known, model, map) do
+    {code, calls} =
+      Enum.split_with(wave, fn {group, _} -> map != nil and Enum.any?(group, &is_binary/1) end)
 
-        found =
-          for {id, plan} <- plans,
-              {key, model} <- [{id, model}, {{:reading, id}, Model.reading(model, id)}],
-              model != nil,
-              into: %{},
-              do: {key, run(plan, circle?, results, loose, model)}
+    done = for group <- calls, do: function(group, known, model)
 
-        own = for {id, {_, %{} = own}} when own != %{} <- found, into: saves, do: {id, own}
+    code
+    |> Enum.chunk_every(max(div(length(code), 16), @few))
+    |> Enum.map(&{&1, known_to(&1, known, model)})
+    |> run(map)
+    |> Enum.concat(done)
+  end
 
-        {Map.merge(results, Map.new(found, fn {id, {result, _}} -> {id, result} end)), loose, own,
-         cut}
+  defp run([], _map), do: []
+
+  defp run(chunks, map) do
+    chunks
+    |> map.(fn {groups, known}, model ->
+      for group <- groups, do: function(group, known, model)
+    end)
+    |> Enum.concat()
+  end
+
+  # The steps of a function are functions, or calls whose own steps are.
+  defp known_to(groups, {results, loose, _saves, _cut}, model) do
+    of = &Map.get(model.steps, &1, [])
+    steps = for {group, _} <- groups, id <- group, step <- [id | of.(id)], do: step
+    steps = Enum.uniq(steps)
+    steps = Enum.uniq(steps ++ for(id <- steps, not is_binary(id), to <- of.(id), do: to))
+    asked = for id <- steps, id <- [id, {:reading, id}], do: id
+    {Map.take(results, asked), Map.take(loose, steps), %{}, nil}
+  end
+
+  # Functions that lead back to themselves do all that any of them does, so for an
+  # entry they do what they do for any: that is known of one of them then.
+  defp function({group, circle?}, {_results, loose, _saves, _cut} = known, model) do
+    case circle? && Enum.find_value(group, &loose[&1]) do
+      %Loose{} = all -> {%{}, Map.new(group, &{&1, all}), %{}, MapSet.new()}
+      _ -> evaluated({group, circle?}, known, model)
     end
+  end
+
+  defp evaluated({group, circle?}, {results, loose, _saves, _cut}, model) do
+    functions = for id <- group, is_binary(id), function = model.by_id[id], do: function
+    plans = Map.new(functions, &{&1.id, Plan.new(&1, model)})
+
+    returned = &returned(results[&1])
+    own = for id <- group, do: loosely(id, plans[id], loose, returned, model)
+    %{cut: cut} = all = Enum.reduce(own, %Loose{}, &Loose.union/2)
+    all = %{all | cut: MapSet.new()}
+    all = if circle?, do: Loose.forget(all, model), else: all
+    mine = Map.new(group, &{&1, all})
+    loose = Map.merge(loose, mine)
+
+    found =
+      for {id, plan} <- plans,
+          {key, model} <- [{id, model}, {{:reading, id}, Model.reading(model, id)}],
+          model != nil,
+          into: %{},
+          do: {key, run(plan, circle?, results, loose, model)}
+
+    saves = for {id, {_, %{} = own}} when own != %{} <- found, into: %{}, do: {id, own}
+    {Map.new(found, fn {id, {result, _}} -> {id, result} end), mine, saves, cut}
   end
 
   defp returned(%{value: value}), do: value
@@ -379,7 +462,7 @@ defmodule SdmapLifecycle do
     end)
   end
 
-  defp with_usage(elements, done, cut, model) do
+  defp with_usage(elements, done, cut, model, shared?) do
     done = done |> Map.values() |> Enum.sort_by(&Link.sort_key(&1.link))
 
     accesses =
@@ -405,19 +488,29 @@ defmodule SdmapLifecycle do
       |> Enum.concat(more)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
-    Enum.map(elements, fn %Element{id: id} = dataset ->
-      usage = %{
-        "accesses" => accesses |> Map.get(id, []) |> accesses(),
-        "fields" => fields |> Map.get(id, []) |> by_field(),
-        "more" => id in cut
-      }
+    used = used(accesses, fields, cut, shared?)
 
-      usage = Map.reject(usage, fn {_, value} -> value in [[], false] end)
-
-      if usage["accesses"] || usage["more"],
-        do: %{dataset | attributes: Map.put(dataset.attributes, "usage", usage)},
-        else: dataset
+    Enum.map(elements, fn %Element{id: id} = element ->
+      case used do
+        %{^id => usage} -> %{element | attributes: Map.put(element.attributes, "usage", usage)}
+        _ -> element
+      end
     end)
+  end
+
+  # The usage of each dataset that has some, by its id.
+  defp used(accesses, fields, cut, shared?) do
+    datasets =
+      for id <- Enum.uniq(Map.keys(accesses) ++ Enum.to_list(cut)),
+          do: {id, accesses[id] || [], fields[id] || [], id in cut}
+
+    used = if shared?, do: Parallel.stream(datasets, &used/1), else: Enum.map(datasets, &used/1)
+    Map.new(used)
+  end
+
+  defp used({id, accesses, fields, more?}) do
+    usage = %{"accesses" => accesses(accesses), "fields" => by_field(fields), "more" => more?}
+    {id, Map.reject(usage, fn {_, value} -> value in [[], false] end)}
   end
 
   defp accesses(found) do

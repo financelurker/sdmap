@@ -40,6 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has them.
 
 ### Changed
+
+- A build works on the map of a large application on several cores at once: it finds
+  what entries do to stored data, checks the map and packs it for the cache, which gets
+  it only after the check. This takes between a quarter and half less time.
 - `query chain` gives a link that happens with some of the texts of a call the
   condition of the call that makes them (`made_at`), such as `if on`, instead of
   `with some of its texts`.

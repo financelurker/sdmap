@@ -54,11 +54,15 @@ defmodule SdmapLifecycle.TestMap do
   `runs_after` of each entry. The function `main` serves the entry; option
   `role` is its link, `calls` a function and the ids of what it calls for that
   entry, `cascades` says that saving an order may delete orders, `id`, `status` and `saved` add to what the map says of
-  these fields and of saving, and `more` gives further elements and links.
+  these fields and of saving, `more` gives further elements and links, and
+  `shared` evaluates in several processes.
   """
   def usage(program, opts \\ []) do
     {elements, links} = map(program, opts)
-    {elements, links} = opts[:order] |> ordered(elements, links) |> evaluate()
+
+    {elements, links} =
+      opts[:order] |> ordered(elements, links) |> evaluate(opts[:shared] == true)
+
     entry = Enum.find(elements, &(&1.key == "http - POST /main"))
     orders = Enum.find(elements, &(&1.name == "orders"))
     link = Enum.find(links, &(&1.to == entry.id))
@@ -67,9 +71,11 @@ defmodule SdmapLifecycle.TestMap do
     {named(orders.attributes["usage"], names), named(link.attributes["runs_after"] || [], names)}
   end
 
-  def evaluate({elements, links}) do
+  def evaluate({elements, links}, shared? \\ false) do
     by_id = Map.new(elements, &{&1.id, &1})
-    SdmapLifecycle.usage(elements, links, CallTargets.find(elements, links), by_id)
+    targets = CallTargets.find(elements, links)
+    evaluated = SdmapLifecycle.evaluated(elements, links, targets, by_id, shared?)
+    SdmapLifecycle.usage(elements, links, evaluated, shared?)
   end
 
   defp ordered(nil, elements, links), do: {elements, links}

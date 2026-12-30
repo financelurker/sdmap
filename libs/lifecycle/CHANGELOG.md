@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `evaluated/5` finds what functions do for any entry, and `usage/4` adds what entries do
+  to stored data. Functions that do not depend on each other are evaluated in several
+  processes, if these need no copy of the map. Functions that lead back to themselves are
+  not evaluated again for each entry.
 - What an entry does to data leaves out what its link does not name (`calls`, `uses`),
   such as what a thread does before it waits for messages.
 - `usage/4` says of a call that saves an object whether it only creates or only

@@ -140,43 +140,67 @@ defmodule SdmapSpec.Rules do
 
   @technology ~r/\A[a-z][a-z0-9_-]{0,63}\z/
 
-  @doc "Checks the rules for a document of the given kind."
-  @spec check(SdmapSpec.kind(), map()) :: :ok | {:error, [SdmapSpec.error()]}
-  def check(kind, document) do
-    case kind |> errors(document) |> Enum.sort() do
+  @doc """
+  Checks the rules for a document of the given kind. `run` runs the parts of
+  the check, which do not depend on each other, and gives what each finds:
+  a caller with a large map may run them at the same time.
+  """
+  @spec check(SdmapSpec.kind(), map(), run) :: :ok | {:error, [SdmapSpec.error()]}
+        when run: ([(-> [SdmapSpec.error()])] -> Enumerable.t([SdmapSpec.error()]))
+  def check(kind, document, run \\ fn parts -> Enum.map(parts, & &1.()) end) do
+    case kind |> parts(document) |> run.() |> Enum.concat() |> Enum.sort() do
       [] -> :ok
       errors -> {:error, errors}
     end
   end
 
-  defp errors(:map, doc) do
+  # Parts that do not depend on each other and take about as long.
+  defp parts(:map, doc) do
     %{"sources" => sources, "elements" => elements, "links" => links} = doc
+
+    [
+      fn -> element_errors(elements, sources) end,
+      fn -> aspect_errors(elements) ++ graph_errors(elements) end,
+      fn ->
+        Ui.errors(elements, links) ++ sorted(links, "/links", &{&1["from"], &1["type"], &1["to"]})
+      end,
+      fn -> link_errors(elements, links) end,
+      fn ->
+        sorted(sources, "/sources", & &1["id"]) ++
+          sorted(doc["analyzers"], "/analyzers", & &1["type"]) ++
+          service_errors(doc, true) ++
+          sorted(Map.get(doc, "inferencers", []), "/inferencers", & &1["type"]) ++
+          inference_errors(Map.get(doc, "inferences", []), MapSet.new(elements, & &1["id"]))
+      end
+    ]
+  end
+
+  defp parts(kind, doc), do: [fn -> errors(kind, doc) end]
+
+  defp element_errors(elements, sources) do
     source_ids = MapSet.new(sources, & &1["id"])
-    element_ids = MapSet.new(elements, & &1["id"])
     parents = Map.new(elements, &{&1["id"], &1["parent"]})
+
+    sorted(elements, "/elements", & &1["id"]) ++
+      contract_errors(elements) ++
+      for {element, index} <- Enum.with_index(elements),
+          error <- element_errors(element, "/elements/#{index}", source_ids, parents),
+          do: error
+  end
+
+  defp link_errors(elements, links) do
     types = Map.new(elements, &{&1["id"], &1["type"]})
     # The links with their index, by type: each rule reads only its own.
     links_of = links |> Enum.with_index() |> Enum.group_by(fn {link, _} -> link["type"] end)
 
-    element_errors =
-      for {element, index} <- Enum.with_index(elements),
-          error <- element_errors(element, "/elements/#{index}", source_ids, element_ids, parents),
-          do: error
-
-    link_errors =
+    ends =
       for {link, index} <- Enum.with_index(links),
           {field, id} <- [{"from", link["from"]}, {"to", link["to"]}],
-          not MapSet.member?(element_ids, id),
+          not is_map_key(types, id),
           do: {"/links/#{index}/#{field}", "must be the id of an element of the map"}
 
-    sorted(sources, "/sources", & &1["id"]) ++
-      sorted(doc["analyzers"], "/analyzers", & &1["type"]) ++
-      sorted(elements, "/elements", & &1["id"]) ++
-      sorted(links, "/links", &{&1["from"], &1["type"], &1["to"]}) ++
-      element_errors ++
-      link_errors ++
+    ends ++
       represents_errors(links_of, types) ++
-      contract_errors(elements) ++
       realization_errors(links_of, types) ++
       typed_errors(links_of, types, "binds", "config_property", "config_source") ++
       depends_on_errors(links_of, types) ++
@@ -186,10 +210,6 @@ defmodule SdmapSpec.Rules do
       typed_errors(links_of, types, "derives", "unit", "unit") ++
       matches_errors(elements, links_of) ++
       intercepts_errors(elements, links_of, types) ++
-      aspect_errors(elements) ++
-      graph_errors(elements) ++
-      Ui.errors(elements, links) ++
-      service_errors(doc, true) ++
       typed_errors(links_of, types, "overrides", "function", "function") ++
       typed_errors(links_of, types, "implements", "function", "function") ++
       overrides_errors(links_of) ++
@@ -199,9 +219,7 @@ defmodule SdmapSpec.Rules do
       field_pair_errors(links_of) ++
       lifecycle_errors(links_of) ++
       entities_errors(links_of) ++
-      clients_errors(links_of) ++
-      sorted(Map.get(doc, "inferencers", []), "/inferencers", & &1["type"]) ++
-      inference_errors(Map.get(doc, "inferences", []), element_ids)
+      clients_errors(links_of)
   end
 
   defp errors(:snapshot, %{"sources" => sources}) do
@@ -827,7 +845,7 @@ defmodule SdmapSpec.Rules do
 
   defp link_index("/links/" <> index), do: String.to_integer(index)
 
-  defp element_errors(element, path, source_ids, element_ids, parents) do
+  defp element_errors(element, path, source_ids, parents) do
     source =
       if MapSet.member?(source_ids, element["source"]),
         do: [],
@@ -845,7 +863,7 @@ defmodule SdmapSpec.Rules do
 
         id ->
           cond do
-            not MapSet.member?(element_ids, id) ->
+            not is_map_key(parents, id) ->
               [{path <> "/parent", "must be null or the id of an element of the map"}]
 
             cycle?(element["id"], parents) ->
