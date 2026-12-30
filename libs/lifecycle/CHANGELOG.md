@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A loop, or code whose exceptions a `catch` handles and goes on, only makes what is in it
+  possible, not all that the function does. Its place is the line of the loop or the
+  `catch`.
 - Objects of classes that no dataset stores no longer count for the size of a function, so
   fewer functions are too large to follow.
 - A write is sure if an entry cannot get to its end without it, also where a `catch` that

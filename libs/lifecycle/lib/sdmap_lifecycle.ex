@@ -212,7 +212,7 @@ defmodule SdmapLifecycle do
     functions = for id <- group, is_binary(id), function = model.by_id[id], do: function
     plans = Map.new(functions, &{&1.id, Plan.new(&1, model)})
 
-    returned = &returned(results[&1])
+    returned = &Code.returned(results[&1])
     own = for id <- group, do: loosely(id, plans[id], loose, returned, model)
     %{cut: cut} = all = Enum.reduce(own, %Loose{}, &Loose.union/2)
     all = %{all | cut: MapSet.new()}
@@ -230,9 +230,6 @@ defmodule SdmapLifecycle do
     saves = for {id, {_, %{} = own}} when own != %{} <- found, into: %{}, do: {id, own}
     {Map.new(found, fn {id, {result, _}} -> {id, result} end), mine, saves, cut}
   end
-
-  defp returned(%{value: value}), do: value
-  defp returned(_result), do: nil
 
   defp run(plan, true, _results, _loose, _model),
     do: {{:open, {"recursion", {plan.id, line(plan)}}}, %{}}

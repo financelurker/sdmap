@@ -91,7 +91,17 @@ defmodule SdmapLifecycle.Code do
   def run(plan, known, loose, model) do
     nodes = Map.new(plan.nodes)
     accesses = Map.get(model.accesses, plan.id, [])
-    ctx = %{plan: plan, nodes: nodes, known: known, loose: loose, model: model, at: at(accesses)}
+
+    ctx = %{
+      plan: plan,
+      nodes: nodes,
+      known: known,
+      loose: loose,
+      model: model,
+      at: at(accesses),
+      parts: parts(plan, known, loose, model)
+    }
+
     ctx = Map.put(ctx, :empty, empty(ctx))
 
     walk = %{
@@ -117,6 +127,19 @@ defmodule SdmapLifecycle.Code do
 
     {done(walk, ctx), if(walk.wide, do: %{}, else: walk.saves)}
   end
+
+  # What each block does, all found at once.
+  defp parts(%{blocks: blocks}, _known, _loose, _model) when blocks == %{}, do: %{}
+
+  defp parts(plan, known, loose, model) do
+    block = for {i, {inside, _why}} <- plan.blocks, j <- inside, into: %{}, do: {j, i}
+    Loose.parts(plan, loose, &returned(known[&1]), model, &block[&1])
+  end
+
+  @doc "What a function returns, as far as its result tells."
+  @spec returned(result() | {:open, State.why()} | nil) :: Value.t() | nil
+  def returned(%{value: value}), do: value
+  def returned(_result), do: nil
 
   defp at(accesses),
     do: for(a <- accesses, i <- a.nodes, do: {i, a}) |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -211,12 +234,100 @@ defmodule SdmapLifecycle.Code do
               2 * @max_fields ->
             %{walk | wide: {"size", ctx.nodes[i]["line"]}}
 
+          block = ctx.plan.blocks[i] ->
+            block(block, i, state, walk, ctx)
+
           again?(state, i, ctx) ->
             %{walk | wide: {"object", ctx.nodes[i]["line"]}}
 
           true ->
             step(ctx.nodes[i], i, state, walk, ctx)
         end
+    end
+  end
+
+  # What a loop does, or code whose exceptions are caught: any of it, in any
+  # order, or nothing.
+  defp block({inside, {reason, line}} = block, i, state, walk, ctx) do
+    loose = Map.get(ctx.parts, i, %Loose{})
+    nodes = for j <- inside, do: {j, ctx.nodes[j]}
+
+    if Enum.any?(loose.accesses, fn {dataset, _} -> later?(state, dataset) end) do
+      %{walk | wide: {"object", line}}
+    else
+      now = in_block(loose, {reason, {ctx.plan.id, line}}, i, nodes, state, walk, ctx)
+      unknown = fn _parameter -> :unknown end
+
+      walk =
+        Enum.reduce(nodes, walk, fn {j, node}, walk ->
+          saves(walk, ctx.plan.calls[j], j, state, unknown, node, ctx)
+        end)
+
+      ways = Map.get(ctx.plan.ways, i, [])
+      walk = if ways == [], do: keep(walk, now, nil), else: walk
+      walk = if loose.rejects?, do: thrown(walk, block, loose, state, now, ctx), else: walk
+      onward(walk, ways, now)
+    end
+  end
+
+  defp thrown(walk, {inside, {reason, line}}, loose, state, now, ctx) do
+    at = Enum.find_value(inside, &(ctx.nodes[&1]["kind"] == "throw" && ctx.nodes[&1]["line"]))
+    place = {ctx.plan.id, at || line}
+    # Which of it comes before an exception, only a loop tells.
+    unsaid = if reason == "loop", do: [], else: loose.accesses
+    unstored = for {dataset, _} <- unsaid, into: now.unstored, do: {dataset, true}
+    walk |> keep(state, place) |> reject(%{now | unstored: unstored}, place)
+  end
+
+  defp later?(state, dataset),
+    do: Enum.any?(Map.keys(state.later), fn {_, saved} -> saved == dataset end)
+
+  defp in_block(loose, why, i, nodes, state, walk, ctx) do
+    written = for {dataset, kinds} <- loose.accesses, kinds != ["read"], uniq: true, do: dataset
+    objects = for {object, _} <- Map.keys(state.memory), uniq: true, do: object
+    # It may store any object that is known, with what that holds.
+    any = for dataset <- written, object <- objects, do: {dataset, object}
+    given = for {dataset, i} <- loose.given, do: {dataset, {:param, i}}
+    loose = Loose.union(loose, %Loose{fields: held(state, any ++ given, ctx.model)})
+    state = loosely(state, loose, why, i, ctx.model)
+    # A call there may have written and still have given nothing.
+    state = for dataset <- written, reduce: state, do: (state -> wrote(state, dataset, :block))
+    state = if written == [], do: state, else: %{state | open: state.open || why}
+
+    for {j, %{"kind" => "call"} = node} when not is_map_key(ctx.plan.calls, j) <- nodes,
+        reduce: state do
+      state ->
+        outside(node, state, read(node["on"], state, walk, ctx), given(node, walk, ctx), ctx)
+    end
+  end
+
+  # The values that a dataset gets with these objects.
+  defp held(state, saved, model) do
+    for {dataset, object} <- Enum.uniq(saved),
+        field <- Map.get(model.followed, dataset, []),
+        reduce: %{} do
+      fields ->
+        Map.update(fields, field, {[], values(state, object, field, model)}, fn {[], values} ->
+          {[], :ordsets.union(values, values(state, object, field, model))}
+        end)
+    end
+  end
+
+  # What the caller hands over holds what only the caller knows.
+  defp values(state, object, field, model) do
+    {table, _, _} = State.field(state, object, field, model)
+
+    case object do
+      {:param, i} -> table |> Table.map(&instead(&1, {:held, i})) |> Table.values()
+      _ -> Table.values(table)
+    end
+  end
+
+  defp instead(values, held), do: Enum.map(values, &if(&1 == :same, do: held, else: &1))
+
+  defp onward(walk, ways, state) do
+    for %{"to" => to} <- ways, reduce: walk do
+      walk -> %{walk | into: Map.update(walk.into, to, [state], &[state | &1])}
     end
   end
 
@@ -244,10 +355,10 @@ defmodule SdmapLifecycle.Code do
     walk = %{walk | values: Map.put(walk.values, i, value)}
     {state, walk} = passed(state, node["throws_if"], place(node, ctx), walk, ctx)
 
-    for edge <- if(state, do: Map.get(ctx.plan.next, i, []), else: []),
+    for edge <- if(state, do: Map.get(ctx.plan.ways, i, []), else: []),
         now = state |> asked(edge["when"], walk, ctx) |> without(ctx.empty[edge] || [], ctx),
         reduce: walk do
-      walk -> %{walk | into: Map.update(walk.into, edge["to"], [now], &[now | &1])}
+      walk -> onward(walk, [edge], now)
     end
   end
 
@@ -292,13 +403,14 @@ defmodule SdmapLifecycle.Code do
   end
 
   # The calls that wrote to each dataset, as far as an exception may come after.
-  defp wrote(state, _i, ctx) when state == nil or ctx.empty == %{}, do: state
+  defp wrote(state, _i, %{empty: empty}) when state == nil or empty == %{}, do: state
 
-  defp wrote(state, i, ctx) do
-    for dataset <- written(i, ctx), reduce: state do
-      state -> update_in(state.wrote[dataset], &MapSet.put(&1 || @none, i))
-    end
+  defp wrote(state, i, %{} = ctx) do
+    for dataset <- written(i, ctx), reduce: state, do: (state -> wrote(state, dataset, i))
   end
+
+  defp wrote(state, dataset, i),
+    do: update_in(state.wrote[dataset], &MapSet.put(&1 || @none, i))
 
   defp without(nil, _calls, _ctx), do: nil
 
@@ -312,7 +424,7 @@ defmodule SdmapLifecycle.Code do
   # code does not return null. If one of several may run after another, only the last
   # gave the result.
   defp empty(ctx) do
-    for {i, edges} <- ctx.plan.next,
+    for {i, edges} <- ctx.plan.ways,
         %{"when" => %{"tests" => value, "in" => [%{"constant" => "null"}]}} = edge <- edges,
         calls = for(%{"node" => call} <- value["one_of"] || [value], do: call),
         wrote = Enum.filter(calls, &(not called(&1, ctx).nothing? and written(&1, ctx) != [])),
@@ -394,7 +506,7 @@ defmodule SdmapLifecycle.Code do
 
   defp act(%{"kind" => kind} = node, i, state, walk, ctx) when kind in ["call", "create"] do
     on = if kind == "create", do: {:obj, {:new, i}}, else: read(node["on"], state, walk, ctx)
-    given = &Value.arguments(node, walk.values, ctx.plan.class, ctx.model).(&1)
+    given = given(node, walk, ctx)
 
     walk = saves(walk, ctx.plan.calls[i], i, state, given, node, ctx)
     {state, value, walk} = call(ctx.plan.calls[i], node, i, state, on, given, walk, ctx)
@@ -407,6 +519,8 @@ defmodule SdmapLifecycle.Code do
   end
 
   defp act(_node, _i, state, walk, _ctx), do: {state, :unknown, walk}
+
+  defp given(node, walk, ctx), do: Value.arguments(node, walk.values, ctx.plan.class, ctx.model)
 
   defp accesses(nil, value, _i, _node, walk, _ctx), do: {nil, value, walk}
 
@@ -527,21 +641,8 @@ defmodule SdmapLifecycle.Code do
 
   # ---- Calls ----
 
-  defp call(nil, node, _i, state, on, given, walk, ctx) do
-    # A class whose constructor the map does not have may set any fields.
-    state =
-      if node["kind"] == "create" or node["constructor"] == true or
-           node["standard_library"] == true,
-         do: state,
-         else:
-           handed(
-             state,
-             [on | Enum.map(0..(length(node["from"] || []) - 1)//1, given)],
-             place(node, ctx)
-           )
-
-    {state, :unknown, walk}
-  end
+  defp call(nil, node, _i, state, on, given, walk, ctx),
+    do: {outside(node, state, on, given, ctx), :unknown, walk}
 
   defp call({:one, callee}, node, i, state, on, given, walk, ctx) do
     made? = node["kind"] == "create" and node["class"] in ctx.model.holding
@@ -597,6 +698,19 @@ defmodule SdmapLifecycle.Code do
   defp known(state, object, class),
     do: %{state | memory: Map.put(state.memory, {object, :known}, class)}
 
+  # A class whose constructor the map does not have may set any fields.
+  defp outside(node, state, on, given, ctx) do
+    if node["kind"] == "create" or node["constructor"] == true or
+         node["standard_library"] == true,
+       do: state,
+       else:
+         handed(
+           state,
+           [on | Enum.map(0..(length(node["from"] || []) - 1)//1, given)],
+           place(node, ctx)
+         )
+  end
+
   # Code outside the map may change the objects that it gets.
   defp handed(state, values, place) do
     held? =
@@ -613,14 +727,10 @@ defmodule SdmapLifecycle.Code do
 
   defp loosely(loose, why, node, i, state, given, walk, ctx) do
     # What it stores of an object holds what the object does here.
-    held =
-      for {dataset, i} <- loose.given,
-          object = Value.object(given.(i)),
-          field <- Map.get(ctx.model.followed, dataset, []),
-          into: %{},
-          do:
-            {field,
-             {[], state |> State.field(object, field, ctx.model) |> elem(0) |> Table.values()}}
+    saved =
+      for {dataset, i} <- loose.given, object = Value.object(given.(i)), do: {dataset, object}
+
+    held = held(state, saved, ctx.model)
 
     loose =
       loose
@@ -810,8 +920,15 @@ defmodule SdmapLifecycle.Code do
   defp filled(values, field, into, model) do
     values
     |> Enum.flat_map(fn
-      {:param, i} -> Value.stored(into.given.(i), field, model)
-      value -> [value]
+      {:param, i} ->
+        Value.stored(into.given.(i), field, model)
+
+      {:held, i} ->
+        object = Value.object(into.given.(i))
+        if object, do: values(into.before, object, field, model), else: [:unknown]
+
+      value ->
+        [value]
     end)
     |> :ordsets.from_list()
   end

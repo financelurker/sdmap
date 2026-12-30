@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A dataset says only of what is in a loop, or where an exception is caught, that it is
+  possible for this reason, not of all that the function does.
 - A dataset says of a write that it stays even if an exception follows, and no longer that
   it is only possible for this reason.
   It says so only where the exception may come after the write, not where it needs the call
