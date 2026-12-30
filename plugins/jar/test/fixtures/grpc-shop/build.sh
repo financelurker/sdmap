@@ -65,7 +65,7 @@ mkdir -p "$WORK/stubs"
 $JAVAC -d "$WORK/stubs" $(sources $GRPC/stubs) $(sources $SPRING/stubs) \
   $(sources $DEVH/stubs/net/devh/boot/grpc/client) \
   $(sources ../shop-app/stubs/org/springframework/beans) \
-  $(sources ../http-clients-app/stubs/org/springframework/beans)
+  ../http-clients-app/stubs/org/springframework/beans/factory/annotation/Qualifier.java
 
 # Stand-ins for the bundled libraries: only their coordinates.
 for lib in grpc:$GRPC/lib:grpc-stub-1.86.0 spring:$SPRING/lib:spring-grpc-core-1.1.2 \
