@@ -110,6 +110,7 @@ defmodule SdmapLifecycle.TestMap do
               %{"field" => "status", "column" => "status", "values" => values()},
               opts[:status] || %{}
             )
+            |> Map.reject(&match?({_, nil}, &1))
           ]
         }),
         operations("reads", find, table, [

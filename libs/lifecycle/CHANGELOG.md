@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Where saving an object may delete its own record by a cascade, what it does to the
   values is only possible if the code touches a field that no column stores, such as a
   collection, or saves a new object with the key of a record.
+- A field whose type is an enum in the map is followed, however it is stored and whether
+  or not code compares it with a constant.
 - An operation of a write that is only possible (`runs` in `operations`), such as the
   delete of a cascade, no longer counts as sure, nor hides which values the object that
   is saved gets.

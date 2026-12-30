@@ -379,7 +379,8 @@ After `if (order.status != OrderStatus.NEW)`, where node 3 reads `status`:
 ```
 
 A static field is a constant only where the map has its class and says that
-it is final (or it is one of the JDK's). An edge without `when` says nothing
+it is final, or it is one of the JDK's, but not a number, a date or the like
+(`Boolean.TRUE`, `BigDecimal.ZERO`, `Integer.TYPE`). An edge without `when` says nothing
 about a value: the decision compares something else (numbers, texts, two
 values that are not constants, `equals`), is a `switch`, or its value is not
 known. The two edges of a decision both have it or both do not.

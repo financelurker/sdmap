@@ -8,9 +8,9 @@ defmodule SdmapLifecycle.Model do
 
   A field is known by the class that declares it. Followed are the fields
   that hold one of a list of values: those whose stored `values` the map
-  has, and those of a type whose constants some code asks for (`when`). Of a
-  new object, the key and the version count too, as they tell whether to
-  save it creates a record.
+  has, those whose type is an enum in the map, and those of a type whose
+  constants some code asks for (`when`). Of a new object, the key and the
+  version count too, as they tell whether to save it creates a record.
   """
 
   alias SdmapReach.{CallTargets, Interceptions, Origins}
@@ -73,13 +73,13 @@ defmodule SdmapLifecycle.Model do
     of = Enum.group_by(links, & &1.type)
     maps = for l <- of["maps"] || [], l.attributes["collection"] != true, do: l
     mapped = mapped(maps, by_id)
-    asked = asked(elements)
+    listed = listed(elements)
     types = types(elements, mapped)
 
     # Whether a field holds one of a list of values.
     followed =
       for {field, _class, _name, entry, dataset} <- mapped,
-          entry["values"] != nil or types[field] in asked,
+          entry["values"] != nil or types[field] in listed,
           uniq: true,
           do: {dataset, field}
 
@@ -252,12 +252,14 @@ defmodule SdmapLifecycle.Model do
         do: {{entry["declared_in"] || class.key, name}, class.key, name, entry, l.to}
   end
 
-  # The classes whose constants some code asks for.
-  defp asked(elements) do
+  # The classes of a list of values: enums, and those whose constants some code asks for.
+  defp listed(elements) do
+    enums = for %{type: "unit", attributes: %{"kind" => "enum"}} = e <- elements, do: e.key
+
     for %{attributes: %{"control_flow" => %{"edges" => edges}}} <- elements,
         %{"when" => test} <- edges,
         %{"static" => constant} <- test["in"] || test["not_in"],
-        into: MapSet.new(),
+        into: MapSet.new(enums),
         do: constant |> String.split("#") |> hd()
   end
 
