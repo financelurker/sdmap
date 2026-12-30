@@ -58,6 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `impact/4` says of an effect that the code makes on some of its ways only that it is
+  `conditional`. Before, it read as if it always happened.
 - `chain/4` and `path/5` say of a step in a `try` that it does not run if a call
   before it throws an exception that the code catches and goes on after (`unless … is
   thrown`, items of kind `:unless`). It counted as one that always runs.

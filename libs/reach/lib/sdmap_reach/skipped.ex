@@ -40,9 +40,9 @@ defmodule SdmapReach.Skipped do
   within another once more.
   """
   @spec read(map(), [{non_neg_integer(), non_neg_integer()}], boolean()) :: t()
-  def read(%{"regions" => [_ | _] = regions, "nodes" => nodes} = flow, edges, checks?) do
+  def read(%{"regions" => [_ | _], "nodes" => nodes} = flow, edges, checks?) do
     nodes = List.to_tuple(nodes)
-    caught = caught(flow, regions, nodes)
+    caught = caught(flow)
     thrown = for {i, h, _e} <- caught, throw?(nodes, i), do: {i, h}
     final = Enum.find(0..(tuple_size(nodes) - 1), &(elem(nodes, &1)["kind"] == "final"))
 
@@ -86,8 +86,11 @@ defmodule SdmapReach.Skipped do
         do: skip
   end
 
-  # The nodes that may throw, each with a handler and what that catches.
-  defp caught(flow, regions, nodes) do
+  @doc "The nodes of a flow that may throw, each with a handler and what that catches (`nil` for any)."
+  @spec caught(map()) :: [{non_neg_integer(), non_neg_integer(), String.t() | nil}]
+  def caught(%{"regions" => [_ | _] = regions, "nodes" => nodes} = flow) do
+    nodes = List.to_tuple(nodes)
+
     ways =
       for %{"from" => i, "to" => h} <- flow["edges"],
           throw?(nodes, i),
@@ -102,6 +105,8 @@ defmodule SdmapReach.Skipped do
         uniq: true,
         do: {i, h, region["exception"]}
   end
+
+  def caught(_flow), do: []
 
   defp throw?(nodes, i), do: elem(nodes, i)["kind"] == "throw"
 

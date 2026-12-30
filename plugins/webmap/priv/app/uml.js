@@ -2320,8 +2320,13 @@
     var cols = Math.floor((w - 2 * p) / metrics.char_width);
     if (!textShown) return;
     setText(D.label(cg, { x: nx, y: ny, "class": "line contract-name" }), D.cut(c[5], cols));
-    var tech = [c[10] & 2 ? "possible" : null, c[6], c[10] & 1 ? "deeper" : null].filter(has).join(" · ");
-    if (tech) setText(D.label(cg, { x: x + w / 2, y: top + bh + lh * 0.8, "class": "line contract-tech" }), D.cut(tech, cols));
+    // Its letters are smaller than those of the name and may take the whole
+    // width. Where the line is still too long, the technology is cut, not
+    // how sure the effect is or that it is deeper.
+    var said = function (technology) { return [certainty(c[10]), technology, c[10] & 1 ? "deeper" : null].filter(has).join(" · "); };
+    var room = Math.floor(w / metrics.char_width / 0.85), tech = said(c[6]);
+    if (tech.length > room && has(c[6])) tech = said(D.cut(c[6], Math.max(2, c[6].length + room - tech.length)));
+    if (tech) setText(D.label(cg, { x: x + w / 2, y: top + bh + lh * 0.8, "class": "line contract-tech" }), D.cut(tech, room));
   }
 
   // How many lines of name the behaviour boxes of a bean have room for.
@@ -2775,12 +2780,16 @@
     return { ins: ins, outs: outs };
   }
 
-  // Whether an effect is only possible, its technology, how many tables it
+  // Whether an effect is only possible, or happens on some ways through the code
+  // only: null for one that always happens (n: e[4], c[10]).
+  function certainty(n) { return n & 2 ? "possible" : n & 4 ? "conditional" : null; }
+
+  // Whether an effect always happens, its technology, how many tables it
   // joins and whether it is deeper in the flow: "possible · sql · +16 joins ·
   // deeper".
   function effectTech(e) {
     var joins = e[7] ? "+" + e[7] + (e[7] === 1 ? " join" : " joins") : null;
-    return [e[4] & 2 ? "possible" : null, e[1], joins, e[4] & 1 ? "deeper" : null].filter(function (t) { return t; }).join(" · ");
+    return [certainty(e[4]), e[1], joins, e[4] & 1 ? "deeper" : null].filter(function (t) { return t; }).join(" · ");
   }
 
   // The size of what stands beside a node. A message, table or call whose
@@ -3471,8 +3480,9 @@
     if (!showText) return;
     var tx = sh.name[0], ty = sh.name[1] + f / 2 - 2;
     D.text({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] & 1 ? " deep" : "") + (e[2] === "gap" ? " gap" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS).__pick = pick;
+    // Whole: the box is as wide as this line needs (see sideSize).
     var tech = effectTech(e);
-    if (tech) D.text({ x: x + w / 2, y: y + h + 0.85 * lh, "class": "line act-effect-tech" + (e[2] === "gap" ? " gap" : ""), "text-anchor": "middle" }, g, tech, OBJECT_COLS).__pick = pick;
+    if (tech) D.text({ x: x + w / 2, y: y + h + 0.85 * lh, "class": "line act-effect-tech" + (e[2] === "gap" ? " gap" : ""), "text-anchor": "middle" }, g, tech).__pick = pick;
   }
 
   // The size of a node alone ([w, h]) in units of the layout's text.
@@ -5746,7 +5756,7 @@
     if (!list || !list.length) return "";
     var items = list.filter(function (e) { return typeof e !== "number"; });
     var total = list.length > items.length ? list[list.length - 1] : items.length;
-    var first = items[0], how = [first[4] & 2 ? "possible" : null, first[1]].filter(has).join(" · ");
+    var first = items[0], how = [certainty(first[4]), first[1]].filter(has).join(" · ");
     var text = (first[4] & 1 ? "⇣ " : "→ ") + first[0] + (how ? " (" + how + ")" : "");
     return total > 1 ? text + " +" + (total - 1) : text;
   }

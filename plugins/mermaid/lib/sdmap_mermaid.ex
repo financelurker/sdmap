@@ -124,7 +124,8 @@ defmodule SdmapMermaid do
   # The sequence diagrams by their entry element (`entries`), and of each
   # whose flow crosses contracts, its entry's name and these contracts
   # (`sequences`): each as id, technology, name, concept, whether no
-  # code of the map takes it on, and whether the flow only may reach it. `sdmap` reads it to link the diagrams of
+  # code of the map takes it on, and whether the flow reaches it
+  # (`t:SdmapReach.Effects.happens/0`). `sdmap` reads it to link the diagrams of
   # the user's maps where a flow goes on in another.
   defp across(diagrams) do
     sequences = for %{type: :sequence_diagram} = d <- diagrams, do: d
@@ -142,9 +143,9 @@ defmodule SdmapMermaid do
     SdmapSpec.CanonicalJson.encode!(%{"entries" => entries, "sequences" => leaving})
   end
 
-  defp leaf(%{contract: c, open: open, possible: possible}) do
+  defp leaf(%{contract: c, open: open, happens: happens}) do
     contract = c.attributes["contract"] || %{}
-    [c.id, contract["technology"], c.name, contract["concept"], open, possible]
+    [c.id, contract["technology"], c.name, contract["concept"], open, Atom.to_string(happens)]
   end
 
   # Only the third line of the README names the snapshots.

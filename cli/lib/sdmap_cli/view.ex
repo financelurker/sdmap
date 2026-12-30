@@ -138,19 +138,21 @@ defmodule SdmapCli.View do
   end
 
   # Where an element shadows others, the projection makes one link of
-  # their calls to the same element: it reaches what all of them reach
+  # their links to the same element: a call reaches what all of them reach
   # (see `SdmapCore.Query.Dispatched.merged/3`).
   defp joined(projected, _links, shadows) when shadows == %{}, do: projected
 
   defp joined(projected, links, shadows) do
-    calls =
+    joined =
       links
-      |> Enum.filter(&(&1.type == "calls"))
-      |> Enum.group_by(&{Map.get(shadows, &1.from, &1.from), Map.get(shadows, &1.to, &1.to)})
+      |> Enum.filter(&(&1.type in ["calls" | @effects]))
+      |> Enum.group_by(
+        &{&1.type, Map.get(shadows, &1.from, &1.from), Map.get(shadows, &1.to, &1.to)}
+      )
 
     Enum.map(projected, fn
-      %Link{type: "calls"} = l ->
-        merged = Dispatched.merged(l.attributes, calls[{l.from, l.to}], l.to)
+      %Link{type: type} = l when type in ["calls" | @effects] ->
+        merged = Dispatched.merged(l.attributes, joined[{type, l.from, l.to}], l.to)
         %{l | attributes: merged}
 
       l ->
@@ -169,7 +171,7 @@ defmodule SdmapCli.View do
     lines = fn id -> calls_at(shown, by_id[id]) end
 
     {found, _seen} =
-      walk(calls[from], {from, nil, lines}, calls, effects, hidden, kept?, {[], %{}})
+      walk(calls[from], {from, nil, lines, false}, calls, effects, hidden, kept?, {[], %{}})
 
     found = Enum.reverse(found)
     all = Enum.group_by(found, &{&1.type, &1.to})
@@ -190,15 +192,19 @@ defmodule SdmapCli.View do
   end
 
   # `at`: the lines and nodes of the shown function that call the hidden
-  # function that the walk is in (nil in the shown function itself).
-  defp walk(ls, {from, at, _lines} = place, calls, effects, hidden, kept?, acc) do
+  # function that the walk is in (nil in the shown function itself); then whether the
+  # code gets there only under a condition. `seen` has 1 for a function found so, else 0.
+  defp walk(ls, {from, at, _lines, only_if?} = place, calls, effects, hidden, kept?, acc) do
     Enum.reduce(ls, acc, fn l, {found, seen} = acc ->
+      here = if only_if? or Dispatched.conditional?(l), do: 1, else: 0
+
       cond do
         kept?.(l.to) and (l.from == from or l.to != from) ->
-          {[at(l, at) | found], seen}
+          {[l |> at(at) |> Dispatched.conditional(only_if?) | found], seen}
 
-        MapSet.member?(hidden, l.to) and not Map.has_key?(seen, l.to) ->
-          below(l.to, place, calls, effects, hidden, kept?, acc)
+        # Once more where it surely runs, if it was found under a condition.
+        MapSet.member?(hidden, l.to) and Map.get(seen, l.to, 2) > here ->
+          below(l.to, put_elem(place, 3, here == 1), calls, effects, hidden, kept?, acc)
 
         true ->
           acc
@@ -207,10 +213,11 @@ defmodule SdmapCli.View do
   end
 
   # What the hidden function `id` does and calls.
-  defp below(id, {_from, at, lines} = place, calls, effects, hidden, kept?, {found, seen}) do
+  defp below(id, {_from, at, lines, only_if?} = place, calls, effects, hidden, kept?, acc) do
+    {found, seen} = acc
     at = at || lines.(id)
-    done = for e <- Map.get(effects, id, []), do: at(e, at)
-    acc = {Enum.reverse(done, found), Map.put(seen, id, true)}
+    done = for e <- Map.get(effects, id, []), do: e |> at(at) |> Dispatched.conditional(only_if?)
+    acc = {Enum.reverse(done, found), Map.put(seen, id, if(only_if?, do: 1, else: 0))}
     walk(Map.get(calls, id, []), put_elem(place, 1, at), calls, effects, hidden, kept?, acc)
   end
 

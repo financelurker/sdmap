@@ -211,6 +211,33 @@ defmodule SdmapCliViewTest do
     assert reaches(shown_links, by_id) == %{}
   end
 
+  test "a hidden function does under a condition what each of its calls does under one" do
+    pkg = el("namespace", "x", nil, nil)
+    api = el("unit", "x.Api", ["public"], pkg)
+    [run, go] = for n <- ~w(run go), do: el("function", "x.Api##{n}()V", ["public"], api)
+    [a, b] = for n <- ~w(a b), do: el("function", "x.Api##{n}()V", ["private"], api)
+    table = el("dataset", "sql - t", nil, nil)
+    elements = [pkg, api, run, go, a, b, table]
+    only_if = %{"sdmap.conditional" => true}
+
+    # run() calls a() under a condition, which calls b(), and b() itself as `own` says.
+    under? = fn own ->
+      links = [
+        Link.new("calls", run.id, a.id, Map.put(only_if, "order", 0)),
+        Link.new("calls", run.id, b.id, Map.put(own, "order", 1)),
+        Link.new("calls", a.id, b.id),
+        Link.new("calls", b.id, go.id),
+        Link.new("writes", b.id, table.id)
+      ]
+
+      {_shown, links} = View.project(elements, links, @code)
+      for l <- links, l.from == run.id, do: {l.type, Dispatched.conditional?(l)}
+    end
+
+    assert under?.(only_if) == [{"calls", true}, {"writes", true}]
+    assert under?.(%{}) == [{"calls", false}, {"writes", false}]
+  end
+
   test "a bean's call reaches what the calls of its methods reach together" do
     pkg = el("namespace", "x", nil, nil)
     api = el("unit", "x.Api", ["public"], pkg)

@@ -66,9 +66,9 @@ defmodule SdmapReach.EffectsTest do
     ]
 
     assert reached(links, by_id(for t <- ~w(t1 t2 t3), do: dataset(t))) == %{
-             "a" => {["t1"], ["t1", "t2", "t3"], []},
-             "b" => {["t2"], ["t2", "t3"], []},
-             "c" => {["t3"], ["t2", "t3"], []}
+             "a" => {["t1"], ["t1", "t2", "t3"], {[], []}},
+             "b" => {["t2"], ["t2", "t3"], {[], []}},
+             "c" => {["t3"], ["t2", "t3"], {[], []}}
            }
 
     assert Effects.reached([], links, %{}) == %{
@@ -83,10 +83,10 @@ defmodule SdmapReach.EffectsTest do
     intercepted = fn "a", "b" -> [{"b", :always}, {"audit", :possible}] end
     found = reached(links, by_id([dataset("t"), dataset("log")]), %{intercepted: intercepted})
 
-    assert found["a"] == {[], ["log", "t"], ["log"]}
+    assert found["a"] == {[], ["log", "t"], {["log"], []}}
     key = {"b", intercepted.("a", "b")}
-    assert found[key] == {["t"], ["log", "t"], ["log"]}
-    assert found["b"] == {["t"], ["t"], []}
+    assert found[key] == {["t"], ["log", "t"], {["log"], []}}
+    assert found["b"] == {["t"], ["t"], {[], []}}
   end
 
   test "an effect is only possible unless a way of what surely runs leads to it" do
@@ -105,8 +105,8 @@ defmodule SdmapReach.EffectsTest do
     # The call by dispatch reaches one of two.
     found = reached(links, by_id, %{reached: %{{"a", "b"} => ["b", "e"]}})
 
-    assert found["a"] == {[], ["t1", "t2", "t3", "t4"], ["t1", "t3", "t4"]}
-    assert found["d"] == {["t2", "t3", "t4"], ["t2", "t3", "t4"], ["t4"]}
+    assert found["a"] == {[], ["t1", "t2", "t3", "t4"], {["t1", "t3", "t4"], []}}
+    assert found["d"] == {["t2", "t3", "t4"], ["t2", "t3", "t4"], {["t4"], []}}
   end
 
   test "what a method writes is only possible where a call in a transaction that only reads runs it" do
@@ -132,49 +132,57 @@ defmodule SdmapReach.EffectsTest do
 
     callback = {"callback", {"writes", "c"}, writes("callback", "c")}
     found = Effects.reached([callback | own], links, by_id, %{callbacks: at_write}).by_method
-    assert {_, _, [{"writes", "c"}, {"writes", "t"}]} = found["reader"]
-    assert {_, _, []} = found["writer"]
+    assert {_, _, {[{"writes", "c"}, {"writes", "t"}], []}} = found["reader"]
+    assert {_, _, {[], []}} = found["writer"]
 
     itself = &if({&1, &2} == {"reader", "save"}, do: [{{:own, "save"}, :always}])
     found = Effects.reached(own, links, by_id, %{intercepted: itself}).by_method
-    assert {_, _, [{"writes", "t"}]} = found["reader"]
+    assert {_, _, {[{"writes", "t"}], []}} = found["reader"]
 
     for follow <- [%{}, %{intercepted: intercepted}] do
       assert %{by_method: found, reading: reading} = Effects.reached(own, links, by_id, follow)
       assert reading == MapSet.new([{"reader", "save"}])
-      assert {_, all, [{"writes", "t"}]} = found["reader"]
+      assert {_, all, {[{"writes", "t"}], []}} = found["reader"]
       assert all == [{"reads", "t"}, {"writes", "f"}, {"writes", "l"}, {"writes", "t"}]
-      assert {_, ^all, []} = found["writer"]
-      assert {_, ^all, []} = found["save"]
+      assert {_, ^all, {[], []}} = found["writer"]
+      assert {_, ^all, {[], []}} = found["save"]
     end
   end
 
-  property "what a method surely causes is what its sure calls lead to" do
+  property "what a method surely or always causes is what such calls lead to" do
     methods = Enum.map(0..5, &"m#{&1}")
-    way = tuple({member_of(methods), member_of(methods), boolean()})
-    effect = tuple({member_of(methods), member_of(~w(t0 t1 t2)), boolean()})
+    grade = member_of([:always, :conditional, :possible])
+    way = tuple({member_of(methods), member_of(methods), grade})
+    effect = tuple({member_of(methods), member_of(~w(t0 t1 t2)), grade})
 
     check all(calls <- list_of(way, max_length: 12), effects <- list_of(effect, max_length: 8)) do
-      runs = &if(&1, do: %{}, else: %{"runs" => "possible"})
-      calls = Enum.uniq_by(calls, fn {from, to, _} -> {from, to} end)
+      runs = &if(&1 == :possible, do: %{"runs" => "possible"}, else: %{})
+      [calls, effects] = for l <- [calls, effects], do: Enum.uniq_by(l, &Tuple.delete_at(&1, 2))
 
       links =
-        for({from, to, sure} <- calls, do: Link.new("calls", from, to, runs.(sure))) ++
-          for {from, to, sure} <- effects, do: Link.new("writes", from, to, runs.(sure))
+        for({from, to, grade} <- calls, do: Link.new("calls", from, to, runs.(grade))) ++
+          for {from, to, grade} <- effects, do: Link.new("writes", from, to, runs.(grade))
+
+      conditional =
+        for {type, ways} <- [{"calls", calls}, {"writes", effects}],
+            {from, to, :conditional} <- ways,
+            into: %{},
+            do: {{type, from, to}, true}
 
       by_id = by_id(for t <- ~w(t0 t1 t2), do: dataset(t))
-      found = reached(links, by_id)
+      found = reached(links, by_id, %{conditional: conditional})
 
       for m <- methods do
-        caused = fn sure? ->
-          kept = fn list -> for {a, b, s} <- list, s or not sure?, do: {a, b} end
+        caused = fn grades ->
+          kept = fn list -> for {a, b, grade} <- list, grade in grades, do: {a, b} end
           there = behind([m], kept.(calls), [])
           for {from, to} <- kept.(effects), from in there, uniq: true, do: to
         end
 
-        {_direct, all, possible} = Map.get(found, m, {[], [], []})
-        assert all == Enum.sort(caused.(false))
-        assert all -- possible == Enum.sort(caused.(true))
+        {_direct, all, {possible, conditional}} = Map.get(found, m, {[], [], {[], []}})
+        assert all == Enum.sort(caused.([:always, :conditional, :possible]))
+        assert all -- possible == Enum.sort(caused.([:always, :conditional]))
+        assert (all -- possible) -- conditional == Enum.sort(caused.([:always]))
       end
     end
   end
@@ -194,9 +202,9 @@ defmodule SdmapReach.EffectsTest do
     follow = %{steps: [{"round", later, {"stamp", :always}}], sides: %{"round" => side}}
     found = reached(links, by_id(for t <- ~w(t1 t2 log), do: dataset(t)), follow)
 
-    assert found["round"] == {["t1", "t2"], ["log", "t1", "t2"], []}
-    assert found[{:ahead, "round"}] == {["t1"], ["t1"], []}
-    assert found[{:behind, "round"}] == {["t2"], ["log", "t2"], []}
+    assert found["round"] == {["t1", "t2"], ["log", "t1", "t2"], {[], []}}
+    assert found[{:ahead, "round"}] == {["t1"], ["t1"], {[], []}}
+    assert found[{:behind, "round"}] == {["t2"], ["log", "t2"], {[], []}}
   end
 
   test "several lists of effects are found as each alone" do
@@ -218,8 +226,8 @@ defmodule SdmapReach.EffectsTest do
 
     assert rest.by_method == Effects.reached(others, links, by_id).by_method
     assert none.by_method == %{}
-    assert found.entered["in"]["a"] == {["t"], ["t"]}
-    assert rest.entered["in"]["a"] == {[], []}
+    assert found.entered["in"]["a"] == {["t"], {["t"], []}}
+    assert rest.entered["in"]["a"] == {[], {[], []}}
     # What any of the lists writes, a transaction that only reads may lose.
     assert MapSet.to_list(rest.reading) == [{"a", "b"}]
   end

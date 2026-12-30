@@ -28,7 +28,7 @@ defmodule SdmapCore.Query.Flow do
   are lookups. A missing, truncated or inconsistent graph gives `nil`: unknown.
   """
 
-  alias SdmapReach.{Dominators, Order, Skipped, Words}
+  alias SdmapReach.{Dominators, Order, Skipped, Surely, Words}
 
   @typedoc """
   When a node runs: always, under these conditions (outermost first), or
@@ -42,20 +42,21 @@ defmodule SdmapCore.Query.Flow do
   The control flow of one method, read once for all questions about it. A
   reader that asks more than once keeps it.
   """
-  @opaque t :: %{calls: map(), lines: map(), graph: map() | nil}
+  @opaque t :: %{
+            calls: map(),
+            lines: map(),
+            graph: map() | nil,
+            surely: Surely.t() | nil
+          }
 
   @doc "Reads `control_flow` for the other functions."
   @spec read(map() | nil) :: t()
   def read(flow), do: read(flow, graph(flow, :plain))
 
-  defp read(flow, graph), do: %{calls: Order.calls(flow), lines: lines(flow), graph: graph}
-
-  defp lines(%{"nodes" => nodes}) when is_list(nodes) do
-    calls = for {%{"kind" => "call", "line" => line}, i} <- Enum.with_index(nodes), do: {line, i}
-    Enum.group_by(calls, &elem(&1, 0), &elem(&1, 1))
+  defp read(flow, graph) do
+    surely = Surely.read(flow)
+    %{calls: Order.calls(flow), lines: Order.lines(flow), graph: graph, surely: surely}
   end
-
-  defp lines(_flow), do: %{}
 
   @doc """
   The nodes that call the method with key `key`, in the order of the code
@@ -78,12 +79,7 @@ defmodule SdmapCore.Query.Flow do
   `lines`.
   """
   @spec uses(t(), SdmapSdk.Link.t()) :: [[non_neg_integer()]]
-  def uses(_read, %{attributes: %{"nodes" => nodes}}), do: Enum.map(nodes, &[&1])
-
-  def uses(read, %{attributes: %{"lines" => lines}}) when is_list(lines),
-    do: Enum.map(lines, &Map.get(read.lines, &1, []))
-
-  def uses(_read, _link), do: []
+  def uses(read, link), do: Order.uses(read.lines, link)
 
   @doc """
   When any of `nodes` runs: `:always` if one of them always runs, else the
@@ -95,10 +91,13 @@ defmodule SdmapCore.Query.Flow do
   def condition(%{graph: nil}, _nodes), do: nil
   def condition(_read, []), do: nil
 
-  def condition(%{graph: g}, nodes) do
-    nodes = either_way(g, nodes)
-    conditions = Enum.map(nodes, &node_condition(g, &1, nodes))
-    if :always in conditions, do: :always, else: Enum.find(conditions, &is_list/1)
+  def condition(%{graph: g, surely: surely}, nodes) do
+    if Surely.always?(surely, nodes) do
+      :always
+    else
+      nodes = either_way(g, nodes)
+      nodes |> Enum.map(&node_condition(g, &1, nodes)) |> Enum.find(&is_list/1)
+    end
   end
 
   @doc """
@@ -408,12 +407,11 @@ defmodule SdmapCore.Query.Flow do
 
   defp graph(%{"nodes" => nodes, "edges" => edges} = flow, exits)
        when is_list(nodes) and is_list(edges) and nodes != [] do
-    all = edges(edges, length(nodes))
-    edges = all |> going_on(nodes) |> endless(nodes)
+    {all, edges} = Surely.edges(flow)
 
     cond do
       Map.get(flow, "truncated") == true -> nil
-      exits == :throw_exits -> build(nodes, edges ++ exits(nodes, edges), flow, all)
+      exits == :throw_exits -> build(nodes, edges ++ Surely.exits(nodes, edges), flow, all)
       true -> with_ends(build(nodes, edges, flow, all), nodes, edges, flow, all)
     end
     |> with_skipped(flow, edges, exits != :throw_exits)
@@ -437,71 +435,10 @@ defmodule SdmapCore.Query.Flow do
   defp with_ends(g, nodes, edges, flow, all) do
     if Enum.all?(0..(g.n - 1), &leaves?(g, &1)),
       do: g,
-      else: Map.put(g, :ends, build(nodes, edges ++ exits(nodes, edges), flow, all))
+      else: Map.put(g, :ends, build(nodes, edges ++ Surely.exits(nodes, edges), flow, all))
   end
 
-  # A loop without an end is left where it begins again: each of its edges
-  # back also leads to the final node, those of outer loops first.
-  defp endless(edges, nodes) do
-    case Enum.find_index(nodes, &(&1["kind"] == "final")) do
-      nil -> edges
-      final -> endless(edges, final, for({f, t, guard} <- edges, t <= f, do: {t, f, guard}))
-    end
-  end
-
-  defp endless(edges, final, back) do
-    pred = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
-
-    {added, _seen} =
-      back
-      |> Enum.sort()
-      |> Enum.chunk_by(&elem(&1, 0))
-      |> Enum.reduce({[], reach(pred, [final])}, fn loop, {added, seen} ->
-        out = for {_t, f, guard} <- loop, f not in seen, do: {f, final, guard}
-        from = Enum.map(out, &elem(&1, 0))
-        {out ++ added, reach(pred, from, MapSet.union(seen, MapSet.new(from)))}
-      end)
-
-    edges ++ added
-  end
-
-  defp edges(edges, n) do
-    for %{"from" => f, "to" => t} = e <- edges,
-        is_integer(f) and is_integer(t) and f in 0..(n - 1) and t in 0..(n - 1),
-        do: {f, t, e["guard"]}
-  end
-
-  # The edges where the flow goes on. The others leave a `throw` for a
-  # handler, or a call that ends the program for the final node, to which
-  # else only returns lead.
-  defp going_on(edges, nodes) do
-    kinds = nodes |> Enum.map(& &1["kind"]) |> List.to_tuple()
-    returns? = Enum.any?(edges, fn {from, _to, _guard} -> elem(kinds, from) == "return" end)
-
-    Enum.reject(edges, fn {from, to, _guard} ->
-      elem(kinds, from) == "throw" or
-        (returns? and elem(kinds, from) == "call" and elem(kinds, to) == "final")
-    end)
-  end
-
-  # An edge from each node where the flow does not go on to the final node,
-  # so that a throw leaves the method like a return.
-  defp exits(nodes, edges) do
-    from = MapSet.new(edges, &elem(&1, 0))
-
-    case Enum.find_index(nodes, &(is_map(&1) and &1["kind"] == "final")) do
-      nil ->
-        []
-
-      final ->
-        for {%{"kind" => kind}, i} <- Enum.with_index(nodes),
-            kind in ["throw", "call"],
-            not MapSet.member?(from, i),
-            do: {i, final, nil}
-    end
-  end
-
-  # `ways` has the successors by all edges (see `going_on/2`).
+  # `ways` has the successors by all edges (see `SdmapReach.Surely.edges/1`).
   defp build(nodes, edges, flow, all) do
     n = length(nodes)
     nodes = List.to_tuple(nodes)

@@ -79,7 +79,8 @@ its tables with their columns, types and primary keys.
   (data, control, configuration), with its technology. Lines are solid for
   what starts a behaviour, dashed for data and effects, dotted for what
   lies only deeper in its flow ("deeper"). One that a behaviour may not
-  reach says "possible" first. A trigger has the number of behaviours that
+  reach says "possible" first, one that it reaches on some ways through its code only
+  "conditional". A trigger has the number of behaviours that
   use it and a line to a port of each, and lies as near them as room
   allows; a behaviour with more than six of them, or more than its height
   holds ports for, takes them in through one port: their lines meet on a
@@ -415,7 +416,9 @@ its tables with their columns, types and primary keys.
   call's own effects are filled in that colour; the effects of what it
   calls further in, down to where the application leaves itself, are a
   lighter tint, dashed, and say "deeper". An effect that is only possible,
-  since the call may not run or may run other code, says "possible" first. At most four stand on each side,
+  since the call may not run or may run other code, says "possible" first, and one
+  that the called code causes on some of its ways only, "conditional", as in `sdmap
+  query impact`. At most four stand on each side,
   then "+ n more": a click on that or on the step lists all in the panel. A
   method's own
   code with effects that no call accounts for (such as a repository

@@ -47,6 +47,7 @@ defmodule SdmapCore.Query.Index.Files do
   a reported error; nothing is loaded as code and no atoms are created.
   """
 
+  alias SdmapCore.Query.Aspects
   alias SdmapSdk.{Element, Link}
 
   defmodule Invalid do
@@ -226,15 +227,14 @@ defmodule SdmapCore.Query.Index.Files do
       |> Enum.with_index()
       |> Map.new(fn {l, i} -> {{l.type, l.from, l.to}, {l, i}} end)
 
-    for l <- picked do
-      case places[{l.type, l.from, l.to}] do
-        {^l, i} -> i
-        _ -> l
-      end
-    end
+    for l <- picked, do: place(l, places[{l.type, l.from, l.to}])
   end
 
   defp pack(_key, value, _links), do: value
+
+  defp place(link, nil), do: link
+  defp place(link, {link, i}), do: i
+  defp place(link, {out, i}), do: if(Aspects.conditional(out) == link, do: -i - 1, else: link)
 
   defp unpack(_files, {kind, id}, {type, key, name, source, parent, layers, attributes})
        when kind in [:e, :brief] do
@@ -272,6 +272,10 @@ defmodule SdmapCore.Query.Index.Files do
   defp unpack(_files, _key, value), do: value
 
   defp link_at(_links, %Link{} = link), do: link
+
+  # Below 0: one that the code follows only under a condition.
+  defp link_at(links, place) when is_integer(place) and place < 0,
+    do: links |> link_at(-place - 1) |> Aspects.conditional()
 
   defp link_at(links, place) when place in 0..(tuple_size(links) - 1)//1, do: elem(links, place)
 

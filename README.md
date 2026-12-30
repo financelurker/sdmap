@@ -32,16 +32,18 @@ $ sdmap query impact 'POST /orders'
 ## effects
 
 - write «sql» audit_log
-- read «sql» customers
-- publish «kafka» orders.rejected (no listener in the map)
-- read «sql» inventory
-- write «sql» inventory
-- request «http» POST /payments (no provider in the map)
-- write «sql» orders
-- publish «kafka» orders.placed
-  - write «sql» shipments (asynchronous)
+- read «sql» customers (conditional)
+- publish «kafka» orders.rejected (conditional, no listener in the map)
+- read «sql» inventory (conditional)
+- write «sql» inventory (conditional)
+- request «http» POST /payments (conditional, no provider in the map)
+- write «sql» orders (conditional)
+- publish «kafka» orders.placed (conditional)
+  - write «sql» shipments (conditional, asynchronous)
 ```
 
+Only the audit log is written every time: an empty order ends the request, and an
+inactive customer or a failed payment the rest (`conditional`).
 The last line is behind a Kafka topic, in another class that nobody calls
 directly. A person sees it in the map, a coding agent gets it in a few hundred
 bytes, and a CI step can check it.

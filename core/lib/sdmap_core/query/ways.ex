@@ -14,7 +14,7 @@ defmodule SdmapCore.Query.Ways do
   """
 
   alias SdmapCore.Query.{Aspects, Index, Steps}
-  alias SdmapReach.{CallTargets, Chains}
+  alias SdmapReach.{CallTargets, Chains, Effects}
   alias SdmapSdk.Element
 
   @types ~w(reads writes requests publishes)
@@ -26,13 +26,13 @@ defmodule SdmapCore.Query.Ways do
   @stop 255
 
   @typedoc """
-  A step of code: the number of its target, whether it is only possible,
+  A step of code: the number of its target, whether it happens,
   for a contract its `t:use/0`, else the link (or, as numbers, `:reading` if
   that is `SdmapReach.unstored?/1` and nil if not), and what the target
   goes on to where it intercepts it (`t:SdmapCore.Query.Aspects.tree/0`).
   """
   @type step ::
-          {non_neg_integer(), boolean(), use() | SdmapSdk.Link.t() | :reading | nil,
+          {non_neg_integer(), Effects.happens(), use() | SdmapSdk.Link.t() | :reading | nil,
            [step()] | :proceed}
 
   @typedoc """
@@ -91,7 +91,10 @@ defmodule SdmapCore.Query.Ways do
     {inside, tail} = if inner == :proceed, do: {1, []}, else: {0, inner}
     nested = bit(tail != [])
     n = Map.fetch!(numbers, target.id)
-    head = <<0::1, bit(possible)::1, inside::1, nested::1, open::1, type || 4::3, n::32>>
+    only_if = bit(Aspects.conditional?(link))
+
+    head =
+      <<0::1, bit(possible)::1, inside::1, nested::1, open::1, type || 4::3, only_if::1, n::31>>
 
     {own, links} =
       if type,
@@ -117,15 +120,24 @@ defmodule SdmapCore.Query.Ways do
     decode(rest, [step | acc])
   end
 
-  defp decoded(<<0::1, possible::1, inside::1, nested::1, open::1, type::3, n::32, rest::binary>>) do
+  defp decoded(
+         <<0::1, possible::1, inside::1, nested::1, open::1, type::3, only_if::1, n::31,
+           rest::binary>>
+       ) do
+    happens = happens(possible == 1, only_if == 1)
+
     {use, rest} =
       if type < 4,
         do: with(<<link::32, rest::binary>> <- rest, do: {{type(type), link, open == 1}, rest}),
         else: {if(open == 1, do: :reading), rest}
 
     {inner, rest} = if nested == 1, do: inner(rest, []), else: {[], rest}
-    {{n, possible == 1, use, if(inside == 1, do: :proceed, else: inner)}, rest}
+    {{n, happens, use, if(inside == 1, do: :proceed, else: inner)}, rest}
   end
+
+  defp happens(true, _only_if), do: :possible
+  defp happens(false, true), do: :conditional
+  defp happens(false, false), do: :always
 
   defp inner(<<@stop, rest::binary>>, acc), do: {Enum.reverse(acc), rest}
 
@@ -142,10 +154,11 @@ defmodule SdmapCore.Query.Ways do
     for {link, target, possible, inner} <- steps do
       inner = if inner == :proceed, do: inner, else: numbered(inner, index)
       n = Index.number(index, target.id)
+      happens = happens(possible, Aspects.conditional?(link))
 
       if contract?(target),
-        do: {n, possible, {link.type, link, Steps.open?(link, index)}, inner},
-        else: {n, possible, link, inner}
+        do: {n, happens, {link.type, link, Steps.open?(link, index)}, inner},
+        else: {n, happens, link, inner}
     end
   end
 
@@ -198,10 +211,10 @@ defmodule SdmapCore.Query.Ways do
     if nil in of, do: nil, else: Enum.concat(of)
   end
 
-  defp target({n, _possible, use, inner}) when not is_tuple(use),
+  defp target({n, _happens, use, inner}) when not is_tuple(use),
     do: with(of when of != nil <- targets(inner), do: [n | of])
 
-  defp target({_n, _possible, _use, _inner}), do: nil
+  defp target({_n, _happens, _use, _inner}), do: nil
   defp target(:proceed), do: []
 
   @doc "Whether code uses no contract, however far it leads, and leads on by at most `most` links."

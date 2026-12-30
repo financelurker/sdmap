@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `across.json` has for each contract that a flow crosses whether it always reaches it,
+  `conditional` on some ways through the code only, or `possible`.
 - Sequence diagrams show an aspect, filter or callback as a message where it runs
   (`«aspect» check()`), with a frame only for code round the call, and what
   the map knows no flow of as a note (`also: Transactions`). Before, each

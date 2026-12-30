@@ -1169,7 +1169,7 @@ defmodule SdmapUml.BuildTest do
              ] = list_b.uses
 
       assert hd(list_b.uses).element == endpoint.id
-      refute Enum.any?(find_b.uses ++ list_b.uses, &(&1.possible or &1.ahead))
+      refute Enum.any?(find_b.uses ++ list_b.uses, &(&1.happens != :always or &1.ahead))
 
       # A filter in front of find() writes to audit, and surely only to that.
       links = [
@@ -1179,14 +1179,14 @@ defmodule SdmapUml.BuildTest do
 
       %{behaviours: [find_b, _]} = bean_node(elements, links, {elements, links})
 
-      assert for(u <- find_b.uses, do: {u.name, u.ahead, u.possible}) == [
-               {"audit", true, false},
-               {"owners", false, false}
+      assert for(u <- find_b.uses, do: {u.name, u.ahead, u.happens}) == [
+               {"audit", true, :always},
+               {"owners", false, :always}
              ]
 
       links = [Link.new("reads", send.id, topic.id, %{"runs" => "possible"}) | links]
       %{behaviours: [find_b, _]} = bean_node(elements, links, {elements, links})
-      assert Enum.find(find_b.uses, &(&1.name == "events")).possible
+      assert Enum.find(find_b.uses, &(&1.name == "events")).happens == :possible
     end
 
     test "list of a dispatched call and of an entry only what they reach", ctx do

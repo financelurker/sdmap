@@ -217,6 +217,7 @@ defmodule SdmapCli.Query.Impact do
     note =
       [
         if(e.possible, do: "possible"),
+        if(e.conditional, do: "conditional"),
         SdmapReach.stored(e.link),
         if(not Map.get(e, :received, true), do: unreceived(e, st)),
         # Data shared between applications is not followed across maps.
@@ -964,7 +965,8 @@ defmodule SdmapCli.Query.Impact do
         "element" => Query.summary(e.element),
         "via" => Enum.map(e.via, &Query.summary/1),
         "through" => e.through && Query.summary(e.through),
-        "possible" => e.possible
+        "possible" => e.possible,
+        "conditional" => e.conditional
       }
       |> Map.merge(Map.take(e.link.attributes, ["deferred"]))
     end

@@ -274,8 +274,8 @@ own.
 Their Mermaid diagrams too: beside each Mermaid output's folder,
 `<folder>.across.md` lists for each sequence diagram whose flow leaves
 the map, however deep and also through what code of the same map takes
-on, the contracts it leaves through (`(possible)` where the flow only may
-reach one), each with links to the diagrams of the other maps that start
+on, the contracts it leaves through (`(conditional)` where only
+some ways through the code reach one, `(possible)` where the flow only may), each with links to the diagrams of the other maps that start
 where it goes on (`one of:` where several maps offer a request, `each
 of:` where several hear a message, `(possible)`, or `(no provider among
 the maps)`). `sdmap diagram sequence` draws such a flow whole.
@@ -373,7 +373,12 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   with `(repeated)`, without what lies behind it (`write «sql» stock
   (repeated)` under the event whose listener writes the table as well; in
   JSON, the list `repeated` next to `downstream`, each with the contract
-  it is behind as `through`). An effect has `(possible)` if only a call by
+  it is behind as `through`). An effect has `(conditional)` if each way to it goes
+  through a step that a method makes on some of its ways only: in a branch,
+  in a loop that may run no time, after an early `return` or in a handler. Without it, the
+  code makes the effect whenever it ends normally: a check that only throws is no
+  condition. Where the map does not know the ways of a method, it says nothing. `path`
+  names the decisions. An effect has `(possible)` instead if only a call by
   dispatch that may reach several methods (unless each of them runs: a
   listener method that several beans inherit runs once for each bean, and
   so does what it calls on `this`), a method of an object that

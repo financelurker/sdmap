@@ -340,8 +340,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     effects = SdmapWebmap.Facts.effects(links, by_id)
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["order_log", "orders"]
-    assert effects.by_method[c.run.id] == {[1], [0, 1], []}
-    assert effects.by_method[bulk.id] == {[1], [1], []}
+    assert effects.by_method[c.run.id] == {[1], [0, 1], {[], []}}
+    assert effects.by_method[bulk.id] == {[1], [1], {[], []}}
   end
 
   test "a call has the effects of what it runs: of what intercepts it, and of the method", c do
@@ -373,16 +373,16 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
     # log is effect 0, orders effect 1.
     found = effects.([])
-    assert found.by_method[c.run.id] == {[1], [1], []}
+    assert found.by_method[c.run.id] == {[1], [1], {[], []}}
 
     assert found.by_method[{c.run.id, for(e <- [c.run, c.operation], do: {e.id, :always})}] ==
-             {[1], [0, 1], []}
+             {[1], [0, 1], {[], []}}
 
-    assert found.by_method[c.filter.id] == {[], [0, 1], []}
+    assert found.by_method[c.filter.id] == {[], [0, 1], {[], []}}
     # A call within the class does not pass the proxy.
-    assert found.by_method[c.helper.id] == {[], [1], []}
+    assert found.by_method[c.helper.id] == {[], [1], {[], []}}
 
-    assert effects.(proceeds: "never").by_method[c.filter.id] == {[], [0], []}
+    assert effects.(proceeds: "never").by_method[c.filter.id] == {[], [0], {[], []}}
   end
 
   # `filter` runs round `run`: it writes to log on lines 3 and 9, reads
@@ -642,7 +642,81 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["orders", "orders_aud", "revinfo"]
     # Its own write and the audit of orders, then REVINFO through Envers.
-    assert effects.by_method[c.run.id] == {[0, 1], [0, 1, 2], []}
+    assert effects.by_method[c.run.id] == {[0, 1], [0, 1, 2], {[], []}}
+  end
+
+  test "an effect says whether the code has it on every way, what runs with it too", c do
+    order = Element.new("unit", "app", "com.shop.Order", name: "Order", parent: c.class.parent)
+    envers = Element.new("component", "app", "aspect hibernate_envers audit", name: "Envers")
+
+    [log, orders, orders_aud] =
+      for t <- ~w(log orders orders_aud),
+          do: Element.new("dataset", "app", "sql app " <> t, name: t)
+
+    # if (new) save(order); log.write();
+    flow = %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        %{"kind" => "decision", "line" => 2},
+        %{"kind" => "call", "method" => "x.Session#persist(Object)V", "line" => 3},
+        %{"kind" => "call", "method" => c.helper.key, "line" => 4},
+        %{"kind" => "final"}
+      ],
+      "edges" =>
+        for(
+          {from, to} <- [{0, 1}, {1, 2}, {1, 3}, {2, 3}, {3, 4}],
+          do: %{"from" => from, "to" => to}
+        )
+    }
+
+    run = %{c.run | attributes: %{"control_flow" => flow}}
+
+    by_id =
+      Map.merge(c.by_id, Map.new([order, envers, log, orders, orders_aud, run], &{&1.id, &1}))
+
+    lifecycle = [%{"entity" => "com.shop.Order", "events" => ["persist"]}]
+
+    links = [
+      Link.new("maps", order.id, orders.id),
+      Link.new("calls", run.id, c.helper.id),
+      Link.new("writes", c.helper.id, log.id),
+      Link.new("writes", run.id, orders.id, %{"lifecycle" => lifecycle, "nodes" => [2]}),
+      Aspect.intercepts(envers.id, order.id,
+        phase: "after_returning",
+        mechanism: "callback",
+        binding: "annotation",
+        event: "persist"
+      ),
+      Link.new("writes", envers.id, orders_aud.id, %{"entities" => ["com.shop.Order"]}),
+      Link.new("calls", c.filter.id, run.id)
+    ]
+
+    effects = SdmapWebmap.Facts.effects(links, by_id)
+    names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
+    assert names == ["log", "orders", "orders_aud"]
+    assert effects.by_method[run.id] == {[1, 2], [0, 1, 2], {[], [1, 2]}}
+    assert effects.by_method[c.filter.id] == {[], [0, 1, 2], {[], [1, 2]}}
+
+    env = %{
+      by_id: by_id,
+      numbers: by_id |> Map.keys() |> Enum.sort() |> Enum.with_index() |> Map.new(),
+      effects: effects,
+      aspects: SdmapWebmap.Facts.aspects(links, by_id),
+      caller: c.filter
+    }
+
+    # Deeper: 1. On some ways only: 4.
+    assert for(
+             [name, _, _, _, deep | _] <- SdmapWebmap.Activity.row_effects(run.id, :always, env),
+             do: {name, deep}
+           ) ==
+             [{"orders", 4}, {"orders_aud", 4}, {"log", 1}]
+
+    assert for(
+             [_, _, _, _, deep | _] <- SdmapWebmap.Activity.row_effects(run.id, :possible, env),
+             do: deep
+           ) ==
+             [2, 2, 3]
   end
 
   # `helper` reads a field, calls a library and calls `run`; `filter`, which
@@ -720,7 +794,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
            }
 
     # The advice is what the method does, too.
-    assert effects == {[], [0, 1], []}
+    assert effects == {[], [0, 1], {[], []}}
   end
 
   test "without what intercepts them, the steps are joined as before", c do

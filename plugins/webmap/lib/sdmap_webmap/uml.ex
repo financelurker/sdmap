@@ -2267,9 +2267,8 @@ defmodule SdmapWebmap.Uml do
   # [x, y, w, h, title, contracts] or null, the right one with its frames,
   # [x, y, w, h, title, users, number of contracts, points of the line into
   # it] each (see `t:SdmapUml.Layout.Box.group/0`); a contract as [x, y, w, h,
-  # element number, name, technology, shape, category, start, deep (1, and 2
-  # more if it is only possible), the
-  # indexes of the behaviours that use it, back (1 for a response that
+  # element number, name, technology, shape, category, start, deep (1, and
+  # `SdmapWebmap.Activity.happens/1` more), the indexes of the behaviours that use it, back (1 for a response that
   # goes back to the caller), the file of the structure it carries (see
   # structures) or null].
   defp with_regions(json, %Box{regions: nil}, _ctx), do: json
@@ -2298,7 +2297,7 @@ defmodule SdmapWebmap.Uml do
               c.shape,
               c.category,
               if(c.start, do: 1, else: 0),
-              if(c.deep, do: 1, else: 0) + if(c.possible, do: 2, else: 0),
+              if(c.deep, do: 1, else: 0) + Activity.happens(c.happens),
               c.users,
               if(c.back, do: 1, else: 0),
               c.structure && ctx.structures[c.structure]

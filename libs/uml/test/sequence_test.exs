@@ -631,7 +631,7 @@ defmodule SdmapUml.SequenceTest do
       for d <- SdmapUml.sequences(elements ++ [remote], links, 1), d.entry.name == "GET /a", do: d
 
     refute d.text =~ "GET /far"
-    assert d.leaves == [%{contract: remote, open: true, possible: false}]
+    assert d.leaves == [%{contract: remote, open: true, happens: :always}]
 
     # However deep the flow reaches it.
     b = Enum.find(elements, &(&1.name == "B"))
@@ -652,7 +652,7 @@ defmodule SdmapUml.SequenceTest do
           d.entry.name == "GET /a",
           do: d
 
-    assert d.leaves == [%{contract: remote, open: true, possible: false}]
+    assert d.leaves == [%{contract: remote, open: true, happens: :always}]
 
     # Code of the map that serves a contract takes it on, and the flow
     # goes on in it.
@@ -665,10 +665,10 @@ defmodule SdmapUml.SequenceTest do
           d.entry.name == "GET /a",
           do: d
 
-    assert Enum.map(d.leaves, &{&1.contract.name, &1.open, &1.possible}) == [
-             {"GET /far", true, false},
-             {"GET /stock", false, false},
-             {"orders", false, false}
+    assert Enum.map(d.leaves, &{&1.contract.name, &1.open, &1.happens}) == [
+             {"GET /far", true, :always},
+             {"GET /stock", false, :always},
+             {"orders", false, :always}
            ]
   end
 

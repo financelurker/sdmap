@@ -103,7 +103,8 @@ defmodule SdmapCore.Query.Impact do
   the first that does not only write later (`deferred`),
   the methods that make it (`via`, in the order found), the contract it
   lies behind (`through`: the last request, message or data it was
-  reached across, or nil), whether it may happen only by dispatch, in
+  reached across, or nil), whether every way to it goes a step that code takes only
+  under a condition (`conditional`, not where it is `possible`), whether it may happen only by dispatch, in
   code or behind code that intercepts a place and may not run or not go on
   (`SdmapCore.Query.Aspects.runs/1`), or through a `matches` link
   (`possible`) and, for a request or a message,
@@ -124,14 +125,15 @@ defmodule SdmapCore.Query.Impact do
           via: [Element.t()],
           through: Element.t() | nil,
           possible: boolean(),
+          conditional: boolean(),
           received: boolean(),
           later: String.t() | nil
         }
 
   @typedoc """
   An effect that the code right behind the contract `through` makes too,
-  while the list of effects holds it elsewhere: `link`, `element`, `via`
-  and `possible` as for an effect, for this place; `before`: how many of
+  while the list of effects holds it elsewhere: `link`, `element`, `via`,
+  `possible` and `conditional` as for an effect, for this place; `before`: how many of
   the effects come before it in the order of the code.
   """
   @type repeated :: %{
@@ -140,6 +142,7 @@ defmodule SdmapCore.Query.Impact do
           via: [Element.t()],
           through: Element.t(),
           possible: boolean(),
+          conditional: boolean(),
           before: non_neg_integer()
         }
 
@@ -180,11 +183,19 @@ defmodule SdmapCore.Query.Impact do
   def effects(starts, index) do
     access = Map.put(Steps.access(index), :index, index)
     starts = Ways.numbered(starts, index)
-    all = search(starts, access, true, nil)
-    # The search without dispatch only tells which of these effects are
-    # sure, with as few contracts between; it ends once it has found them all.
+    all = search(starts, access, [:always, :conditional, :possible], nil)
+    # The other searches only tell which of these effects always happen and which
+    # surely may, with as few contracts between; each ends once it has found them all.
     depths = Map.new(all.effects, fn {key, e} -> {key, e.depth} end)
-    sure = search(starts, access, false, {depths, map_size(all.effects) + map_size(all.made)})
+    wanted = {depths, map_size(all.effects) + map_size(all.made)}
+    always = search(starts, access, [:always], wanted)
+
+    sure =
+      if found_all?(always),
+        do: always,
+        else: search(starts, access, [:always, :conditional], wanted)
+
+    at? = fn found, key, e -> found.effects[key][:depth] == e.depth end
 
     effects =
       all.effects
@@ -197,7 +208,8 @@ defmodule SdmapCore.Query.Impact do
           element: element,
           via: via(e.via, index),
           through: element(e.through, index),
-          possible: sure.effects[key][:depth] != e.depth,
+          possible: not at?.(sure, key, e),
+          conditional: at?.(sure, key, e) and not at?.(always, key, e),
           received: received?(type, element, access),
           later: e.later
         }
@@ -221,6 +233,7 @@ defmodule SdmapCore.Query.Impact do
           via: via(m.via, index),
           through: element(m.through, index),
           possible: not Map.has_key?(sure.made, at),
+          conditional: Map.has_key?(sure.made, at) and not Map.has_key?(always.made, at),
           before: before
         }
 
@@ -239,7 +252,11 @@ defmodule SdmapCore.Query.Impact do
       []
     else
       access = Map.put(Steps.access(index), :index, index)
-      starts |> Ways.numbered(index) |> search(access, true, nil) |> gaps(index)
+
+      starts
+      |> Ways.numbered(index)
+      |> search(access, [:always, :conditional, :possible], nil)
+      |> gaps(index)
     end
   end
 
@@ -296,8 +313,8 @@ defmodule SdmapCore.Query.Impact do
 
   ## Effects
 
-  # A depth-first search from the starts; `possible`: whether to follow
-  # calls by dispatch and receivers through `matches` links. It ends
+  # A depth-first search from the starts along the steps that are as sure as
+  # `kinds` says. It ends
   # early once it has found the effects that are `wanted` (nil: never), each
   # as deep as it says there (`placed` counts them). Each element
   # is on the stack with what runs where it goes on to what it intercepts
@@ -309,36 +326,36 @@ defmodule SdmapCore.Query.Impact do
   # effect for every contract it is made right behind: there the search
   # looks once more (`again`, `extra` visits) at what it has visited
   # behind another contract (`behind`: the elements by contract).
-  defp search(starts, access, possible, wanted) do
+  defp search(starts, access, kinds, wanted) do
     level = %{through: nil, depth: 0, later: nil, again: false, home: nil}
     home = fn _link, n -> %{level | home: access.home.(element(n, access.index))} end
-    stack = stacked(starts, [], possible, nil, home)
+    stack = stacked(starts, [], kinds, nil, home)
     state = %{seen: %{}, effects: %{}, visits: 0, cut: false, wanted: wanted}
     state = Map.merge(state, %{made: %{}, behind: %{}, extra: 0, placed: 0})
 
-    walk(stack, access, possible, state)
+    walk(stack, access, kinds, state)
   end
 
-  defp walk([], _access, _possible, state), do: state
+  defp walk([], _access, _kinds, state), do: state
 
-  defp walk(_stack, _access, _possible, %{wanted: {_, wanted}, placed: n, made: made} = state)
+  defp walk(_stack, _access, _kinds, %{wanted: {_, wanted}, placed: n, made: made} = state)
        when n + map_size(made) == wanted,
        do: state
 
-  defp walk(_stack, _access, _possible, %{visits: v} = state) when v >= @max_visits,
+  defp walk(_stack, _access, _kinds, %{visits: v} = state) when v >= @max_visits,
     do: %{state | cut: true}
 
   defp walk(
          [{:effect, use, to, by, %{again: true} = level} | rest],
          access,
-         possible,
+         kinds,
          state
        ) do
     state = made(state, use, to, by, level)
-    walk(rest, access, possible, %{state | extra: state.extra + 1})
+    walk(rest, access, kinds, %{state | extra: state.extra + 1})
   end
 
-  defp walk([{:effect, use, contract, method, level} | rest], access, possible, state) do
+  defp walk([{:effect, use, contract, method, level} | rest], access, kinds, state) do
     {type, link, open} = use
     key = {type, contract}
     state = if level.through, do: made(state, use, contract, method, level), else: state
@@ -363,29 +380,31 @@ defmodule SdmapCore.Query.Impact do
 
     behind = %{behind | home: SdmapReach.application(level.home)}
     next = if type in @receiving, do: [{:contract, contract, [], behind}], else: []
-    walk(next ++ rest, access, possible, state)
+    walk(next ++ rest, access, kinds, state)
   end
 
   # Behind a contract, the search also looks once more at what it has
   # visited behind another one with as few contracts between (`again`),
   # for what is made here too; these visits have a bound of their own.
-  defp walk([{kind, n, inner, level} | rest], access, possible, state) do
+  defp walk([{kind, n, inner, level} | rest], access, kinds, state) do
     seen = seen?(state.seen, {level.home, n}, level.depth)
     again = level.through != nil and (level.again or seen)
 
     cond do
       if(again, do: seen?(state.behind, {level.through, level.home, n}, level.depth), else: seen) ->
-        walk(inner ++ rest, access, possible, state)
+        walk(inner ++ rest, access, kinds, state)
 
       again and state.extra >= @max_visits ->
-        walk(inner ++ rest, access, possible, %{state | cut: true})
+        walk(inner ++ rest, access, kinds, %{state | cut: true})
 
       true ->
         level = %{level | again: again}
-        steps = steps(kind, n, inner, level, access, possible)
-        walk(steps ++ rest, access, possible, visit(state, n, level))
+        steps = steps(kind, n, inner, level, access, kinds)
+        walk(steps ++ rest, access, kinds, visit(state, n, level))
     end
   end
+
+  defp found_all?(%{wanted: {_, wanted}, placed: n, made: made}), do: n + map_size(made) == wanted
 
   defp as_deep?(%{wanted: {depths, _}}, key, %{depth: depth}), do: depths[key] == depth
   defp as_deep?(_state, _key, _effect), do: false
@@ -455,7 +474,7 @@ defmodule SdmapCore.Query.Impact do
 
   # What the search goes on to from an element; `inner` is what stands for
   # `:proceed`.
-  defp steps(:contract, n, _inner, level, access, possible) do
+  defp steps(:contract, n, _inner, level, access, kinds) do
     contract = element(n, access.index)
     at = &received_at(&1, &2, level, access)
 
@@ -463,17 +482,17 @@ defmodule SdmapCore.Query.Impact do
       []
     else
       for {_link, steps} <- access.receivers.(contract),
-          step <- steps |> Ways.numbered(access.index) |> stacked([], possible, nil, at),
+          step <- steps |> Ways.numbered(access.index) |> stacked([], kinds, nil, at),
           do: step
     end
   end
 
-  defp steps(:node, n, inner, level, access, possible) do
+  defp steps(:node, n, inner, level, access, kinds) do
     at = fn link, _target -> %{level | home: called(link, level.home)} end
 
     n
     |> out(level.home, access)
-    |> Enum.flat_map(&if(&1 == :proceed, do: inner, else: stacked([&1], inner, possible, n, at)))
+    |> Enum.flat_map(&if(&1 == :proceed, do: inner, else: stacked([&1], inner, kinds, n, at)))
   end
 
   # The number of a link stands for a use of a contract.
@@ -504,16 +523,16 @@ defmodule SdmapCore.Query.Impact do
     %{level | home: access.behind.(link, level.home)}
   end
 
-  # Steps as the search has them on its stack; without what is only
-  # `possible` if it does not follow that, but with what is inside.
+  # Steps as the search has them on its stack; without what is not as sure
+  # as `kinds` says, but with what is inside.
   # `inner`: what stands for `:proceed`; `by` is the method that makes them,
   # and `at` gives the level of a step.
-  defp stacked(steps, inner, possible, by, at) do
-    Enum.flat_map(steps, fn {target, p, use, inside} ->
-      inside = if inside == :proceed, do: inner, else: stacked(inside, [], possible, by, at)
+  defp stacked(steps, inner, kinds, by, at) do
+    Enum.flat_map(steps, fn {target, happens, use, inside} ->
+      inside = if inside == :proceed, do: inner, else: stacked(inside, [], kinds, by, at)
 
       cond do
-        p and not possible -> inside
+        happens not in kinds -> inside
         is_tuple(use) and by != nil -> [{:effect, use, target, by, at.(elem(use, 1), target)}]
         is_tuple(use) -> [{:contract, target, inside, at.(elem(use, 1), target)}]
         true -> [{:node, target, inside, at.(use, target)}]

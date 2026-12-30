@@ -39,14 +39,14 @@ $ sdmap query impact 'POST /orders'
 ## effects
 
 - write «sql» audit_log
-- read «sql» customers
-- publish «kafka» orders.rejected (no listener in the map)
-- read «sql» inventory
-- write «sql» inventory
-- request «http» POST /payments (no provider in the map)
-- write «sql» orders
-- publish «kafka» orders.placed
-  - write «sql» shipments (asynchronous)
+- read «sql» customers (conditional)
+- publish «kafka» orders.rejected (conditional, no listener in the map)
+- read «sql» inventory (conditional)
+- write «sql» inventory (conditional)
+- request «http» POST /payments (conditional, no provider in the map)
+- write «sql» orders (conditional)
+- publish «kafka» orders.placed (conditional)
+  - write «sql» shipments (conditional, asynchronous)
 ```
 
 So a cancellation has more to undo than the row in `orders`: the reserved

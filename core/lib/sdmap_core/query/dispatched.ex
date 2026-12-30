@@ -23,28 +23,35 @@ defmodule SdmapCore.Query.Dispatched do
   A third one, on any `calls` link, is the object that the call is made
   on (`SdmapReach.Passing.find/2`), which `objects/1` reads: it decides
   whether the call passes a proxy.
+
+  A fourth one, on a link of any type, says that the code follows it only under a
+  condition (`SdmapReach.Surely.conditional_links/2`), which `conditional/1` reads.
   """
 
-  alias SdmapReach.{CallTargets, Dispatch, Saves}
+  alias SdmapReach.{CallTargets, Dispatch, Saves, Surely}
   alias SdmapSdk.{Element, Link}
 
   @mark "sdmap.reaches"
   @certain "sdmap.certain"
   @object "sdmap.object"
-  @marks [@mark, @certain, @object]
+  @conditional "sdmap.conditional"
+  @marks [@mark, @certain, @object, @conditional]
 
   @doc """
-  The links of the whole map, the `calls` links marked with the object they
-  are made on, and the dispatched ones with the ids of the methods they
-  may reach, which `targets` has. Links that are marked already stay.
+  The links of the whole map, those that code follows only under a condition marked so,
+  the `calls` links with the object they are made on, and the dispatched ones with the
+  ids of the methods they may reach, which `targets` has. Links that are marked
+  already stay.
   """
   @spec mark([Link.t()], CallTargets.t()) :: [Link.t()]
   def mark(links, targets) do
     reached = CallTargets.reached(targets)
     certain = CallTargets.certain(targets)
     passing = CallTargets.passing(targets)
+    conditional = CallTargets.conditional(targets)
 
-    Enum.map(links, fn
+    links
+    |> Enum.map(fn
       %Link{type: "calls", attributes: a} = l when not is_map_key(a, @mark) ->
         at = {l.from, l.to}
         a = marked(a, @object, passing[at])
@@ -55,6 +62,7 @@ defmodule SdmapCore.Query.Dispatched do
       l ->
         l
     end)
+    |> Enum.map(&conditional(&1, Surely.conditional?(conditional, &1)))
   end
 
   defp marked(attributes, _mark, nil), do: attributes
@@ -74,6 +82,23 @@ defmodule SdmapCore.Query.Dispatched do
         do: {{l.from, l.to}, object}
   end
 
+  @doc "The marked links that code follows only under a condition."
+  @spec conditional([Link.t()]) :: Surely.links()
+  def conditional(links) do
+    links |> Enum.filter(&conditional?/1) |> Surely.links()
+  end
+
+  @doc "Whether a marked link is one that code follows only under a condition."
+  @spec conditional?(Link.t()) :: boolean()
+  def conditional?(link), do: is_map_key(link.attributes, @conditional)
+
+  @doc "The link marked so, if code follows it `only_if?` a condition holds."
+  @spec conditional(Link.t(), boolean()) :: Link.t()
+  def conditional(link, false), do: link
+
+  def conditional(link, true),
+    do: %{link | attributes: Map.put(link.attributes, @conditional, true)}
+
   @doc """
   The links without their marks, and the marks: the ids of the methods a
   dispatched call may reach, by the `from` and `to` of its link.
@@ -84,7 +109,8 @@ defmodule SdmapCore.Query.Dispatched do
       %Link{attributes: %{@mark => ids} = a} = l, acc ->
         {%{l | attributes: Map.drop(a, @marks)}, Map.put(acc, {l.from, l.to}, ids)}
 
-      %Link{attributes: a} = l, acc when is_map_key(a, @certain) or is_map_key(a, @object) ->
+      %Link{attributes: a} = l, acc
+      when is_map_key(a, @certain) or is_map_key(a, @object) or is_map_key(a, @conditional) ->
         {%{l | attributes: Map.drop(a, @marks)}, acc}
 
       l, acc ->
@@ -144,21 +170,23 @@ defmodule SdmapCore.Query.Dispatched do
   end
 
   @doc """
-  The `attributes` of a link that stands for the calls `links` of the
-  method `to`, with the mark of them all: what the dispatched ones reach
+  The `attributes` of a link that stands for the `links` to `to`: for calls, with the mark of them all: what the dispatched ones reach
   together, and the method itself for a call that is not dispatched. No
   mark if one of the dispatched calls has none, or if the link itself is
   not dispatched. Of what they reach for sure it keeps only that one of
   them reaches nothing for sure. The object is that of the calls if all have
-  the same, and so is what they save (`saves`).
+  the same, and so is what they save (`saves`). Code follows the link only under a
+  condition if it follows each of them so.
   """
   @spec merged(map(), [Link.t()], String.t()) :: map()
   def merged(attributes, links, to) do
-    attributes = attributes |> Map.drop([@certain, @object, "saves"]) |> reaching(links, to)
+    attributes =
+      attributes |> Map.drop([@certain, @object, @conditional, "saves"]) |> reaching(links, to)
+
     unsure? = is_map_key(attributes, @mark) and Enum.any?(links, &(&1.attributes[@certain] == []))
     attributes = if unsure?, do: Map.put(attributes, @certain, []), else: attributes
 
-    Enum.reduce([@object, "saves"], attributes, fn name, attributes ->
+    Enum.reduce([@object, @conditional, "saves"], attributes, fn name, attributes ->
       case links |> Enum.map(& &1.attributes[name]) |> Enum.uniq() do
         [same] -> marked(attributes, name, same)
         _several -> attributes

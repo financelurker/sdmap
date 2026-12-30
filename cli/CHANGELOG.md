@@ -526,6 +526,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `query impact` says `(conditional)` of an effect that the code makes on some of its ways
+  only, such as in a branch or after an early `return` (in JSON, `conditional`), and so
+  do the links between the Mermaid diagrams of several maps. Before, such an effect
+  read as if it always happened. `path` names the decisions.
 - `sdmap server start` with `--max-memory` no longer starts without a map if a question
   comes while that map loads and it does not fit. A map that is built again meanwhile is
   no longer let go of without the warning.

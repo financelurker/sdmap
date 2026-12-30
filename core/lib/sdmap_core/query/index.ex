@@ -19,6 +19,7 @@ defmodule SdmapCore.Query.Index do
 
   alias SdmapCore.Query.{Aspects, Dispatched, Ways}
   alias SdmapCore.Query.Index.Files
+  alias SdmapReach.Surely
   alias SdmapSdk.Aspect
   alias SdmapSdk.Aspect.Index, as: Resolver
   alias SdmapSdk.{Element, Link}
@@ -173,6 +174,7 @@ defmodule SdmapCore.Query.Index do
     each = if saving == %{}, do: [links], else: [links, apart]
     certain = each |> Enum.concat() |> Dispatched.certain()
     objects = each |> Enum.concat() |> Dispatched.objects()
+    conditional = each |> Enum.concat() |> Dispatched.conditional()
     {each, reaches} = each |> Enum.map(&Dispatched.split/1) |> Enum.unzip()
     reaches = Enum.reduce(reaches, &Map.merge/2)
     by_id = Map.new(all, &{&1.id, &1})
@@ -192,7 +194,7 @@ defmodule SdmapCore.Query.Index do
       groups(:out, Enum.group_by(known, & &1.from)),
       groups(:in, Enum.group_by(known, & &1.to)),
       refs(by_key),
-      chain(all, apart, by_id),
+      chain(all, apart, by_id, conditional),
       reach_rows(reaches, certain, for({{:shadow, id}, s} <- extra, into: %{}, do: {id, s})),
       for({{from, to}, object} <- objects, do: {{:object, from, to}, object}),
       {:containers, SdmapSdk.Containers.all(elements)},
@@ -273,16 +275,24 @@ defmodule SdmapCore.Query.Index do
     if keys == Enum.sort(keys), do: list, else: Enum.sort_by(list, key)
   end
 
-  defp chain(elements, known, by_id) do
+  defp chain(elements, known, by_id, conditional) do
     key = fn id -> by_id[id].key end
     calls = from(known, &(&1.type == "calls"), &call_rank(&1, key))
-    uses = from(known, &(role(&1) == :out), &{&1.type, key.(&1.to), &1.to})
+    if_so = &if(Surely.conditional?(conditional, &1), do: Aspects.conditional(&1), else: &1)
+
+    uses =
+      known
+      |> from(&(role(&1) == :out), &{&1.type, key.(&1.to), &1.to})
+      |> Map.new(fn {id, ls} ->
+        {id, Enum.map(ls, &if(entities?(&1), do: if_so.(&1), else: &1))}
+      end)
+
     reads = from(known, &(&1.type == "reads"), &{key.(&1.to), &1.to})
 
     [
       groups(:calls, calls),
       groups(:uses, uses),
-      steps(elements, calls, uses, reads, key, step_access(known, by_id)),
+      steps(elements, {calls, uses, reads}, key, step_access(known, by_id), if_so),
       groups(
         :offered,
         known |> Enum.filter(&(role(&1) == :in)) |> Enum.group_by(& &1.to)
@@ -328,19 +338,21 @@ defmodule SdmapCore.Query.Index do
   end
 
   # The rows of `steps/2`, `going_on/2` and `aspect_access/1` by method.
-  defp steps(elements, calls, uses, reads, key, access) do
+  defp steps(elements, {calls, uses, reads}, key, access, if_so) do
     for e <- elements,
         SdmapSpec.Contract.concept(e.type) == nil,
         [own, used, read] = Enum.map([calls, uses, reads], &Map.get(&1, e.id, [])),
-        links = Enum.reject(own ++ used, &Map.has_key?(&1.attributes, "entities")) ++ read,
+        links = Enum.reject(own ++ used, &entities?/1) ++ read,
         links = links ++ for({link, _code, _} <- Aspects.apart(links, e, access), do: link),
         links != [] or Aspects.goes_on?(e),
         {links, going_on} = Aspects.in_order(links, e, key),
         round = Aspects.round_calls(e, access),
-        {kind, value} <- [steps: links, going_on: going_on, round_calls: round],
+        {kind, value} <- [steps: Enum.map(links, if_so), going_on: going_on, round_calls: round],
         value not in [[], nil, %{}],
         do: {{kind, e.id}, value}
   end
+
+  defp entities?(link), do: is_map_key(link.attributes, "entities")
 
   defp groups(kind, groups), do: for({id, list} <- groups, do: {{kind, id}, list})
 
@@ -594,7 +606,8 @@ defmodule SdmapCore.Query.Index do
   order of its code (`SdmapCore.Query.Flow.in_order/3`): its `calls`, its
   realization links with role `out` without those for some `entities`
   alone, its `reads`, and the code that intercepts its other steps
-  (`SdmapCore.Query.Aspects.apart/3`).
+  (`SdmapCore.Query.Aspects.apart/3`). A link that the code follows only under a
+  condition says so (`SdmapCore.Query.Aspects.conditional/1`).
   """
   @spec steps(t(), String.t()) :: [Link.t()]
   def steps(index, id), do: lookup(index, {:steps, id}, [])

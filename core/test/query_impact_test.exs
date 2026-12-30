@@ -328,6 +328,34 @@ defmodule SdmapCore.QueryImpactTest do
     refute r.cut
   end
 
+  test "downstream: an effect that only some ways through the code make is conditional" do
+    {elements, links} = map()
+    links = Query.Dispatched.mark(links, SdmapReach.CallTargets.find(elements, links))
+
+    conditional = fn from, links ->
+      {:ok, r} = Query.impact(elements, links, from, [])
+      for e <- r.downstream, e.conditional, do: e.element.name
+    end
+
+    # An empty order ends the request before anything else.
+    all = ~w(customers orders.rejected inventory inventory) ++ ["POST /payments"]
+    all = all ++ ~w(orders orders.placed shipments)
+    assert conditional.(key("Controller", "place"), links) == all
+    # An inactive customer is rejected.
+    assert conditional.(service_key(), links) == all -- ["customers"]
+    # A check that only throws is no condition.
+    assert conditional.(key("Orders", "save"), links) == []
+
+    # Only possible says more than conditional.
+    save = Enum.find(elements, &(&1.name == "save(String)"))
+
+    handed =
+      for l <- links,
+          do: if(l.to == save.id, do: put_in(l.attributes["handed"], true), else: l)
+
+    assert conditional.(service_key(), handed) == all -- ["customers", "orders"]
+  end
+
   test "downstream: what a handed call reaches is possible" do
     {elements, links} = map()
     take = Enum.find(elements, &(&1.name == "take(String)"))

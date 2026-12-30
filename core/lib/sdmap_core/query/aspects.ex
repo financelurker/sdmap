@@ -445,6 +445,17 @@ defmodule SdmapCore.Query.Aspects do
   defp marked(link, runs),
     do: put(link, "runs", Atom.to_string(runs))
 
+  @doc """
+  The link of a step that the code goes only under a condition: it says so in `runs`,
+  if it does not say that the step may not run.
+  """
+  @spec conditional(Link.t()) :: Link.t()
+  def conditional(link), do: put(link, "runs", link.attributes["runs"] || "conditional")
+
+  @doc "Whether the link of a step is one of `conditional/1`."
+  @spec conditional?(Link.t()) :: boolean()
+  def conditional?(link), do: link.attributes["runs"] == "conditional"
+
   @doc "Whether a step along `link` runs, as `around/3` found it (`SdmapReach.runs/1`)."
   @spec runs(Link.t()) :: Resolver.runs()
   defdelegate runs(link), to: SdmapReach
