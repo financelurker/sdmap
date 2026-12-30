@@ -423,6 +423,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Everything that is only possible says "(possible)", in queries, diagrams and the web map.
+  "(heuristic)" is gone, and so is the mark on what the code says surely, such as a
+  statement or a URL that is followed through the code.
 - `sdmap run` and `build` need about half the memory while they analyze JARs, and a
   fifth to a third less while they write: the VM keeps one of the large blocks of memory
   it has freed, not ten (`+MMmcs 1`; one in `ELIXIR_ERL_OPTIONS` comes later and wins).

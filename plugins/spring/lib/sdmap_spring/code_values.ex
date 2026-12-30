@@ -171,6 +171,38 @@ defmodule SdmapSpring.CodeValues do
 
   def field_text(context, member), do: known_text(context, member)
 
+  @doc """
+  The text that `method` gives a call as `value`, or nil if a part of it is not
+  known. A parameter with `@Value` is its expression.
+  """
+  @spec text(
+          %{:java => Java.t(), :read => read(), optional(atom()) => term()},
+          SdmapSdk.Element.t(),
+          SdmapJavaArchive.Addresses.value()
+        ) :: String.t() | nil
+  def text(context, method, value) do
+    Enum.reduce_while(value, "", fn part, acc ->
+      case part_text(context, method, part) do
+        nil -> {:halt, nil}
+        text -> {:cont, acc <> text}
+      end
+    end)
+  end
+
+  defp part_text(_context, _method, {:text, text}), do: text
+
+  defp part_text(context, _method, {kind, member}) when kind in [:field, :property],
+    do: field_text(context, member)
+
+  defp part_text(context, method, {:parameter, index}),
+    do:
+      value_of(
+        context.java,
+        Enum.at(method.attributes["parameter_annotations"] || [], index) || []
+      )
+
+  defp part_text(_context, _method, _unknown), do: nil
+
   defp known_text(context, {owner, name, _descriptor}) do
     with %{} = class <- context.java.classes[owner] do
       field_value(context.java, class, name) || parameter_value(context, class, name) ||

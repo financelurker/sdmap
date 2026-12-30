@@ -360,6 +360,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- What the analyzer is not sure of says "(possible)", no longer "(heuristic)", in the lists
+  as in the diagrams.
 - The web map is written with less memory and a little faster: each process gets less data,
   and a contract beside many boxes and the labels of methods are made once. The files stay
   the same.

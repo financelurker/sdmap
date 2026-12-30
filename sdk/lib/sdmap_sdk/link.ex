@@ -176,6 +176,18 @@ defmodule SdmapSdk.Link do
     end
   end
 
+  @doc """
+  Whether a link says that what it stands for only possibly holds: found by a
+  heuristic (`heuristic`), or it may run or not (`runs: possible`).
+
+      iex> link = SdmapSdk.Link.new("calls", "a", "b", %{"heuristic" => true})
+      iex> SdmapSdk.Link.possible?(link)
+      true
+  """
+  @spec possible?(t()) :: boolean()
+  def possible?(%__MODULE__{attributes: a}),
+    do: a["heuristic"] == true or a["runs"] == "possible"
+
   @doc "The sort key of a link in a map: `from`, then `type`, then `to`."
   @spec sort_key(t()) :: {String.t(), String.t(), String.t()}
   def sort_key(%__MODULE__{from: from, type: type, to: to}), do: {from, type, to}

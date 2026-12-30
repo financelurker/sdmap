@@ -72,8 +72,8 @@ defmodule SdmapSpring.Analyzer do
       topic, RabbitMQ queue or JMS destination that a listener method
       names, with `listens` links from the listener methods, and for each
       Kafka topic a method sends to (`@SendTo`, `KafkaTemplate.send`,
-      `sendDefault`), with `publishes` links (`heuristic: true` for those
-      found in the bytecode, and the source `lines` of the calls that
+      `sendDefault`), with `publishes` links (`heuristic: true` where
+      the topic is a guess, and the source `lines` of the calls that
       send); see `SdmapSpring.Messaging`. Placeholders in
       channel names are resolved per profile; the namespace of a Kafka
       topic is its cluster, from `spring.kafka.bootstrap-servers`
@@ -107,8 +107,8 @@ defmodule SdmapSpring.Analyzer do
     * `operation` (technology `http`) for each request of an HTTP
       interface (`@HttpExchange`), a `RestTemplate`, a `RestClient` or a
       `WebClient` (see `SdmapSpring.HttpClients`), with `requests` links
-      from the requesting methods (`heuristic: true` for those found in
-      the bytecode, and the source `lines` of the calls that request);
+      from the requesting methods (`heuristic: true` where
+      the base URL is a guess, and the source `lines` of the calls that request);
       its namespace is the host of the URL; a request names the client
       bean it is made on (`clients`)
     * the setup of HTTP (`setup http`): a `client` for each `@Bean`
@@ -161,8 +161,8 @@ defmodule SdmapSpring.Analyzer do
   `exposes` links of functional routes (see `SdmapSpring.Routes`) and
   `renders` from controller methods to templates whose view name appears
   as a string constant in the method (also in methods of beans that
-  Spring XML declares as URL handlers). `renders` is a heuristic and its
-  links carry the attribute `heuristic: true`.
+  Spring XML declares as URL handlers). The latter are a guess
+  (`heuristic: true`) unless the method returns that view (`SdmapSpring.Views`).
 
   Enrichments: Spring classes (stereotypes, Spring Data repositories) and
   their handler, scheduled and `@Bean` methods get the layer `spring` and
@@ -839,7 +839,6 @@ defmodule SdmapSpring.Analyzer do
 
     startup = Startup.analyze(java, classes, proxied, homes)
     archive.step.(4)
-    {renders, render_warnings} = renders(java, archive, classes, templates)
     archive.step.(5)
     {components, represents} = components(java, classes)
 
@@ -945,6 +944,7 @@ defmodule SdmapSpring.Analyzer do
 
     facts = Views.facts(java, classes ++ web_parts, handlers, &class_bytes(archive, &1))
     {forwarded, forwards} = forwards(java, served, facts)
+    {renders, render_warnings} = renders(java, archive, classes, templates, facts)
 
     file_access = Resources.analyze(java, classes, code, resources, values)
     archive.step.(17)
@@ -1517,7 +1517,7 @@ defmodule SdmapSpring.Analyzer do
   ## Endpoints
 
   # Endpoints of request mappings, and of functional routes, whose
-  # `exposes` links are heuristic; for each deployment. Each with what
+  # `exposes` links may be heuristic; for each deployment. Each with what
   # `SdmapSpring.WebAspects` needs to know of how it is served.
   defp endpoints(java, classes, routes, deployments) do
     rest? = DataRest.applies?(java, classes, spring_libraries(java))
@@ -1538,14 +1538,16 @@ defmodule SdmapSpring.Analyzer do
     mapped = Enum.reduce(rest, mapped, &add_rest_endpoint(&1, &2, java.prefix))
 
     routed =
-      for {http, path, handler} <- routes,
+      for {http, path, handler, sure?} <- routes,
           reduce: mapped do
         acc ->
           path = Http.join(java.prefix, path)
           ep = %{http_method: http, path: path, produces: [], consumes: []}
 
-          Map.update(acc, {http, path}, {ep, [{handler, %{"heuristic" => true}}]}, fn {ep, hs} ->
-            {ep, hs ++ [{handler, %{"heuristic" => true}}]}
+          handler = {handler, heuristic_attribute(not sure?)}
+
+          Map.update(acc, {http, path}, {ep, [handler]}, fn {ep, hs} ->
+            {ep, hs ++ [handler]}
           end)
       end
 
@@ -2209,7 +2211,7 @@ defmodule SdmapSpring.Analyzer do
     {new ++ services ++ setup, links ++ carries ++ represents ++ builds ++ intercepts}
   end
 
-  # Calls through channel beans, as uses of gRPC methods: heuristic, in the
+  # Calls through channel beans, as uses of gRPC methods, in the
   # namespace of the bean's target, through the bean's channel.
   defp grpc_bean_uses(java, bean_uses) do
     for u <- bean_uses,
@@ -2219,7 +2221,7 @@ defmodule SdmapSpring.Analyzer do
           link: "requests",
           rpc: u.rpc,
           channel: nil,
-          heuristic: true,
+          heuristic: false,
           found: u.found,
           target: u.channel.target,
           clients: [
@@ -2452,7 +2454,7 @@ defmodule SdmapSpring.Analyzer do
        %{
          http: %{"method" => http, "path" => path},
          method: method,
-         heuristic: true,
+         heuristic: false,
          at: if(one?, do: {line, nil}, else: {line, nil, :unsure})
        }}
     end
@@ -3073,9 +3075,9 @@ defmodule SdmapSpring.Analyzer do
 
   ## Templates rendered by controllers
 
-  defp renders(_java, _archive, _classes, []), do: {[], []}
+  defp renders(_java, _archive, _classes, [], _facts), do: {[], []}
 
-  defp renders(java, archive, classes, templates) do
+  defp renders(java, archive, classes, templates, facts) do
     by_view =
       for t <- Enum.sort_by(templates, & &1.key),
           view = t.attributes["view_name"],
@@ -3088,7 +3090,7 @@ defmodule SdmapSpring.Analyzer do
       for class <- classes, renders_views?(java, class) do
         case parse_class(archive, class) do
           {:ok, parsed} ->
-            {:ok, class_renders(java, class, parsed, by_view)}
+            {:ok, class_renders(java, class, parsed, by_view, facts)}
 
           {:error, _warning} = error ->
             error
@@ -3117,7 +3119,8 @@ defmodule SdmapSpring.Analyzer do
     end
   end
 
-  defp class_renders(java, class, parsed, by_view) do
+  # Sure for a view that the handler returns, a guess for any other text that names one.
+  defp class_renders(java, class, parsed, by_view, facts) do
     methods = Map.new(Java.methods(java, class), &{&1.key, &1})
 
     for m <- parsed.methods,
@@ -3126,8 +3129,11 @@ defmodule SdmapSpring.Analyzer do
         not Web.response_body?(java, element),
         view <- Enum.uniq(m.strings),
         template = by_view[view],
-        template != nil,
-        do: Link.new("renders", element.id, template.id, %{"heuristic" => true})
+        template != nil do
+      views = facts[element.id]["views"] || []
+      sure? = Enum.any?(views, &match?(%{"kind" => "view", "target" => ^view}, &1))
+      Link.new("renders", element.id, template.id, heuristic_attribute(not sure?))
+    end
   end
 
   ## Components

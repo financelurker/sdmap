@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Links no longer carry `heuristic` for
+  queries and mapped classes that the code tells.
 - What a query says belongs to the method that decides it: a label that a
   caller passes is linked from the caller, not from the method that runs
   the query.

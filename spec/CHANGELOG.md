@@ -162,6 +162,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `heuristic: true` says that the analyzer is not sure of a link, since the input does
+  not tell it. A link that the code tells, however it is assembled, does not carry it.
 - A `listens` link may have `runs: possible`, where the framework gives each message to
   one of several methods.
 - `when` no longer names static fields of the JDK that hold a number, a date or the like,

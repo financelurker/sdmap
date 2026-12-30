@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Outcomes and `leads_to` carry `heuristic` only where the outcome or its target is a guess.
 - Redirects and requests look up the operations that their addresses meet
   instead of comparing them with each operation, so that applications with
   many pages are analyzed faster. The result stays the same.

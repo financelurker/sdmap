@@ -905,7 +905,7 @@ library are contracts of the release, as for Java: a file or folder that
 a function reads or writes with Elixir's `File` or Erlang's `file` (or
 lists with `Path.wildcard` or `filelib:wildcard`) is a `dataset` of the
 technology [`file`](technologies/file.md), which it `reads` or `writes`
-with `heuristic: true` and the `lines` of the calls. Its path is what the
+with the `lines` of the calls. Its path is what the
 code builds from strings with `<>`, interpolation, `Path.join`,
 `Path.expand`, `filename:join` or `++`; an option with a default
 (`Keyword.get/3`, `Map.get/3`, `maps:get/3`, `proplists:get_value/3`) is
@@ -914,7 +914,7 @@ function gets as an argument is looked up in its callers. An environment variabl
 name (`System.get_env`, `System.fetch_env`, `System.fetch_env!`,
 `os:getenv`) is a `config_source` of the technology
 [`env`](technologies/env.md) whose namespace is the release's name; the
-function `requires` it with `heuristic: true`, and `optional: true` if it
+function `requires` it, with `optional: true` if it
 gives a default (see [Requirements on the
 environment](#requirements-on-the-environment)).
 
@@ -932,8 +932,8 @@ or `application:get_env` with a constant application and key; such a
 function `reads_config` the key and each key below it. `defined_in` names
 the files that set a key. A key of `runtime.exs` `binds` the environment
 variables that its value reads by a constant name and `requires` them,
-and also those that a condition around it reads, with `heuristic: true`
-and `optional: true` unless the value reads the variable with
+and also those that a condition around it reads, with
+`optional: true` unless the value reads the variable with
 `System.fetch_env!`; such a key lists the release's environment in
 `required`. Values are never recorded.
 
@@ -950,8 +950,7 @@ function on the command's paths from there. Where no place does, the
 function that compares the last word when reading it exposes the
 command. The options the code gives `OptionParser.parse/2` are
 `config_source`s of the technology
-[`argument`](technologies/argument.md) that the function `requires` with
-`heuristic: true`.
+[`argument`](technologies/argument.md) that the function `requires`.
 
 [`examples/otp-release-map.json`](../examples/otp-release-map.json) is a
 small map of an OTP release.
@@ -1084,7 +1083,7 @@ variable names no view, since the name would be the value at run time:
 |---|---|
 | `kind` | `view` (a view name), `redirect` or `forward` (a `redirect:` or `forward:` URL, or a `RedirectView`) |
 | `target` | The view name or URL as written, without the prefix; a part that the code computes is `{}`, such as `/owners/{}` for `"redirect:/owners/" + owner.getId()` |
-| `outcome` | `ok`, `error` or `unspecified`: whether the path ends a success or an error, always with `heuristic: true`. It is told by the last of these on the path: a branch on `hasErrors()`, `hasFieldErrors()` or `hasGlobalErrors()` of Spring's `Errors` or `BindingResult` (the true branch is an error, the false one a success) and a call of their `reject` or `rejectValue` (an error). A path through an exception handler is an error. Any other path is a success if it is the method's only view or another path of the method is an error; otherwise the method branches on something that the analysis does not tell apart, and the path is `unspecified` |
+| `outcome` | `ok`, `error` or `unspecified`: whether the path ends a success or an error. It is told by the last of these on the path: a branch on `hasErrors()`, `hasFieldErrors()` or `hasGlobalErrors()` of Spring's `Errors` or `BindingResult` (the true branch is an error, the false one a success) and a call of their `reject` or `rejectValue` (an error). A path through an exception handler is an error. Any other path is a success if it is the method's only view, or, as a guess (`heuristic: true`), if another path of the method is an error; otherwise the method branches on something that the analysis does not tell apart, and the path is `unspecified` |
 | `condition` | For an `error`, what tells it: `hasErrors()` (or the other checks), `rejectValue(…)`, `reject(…)`, or `catch` and the exception's class |
 | `line` | The source line of the return in the method |
 
@@ -1213,7 +1212,8 @@ way for every technology:
   [Matching contracts](#matching-contracts)). From that code it follows
   the `renders` links to templates, and from them, backwards, the
   `represents` links to the screens and areas that show them. The
-  interaction `leads_to` each of them, with `heuristic: true`.
+  interaction `leads_to` each of them, with `heuristic: true` where
+  each outcome that does is a guess.
 - Where that code has views, as an analyzer of its framework records
   them (a member `views` of one of its attributes, such as
   [`spring.views`](#model-attributes-and-views)), they say more than
@@ -1225,15 +1225,15 @@ way for every technology:
   succeeds, at most 3 redirects deep. An `error` whose `condition` checks
   the errors of a binding or rejects a value (`hasErrors()`,
   `rejectValue(…)`, `reject(…)`) has the feedback
-  `{"kind": "validation", "side": "backend", "heuristic": true}`. All
-  of it has `heuristic: true`.
+  `{"kind": "validation", "side": "backend", "heuristic": true}`. An
+  outcome has `heuristic: true` where the view has it or its target has a
+  part that the code computes.
 - Whether a rendered template is shown after a success or, for example,
   again after a validation error, `renders` does not say, and it is not
   guessed: for code without views, the link's outcome is `unspecified`,
   an outcome that the analysis does not tell apart into `ok` and
   `error`.
-- An interaction without `outcomes` gets the outcomes of its links (each
-  with `heuristic: true`); one that has outcomes keeps them, and gets
+- An interaction without `outcomes` gets the outcomes of its links; one that has outcomes keeps them, and gets
   only the links of outcomes it has.
 - An element that offers an interaction and requests an operation that
   no code of the map serves gets an `unserved_request` diagnostic, if
@@ -1557,12 +1557,16 @@ follow the code otherwise leave it out.
 
 There is at most one link of a type between two elements.
 
-A link found by a heuristic rather than read from the input carries the
-attribute `heuristic: true`. The `spring` analyzer's `renders` links are
-such links: a controller method renders a template if the template's view
-name appears as a string constant in the method. So are its `exposes`
-links of functional routes, read from the bytecode of the methods that
-declare them.
+A link that the analyzer is not sure of, since the input does not tell it,
+carries the attribute `heuristic: true`. What the code says is no guess,
+however it is assembled: a query, a topic or a URL that is followed through
+the code gives links without it. The `spring` analyzer's `renders` links have
+it where the template's view name is only a string constant of the controller
+method, not a view that it returns, and its `exposes` links of functional
+routes where the method nests or combines its routes.
+
+Such a link is only possible, as one with `runs: possible` is: outputs mark
+both with the same word, and so what is reached only through them.
 
 A `requests`, `publishes`, `reads`, `writes` or `reads_resource` link
 may carry the attribute `lines`: the source lines of the calls in the
@@ -2328,8 +2332,7 @@ code, by the rules for configuration values, and never record a value:
    contracts. A `requires` link to an optional file carries the attribute
    `optional: true`.
 5. Code that reads an environment variable or a system property itself
-   `requires` it; such links are found in the bytecode and carry
-   `heuristic: true`, and `optional: true` if the code gives a default.
+   `requires` it, with `optional: true` if the code gives a default.
 
 ### Following a chain
 
@@ -2892,8 +2895,8 @@ through the areas they define.
 Screens are the states of the flow, and interactions its transitions. An
 `interaction` `leads_to` the `screen` or `area` that a human is on after
 it ends with one of the link's `outcomes` (sorted, each one of the
-interaction's outcomes). A link inferred from code, such as from a
-controller's redirect, has `heuristic: true`. An outcome with no
+interaction's outcomes). A link that is a guess, such as to every
+screen that code may show, has `heuristic: true`. An outcome with no
 `leads_to` link leaves the human where they are, or its next state is not
 known.
 

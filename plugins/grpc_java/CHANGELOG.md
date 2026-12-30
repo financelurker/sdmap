@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Links no longer carry `heuristic` for
+  operations of services, and requests of a channel with one host.
 - The analyzers `grpc_java` and `grpc_fallback` take far less time for
   applications with many generated classes: they look up the classes of a
   message, the stub calls of a request and the registered services instead of

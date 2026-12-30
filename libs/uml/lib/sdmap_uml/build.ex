@@ -2017,7 +2017,7 @@ defmodule SdmapUml.Build do
             type -> {:dependency, Map.get(@link_labels, type, type)}
           end
 
-        {l.from, l.to, kind, label, Map.get(l.attributes, "heuristic") == true}
+        {l.from, l.to, kind, label, SdmapReach.unsure?(l)}
       end
 
     from_classes =

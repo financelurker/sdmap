@@ -27,7 +27,7 @@ defmodule SdmapBeamIo.Cli do
   options are those parsed from the words it is found in, and from those
   after it; each is a `config_source` of the technology `argument` (its
   name without dashes), which the function that parses it `requires`.
-  Links have `heuristic: true`.
+  The `exposes` links have `heuristic: true`.
   """
 
   alias SdmapBeam.{Atoms, Chunks, Code, Words}
@@ -182,7 +182,7 @@ defmodule SdmapBeamIo.Cli do
         ) ++
           for(
             {name, f} <- Enum.sort(arguments),
-            do: Link.new("requires", f, sources[name].id, %{"heuristic" => true})
+            do: Link.new("requires", f, sources[name].id)
           )
     }
   end

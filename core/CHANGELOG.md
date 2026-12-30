@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Abstract diagrams mark a step that the analyzer is not sure of as possible.
 - A build needs less memory while it writes: it no longer keeps the elements and links of
   the map a second time, and the query index lets go of its rows as it writes them. The
   files stay the same.

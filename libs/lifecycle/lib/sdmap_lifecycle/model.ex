@@ -371,7 +371,7 @@ defmodule SdmapLifecycle.Model do
         dataset: l.to,
         does: does(l),
         nodes: l.attributes["nodes"] || [],
-        possible: l.attributes["runs"] == "possible",
+        possible: SdmapReach.unsure?(l),
         stored?: not SdmapReach.unstored?(l),
         losable?: SdmapReach.losable?(l, by_id[l.to])
       }

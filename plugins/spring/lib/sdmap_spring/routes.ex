@@ -5,7 +5,7 @@ defmodule SdmapSpring.Routes do
   @moduledoc """
   Functional routes of Spring MVC (`org.springframework.web.servlet.function`)
   and Spring WebFlux (`org.springframework.web.reactive.function.server`),
-  found by a heuristic in the bytecode of the methods that return a
+  found in the bytecode of the methods that return a
   `RouterFunction`.
 
   Two forms are recognized, in the order of the method's bytecode
@@ -21,7 +21,8 @@ defmodule SdmapSpring.Routes do
   last before the route names, if the artifact has it; otherwise the
   method that declares the routes. Nested routes (`nest`, `path`), paths
   that are not constants and predicates combined with `and`/`or` are not
-  followed: the paths found are taken as they are.
+  followed: the paths found are taken as they are, so the routes of a method that
+  uses one are a guess.
   """
 
   alias SdmapSpring.Java
@@ -32,8 +33,10 @@ defmodule SdmapSpring.Routes do
   ]
   @http_methods ~w(GET POST PUT DELETE PATCH HEAD OPTIONS)
 
-  @typedoc "A route: HTTP method, path, and the handler method."
-  @type route :: {String.t(), String.t(), SdmapSdk.Element.t()}
+  @open ~w(nest path and or negate add)
+
+  @typedoc "A route: HTTP method, path, the handler method, and whether it surely is so."
+  @type route :: {String.t(), String.t(), SdmapSdk.Element.t(), boolean()}
 
   @doc "Whether a method returns a `RouterFunction`, so that its bytecode may declare routes."
   @spec router?(SdmapSdk.Element.t()) :: boolean()
@@ -62,8 +65,17 @@ defmodule SdmapSpring.Routes do
           {[], state}
       end)
 
-    Enum.uniq_by(routes, fn {http, path, handler} -> {http, path, handler.id} end)
+    simple? = not Enum.any?(parsed.sequence, &open?/1)
+
+    for {http, path, {handler, named?}} <- routes,
+        uniq: true,
+        do: {http, path, handler, simple? and named?}
   end
+
+  defp open?({:call, {owner, name, _}}),
+    do: name in @open and String.starts_with?(owner, @packages)
+
+  defp open?(_other), do: false
 
   defp call(java, method, {owner, name, descriptor}, state) do
     case kind(owner, name, descriptor) do
@@ -107,11 +119,12 @@ defmodule SdmapSpring.Routes do
     with %{} = type <- java.types[owner],
          %{} = target <-
            Enum.find(Java.methods(java, type), &(&1.key == "#{owner}##{name}#{descriptor}")) do
-      target
+      {target, true}
     else
-      _ -> method
+      # The code of a lambda is part of the method that writes it.
+      _ -> {method, String.starts_with?(name, "lambda$")}
     end
   end
 
-  defp handler(_java, method, nil), do: method
+  defp handler(_java, method, nil), do: {method, false}
 end

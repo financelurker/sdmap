@@ -35,7 +35,7 @@ defmodule SdmapSpring.Environment do
 
   **Direct reads.** `System.getenv(name)` and `System.getProperty(name)`
   with a constant name are `requires` links from the method, found in the
-  bytecode, so heuristic; `getProperty` with a default is optional.
+  bytecode; `getProperty` with a default is optional.
 
   Contracts get the namespace of the profile's application name
   (`spring.application.name`); one contract per distinct namespace and
@@ -72,7 +72,6 @@ defmodule SdmapSpring.Environment do
           profile: ConfigValues.profile(),
           sources: [ConfigValues.source()],
           optional: boolean(),
-          heuristic: boolean(),
           config_tree: boolean()
         }
 
@@ -390,8 +389,7 @@ defmodule SdmapSpring.Environment do
         p <- profiles do
       %{
         need({:element, element}, "requires", technology, var, p)
-        | heuristic: true,
-          optional: descriptor == "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+        | optional: descriptor == "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
       }
     end
   end
@@ -405,7 +403,6 @@ defmodule SdmapSpring.Environment do
       profile: profile,
       sources: [],
       optional: false,
-      heuristic: false,
       config_tree: false
     }
   end
@@ -456,12 +453,11 @@ defmodule SdmapSpring.Environment do
     )
   end
 
-  # A link is optional or heuristic only if every need behind it is.
+  # A link is optional only if every need behind it is.
   defp link(type, from, to, needs) do
     attributes =
       compact(%{
-        "optional" => Enum.all?(needs, & &1.optional) || nil,
-        "heuristic" => Enum.all?(needs, & &1.heuristic) || nil
+        "optional" => Enum.all?(needs, & &1.optional) || nil
       })
 
     Link.new(type, from, to, attributes)

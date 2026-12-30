@@ -210,7 +210,7 @@ defmodule SdmapJavaIo.Http do
 
   defp link({{from, to}, [{method, _, _} | _] = calls}) do
     attributes =
-      Texts.put_places(%{"heuristic" => true}, Enum.map(calls, &elem(&1, 1)), method)
+      Texts.put_places(%{}, Enum.map(calls, &elem(&1, 1)), method)
 
     later? = Enum.all?(calls, &match?({_, _, "sendAsync"}, &1))
 

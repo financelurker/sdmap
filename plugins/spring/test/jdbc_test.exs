@@ -148,8 +148,7 @@ defmodule SdmapSpring.JdbcTest do
     assert uses(context, "Purchases#typed") == []
     assert uses(context, "Purchases#customers") == [{"reads", "customer", %{}}]
 
-    assert Enum.sort(uses(context, "Purchases#insert")) ==
-             aggregate("writes", %{"heuristic" => true})
+    assert Enum.sort(uses(context, "Purchases#insert")) == aggregate("writes")
   end
 
   test "what the code does through the template has the line of the call", context do

@@ -85,7 +85,7 @@ defmodule SdmapReachTest do
     assert SdmapReach.stored(write) == nil
   end
 
-  test "a listener with heuristic, runs or a condition is possible, other code is not" do
+  test "what offers a contract is possible with heuristic, runs or a condition" do
     {elements, links, call, handler, _legacy} = map()
 
     offered = fn type, attributes ->
@@ -104,7 +104,8 @@ defmodule SdmapReachTest do
     assert offered.("listens", %{"condition" => "#event.id > 0"}) == [{true, true}]
     assert offered.("listens", %{"runs" => "possible"}) == [{true, true}]
     assert offered.("listens", %{"synchronous" => true}) == [{false, false}]
-    assert offered.("exposes", %{"heuristic" => true}) == [{false, false}]
+    assert offered.("exposes", %{"heuristic" => true}) == [{true, true}]
+    assert offered.("exposes", %{}) == [{false, false}]
   end
 
   test "a contract without offering code has no offerers" do

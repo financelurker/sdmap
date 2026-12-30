@@ -22,7 +22,7 @@ defmodule SdmapSpring.Neo4j do
       nodes and what the method's name reaches (`countByActorsName`).
     * `Neo4jTemplate` goes by the class or the object it is given,
       or by its Cypher, `Neo4jClient` by its Cypher, both also reactive.
-      The Cypher may be assembled as for JPA (`heuristic`).
+      The Cypher may be assembled as for JPA.
 
   Cypher that cannot be read, or that the code does not hold, gives the
   warning `unresolved_cypher`, without its text.
@@ -121,7 +121,7 @@ defmodule SdmapSpring.Neo4j do
 
         annotation ->
           text = Java.string(annotation, "value") || ""
-          cypher(method, nil, static_labels(ctx, repo, text), %{})
+          cypher(method, nil, static_labels(ctx, repo, text))
       end
     end)
   end
@@ -143,13 +143,13 @@ defmodule SdmapSpring.Neo4j do
         []
 
       "writes" ->
-        entity(ctx, method, repo.entity, if(name =~ ~r/\Asave/, do: :save, else: :delete), %{})
+        entity(ctx, method, repo.entity, if(name =~ ~r/\Asave/, do: :save, else: :delete))
 
       "reads" when loads? ->
-        entity(ctx, method, repo.entity, :load, %{})
+        entity(ctx, method, repo.entity, :load)
 
       "reads" ->
-        entity(ctx, method, repo.entity, :count, %{}) ++
+        entity(ctx, method, repo.entity, :count) ++
           for property <- DerivedQueries.properties(name),
               fields = DerivedQueries.path(ctx.types, repo.entity, property),
               fields != nil,
@@ -159,17 +159,17 @@ defmodule SdmapSpring.Neo4j do
   end
 
   # An access to an entity and what its relationships reach.
-  defp entity(ctx, method, entity, how, attrs) do
+  defp entity(ctx, method, entity, how) do
     [{:entity, entity}] ++
       for {type, ref, own} <- Model.access(ctx.model, entity, how),
-          do: {:access, {type, method, ref, Map.merge(attrs, own)}}
+          do: {:access, {type, method, ref, own}}
   end
 
-  defp cypher(method, line, text, attrs) do
+  defp cypher(method, line, text) do
     case Contracts.query(text) do
       {:ok, uses} ->
         for {{ref, _} = fact, types} <- uses,
-            found <- [{:fact, fact} | for(t <- types, do: {:access, {t, method, ref, attrs}})],
+            found <- [{:fact, fact} | for(t <- types, do: {:access, {t, method, ref, %{}}})],
             do: found
 
       {:error, _reason} ->
@@ -214,7 +214,7 @@ defmodule SdmapSpring.Neo4j do
           {objects, _all?} =
             CodeValues.objects(ctx.values, element, argument, &Model.node?(ctx.model, &1)),
           o <- objects,
-          found <- entity(ctx, o.method, o.class, :save, heuristic(not o.sure)),
+          found <- entity(ctx, o.method, o.class, :save),
           do: found(found, o.method, {o.line, o.node})
   end
 
@@ -238,7 +238,7 @@ defmodule SdmapSpring.Neo4j do
 
       for {place, at, class} <- CodeValues.entity_classes(ctx.values, element, m, site),
           Model.node?(ctx.model, class),
-          found <- entity(ctx, place, class, how(name), %{}),
+          found <- entity(ctx, place, class, how(name)),
           do: found(found, place, at)
     end
   end
@@ -254,13 +254,13 @@ defmodule SdmapSpring.Neo4j do
 
     case {assembled_argument(ctx, m, element, site), site.strings} do
       {[{:text, text}], _} ->
-        cypher(element, line, text, %{})
+        cypher(element, line, text)
 
       {[_ | _] = value, _} ->
         [{:query, {element, at, value}}]
 
       {_, [text | _]} ->
-        cypher(element, line, text, %{})
+        cypher(element, line, text)
 
       _ ->
         [{:unresolved, element, line}]
@@ -272,7 +272,7 @@ defmodule SdmapSpring.Neo4j do
 
   defp assembled(value) do
     if Addresses.anchored?(value),
-      do: cypher(nil, nil, Addresses.render(value, fn _ -> nil end), heuristic(true)),
+      do: cypher(nil, nil, Addresses.render(value, fn _ -> nil end)),
       else: [{:unresolved, nil, nil}]
   end
 
@@ -282,9 +282,6 @@ defmodule SdmapSpring.Neo4j do
 
   defp found({:unresolved, _, _}, method, at), do: {:unresolved, method, elem(at, 0)}
   defp found(fact, _method, _at), do: fact
-
-  defp heuristic(true), do: %{"heuristic" => true}
-  defp heuristic(false), do: %{}
 
   defp warnings(ctx, repos, found) do
     unmapped =

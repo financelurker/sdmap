@@ -247,32 +247,34 @@ defmodule SdmapFiles do
   the classpath reads, sorted by name, or `:unresolved` if no segment of
   the name is free of wildcards. The name may hold `**`, `*`, `?` and
   `{}`. A name relative to `package` is looked up there first, and else
-  in any package.
+  in any package. The last value tells whether they surely are the files
+  read: not with an unknown part (`{}`), nor in another package.
 
       iex> files = %{"rates/eur.csv" => "e", "rates/usd.csv" => "u", "io/sdmap/a/x.json" => "x"}
       iex> SdmapFiles.resources(files, "rates/*.csv", nil)
-      {:ok, ["e", "u"]}
+      {:ok, ["e", "u"], true}
       iex> SdmapFiles.resources(files, "x.json", "io/sdmap/b")
-      {:ok, ["x"]}
+      {:ok, ["x"], false}
       iex> SdmapFiles.resources(files, "{}", nil)
       :unresolved
   """
   @spec resources(%{String.t() => String.t()}, String.t(), String.t() | nil) ::
-          {:ok, [String.t()]} | :unresolved
+          {:ok, [String.t()], boolean()} | :unresolved
   def resources(files, name, package) do
     segments = String.split(name, "/", trim: true)
+    exact? = not String.contains?(name, "{}")
 
     cond do
       not Enum.any?(segments, &constant_segment?/1) ->
         :unresolved
 
       package in [nil, ""] ->
-        {:ok, matching(files, name, false)}
+        {:ok, matching(files, name, false), exact?}
 
       true ->
         case matching(files, package <> "/" <> name, false) do
-          [] -> {:ok, matching(files, name, true)}
-          ids -> {:ok, ids}
+          [] -> {:ok, matching(files, name, true), false}
+          ids -> {:ok, ids, exact?}
         end
     end
   end
@@ -296,15 +298,4 @@ defmodule SdmapFiles do
 
     for {key, id} <- Enum.sort(files), Regex.match?(regex, key), do: id
   end
-
-  @doc """
-  The attributes of a `reads` or `writes` link found in code:
-  `heuristic: true` and the source `lines` and `nodes` of the calls, if
-  known (`SdmapSdk.Link.put_places/2`).
-
-      iex> SdmapFiles.link_attributes([{12, 3}, {7, 1}])
-      %{"heuristic" => true, "lines" => [7, 12], "nodes" => [1, 3]}
-  """
-  @spec link_attributes([SdmapSdk.Link.place()]) :: map()
-  def link_attributes(places), do: SdmapSdk.Link.put_places(%{"heuristic" => true}, places)
 end

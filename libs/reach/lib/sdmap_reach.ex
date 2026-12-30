@@ -92,8 +92,7 @@ defmodule SdmapReach do
   the elements other than contracts with an `exposes`, `listens`, `handles` or
   `offers` link to one of those contracts, each once, with that link and
   whether it is only possible (its contract has another contract id, joined
-  by a `matches` link, or it is a listener with `heuristic`: whether it
-  receives anything is not known). Sorted by possible, link type, key and id.
+  by a `matches` link, or the link is not sure (`unsure?/1`)). Sorted by possible, link type, key and id.
   """
   @spec offerers(Element.t(), access()) :: [{Link.t(), Element.t(), boolean()}]
   def offerers(%Element{} = contract, access) do
@@ -111,27 +110,22 @@ defmodule SdmapReach do
   end
 
   @doc """
-  Whether a link that offers a contract leaves open if the code receives
-  anything: that of a listener with `heuristic` or `runs: possible`, or with
-  a `condition`, which the map does not evaluate. For the others, `heuristic` only says how
-  the code was found.
+  Whether a link leaves open if what it says holds: one that says so itself
+  (`SdmapSdk.Link.possible?/1`), and that of a listener with a `condition`, which the
+  map does not evaluate.
   """
   @spec unsure?(Link.t()) :: boolean()
-  def unsure?(%Link{type: "listens", attributes: a}),
-    do: a["heuristic"] == true or a["runs"] == "possible" or is_map_key(a, "condition")
-
-  def unsure?(_link), do: false
+  def unsure?(%Link{type: "listens", attributes: %{"condition" => _}}), do: true
+  def unsure?(%Link{} = link), do: Link.possible?(link)
 
   @doc """
   Whether what a link leads to runs where its code does: only possibly where
-  the link says so (`runs`), for a call of code of an object that a library
-  gets (`handed`), for a write that may not be stored (`unstored?/1`), and for
-  a listener that is not sure to receive anything (`unsure?/1`). A step of a chain that code which intercepts it keeps from
+  the link says so (`unsure?/1`), for a call of code of an object that a library
+  gets (`handed`), and for a write that may not be stored (`unstored?/1`). A step of a chain that code which intercepts it keeps from
   running says so in the same attribute (`:never`).
   """
   @spec runs(Link.t()) :: SdmapSdk.Aspect.Index.runs()
   def runs(%Link{attributes: %{"runs" => "never"}}), do: :never
-  def runs(%Link{attributes: %{"runs" => "possible"}}), do: :possible
   def runs(%Link{type: "calls", attributes: %{"handed" => true}}), do: :possible
   def runs(%Link{type: "writes", attributes: %{"persists" => "possible"}}), do: :possible
   def runs(%Link{} = link), do: if(unsure?(link), do: :possible, else: :always)

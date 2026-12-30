@@ -16,7 +16,6 @@ what the map holds, shared by the Software Documentation Map analyzers
 | `SdmapFiles.contract/3` | The contract of a file path, as the specification's technology [`file`](../../spec/docs/technologies/file.md) defines it: a fixed file name is the contract, a varying one stands for its folder with the name as a pattern, a listed folder is the folder |
 | `SdmapFiles.dataset/4`, `SdmapFiles.trigger/4` | The `dataset` element of such a contract, and the `trigger` element of files arriving there |
 | `SdmapFiles.resource_files/2`, `SdmapFiles.resources/3` | The `resource_file` elements that a classpath name, which may hold wildcards, reads |
-| `SdmapFiles.link_attributes/1` | `heuristic: true` and the source `lines` of a link found in code |
 
 Everything is a pure function of its arguments; nothing is read or
 executed.

@@ -37,9 +37,9 @@ It applies to a release with a configuration (see
 | Element or link | From |
 |---|---|
 | `dataset` (technology `file`, namespace `null`) | The canonical path, as for Java (`java_io`): a file with a fixed name, such as `/var/counter/count.txt`; for a varying file name, its folder, such as `/var/greeter/out/`, with the file names in `file.patterns` (`{}.txt`); for a listed or removed folder, the folder |
-| `reads`, `writes` | The calling function → the dataset, `heuristic: true`, with the source `lines` of the calls where the BEAM file records them |
+| `reads`, `writes` | The calling function → the dataset, with the source `lines` of the calls where the BEAM file records them |
 | `config_source` (technology `env`) | An environment variable by its name; the namespace is the release's name, and `secret: true` marks the name of a secret, such as `API_TOKEN`. Its value is never read |
-| `requires` | The calling function → the variable, `heuristic: true`, and `optional: true` if every read has a default |
+| `requires` | The calling function → the variable, with `optional: true` if every read has a default |
 | Warning `unresolved_file_path` | A path without any segment free of wildcards, such as one only passed in from outside |
 | Warning `file_path_limit` | A function with more than 64 paths, or a path of more than 1000 bytes: the first 64 are kept, long ones left out |
 | `carries` | A file → the `data_type` of the JSON schema that the option `schemas` names for its address (see below) |
@@ -89,7 +89,7 @@ options("sync")`. Erlang's lists of characters are not read.
 | `operation` (technology `cli`) | A command: the words that no longer command extends, after the release's name, such as `sample remote add`; the namespace is the release's name. Attribute `cli`: `program`, `command` (the words), `options` |
 | `exposes` | The function a command runs from → the command, `heuristic: true`, with `calls`: for each function on the command's paths, the functions it calls on them (see below) |
 | `config_source` (technology `argument`) | An option given to `OptionParser`, by its name without dashes (`dry-run` for `dry_run`) |
-| `requires` | The function that calls `OptionParser.parse/2` → the option, `heuristic: true` |
+| `requires` | The function that calls `OptionParser.parse/2` → the option |
 
 A program that reads all words first and runs the command afterwards,
 as SDMap's own command line does, runs it where the code compares a word
@@ -127,7 +127,7 @@ end
 |---|---|
 | `config_property` | A key; attributes `defined_in` (the files that set it), `required` (the release's environment, if a variable it binds is read without a default) and `secret` (by the name of its last part, as for Spring). Values are never recorded |
 | `binds` | A key of `runtime.exs` → the environment variable its value reads by a constant name with `System.get_env/1,2`, `System.fetch_env/1` or `System.fetch_env!/1`: directly, through a variable bound before or a variable of a `case` pattern, or through a function that the file defines and passes the name to (`Env.fetch!/1` above, up to three levels deep) |
-| `requires` | The key → each variable it binds, and each variable that a condition around it reads (`DATABASE_SOCKET_DIR` above), `heuristic: true`; `optional: true` unless a value reads it with `System.fetch_env!/1` |
+| `requires` | The key → each variable it binds, and each variable that a condition around it reads (`DATABASE_SOCKET_DIR` above); `optional: true` unless a value reads it with `System.fetch_env!/1` |
 | `config_source` (technology `env`) | Each such variable, as for the code; `secret: true` also for a variable that a secret key binds |
 | `reads_config` | A function → the key that it reads with `Application.get_env/2,3`, `Application.fetch_env/2`, `Application.fetch_env!/2` or Erlang's `application:get_env/2,3` with a constant application and key, and each key below it. A key that only code reads is a key too, without `defined_in` |
 | Warning `unreadable_config` | A `sys.config` or `runtime.exs` that cannot be read; the other keys stay |

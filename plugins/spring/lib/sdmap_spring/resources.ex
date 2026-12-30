@@ -30,7 +30,8 @@ defmodule SdmapSpring.Resources do
       (`SdmapFiles.resources/3`);
     * other locations (`https:`, `jar:`) are left out.
 
-  The links carry `heuristic: true` and the source `lines` of the calls.
+  The links carry the source `lines` of the calls, and `heuristic: true` where it is
+  not sure that a resource file is the one read.
   A resource whose location is not known may hold anything (bytes, an
   upload, a stream), so it is left out without a warning.
   """
@@ -159,7 +160,7 @@ defmodule SdmapSpring.Resources do
 
   defp resource_targets(index, name, package) do
     case SdmapFiles.resources(index, name, package) do
-      {:ok, ids} -> for id <- ids, do: {:resource, id}
+      {:ok, ids, sure?} -> for id <- ids, do: {:resource, id, sure?}
       :unresolved -> []
     end
   end
@@ -184,10 +185,10 @@ defmodule SdmapSpring.Resources do
           {:file, address, _} ->
             [{{link_type(u.access), u.method.id, ids[address]}, u}]
 
-          {:resource, id} when u.access == :read ->
+          {:resource, id, _sure?} when u.access == :read ->
             [{{"reads_resource", u.method.id, id}, u}]
 
-          {:resource, _id} ->
+          {:resource, _id, _sure?} ->
             []
         end
       end)
@@ -195,7 +196,9 @@ defmodule SdmapSpring.Resources do
       |> Enum.sort()
       |> Enum.map(fn {{type, from, to}, [%{method: method} | _] = uses} ->
         places = Enum.map(uses, & &1.at)
-        Link.new(type, from, to, Texts.put_places(%{"heuristic" => true}, places, method))
+        guess? = Enum.all?(uses, &match?({:resource, _, false}, &1.target))
+        guess = if guess?, do: %{"heuristic" => true}, else: %{}
+        Link.new(type, from, to, Texts.put_places(guess, places, method))
       end)
 
     %{elements: Enum.map(datasets, &elem(&1, 1)), links: links}

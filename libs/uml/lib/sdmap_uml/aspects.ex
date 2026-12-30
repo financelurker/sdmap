@@ -90,7 +90,7 @@ defmodule SdmapUml.Aspects do
 
   def entry({%Link{from: from, attributes: a} = link, nested}, by_id) do
     code = by_id[from]
-    runs = if a["heuristic"] || a["runs"] == "possible", do: :possible, else: :always
+    runs = if SdmapReach.unsure?(link), do: :possible, else: :always
 
     {label, class} =
       case code do

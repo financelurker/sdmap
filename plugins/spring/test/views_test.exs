@@ -69,7 +69,8 @@ defmodule SdmapSpring.ViewsTest do
              {"redirect", "/owners/{ownerId}", "ok", nil}
            ]
 
-    assert Enum.all?(f[@owners <> "initFindForm()Ljava/lang/String;"]["views"], & &1["heuristic"])
+    assert [view] = f[@owners <> "initFindForm()Ljava/lang/String;"]["views"]
+    refute is_map_key(view, "heuristic")
   end
 
   test "a rejection before the check is decided by the check" do

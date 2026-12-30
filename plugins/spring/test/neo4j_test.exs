@@ -186,14 +186,12 @@ defmodule SdmapSpring.Neo4jTest do
   end
 
   test "what a caller passes to assembled Cypher belongs to the caller", context do
-    h = %{"heuristic" => true}
-
     # The method names the label itself, its caller the relationship.
-    assert uses(context, "Statistics#remove") == [{"reads", "(:User)", h}]
+    assert uses(context, "Statistics#remove") == [{"reads", "(:User)", %{}}]
 
     assert Enum.sort(uses(context, "Statistics#clear")) == [
-             {"reads", "[:RATED]", h},
-             {"writes", "[:RATED]", h}
+             {"reads", "[:RATED]", %{}},
+             {"writes", "[:RATED]", %{}}
            ]
   end
 

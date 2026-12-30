@@ -195,6 +195,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   filter chains only those are asked whose patterns meet the endpoint.
 - What the code hands to a database is found with each class read once, not again in each
   process that asks for it.
+- Links carry `heuristic` only where the code does not tell what they say, such as a topic
+  taken from the only `@Value` of a class, or the base URL of another class. Statements,
+  repositories, topics, URLs, views and routes that the code tells no longer have it.
 - A request to `localhost` or a loopback address names no service any more: its `namespace`
   stays empty, and it meets the endpoint of any service in the map.
 - A large JAR is analyzed faster: the events are read beside the other steps, and the

@@ -755,7 +755,6 @@ defmodule SdmapSpring.AnalyzerTest do
       attributes = fn line, node ->
         %{
           "clients" => [channel.id],
-          "heuristic" => true,
           "lines" => [line],
           "nodes" => [node]
         }
@@ -823,7 +822,7 @@ defmodule SdmapSpring.AnalyzerTest do
 
     test "sender and listener of a configured topic meet on one channel per cluster", %{uses: u} do
       for cluster <- ["kafka-1,kafka-2", "localhost"] do
-        assert {"publishes", "placed(J)V", "kafka #{cluster} orders", true} in u
+        assert {"publishes", "placed(J)V", "kafka #{cluster} orders", false} in u
 
         assert {"listens", "onOrder(Ljava/lang/String;)Ljava/lang/String;",
                 "kafka #{cluster} orders", false} in u
@@ -831,13 +830,13 @@ defmodule SdmapSpring.AnalyzerTest do
     end
 
     test "constant topics, @SendTo and the default topic", %{uses: u} do
-      assert {"publishes", "audited(J)V", "kafka kafka-1,kafka-2 order-audit", true} in u
+      assert {"publishes", "audited(J)V", "kafka kafka-1,kafka-2 order-audit", false} in u
 
       assert {"publishes", "onOrder(Ljava/lang/String;)Ljava/lang/String;",
               "kafka kafka-1,kafka-2 shipments", false} in u
 
       assert {"publishes", "fallback(Ljava/lang/String;)V",
-              "kafka kafka-1,kafka-2 order-fallback", true} in u
+              "kafka kafka-1,kafka-2 order-fallback", false} in u
     end
 
     test "the channel records the configuration values it came from", %{c: c} do
@@ -986,10 +985,10 @@ defmodule SdmapSpring.AnalyzerTest do
 
     test "direct reads of environment variables and system properties", ctx do
       assert {"requires", "ShippingSettings#region()Ljava/lang/String;", "env shop SHOP_REGION",
-              %{"heuristic" => true}} in ctx.links
+              %{}} in ctx.links
 
       assert {"requires", "ShippingSettings#debug()Ljava/lang/String;",
-              "jvm_property shop shop.debug", %{"heuristic" => true, "optional" => true}} in ctx.links
+              "jvm_property shop shop.debug", %{"optional" => true}} in ctx.links
     end
   end
 
@@ -1012,8 +1011,8 @@ defmodule SdmapSpring.AnalyzerTest do
     test "RestClient with a configured base URL, one request per profile", %{requests: r} do
       # `localhost`, that of the profile `local`, names no service.
       for host <- ["inventory-service", "-"] do
-        assert {"InventoryClient", "http #{host} GET /v1/items/{}/stock", true} in r
-        assert {"InventoryClient", "http #{host} POST /v1/items/{}/reservations", true} in r
+        assert {"InventoryClient", "http #{host} GET /v1/items/{}/stock", false} in r
+        assert {"InventoryClient", "http #{host} POST /v1/items/{}/reservations", false} in r
       end
     end
 
@@ -1021,9 +1020,9 @@ defmodule SdmapSpring.AnalyzerTest do
       c: c,
       requests: r
     } do
-      assert {"OrderSelfCheck", "http shop GET /api/orders/{}", true} in r
+      assert {"OrderSelfCheck", "http shop GET /api/orders/{}", false} in r
       # exchange(…, HttpMethod.DELETE, …)
-      assert {"OrderSelfCheck", "http shop DELETE /api/orders/{}", true} in r
+      assert {"OrderSelfCheck", "http shop DELETE /api/orders/{}", false} in r
 
       show = Enum.find(c.elements, &(&1.key == "http shop GET /api/orders/{}"))
       assert Enum.sort(show.layers) == ["clients", "spring"]
@@ -1047,23 +1046,23 @@ defmodule SdmapSpring.AnalyzerTest do
     end
 
     test "an absolute URL in the code loses its query", %{requests: r} do
-      assert {"OrderSelfCheck", "http audit.example POST /entries", true} in r
+      assert {"OrderSelfCheck", "http audit.example POST /entries", false} in r
     end
 
     test "URLs that the code assembles keep their constant parts", %{requests: r} do
       # Concatenation, StringBuilder and String.format: the id becomes {}.
       for {method, path} <- [items: "items", notes: "notes", invoice: "invoice"] do
-        assert {"OrderHistory", "http shop GET /api/orders/{}/#{path}", true} in r,
+        assert {"OrderHistory", "http shop GET /api/orders/{}/#{path}", false} in r,
                "#{method}"
       end
 
       # A field stands for its @Value expression, here its default.
-      assert {"OrderHistory", "http shop GET /api/archive/{}", true} in r
+      assert {"OrderHistory", "http shop GET /api/archive/{}", false} in r
     end
 
     test "a URL passed in as a parameter is looked up in the callers", %{c: c, requests: r} do
       # fetch(path) is called from history(id) with "/orders/" + id + "/history".
-      assert {"OrderHistory", "http shop GET /api/orders/{}/history", true} in r
+      assert {"OrderHistory", "http shop GET /api/orders/{}/history", false} in r
 
       refute Enum.any?(c.diagnostics, &(&1.message =~ "OrderHistory#fetch"))
     end
@@ -1283,9 +1282,8 @@ defmodule SdmapSpring.AnalyzerTest do
     assert {"io.sdmap.sample.owner.OwnerController#show(J)Ljava/lang/String;",
             "templates/owners/details.html"} in links(c, "renders")
 
-    assert Enum.all?(
-             for l <- c.links, l.type == "renders", do: l.attributes == %{"heuristic" => true}
-           )
+    # A handler returns them.
+    assert Enum.all?(for l <- c.links, l.type == "renders", do: l.attributes == %{})
   end
 
   test "enriches a table that another analyzer found instead of creating it" do
@@ -1452,9 +1450,11 @@ defmodule SdmapSpring.AnalyzerTest do
       assert {repo <> "findById(Ljava/lang/Object;)Ljava/util/Optional;", "shop.orders",
               lifecycle(@order, ["load"])} in reads
 
-      # The service itself reads and writes only by its own SQL (heuristic).
-      assert for({"OrderService#" <> _, _, attributes} <- reads ++ writes, do: attributes)
-             |> Enum.all?(&(&1["heuristic"] == true))
+      # The service itself reads and writes only by its own SQL.
+      # (`reload` is one of the repository's base class.)
+      refute Enum.any?(reads ++ writes, fn {from, _, attributes} ->
+               from =~ ~r/OrderService#(?!reload)/ and is_map_key(attributes, "lifecycle")
+             end)
     end
 
     test "a method that returns a reference only may read, unless it is the repository's own" do
@@ -1613,7 +1613,7 @@ defmodule SdmapSpring.AnalyzerTest do
       persisted = lifecycle(["io.sdmap.shop.catalog.Tag"], ["persist"])
       list = "(Ljava/util/List;)V"
       # Only for the elements of a list that may be empty.
-      possible = %{"heuristic" => true, "runs" => "possible"}
+      possible = %{"runs" => "possible"}
       each = Map.merge(persisted, possible)
 
       assert for(
@@ -1621,15 +1621,11 @@ defmodule SdmapSpring.AnalyzerTest do
                do: {method, table, attributes}
              )
              |> Enum.sort() == [
-               {"clean()V", "product_tag", %{"heuristic" => true}},
-               {"clean()V", "tag", %{"heuristic" => true}},
-               {"each" <> list, "tag", Map.put(persisted, "heuristic", true)},
+               {"clean()V", "product_tag", %{}},
+               {"clean()V", "tag", %{}},
+               {"each" <> list, "tag", persisted},
                {"either(Z)V", "product",
-                Map.put(
-                  lifecycle(["io.sdmap.shop.catalog.Gadget"], ["persist"]),
-                  "heuristic",
-                  true
-                )},
+                lifecycle(["io.sdmap.shop.catalog.Gadget"], ["persist"])},
                # With the tables of the product's collections.
                {"either(Z)V", "product_images", possible},
                {"either(Z)V", "product_tag", possible},
@@ -1696,18 +1692,17 @@ defmodule SdmapSpring.AnalyzerTest do
       end
     end
 
-    test "JdbcTemplate SQL is a heuristic, procedures and functions are requested" do
+    test "JdbcTemplate SQL names tables, procedures and functions are requested" do
       input = shop_with_tables()
       c = analyze(input)
-      heuristic = %{"heuristic" => true}
 
-      assert {"OrderService#notes()Ljava/util/List;", "shop.order_audit", heuristic} in data_links(
+      assert {"OrderService#notes()Ljava/util/List;", "shop.order_audit", %{}} in data_links(
                c,
                input,
                "reads"
              )
 
-      assert {"OrderService#forget()I", "shop.order_audit", heuristic} in data_links(
+      assert {"OrderService#forget()I", "shop.order_audit", %{}} in data_links(
                c,
                input,
                "writes"
@@ -1858,7 +1853,7 @@ defmodule SdmapSpring.AnalyzerTest do
 
       input = %{input | elements: elements}
       reads = data_links(analyze(input), input, "reads")
-      assert {"CatalogDao#named()Ljava/util/List;", "tag", %{"heuristic" => true}} in reads
+      assert {"CatalogDao#named()Ljava/util/List;", "tag", %{}} in reads
     end
 
     test "EntityManager, Session and HibernateTemplate read and write the tables they name" do
@@ -1867,13 +1862,12 @@ defmodule SdmapSpring.AnalyzerTest do
       reads = data_links(c, input, "reads")
       writes = data_links(c, input, "writes")
       requests = for {from, to, _} <- data_links(c, input, "requests"), do: {from, to}
-      h = %{"heuristic" => true}
       dao = "CatalogDao#"
 
       # Query strings: JPQL by entity name, native SQL by table name.
-      assert {dao <> "byName(Ljava/lang/String;)Ljava/util/List;", "product", h} in reads
-      assert {dao <> "purgeTags()I", "tag", h} in writes
-      assert {dao <> "audit()Ljava/util/List;", "shop.order_audit", h} in reads
+      assert {dao <> "byName(Ljava/lang/String;)Ljava/util/List;", "product", %{}} in reads
+      assert {dao <> "purgeTags()I", "tag", %{}} in writes
+      assert {dao <> "audit()Ljava/util/List;", "shop.order_audit", %{}} in reads
 
       # Class constants: find (which loads), getReference (which does
       # not) and Criteria. A query string goes past the life of objects.
@@ -1887,38 +1881,38 @@ defmodule SdmapSpring.AnalyzerTest do
       # Nothing executes what `criteriaDelete` creates.
       refute Enum.any?(writes, &match?({"CatalogDao#criteriaDelete()V", _, _}, &1))
 
-      # The type of the object: declared (heuristic) or created right there;
+      # The type of the object: declared or created right there;
       # persisting it goes through the life of a Tag.
       persisted = lifecycle(["io.sdmap.shop.catalog.Tag"], ["persist"])
 
-      assert {dao <> "add(Lio/sdmap/shop/catalog/Tag;)V", "tag", Map.merge(h, persisted)} in writes
+      assert {dao <> "add(Lio/sdmap/shop/catalog/Tag;)V", "tag", persisted} in writes
 
       assert {dao <> "addNew()V", "tag", persisted} in writes
 
       # Named queries and procedures.
-      assert {dao <> "named()Ljava/util/List;", "tag", h} in reads
+      assert {dao <> "named()Ljava/util/List;", "tag", %{}} in reads
       assert {dao <> "close()V", "close_invoice"} in requests
       assert {dao <> "archive()V", "shop.archive_orders"} in requests
 
       # A query in a parameter belongs to the caller that passes it.
-      assert {dao <> "allTags()Ljava/util/List;", "tag", h} in reads
+      assert {dao <> "allTags()Ljava/util/List;", "tag", %{}} in reads
       refute Enum.any?(reads ++ writes, fn {from, _, _} -> from =~ "anything(" end)
 
       # Assembled queries: concatenation and a StringBuilder (HQL's delete
       # without from); an unknown part is no table.
-      assert {dao <> "byField(Ljava/lang/String;)Ljava/util/List;", "product", h} in reads
-      assert {dao <> "purgeProducts(Z)I", "product", h} in writes
+      assert {dao <> "byField(Ljava/lang/String;)Ljava/util/List;", "product", %{}} in reads
+      assert {dao <> "purgeProducts(Z)I", "product", %{}} in writes
 
       # Joins of associations read the target's table and the join or
       # collection table.
       tagged = dao <> "tagged(Ljava/lang/String;)Ljava/util/List;"
 
       via = fn path ->
-        Map.put(h, "via", [%{"entity" => "io.sdmap.shop.catalog.Product", "path" => path}])
+        %{"via" => [%{"entity" => "io.sdmap.shop.catalog.Product", "path" => path}]}
       end
 
       assert for({^tagged, table, attrs} <- reads, do: {table, attrs}) |> Enum.sort() == [
-               {"product", h},
+               {"product", %{}},
                {"product_images", via.("images")},
                {"product_tag", via.("tags")},
                {"tag", via.("tags")}
@@ -1930,17 +1924,16 @@ defmodule SdmapSpring.AnalyzerTest do
       assert {legacy <> "product(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Product;", "product",
               lifecycle(@products, ["load"])} in reads
 
-      assert {legacy <> "store(Lio/sdmap/shop/catalog/Tag;)V", "tag", Map.merge(h, persisted)} in writes
-      assert {legacy <> "tags()Ljava/util/List;", "tag", h} in reads
-      assert {legacy <> "products(Ljava/lang/String;)Ljava/util/List;", "product", h} in reads
-      assert {legacy <> "clearTags()I", "tag", h} in writes
+      assert {legacy <> "store(Lio/sdmap/shop/catalog/Tag;)V", "tag", persisted} in writes
+      assert {legacy <> "tags()Ljava/util/List;", "tag", %{}} in reads
+      assert {legacy <> "products(Ljava/lang/String;)Ljava/util/List;", "product", %{}} in reads
+      assert {legacy <> "clearTags()I", "tag", %{}} in writes
       tag = ["io.sdmap.shop.catalog.Tag"]
 
       assert {legacy <> "tag(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Tag;", "tag",
               lifecycle(tag, ["load"])} in reads
 
-      assert {legacy <> "drop(Lio/sdmap/shop/catalog/Tag;)V", "tag",
-              Map.merge(h, lifecycle(tag, ["remove"]))} in writes
+      assert {legacy <> "drop(Lio/sdmap/shop/catalog/Tag;)V", "tag", lifecycle(tag, ["remove"])} in writes
     end
 
     test "joins reach entities whose classes are in another artifact" do
@@ -1991,7 +1984,7 @@ defmodule SdmapSpring.AnalyzerTest do
       # A bulk update and JDBC go past the life of objects.
       assert {repo <> "closeAll()I", "orders", %{}} in data_links(c, input, "writes")
 
-      assert {"OrderListener#created(Lio/sdmap/cb/Order;)V", "order_log", %{"heuristic" => true}} in data_links(
+      assert {"OrderListener#created(Lio/sdmap/cb/Order;)V", "order_log", %{}} in data_links(
                c,
                input,
                "writes"
@@ -2078,7 +2071,6 @@ defmodule SdmapSpring.AnalyzerTest do
 
       assert {sub, "product_images",
               %{
-                "heuristic" => true,
                 "via" => [%{"entity" => "io.sdmap.shop.catalog.Product", "path" => "images"}]
               }} in reads
 
@@ -2090,11 +2082,10 @@ defmodule SdmapSpring.AnalyzerTest do
       assert for({^related, table, attrs} <- reads, do: {table, attrs}) |> Enum.sort() == [
                {"product",
                 %{
-                  "heuristic" => true,
                   "via" => [%{"entity" => "io.sdmap.shop.catalog.Tag", "path" => "products"}]
                 }},
-               {"product_tag", %{"heuristic" => true, "via" => tags_via}},
-               {"tag", %{"heuristic" => true, "named" => true, "via" => tags_via}}
+               {"product_tag", %{"via" => tags_via}},
+               {"tag", %{"named" => true, "via" => tags_via}}
              ]
     end
 
@@ -2108,7 +2099,7 @@ defmodule SdmapSpring.AnalyzerTest do
 
       # @EnableJpaRepositories(repositoryBaseClass = OrderRepositoryBase.class):
       # em.refresh(entity), an assembled update and its own findById.
-      loaded = Map.put(lifecycle(@order, ["load"]), "heuristic", true)
+      loaded = lifecycle(@order, ["load"])
 
       assert {service <> "reload(Lio/sdmap/shop/order/PurchaseOrder;)V", "shop.orders", loaded} in reads
       assert {service <> "archiveAll()I", "shop.orders", h} in writes
@@ -2123,12 +2114,13 @@ defmodule SdmapSpring.AnalyzerTest do
       input = shop_with_tables()
       c = analyze(input)
       reads = data_links(c, input, "reads")
-      h = %{"heuristic" => true}
       service = "OrderService#"
 
-      assert {service <> "notesWhere(Ljava/lang/String;)Ljava/util/List;", "shop.order_audit", h} in reads
-      assert {service <> "withOrders()Ljava/util/List;", "shop.order_audit", h} in reads
-      assert {service <> "withOrders()Ljava/util/List;", "shop.orders", h} in reads
+      assert {service <> "notesWhere(Ljava/lang/String;)Ljava/util/List;", "shop.order_audit",
+              %{}} in reads
+
+      assert {service <> "withOrders()Ljava/util/List;", "shop.order_audit", %{}} in reads
+      assert {service <> "withOrders()Ljava/util/List;", "shop.orders", %{}} in reads
     end
 
     test "callers of generic DAOs and services read and write the entity their subclass binds" do
@@ -2136,7 +2128,6 @@ defmodule SdmapSpring.AnalyzerTest do
       c = analyze(input)
       reads = data_links(c, input, "reads")
       writes = data_links(c, input, "writes")
-      h = %{"heuristic" => true}
       facade = "CatalogFacade#"
 
       # GenericDao<T>: em.find(type, id) and em.persist(entity); TagDao binds
@@ -2145,8 +2136,7 @@ defmodule SdmapSpring.AnalyzerTest do
 
       assert {facade <> "tag(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Tag;", "tag", loaded} in reads
 
-      persisted =
-        Map.put(lifecycle(["io.sdmap.shop.catalog.Tag"], ["persist"]), "heuristic", true)
+      persisted = lifecycle(["io.sdmap.shop.catalog.Tag"], ["persist"])
 
       assert {facade <> "keepTag(Lio/sdmap/shop/catalog/Tag;)V", "tag", persisted} in writes
 
@@ -2191,7 +2181,7 @@ defmodule SdmapSpring.AnalyzerTest do
              end)
 
       # A fragment's method reads by its code, not by its name.
-      assert {"TagRepositoryImpl#findPopular()Ljava/util/List;", "tag", h} in reads
+      assert {"TagRepositoryImpl#findPopular()Ljava/util/List;", "tag", %{}} in reads
       refute Enum.any?(reads, fn {from, _, _} -> from =~ "popular" end)
     end
 
@@ -2252,9 +2242,9 @@ defmodule SdmapSpring.AnalyzerTest do
                for(name <- ~w(order_audit orders product product_tag tag), do: {name, "sql"})
 
       assert c |> data_links(input(shop(), shop_elements()), "writes") |> Enum.sort() == [
-               {"OrderService#forget()I", "shop.order_audit", %{"heuristic" => true}},
-               {"TagImport#clean()V", "product_tag", %{"heuristic" => true}},
-               {"TagImport#clean()V", "tag", %{"heuristic" => true}}
+               {"OrderService#forget()I", "shop.order_audit", %{}},
+               {"TagImport#clean()V", "product_tag", %{}},
+               {"TagImport#clean()V", "tag", %{}}
              ]
 
       # Named without the schema, which the key and the attributes hold.

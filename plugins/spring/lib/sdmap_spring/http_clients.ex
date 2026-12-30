@@ -28,15 +28,15 @@ defmodule SdmapSpring.HttpClients do
       comes from a branch, another method, a field or a collection is
       followed there (`SdmapJavaFlow.Texts`), one request per way. A URL without any constant part (such as one only passed
       in from outside) gives no request but an `unresolved_url` problem.
-      These requests are heuristic.
 
   A relative URL is joined to the class's base URL: the string passed to
   `RestClient.builder().baseUrl(…)`, `RestClient.create(…)`,
   `WebClient.builder().baseUrl(…)`, `WebClient.create(…)` or
-  `RestTemplateBuilder.rootUri(…)` in the same class, or, if that is not
-  a constant, the one `@Value` expression of the class (on a field or a
+  `RestTemplateBuilder.rootUri(…)` in the same class, or, if the
+  code does not tell it, the one `@Value` expression of the class (on a field or a
   parameter) that resolves to a URL. A class without base URL uses the
-  artifact's, if the artifact has exactly one. The namespace of a request
+  artifact's, if the artifact has exactly one. What is joined to a base URL that the
+  class does not pass itself is a guess (`heuristic`). The namespace of a request
   is the host of its URL, so that a request to `http://shop/…` meets the
   operations of the application named `shop`.
 
@@ -145,9 +145,10 @@ defmodule SdmapSpring.HttpClients do
 
     context = CodeValues.context(java, read, injected)
 
-    bases = Map.new(parsed, fn {class, c} -> {class.id, base_texts(java, class, c.methods)} end)
-    shared = bases |> Map.values() |> List.flatten() |> Enum.uniq()
-    shared = if length(shared) == 1, do: shared, else: []
+    bases =
+      Map.new(parsed, fn {class, c} -> {class.id, base_texts(context, class, c.methods)} end)
+
+    shared = shared_base(bases)
 
     of_class =
       for {class, _c} <- parsed, into: %{} do
@@ -158,23 +159,39 @@ defmodule SdmapSpring.HttpClients do
     calls = Enum.flat_map(parsed, fn {class, c} -> class_calls(context, class, c) end)
 
     read = fn {http, class, _receiver, begun?}, value ->
-      {class, base_texts} = of_class[class]
+      {class, bases} = of_class[class]
       {method, url} = Requests.read(value)
       url = if begun?, do: after_base(url), else: url
-      url_requests(method || http, url_text(context, url), base_texts, values, class)
+      url_requests(method || http, url_text(context, url), bases, values, class)
     end
 
     code =
       for {{_http, class, receiver, _begun?}, place, at, result} <-
             CodeValues.placed(context, calls, read),
-          {class, _base_texts} = of_class[class],
+          {class, _bases} = of_class[class],
           do: request(result, place, at, class, receiver)
 
-    exchanged = exchange_requests(java, classes, proxy_bases(java, parsed, of_class), values)
+    exchanged = exchange_requests(java, classes, proxy_bases(context, parsed, of_class), values)
     {unresolved, code} = Enum.split_with(code, &match?({:unresolved_url, _}, &1))
     {requests, problems} = Enum.split_with(code ++ exchanged, &is_map/1)
     {requests, problems, Enum.uniq(for({_, u} <- unresolved, do: u))}
   end
+
+  # The one base URL of the artifact, as a guess for a class without its own.
+  defp shared_base(bases) do
+    case for({_, own} <- bases, {text, _sure?} <- own, uniq: true, do: {text, false}) do
+      [_] = one -> one
+      _ -> []
+    end
+  end
+
+  @base_urls [
+    {@rest_client <> "$Builder", "baseUrl"},
+    {@rest_client, "create"},
+    {@web_client <> "$Builder", "baseUrl"},
+    {@web_client, "create"},
+    {@template_builder, "rootUri"}
+  ]
 
   # The methods whose first argument is a URL, and the verbs of the fluent
   # clients, whose receiver is the client.
@@ -188,31 +205,38 @@ defmodule SdmapSpring.HttpClients do
         owner <- [@rest_client, @web_client],
         spec <- @uri_specs,
         do: {owner <> "$" <> spec, "uri"}
-      ) ++ for(owner <- [@rest_client, @web_client], v <- @fluent_verbs, do: {owner, v})
+      ) ++
+      for(owner <- [@rest_client, @web_client], v <- @fluent_verbs, do: {owner, v}) ++
+      @base_urls
   end
 
   ## Bytecode
 
-  defp base_texts(java, class, methods) do
-    targets = [
-      {@rest_client <> "$Builder", "baseUrl"},
-      {@rest_client, "create"},
-      {@web_client <> "$Builder", "baseUrl"},
-      {@web_client, "create"},
-      {@template_builder, "rootUri"}
-    ]
-
-    sites = for m <- methods, site <- ClassFile.call_sites(m, targets), do: site
+  # The base URL that a class gives its clients, and whether the code passes it itself.
+  defp base_texts(%{java: java} = context, class, methods) do
+    elements = Map.new(Java.methods(java, class), &{&1.key, &1})
 
     texts =
-      Enum.flat_map(sites, fn
-        %{strings: [text | _]} -> [text]
-        %{strings: []} -> Java.value_expressions(java, class)
-      end)
+      for m <- methods,
+          site <- ClassFile.call_sites(m, @base_urls),
+          element = elements["#{class.key}##{m.name}#{m.descriptor}"],
+          text <- base_text(context, class, element, m, site),
+          do: text
 
-    case Enum.uniq(texts) do
-      [_] = one -> one
+    case Enum.uniq_by(texts, &elem(&1, 0)) do
+      [{text, _}] -> [{text, {text, true} in texts}]
       _ -> []
+    end
+  end
+
+  defp base_text(_context, _class, _element, _m, %{strings: [text | _]}), do: [{text, true}]
+
+  defp base_text(context, class, element, m, site) do
+    passed = EntityManager.assembled(m, site)
+
+    case element && passed && CodeValues.text(context, element, passed) do
+      nil -> for text <- Java.value_expressions(context.java, class), do: {text, false}
+      text -> [{text, true}]
     end
   end
 
@@ -251,7 +275,6 @@ defmodule SdmapSpring.HttpClients do
   defp request(%{} = request, method, at, class, receiver) do
     Map.merge(request, %{
       method: method,
-      heuristic: true,
       at: at,
       class: class,
       receiver: receiver
@@ -266,7 +289,18 @@ defmodule SdmapSpring.HttpClients do
   # The requests to what the code assembles as the first argument of a
   # call; :unresolved for one without a constant part.
   defp url_requests(_http, :unresolved, _bases, _values, _class), do: [:unresolved]
-  defp url_requests(http, url, bases, values, class), do: resolve(http, url, bases, values, class)
+
+  defp url_requests(http, url, bases, values, class) do
+    # Those of a guessed base URL are a guess, unless they do not need it.
+    sure =
+      if match?([{_, false}], bases),
+        do: resolve(http, url, [], values, class),
+        else: :all
+
+    for found <- resolve(http, url, for({text, _} <- bases, do: text), values, class) do
+      with %{} <- found, do: Map.put(found, :heuristic, sure != :all and found not in sure)
+    end
+  end
 
   defp url_text(context, value) do
     if Addresses.anchored?(value),
@@ -340,14 +374,15 @@ defmodule SdmapSpring.HttpClients do
 
   # The base URLs of the clients with which the code creates each HTTP interface:
   # of the method that does it, else of its class; `nil` if it is not known.
-  defp proxy_bases(java, parsed, of_class) do
+  defp proxy_bases(context, parsed, of_class) do
     for {class, c} <- parsed,
         m <- c.methods,
         %{classes: [_ | _] = made} <- ClassFile.call_sites(m, [@proxies]),
         reduce: %{} do
       bases ->
-        own = base_texts(java, class, [m])
-        base = List.first(if own == [], do: elem(of_class[class.id], 1), else: own)
+        own = base_texts(context, class, [m])
+        own = if own == [], do: elem(of_class[class.id], 1), else: own
+        base = with {text, _sure?} <- List.first(own), do: text
         Map.update(bases, List.last(made), [base], &Enum.uniq(Enum.sort([base | &1])))
     end
   end

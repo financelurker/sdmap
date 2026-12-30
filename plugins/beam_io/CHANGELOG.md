@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Links no longer carry `heuristic` for
+  files, environment variables, configuration and options that the code tells.
 - A configuration source is named without the word for its kind
   (`GREETER_HOME` instead of `env GREETER_HOME`, an argument of a command
   by its name). Keys, ids, links and the attribute `contract` are

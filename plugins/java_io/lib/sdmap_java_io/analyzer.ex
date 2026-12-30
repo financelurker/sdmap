@@ -32,7 +32,7 @@ defmodule SdmapJavaIo.Analyzer do
       `Files.newDirectoryStream` as its pattern, if any.
 
   The methods link to it with `reads` or `writes`, with
-  `heuristic: true` and the source `lines` of the calls. A path without
+  the source `lines` of the calls. A path without
   any segment free of wildcards (such as one only passed in from outside)
   gives no contract but the warning `unresolved_file_path`.
 
@@ -41,8 +41,9 @@ defmodule SdmapJavaIo.Analyzer do
   path with the prefix `classpath:`, such as one that Spring's
   `ResourceUtils.getFile` reads) is no contract of its own: the method
   `reads` the `resource_file` that the `spring` analyzer found for it, if
-  that analyzer ran first, with `heuristic: true` and the `lines`
-  (`SdmapFiles.resources/3`). Its name may hold wildcards, and then it
+  that analyzer ran first, with the `lines`
+  (`SdmapFiles.resources/3`) and `heuristic: true` where it is not sure that it
+  is that file. Its name may hold wildcards, and then it
   reads each resource file that matches. A name that `Class.getResource`
   reads relative to a class is looked up in the package of the calling
   class, and else in any package. Other locations (`https:`, `jar:`) are
@@ -452,7 +453,7 @@ defmodule SdmapJavaIo.Analyzer do
 
   defp resources(archive, name, package) do
     case SdmapFiles.resources(archive.resources, name, package) do
-      {:ok, ids} -> {:resources, ids}
+      {:ok, ids, sure?} -> {:resources, {ids, sure?}}
       :unresolved -> :unresolved
     end
   end
@@ -561,14 +562,17 @@ defmodule SdmapJavaIo.Analyzer do
       for(
         use <- uses,
         use.access == :read,
-        {:resources, ids} <- use.paths,
+        {:resources, {ids, sure?}} <- use.paths,
         id <- ids,
-        do: {id, use}
+        do: {id, use, sure?}
       )
-      |> Enum.group_by(fn {id, use} -> {use.method.id, id} end, &elem(&1, 1))
+      |> Enum.group_by(fn {id, use, _} -> {use.method.id, id} end)
       |> Enum.sort()
-      |> Enum.map(fn {{method_id, id}, rs} ->
-        Link.new("reads_resource", method_id, id, link_attributes(rs))
+      |> Enum.map(fn {{method_id, id}, found} ->
+        attributes = link_attributes(Enum.map(found, &elem(&1, 1)))
+        sure? = Enum.any?(found, &elem(&1, 2))
+        guess = if sure?, do: %{}, else: %{"heuristic" => true}
+        Link.new("reads_resource", method_id, id, Map.merge(attributes, guess))
       end)
 
     {triggered, resolved} = Enum.split_with(resolved, &(&1.access == :trigger))
@@ -608,7 +612,7 @@ defmodule SdmapJavaIo.Analyzer do
   defp link_type(:write), do: "writes"
 
   defp link_attributes([%{method: method} | _] = uses),
-    do: Texts.put_places(%{"heuristic" => true}, Enum.map(uses, & &1.at), method)
+    do: Texts.put_places(%{}, Enum.map(uses, & &1.at), method)
 
   defp dataset(artifact, address, group) do
     patterns = Enum.flat_map(group, & &1.patterns)

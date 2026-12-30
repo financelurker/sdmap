@@ -59,9 +59,9 @@ Diagnostics:
 
 | Interaction | Offered at | Requests | Served by | Carries | Outcomes |
 |---|---|---|---|---|---|
-| GET / | layout › link home | http GET / | WelcomeController.welcome\(\) | — | ok (heuristic) → Welcome (heuristic) |
-| GET /owners/find | layout › link “Find owners” | http GET /owners/find | OwnerController.initFindForm\(\) | — | ok (heuristic) → Find owners (heuristic) |
-| GET /vets.html | layout › link “Veterinarians” | http GET /vets.html | VetController.showVetList\(\) | — | ok (heuristic) → Veterinarians (heuristic) |
+| GET / | layout › link home | http GET / | WelcomeController.welcome\(\) | — | ok → Welcome |
+| GET /owners/find | layout › link “Find owners” | http GET /owners/find | OwnerController.initFindForm\(\) | — | ok → Find owners |
+| GET /vets.html | layout › link “Veterinarians” | http GET /vets.html | VetController.showVetList\(\) | — | ok → Veterinarians |
 
 ## UI › petclinic-thymeleaf-app 1.0.0 › templates/owners
 
@@ -100,10 +100,10 @@ templates/owners/createOrUpdateOwnerForm.html · page · includes layout
 
 Structure:
 
-- form add-owner-form · Owner: errors lastName (heuristic)
-  - field firstName “First Name” · Owner: edits firstName (heuristic)
-  - field lastName “Last Name” · Owner: edits lastName; errors lastName (heuristic)
-  - field telephone · Owner: edits telephone (heuristic)
+- form add-owner-form · Owner: errors lastName (possible)
+  - field firstName “First Name” · Owner: edits firstName (possible)
+  - field lastName “Last Name” · Owner: edits lastName; errors lastName (possible)
+  - field telephone · Owner: edits telephone (possible)
   - button Update Owner → POST /owners/\{\}/edit
 - link cancel → GET /owners/\{\}
 
@@ -113,8 +113,8 @@ templates/owners/findOwners.html · page · includes layout · ⚠ 1 diagnostic
 
 Structure:
 
-- form search-owner-form · Owner: errors lastName (heuristic)
-  - field lastName “Last Name” · Owner: edits lastName (heuristic)
+- form search-owner-form · Owner: errors lastName (possible)
+  - field lastName “Last Name” · Owner: edits lastName (possible)
   - button findOwner “Find Owner” → GET /owners
 - link addOwner “Add Owner” → GET /owners/new
 
@@ -128,7 +128,7 @@ templates/owners/ownerDetails.html · page · includes layout · ⚠ 1 diagnosti
 
 Information:
 
-- Owner: shows firstName, lastName, pets.name, telephone (heuristic)
+- Owner: shows firstName, lastName, pets.name, telephone (possible)
 
 Structure:
 
@@ -157,12 +157,12 @@ Diagnostics:
 
 | Interaction | Offered at | Requests | Served by | Carries | Outcomes |
 |---|---|---|---|---|---|
-| GET /owners | Find owners › button “Find Owner”; Owners › link Next | http GET /owners | OwnerController.processFindForm\(Owner, BindingResult, Model\) | Owner as owner in: lastName (heuristic) | error (heuristic) (feedback: validation from the backend) → Find owners (heuristic); ok (heuristic) → Owner details (heuristic), Owners (heuristic) |
+| GET /owners | Find owners › button “Find Owner”; Owners › link Next | http GET /owners | OwnerController.processFindForm\(Owner, BindingResult, Model\) | Owner as owner in: lastName (possible) | error (feedback: validation from the backend) → Find owners; ok (possible) → Owner details (possible), Owners (possible) |
 | GET /owners/new | Find owners › link “Add Owner” | http GET /owners/new | not served by code of the map | — | next state not known |
-| GET /owners/\{\} | Edit owner › link cancel; Owners › link George Franklin | http GET /owners/\{\} | OwnerController.showOwner\(int\) | — | ok (heuristic) → Owner details (heuristic) |
-| GET /owners/\{\}/edit | Owner details › link “Edit Owner” | http GET /owners/\{\}/edit | OwnerController.initUpdateOwnerForm\(\) | — | ok (heuristic) → Edit owner (heuristic) |
+| GET /owners/\{\} | Edit owner › link cancel; Owners › link George Franklin | http GET /owners/\{\} | OwnerController.showOwner\(int\) | — | ok → Owner details |
+| GET /owners/\{\}/edit | Owner details › link “Edit Owner” | http GET /owners/\{\}/edit | OwnerController.initUpdateOwnerForm\(\) | — | ok → Edit owner |
 | GET /owners/\{\}/pets/new | Owner details › link “Add New Pet” | http GET /owners/\{\}/pets/new | not served by code of the map | — | next state not known |
-| POST /owners/\{\}/edit | Edit owner › button Update Owner | http POST /owners/\{\}/edit | OwnerController.processUpdateOwnerForm\(Owner, BindingResult, int, RedirectAttributes\) | Owner as owner in: firstName, lastName, telephone (heuristic) | error (heuristic) (feedback: validation from the backend) → Edit owner (heuristic); ok (heuristic) → Owner details (heuristic) |
+| POST /owners/\{\}/edit | Edit owner › button Update Owner | http POST /owners/\{\}/edit | OwnerController.processUpdateOwnerForm\(Owner, BindingResult, int, RedirectAttributes\) | Owner as owner in: firstName, lastName, telephone (possible) | error (feedback: validation from the backend) → Edit owner; ok → Owner details |
 
 ## UI › petclinic-thymeleaf-app 1.0.0 › templates/vets
 

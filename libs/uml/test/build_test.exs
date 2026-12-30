@@ -153,7 +153,7 @@ defmodule SdmapUml.BuildTest do
       code = find(app, "Code").id
       templates = find(app, "Templates").id
 
-      assert %Edge{labels: ["render"], heuristic: true} =
+      assert %Edge{labels: ["render"], heuristic: false} =
                Enum.find(app.edges, &(&1.from == code and &1.to == templates))
 
       assert names(find(find(app, "Templates"), "owners").children) == ["details.html"]

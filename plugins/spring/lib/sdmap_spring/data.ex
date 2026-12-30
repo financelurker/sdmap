@@ -48,12 +48,11 @@ defmodule SdmapSpring.Data do
     * `SimpleJdbcCall` with `withFunctionName` or `withProcedureName`
       (schema from `withSchemaName`) `requests` the routine.
     * `JdbcTemplate`, `NamedParameterJdbcTemplate` and `JdbcClient` read
-      and write the tables their SQL names, as a heuristic (`heuristic:
-      true`).
+      and write the tables their SQL names.
     * JPA's `EntityManager`, Hibernate's `Session` and Spring's
       `HibernateTemplate` read and write the tables of what their calls
-      use (`SdmapSpring.EntityManager`): the tables a query names
-      (heuristic), a named query's (by the `jpa.named_queries` of the
+      use (`SdmapSpring.EntityManager`): the tables a query names,
+      a named query's (by the `jpa.named_queries` of the
       entities and the artifact) or its procedure, and the entity's tables. A JPQL query's joins of
       associations also read the tables of the entities and collections
       they reach (`SdmapSpring.Joins`).
@@ -61,7 +60,7 @@ defmodule SdmapSpring.Data do
       (`SdmapJavaArchive.Addresses`: concatenation, `StringBuilder`,
       `String.format`), with unknown parts as `{}` and parameters
       followed through the code (`SdmapJavaFlow.Texts`), else the statement's
-      string constant; a text without a constant part is not read.
+      string constant (as a guess, `heuristic: true`); a text without a constant part is not read.
     * A call of a method of a custom repository base class
       (`@EnableJpaRepositories(repositoryBaseClass = …)`) on a
       repository reads or writes the tables of the repository's entity
@@ -240,7 +239,7 @@ defmodule SdmapSpring.Data do
       Texts.shared(values.texts, fn texts ->
         for {home, ns} <- homes do
           datasets = known |> Tables.contracts("dataset", ns) |> Tables.by_name()
-          stored = stored_in(class_by_id, links, foreign, datasets)
+          stored = stored_in(class_by_id, links, foreign, datasets, entity_java)
 
           ctx = %{
             java: java,
@@ -413,13 +412,14 @@ defmodule SdmapSpring.Data do
 
   # The tables of the entities and of their collections, for an application
   # with some `datasets`.
-  defp stored_in(class_by_id, links, foreign, datasets) do
+  defp stored_in(class_by_id, links, foreign, datasets, entity_java) do
     ids = MapSet.new(Map.values(datasets))
     collections = collection_tables(class_by_id, links, MapSet.union(ids, foreign.tables))
     entities = Map.merge(foreign.entities, entity_tables(class_by_id, links, ids))
 
     %{
       entities: entities,
+      open_tables: open_tables(entities, entity_keys(class_by_id, links), entity_java),
       collections: collections,
       collections_of: tables_by_class(collections),
       with_join_column: with_join_column(links, entities)
@@ -611,6 +611,18 @@ defmodule SdmapSpring.Data do
     )
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {name, ids} -> {name, ids |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  # The tables of entities that objects of a class below may not be stored in
+  # (`TABLE_PER_CLASS`), each with the name of the upper class.
+  defp open_tables(entities, keys, java) do
+    for key <- keys,
+        class = java.types[key],
+        class != nil,
+        above <- tl(Java.super_classes(java, class)),
+        table <- (entities[above.key] || []) -- (entities[key] || []),
+        into: MapSet.new(),
+        do: {above.key, table}
   end
 
   # The class names of the entities: the classes that map to a table.
@@ -1485,7 +1497,10 @@ defmodule SdmapSpring.Data do
   end
 
   defp facts(ctx, :jdbc, text),
-    do: text |> rendered() |> jdbc_tables(ctx)
+    do: text |> rendered() |> jdbc_tables(ctx, %{})
+
+  defp facts(ctx, :jdbc_guess, text),
+    do: text |> rendered() |> jdbc_tables(ctx, %{"heuristic" => true})
 
   defp facts(ctx, :statement, value),
     do: for(use <- statement(ctx, value), not match?({:projection, _}, use), do: use)
@@ -1622,23 +1637,23 @@ defmodule SdmapSpring.Data do
     # Others take a callback (`PreparedStatementCreator`), which has the SQL.
     for %{call: {_, _, "(" <> types}} = site <- ClassFile.call_sites(m, targets) ++ references,
         String.starts_with?(types, ["Ljava/lang/String;", "[Ljava/lang/String;"]),
-        value = jdbc_text(first[EntityManager.site(site)], site.strings),
-        do: {:query, :jdbc, {element, Java.call_place(element, site), value}}
+        {language, value} = jdbc_text(first[EntityManager.site(site)], site.strings),
+        do: {:query, language, {element, Java.call_place(element, site), value}}
   end
 
-  # The SQL of a JDBC call: what the code assembles, else a constant of
-  # the statement.
-  defp jdbc_text([_ | _] = value, _strings), do: value
-  defp jdbc_text(_value, [sql | _]), do: [{:text, sql}]
-  defp jdbc_text(_value, []), do: [:unknown]
+  # The SQL of a JDBC call: what the code assembles, else, as a guess, a
+  # constant of the statement.
+  defp jdbc_text([_ | _] = value, _strings), do: {:jdbc, value}
+  defp jdbc_text(_value, [sql | _]), do: {:jdbc_guess, [{:text, sql}]}
+  defp jdbc_text(_value, []), do: {:jdbc, [:unknown]}
 
-  defp jdbc_tables(sql, ctx) do
+  defp jdbc_tables(sql, ctx, attrs) do
     uses = SdmapSql.uses(sql)
 
     for(
       {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
       path <- paths,
-      do: {type, nil, table(ctx, path), %{"heuristic" => true}}
+      do: {type, nil, table(ctx, path), attrs}
     ) ++ open(uses, nil)
   end
 
@@ -1837,21 +1852,19 @@ defmodule SdmapSpring.Data do
 
   defp query(ctx, text, native?) do
     uses = SdmapSql.uses(text)
-    h = %{"heuristic" => true}
 
     for(
       {table, vias} <- read_tables(ctx, uses, text, native?),
-      do: {"reads", nil, table, via(h, vias)}
+      do: {"reads", nil, table, via(%{}, vias)}
     ) ++
-      for(table <- resolve(ctx, uses.writes, native?), do: {"writes", nil, table, h}) ++
+      for(table <- resolve(ctx, uses.writes, native?), do: {"writes", nil, table, %{}}) ++
       open(uses, nil)
   end
 
   # An entity of a call goes through the life of its objects, as
-  # `SdmapSpring.Lifecycle` says.
-  defp entity_use(ctx, element, {:entity, type, classes, heuristic?}, {owner, name, _} = call) do
-    attrs = if heuristic?, do: %{"heuristic" => true}, else: %{}
-
+  # `SdmapSpring.Lifecycle` says. One of a class that is only declared may be of a
+  # class below it.
+  defp entity_use(ctx, element, {:entity, type, classes, declared?}, {owner, name, _} = call) do
     case Enum.find(classes, &ctx.entities[&1]) do
       nil ->
         [{:unresolved, element, type, nil, call}]
@@ -1860,11 +1873,17 @@ defmodule SdmapSpring.Data do
         events = Lifecycle.call_events(owner, name)
 
         attrs =
-          attrs |> Lifecycle.put(ctx.lifecycles, class, events) |> put_key(by_key?(events, name))
+          %{} |> Lifecycle.put(ctx.lifecycles, class, events) |> put_key(by_key?(events, name))
 
-        for table <- ctx.entities[class], do: {type, element, table, attrs}
+        for table <- ctx.entities[class],
+            do:
+              {type, element, table,
+               guess(attrs, declared? and {class, table} in ctx.open_tables)}
     end
   end
+
+  defp guess(attrs, false), do: attrs
+  defp guess(attrs, true), do: Map.put(attrs, "heuristic", true)
 
   defp by_key?(events, name), do: events == ["load"] and name != "loadAll"
 

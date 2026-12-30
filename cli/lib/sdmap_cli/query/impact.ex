@@ -352,7 +352,7 @@ defmodule SdmapCli.Query.Impact do
         of = if class.id == result.element.id, do: "", else: " for #{Query.text(class.name)}"
         fields = fields(link)
         fields = if fields == "", do: "", else: ", " <> fields
-        note = if link.attributes["heuristic"] == true, do: ["heuristic"], else: []
+        note = if SdmapSdk.Link.possible?(link), do: ["possible"], else: []
         line = "- #{verb} #{shown_name(x, st)}#{of}#{fields}#{notes(note)}"
         [line | if(st.details, do: ["  - " <> id_key(x)], else: [])]
       end

@@ -302,7 +302,7 @@ defmodule SdmapCliClientsTest do
     # QuoteService gets one of three channel beans, unnamed.
     quote = "io.sdmap.shop.client.QuoteService#quote(Ljava/lang/String;Ljava/lang/String;)J"
 
-    assert [{22, "Pricing/GetQuote → PricingEndpoint.getQuote(…) (heuristic)", target}] =
+    assert [{22, "Pricing/GetQuote → PricingEndpoint.getQuote(…) (possible)", target}] =
              activities(dir)[quote]
 
     assert is_integer(target)
@@ -310,7 +310,7 @@ defmodule SdmapCliClientsTest do
     assert {0, out, _} = run(["query", "chain", quote, "--depth", "2", "--config", config])
 
     assert out =~
-             ~r/^requests {2,}operation {2,}grpc - shop\.v1\.Pricing\/GetQuote {2,}.* {2,}always {2,}/m
+             ~r/^requests {2,}operation {2,}grpc - shop\.v1\.Pricing\/GetQuote {2,}.* {2,}possible {2,}/m
 
     assert out =~
              ~r/^  exposes {2,}component {2,}grpc io\.sdmap\.shop\.server\.PricingEndpoint {2,}/m
@@ -336,7 +336,7 @@ defmodule SdmapCliClientsTest do
     stock =
       "io.sdmap.shop.client.StockCheck#check(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
 
-    assert [{13, "Pricing/GetQuote → PricingEndpoint.getQuote(…) (heuristic)", _}] =
+    assert [{13, "Pricing/GetQuote → PricingEndpoint.getQuote(…)", _}] =
              activities(dir)[audit]
 
     assert {0, out, _} = run(["query", "chain", audit, "--depth", "1", "--config", config])
@@ -360,10 +360,10 @@ defmodule SdmapCliClientsTest do
 
     hold = client <> "StockService#hold(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
 
-    assert [{22, "Pricing/GetQuote → PricingEndpoint.getQuote(…) (heuristic)", _}] =
+    assert [{22, "Pricing/GetQuote → PricingEndpoint.getQuote(…)", _}] =
              activities(dir)[refund]
 
-    assert [{18, "Warehouse/Reserve → WarehouseEndpoint.reserve(…) (heuristic)", _}] =
+    assert [{18, "Warehouse/Reserve → WarehouseEndpoint.reserve(…)", _}] =
              activities(dir)[restock]
 
     # In the namespace of shopChannel's target, per profile; staging's

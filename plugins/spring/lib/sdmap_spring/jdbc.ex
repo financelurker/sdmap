@@ -233,12 +233,10 @@ defmodule SdmapSpring.Jdbc do
   defp merge(attrs) do
     vias = attrs |> Enum.flat_map(&(&1["via"] || [])) |> Enum.uniq() |> Enum.sort_by(& &1["path"])
     named? = vias != [] and Enum.any?(attrs, &(&1["via"] == nil))
-    heuristic? = Enum.all?(attrs, &(&1["heuristic"] == true))
 
     for {key, value, true} <- [
           {"via", vias, vias != []},
           {"named", true, named?},
-          {"heuristic", true, heuristic?},
           {"runs", "possible", Enum.all?(attrs, &(&1["runs"] == "possible"))}
         ],
         into: Link.join_places(%{}, attrs),
@@ -352,8 +350,7 @@ defmodule SdmapSpring.Jdbc do
           {objects, _all?} =
             CodeValues.objects(ctx.values, element, argument, &JdbcModel.table(ctx.model, &1)),
           o <- objects,
-          attrs = if(o.sure, do: %{}, else: %{"heuristic" => true}),
-          found <- aggregate(ctx, o.method, o.class, "writes", attrs),
+          found <- aggregate(ctx, o.method, o.class, "writes", %{}),
           do: at(found, {o.line, o.node})
   end
 

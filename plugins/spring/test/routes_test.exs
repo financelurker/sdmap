@@ -85,7 +85,7 @@ defmodule SdmapSpring.RoutesTest do
     ]
 
     routes =
-      for {h, p, m} <- Routes.routes(java, router, %{sequence: sequence}), do: {h, p, m.key}
+      for {h, p, m, true} <- Routes.routes(java, router, %{sequence: sequence}), do: {h, p, m.key}
 
     assert routes == [
              {"GET", "/owners", "org.example.OwnerHandler#" <> elem(@list, 1) <> elem(@list, 2)},
@@ -94,6 +94,21 @@ defmodule SdmapSpring.RoutesTest do
              # An inline lambda that the artifact does not list: the router method.
              {"GET", "/health", router.key}
            ]
+  end
+
+  test "routes of a method that nests them are a guess" do
+    elements = elements()
+
+    sequence = [
+      {:string, "/owners"},
+      {:lambda, @create},
+      {:call, {@pkg <> "RouterFunctions$Builder", "POST", "(Ljava/lang/String;Ly;)Lb;"}},
+      {:string, "/api"},
+      {:call, {@pkg <> "RouterFunctions$Builder", "path", "(Ljava/lang/String;Ly;)Lb;"}}
+    ]
+
+    assert [{"POST", "/owners", _, false}] =
+             Routes.routes(java(elements), Enum.at(elements, 4), %{sequence: sequence})
   end
 
   # A class file whose method `routes` calls `RequestPredicates.GET("/owners")`

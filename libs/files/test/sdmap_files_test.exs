@@ -50,16 +50,17 @@ defmodule SdmapFilesTest do
 
   test "a relative name is read in the package first, then anywhere" do
     files = %{"io/sdmap/a/x.json" => "a", "io/sdmap/b/x.json" => "b", "x.json" => "root"}
-    assert SdmapFiles.resources(files, "x.json", "io/sdmap/a") == {:ok, ["a"]}
-    assert SdmapFiles.resources(files, "x.json", "io/sdmap/c") == {:ok, ["a", "b", "root"]}
-    assert SdmapFiles.resources(files, "x.json", nil) == {:ok, ["root"]}
-    assert SdmapFiles.resources(files, "**/x.json", nil) == {:ok, ["a", "b", "root"]}
-    assert SdmapFiles.resources(files, "io/sdmap/?/x.json", nil) == {:ok, ["a", "b"]}
+    assert SdmapFiles.resources(files, "x.json", "io/sdmap/a") == {:ok, ["a"], true}
+    assert SdmapFiles.resources(files, "x.json", "io/sdmap/c") == {:ok, ["a", "b", "root"], false}
+    assert SdmapFiles.resources(files, "x.json", nil) == {:ok, ["root"], true}
+    assert SdmapFiles.resources(files, "**/x.json", nil) == {:ok, ["a", "b", "root"], true}
+    assert SdmapFiles.resources(files, "io/sdmap/?/x.json", nil) == {:ok, ["a", "b"], true}
+    assert SdmapFiles.resources(files, "io/sdmap/{}/x.json", nil) == {:ok, ["a", "b"], false}
   end
 
   test "names with regular expression characters match literally" do
     files = %{"a+b/(1).txt" => "p", "aab/x1y.txt" => "q"}
-    assert SdmapFiles.resources(files, "a+b/(1).txt", nil) == {:ok, ["p"]}
+    assert SdmapFiles.resources(files, "a+b/(1).txt", nil) == {:ok, ["p"], true}
   end
 
   property "the resource files found do not depend on the order of the index" do

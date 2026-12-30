@@ -1309,8 +1309,8 @@ defmodule SdmapWebmap.ActivityTest do
 
     # Without a callback, the call names only the function.
     assert ["internal", 4, nil, nil, [], [], [names, [], steps, []]] = Enum.at(a["nodes"], 1)
-    assert names == ["Analyzer.analyze/1() (heuristic)", "?.type/0()"]
-    assert [["Analyzer.analyze/1() (heuristic)" | _], ["?.type/0()" | _]] = steps
+    assert names == ["Analyzer.analyze/1() (possible)", "?.type/0()"]
+    assert [["Analyzer.analyze/1() (possible)" | _], ["?.type/0()" | _]] = steps
   end
 
   test "a return says what it returns as its language writes it, else in a general form" do
@@ -2661,7 +2661,7 @@ defmodule SdmapWebmap.ActivityTest do
              [
                "action",
                4,
-               "Warehouse/Reserve → no provider in the map (heuristic)",
+               "Warehouse/Reserve → no provider in the map (possible)",
                nil,
                _,
                _,

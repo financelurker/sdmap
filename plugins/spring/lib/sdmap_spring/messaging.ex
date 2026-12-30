@@ -34,8 +34,7 @@ defmodule SdmapSpring.Messaging do
       its first argument, followed through the code
       (`SdmapSpring.CodeValues.placed/3`), such as a constant that a caller
       passes or a field with its `@Value` expression; for a field without
-      one, the class's only `@Value` expression. Found in the bytecode, so
-      heuristic;
+      one, the class's only `@Value` expression, as a guess;
     * with a `ProducerRecord`, it sends to the topic of that record, and with
       a `Message` to the topic of its header `kafka_topic`, else to the
       default topic, both followed the same way;
@@ -46,9 +45,8 @@ defmodule SdmapSpring.Messaging do
   And for RabbitMQ, a call of `convertAndSend` or `send` on a
   `RabbitTemplate` (`RabbitOperations`, `AmqpTemplate`) through the
   default exchange, where the routing key names the queue: with the
-  exchange `""` and a constant routing key exactly; with a routing key
-  that the code assembles or takes from elsewhere, one alone, or none
-  (`spring.rabbitmq.template.routing-key`), by a heuristic, since the
+  exchange `""` surely; with a routing key alone, or none
+  (`spring.rabbitmq.template.routing-key`), as a guess (`heuristic`), since the
   template's exchange may be configured. Sends to another exchange reach
   queues only through its bindings, which are not read.
 
@@ -313,15 +311,17 @@ defmodule SdmapSpring.Messaging do
       for {kind, {method, at, _}} <- Enum.reverse(sends), into: %{}, do: {kind, {method.id, at}}
 
     read = fn
-      {"kafka", class, _heuristic, receiver}, [] ->
-        [{"kafka", default.(by_id[class], receiver) || "${spring.kafka.template.default-topic}"}]
+      {"kafka", class, _guess, receiver}, [] ->
+        topic = default.(by_id[class], receiver) || "${spring.kafka.template.default-topic}"
+        [{"kafka", topic, false}]
 
-      {system, class, _heuristic, _receiver}, value ->
-        [{system, channel_text(java, by_id[class], context, value)}]
+      {system, class, guess?, _receiver}, value ->
+        {channel, guess?} = channel_text(java, by_id[class], context, value, guess?)
+        [{system, channel, guess?}]
     end
 
     calls =
-      for {{_, _, heuristic, _} = kind, place, at, {system, channel}} <-
+      for {kind, place, at, {system, channel, heuristic}} <-
             CodeValues.placed(context, sends, read),
           do: %{
             system: system,
@@ -370,20 +370,20 @@ defmodule SdmapSpring.Messaging do
   # The system and the value that names the channel of a send, and whether
   # that is a heuristic.
   defp channel(%{call: {owner, "sendDefault", _}}) when owner in @templates,
-    do: [{"kafka", [], true}]
+    do: [{"kafka", [], false}]
 
   # A topic, or a record or message, which stands for its topic.
   defp channel(%{call: {owner, _, _}, arguments: [topic | _]}) when owner in @templates,
-    do: [{"kafka", topic, true}]
+    do: [{"kafka", topic, false}]
 
   # Through the default exchange (""), the routing key names the queue:
-  # exactly when the call names that exchange; by a heuristic when it uses
+  # surely when the call names that exchange; as a guess when it uses
   # the template's exchange, which is the default one unless configured.
   # A send to another exchange reaches queues only through its bindings,
   # which are not read.
   defp channel(%{call: {_, _, "(Ljava/lang/String;Ljava/lang/String;" <> _}} = site) do
     case site.arguments do
-      [[{:text, ""}], queue | _] -> [{"rabbitmq", queue, not match?([{:text, _}], queue)}]
+      [[{:text, ""}], queue | _] -> [{"rabbitmq", queue, false}]
       _ -> []
     end
   end
@@ -396,18 +396,18 @@ defmodule SdmapSpring.Messaging do
 
   defp channel(_site), do: []
 
-  defp channel_text(java, class, context, value) do
+  defp channel_text(java, class, context, value, guess?) do
     text = Addresses.render(value, &CodeValues.field_text(context, &1))
 
     cond do
       String.replace(text, ~r{\{\}|[/.:_-]}, "") != "" ->
-        text
+        {text, guess?}
 
       match?([{:field, {owner, _, @string}}] when owner == class.key, value) ->
-        only_value(java, class)
+        {only_value(java, class), true}
 
       true ->
-        :unresolved
+        {:unresolved, guess?}
     end
   end
 

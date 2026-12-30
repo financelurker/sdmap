@@ -76,7 +76,7 @@ Structure:
 
 | Interaction | Offered at | Requests | Served by | Carries | Outcomes |
 |---|---|---|---|---|---|
-| GET /owners | nav › link Owners | — | — | — | unspecified (heuristic) → Owners (heuristic) |
+| GET /owners | nav › link Owners | — | — | — | unspecified (possible) → Owners (possible) |
 
 ## UI › app 1.0 › templates/owners
 
@@ -106,7 +106,7 @@ Information:
 Structure:
 
 - form owner
-  - field lastName “Last name” · Owner: edits lastName; errors lastName (heuristic)
+  - field lastName “Last name” · Owner: edits lastName; errors lastName (possible)
   - button save → POST /owners/1/edit
 
 Diagnostics:
@@ -131,5 +131,5 @@ Structure:
 | Interaction | Offered at | Requests | Served by | Carries | Outcomes |
 |---|---|---|---|---|---|
 | GET /help | Owners › link Help | http app GET /help | not served by code of the map | — | next state not known |
-| GET /owners/1/edit | Owners › link Edit | — | — | — | unspecified (heuristic) → Edit owner (heuristic) |
-| POST /owners/1/edit | Edit owner › button save | http app POST /owners/1/edit | OwnerController.save\(\) | Owner as owner in: lastName (heuristic) | error (heuristic) (feedback: validation from the backend) → Edit owner (heuristic); ok (heuristic) → Owners (heuristic) |
+| GET /owners/1/edit | Owners › link Edit | — | — | — | unspecified (possible) → Edit owner (possible) |
+| POST /owners/1/edit | Edit owner › button save | http app POST /owners/1/edit | OwnerController.save\(\) | Owner as owner in: lastName (possible) | error (possible) (feedback: validation from the backend) → Edit owner (possible); ok (possible) → Owners (possible) |

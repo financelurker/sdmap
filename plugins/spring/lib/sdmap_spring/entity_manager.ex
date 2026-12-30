@@ -24,7 +24,7 @@ defmodule SdmapSpring.EntityManager do
     * The type of the argument names the entity of `persist`, `merge`,
       `remove`, `save`, `update`, `saveOrUpdate`, `delete`, `insert`,
       `upsert` (writes) and `refresh` (reads): `{:entity, type, [class],
-      heuristic}`, heuristic unless the object is created right there
+      declared?}`, only declared unless the object is created right there
       (`new X()`); no class if the type is not known. `SdmapSpring.Data`
       follows objects of other methods from there. The type comes from `SdmapJavaArchive.ClassFile.parse/2`
       with the option `arguments: argument_targets()`.
