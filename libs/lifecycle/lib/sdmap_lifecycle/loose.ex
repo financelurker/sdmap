@@ -18,8 +18,9 @@ defmodule SdmapLifecycle.Loose do
   # A function that reaches more names the first ones, and `more?` says so.
   @max_accesses 256
   @max_fields 32
+  @this %{"this" => true}
 
-  defstruct accesses: %{}, fields: %{}, given: [], rejects?: false, more?: false
+  defstruct accesses: %{}, fields: %{}, given: [], touches: [], rejects?: false, more?: false
 
   @typedoc "Where an access is made: the id of a function and a line."
   @type place :: {String.t(), non_neg_integer() | nil} | nil
@@ -28,6 +29,7 @@ defmodule SdmapLifecycle.Loose do
           accesses: %{{String.t(), [String.t()]} => place()},
           fields: %{Model.field() => {[Table.value()], [Table.value()]}},
           given: [{String.t(), non_neg_integer()}],
+          touches: [{String.t(), :this | :other}],
           rejects?: boolean(),
           more?: boolean()
         }
@@ -57,6 +59,7 @@ defmodule SdmapLifecycle.Loose do
       accesses: accesses,
       fields: fields,
       given: :ordsets.union(one.given, other.given),
+      touches: :ordsets.union(one.touches, other.touches),
       rejects?: one.rejects? or other.rejects?,
       more?: more? or more_fields? or one.more? or other.more?
     }
@@ -72,7 +75,10 @@ defmodule SdmapLifecycle.Loose do
 
   @doc "What code does whose caller the map does not tell: it gets any values and objects."
   @spec forget(t(), Model.t()) :: t()
-  def forget(loose, model), do: resolve(loose, fn _ -> :unknown end, nil, model)
+  def forget(loose, model),
+    do: resolve(%{loose | touches: others(loose)}, fn _ -> :unknown end, nil, model)
+
+  defp others(loose), do: for({dataset, _} <- loose.touches, uniq: true, do: {dataset, :other})
 
   @doc "What code does that gets these values, called at a place."
   @spec resolve(t(), (non_neg_integer() -> Value.t()), place(), Model.t()) :: t()
@@ -135,6 +141,13 @@ defmodule SdmapLifecycle.Loose do
       for({_, edges} <- plan.next, %{"when" => test} <- edges, do: test) ++
         for {_, %{"throws_if" => test}} <- plan.nodes, do: test
 
+    touches =
+      for {_, %{"kind" => kind, "field" => name} = node} when kind in ["read", "write"] <-
+            plan.nodes,
+          dataset <- Map.get(model.parts, {node["class"] || plan.class, name}, []),
+          do: {dataset, if(node["of"] == @this, do: :this, else: :other)}
+
+    loose = union(loose, %__MODULE__{touches: :ordsets.from_list(touches)})
     Enum.reduce(tests, loose, &union(&2, asked(&1, values, plan, model)))
   end
 
@@ -216,8 +229,17 @@ defmodule SdmapLifecycle.Loose do
           {%__MODULE__{}, Value.read(node["same_as"], values, plan.class, model)}
       end
 
-    {loose, if(kind == "create", do: on, else: value)}
+    {touching(loose, node), if(kind == "create", do: on, else: value)}
   end
 
   defp node(_node, _i, _values, _plan, _known, _returned, _model), do: {%__MODULE__{}, :unknown}
+
+  # What a call touches of the object that the code itself runs on. A new
+  # object has lost nothing, whatever its own code sets.
+  defp touching(loose, %{"kind" => "create"}),
+    do: %{loose | touches: for({_, :other} = other <- loose.touches, do: other)}
+
+  defp touching(loose, %{"on" => @this}), do: loose
+  defp touching(loose, %{"constructor" => true}), do: loose
+  defp touching(loose, _call), do: %{loose | touches: others(loose)}
 end

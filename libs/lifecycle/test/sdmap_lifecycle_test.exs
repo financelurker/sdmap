@@ -252,34 +252,28 @@ defmodule SdmapLifecycleTest do
       assert [%{"changes" => [%{"from" => %{"absent" => true}}]}] = usage["fields"]
     end
 
-    test "may delete other records, which changes none of the known values" do
-      delete = %{"operation" => "delete", "runs" => "possible"}
-
-      # The save as a map has it whose cascades may delete.
-      cascading = fn links ->
-        for l <- links do
-          case l.attributes["operations"] do
-            [%{"if_unset" => _} | _] = saves ->
-              put_in(l.attributes["operations"], [delete | saves])
-
-            _ ->
-              l
-          end
-        end
+    test "may delete records, that one only if code touches what it consists of" do
+      changes = fn steps ->
+        program = %{main: steps, taking: [{:take, :given}]}
+        {usage, _} = TestMap.usage(program, cascades: true)
+        delete = %{"entry" => @entry, "operations" => ["delete"], "runs" => "possible"}
+        assert delete in usage["accesses"]
+        [%{"changes" => changes}] = usage["fields"]
+        for c <- changes, do: {c["from"], c["to"], c["runs"]}
       end
 
-      steps = [{:find, :a}, {:set, :a, "PAID"}, {:save, :a}]
-      {usage, _} = usage(steps, order: cascading)
+      [any, absent, paid] = [%{"any" => true}, %{"absent" => true}, status("PAID")]
+      find = [{:find, :a}, {:set, :a, "PAID"}]
+      assert changes.(find ++ [{:save, :a}]) == [{any, paid, nil}]
+      assert changes.(find ++ [{:take, :a}, {:save, :a}]) == [{any, paid, "possible"}]
 
-      assert %{"entry" => @entry, "operations" => ["delete"], "runs" => "possible"} in usage[
-               "accesses"
-             ]
+      assert changes.(find ++ [{:take, :a, :in_new}, {:save, :a}]) == [{any, paid, "possible"}]
 
-      assert access(["update"]) in usage["accesses"]
+      # A new object may have the key of a record, whose items it lacks.
+      assert changes.([{:make, :a, "PAID", :no_id}, {:save, :a}]) == [{absent, paid, nil}]
 
-      assert [%{"changes" => [%{"to" => to} = change]}] = usage["fields"]
-      assert to == status("PAID")
-      refute is_map_key(change, "runs")
+      assert changes.([{:make, :a, "PAID"}, {:save, :a}]) ==
+               [{absent, paid, "possible"}, {any, paid, "possible"}]
     end
 
     test "is not sure where the framework sets the key, or the map does not say what decides" do

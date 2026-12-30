@@ -68,6 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An element that code takes out of a collection with `orphanRemoval` deletes with it
+  what its cascades remove, such as the entity that had the collection.
 - A `writes` link that is sure because of one of its accesses no longer says so for the
   operations of the others: `persist(a); if (cancelled) remove(b);` and a `save` whose
   cascades may remove orphans have the `delete` with `runs: possible`.

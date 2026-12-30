@@ -101,6 +101,33 @@ defmodule SdmapSpring.UnsavedTest do
     refute a["deferred"]
   end
 
+  test "an element that leaves a collection deletes what its cascades remove" do
+    order = %{"field" => "order", "target" => "io.sdmap.cb.Order", "cascade" => ["ALL"]}
+
+    back = fn e ->
+      if e.key == "io.sdmap.cb.OrderLine",
+        do: put_in(e.attributes["jpa"]["associations"], [order]),
+        else: e
+    end
+
+    deleted = fn input ->
+      {:ok, contribution} = Analyzer.analyze(input)
+      elements = Map.new(input.elements ++ contribution.elements, &{&1.id, &1})
+
+      for %{type: "writes", attributes: %{"lines" => [81]} = a} = l <- contribution.links,
+          elements[l.from].key =~ "ChangeService#linesRemoved",
+          into: %{},
+          do: {elements[l.to].name, {a["operations"], a["runs"], a["deferred"]}}
+    end
+
+    delete = {[%{"operation" => "delete"}], "possible", "transaction"}
+    input = callbacks_app()
+    assert deleted.(input) == %{"order_lines" => delete}
+
+    circle = %{input | elements: Enum.map(input.elements, back)}
+    assert deleted.(circle) == %{"order_lines" => delete, "orders" => delete}
+  end
+
   test "a change joined to a write leaves what that may leave out possible" do
     method = Element.new("function", "s", "x.C#m()V")
     # persist(new E()); if (x) remove(e);
