@@ -524,6 +524,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdmap server start` with `--max-memory` no longer starts without a map if a question
+  comes while that map loads and it does not fit. A map that is built again meanwhile is
+  no longer let go of without the warning.
 - `sdmap query`, `sdmap diagram` and the web map show a handler of an error, such as one of
   `@ExceptionHandler`, only for the methods that its error may come out of. Before, every
   handler stood at every method.
