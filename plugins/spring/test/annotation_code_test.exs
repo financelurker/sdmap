@@ -283,6 +283,12 @@ defmodule SdmapSpring.AnnotationCodeTest do
       assert proceeds.(%{"condition" => "true"}) == ["possible"]
     end
 
+    test "a @CacheEvict beside a @Cacheable does not run the method in any case" do
+      evict = annotation(@cache <> "CacheEvict", %{"value" => "c"})
+      assert called(shop([evict]), caching()).proceeds == [nil]
+      assert called(shop([evict | cacheable(%{})]), caching()).proceeds == ["possible"]
+    end
+
     test "JSR-107's @CacheResult may skip the method" do
       assert called(shop([annotation(@jcache <> "CacheResult")]), caching()).proceeds == [
                "possible"

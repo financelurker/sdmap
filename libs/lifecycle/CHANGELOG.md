@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A method round which a cache only stores or removes a value, such as one with `@CacheEvict`
+  or `@CachePut`, surely runs. One whose result the cache may have stays possible.
 - A loop, or code whose exceptions a `catch` handles and goes on, only makes what is in it
   possible, not all that the function does. Its place is the line of the loop or the
   `catch`.

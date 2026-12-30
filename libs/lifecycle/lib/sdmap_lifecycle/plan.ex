@@ -69,8 +69,8 @@ defmodule SdmapLifecycle.Plan do
         }
 
   # Interceptors of a framework that go on to what they intercept, or
-  # reject the call before.
-  @going_on ~w(audit lifecycle observability rate_limit security transaction validation)
+  # reject the call before. A cache that may answer itself says so (`proceeds`).
+  @going_on ~w(audit caching lifecycle observability rate_limit security transaction validation)
 
   @spec new(Element.t(), Model.t()) :: t()
   def new(%Element{id: id} = function, model) do

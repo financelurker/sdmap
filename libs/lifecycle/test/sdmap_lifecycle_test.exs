@@ -806,7 +806,7 @@ defmodule SdmapLifecycleTest do
 
   describe "code that intercepts a call" do
     # Runs around `find`; it has no code in the map, or the given flow.
-    defp around(attributes) do
+    defp around(attributes, more \\ %{}) do
       fn find, _table ->
         aspect =
           Element.new("function", "app", "x.Aspect#around()",
@@ -815,17 +815,19 @@ defmodule SdmapLifecycleTest do
           )
 
         link =
-          Link.new("intercepts", aspect.id, find.id, %{
-            "mechanism" => "proxy",
-            "phase" => "around"
-          })
+          Link.new(
+            "intercepts",
+            aspect.id,
+            find.id,
+            Map.merge(%{"mechanism" => "proxy", "phase" => "around"}, more)
+          )
 
         {[aspect], [link]}
       end
     end
 
     test "that surely goes on does not matter" do
-      for concern <- ~w(transaction security),
+      for concern <- ~w(transaction security caching),
           do:
             assert(
               usage(@pay, more: around(%{"aspect" => %{"concerns" => [concern]}})) == usage(@pay)
@@ -833,10 +835,14 @@ defmodule SdmapLifecycleTest do
     end
 
     test "that may catch exceptions or answer itself leaves the order open" do
-      {usage, needs} = usage(@pay, more: around(%{"aspect" => %{"concerns" => ["caching"]}}))
-      assert needs == []
-      assert possible(["read"], "calls", "main", 1) in usage["accesses"]
-      refute Enum.any?(List.wrap(usage["fields"]), & &1["changes"])
+      for {concern, more} <- [{"retry", %{}}, {"caching", %{"proceeds" => "possible"}}] do
+        {usage, needs} =
+          usage(@pay, more: around(%{"aspect" => %{"concerns" => [concern]}}, more))
+
+        assert needs == []
+        assert possible(["read"], "calls", "main", 1) in usage["accesses"]
+        refute Enum.any?(List.wrap(usage["fields"]), & &1["changes"])
+      end
     end
   end
 
