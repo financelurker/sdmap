@@ -60,17 +60,16 @@ defmodule SdmapJpa.HbmMapping do
   def file?(path), do: String.ends_with?(path, ".hbm.xml")
 
   @doc """
-  Reads the mapping files (`%{entry: name in the archive, content:
-  bytes}`, in that order) into what they say, with a warning at
-  `location` for each that cannot be read.
+  Reads the mapping files, in that order, into what they say, with a warning
+  for each that cannot be read.
   """
-  @spec read([%{entry: String.t(), content: binary()}], map()) ::
+  @spec read([SdmapJpa.OrmXml.file()]) ::
           {SdmapJpa.OrmMapping.t(), [Diagnostic.t()]}
-  def read(files, location) do
+  def read(files) do
     Enum.reduce(files, {SdmapJpa.OrmMapping.empty(), []}, fn file, {acc, diagnostics} ->
       case parse(file.content) do
         {:ok, %{name: "hibernate-mapping"} = root} ->
-          {%{acc | classes: Map.merge(mappings(root, file.entry), acc.classes)}, diagnostics}
+          {%{acc | classes: Map.merge(mappings(root, file), acc.classes)}, diagnostics}
 
         {:ok, _other} ->
           {acc, diagnostics}
@@ -80,7 +79,7 @@ defmodule SdmapJpa.HbmMapping do
             Diagnostic.warning(
               :mapping_file_unreadable,
               "the Hibernate mapping file #{file.entry} cannot be read (#{reason})",
-              Map.put(location, "entry", file.entry)
+              SdmapJpa.OrmXml.location(file)
             )
 
           {acc, diagnostics ++ [warning]}
@@ -91,8 +90,9 @@ defmodule SdmapJpa.HbmMapping do
   defp parse(bytes) when byte_size(bytes) > @max_bytes, do: {:error, :too_large}
   defp parse(bytes), do: SdmapXml.parse(bytes)
 
-  defp mappings(root, entry) do
+  defp mappings(root, %{source: source, entry: entry}) do
     file = %{
+      source: source,
       entry: entry,
       package: text(root.attrs["package"]),
       schema: text(root.attrs["schema"]),
@@ -130,6 +130,7 @@ defmodule SdmapJpa.HbmMapping do
             SdmapJpa.OrmMapping.own_delete(element) ++ immutable(element)
 
         mapping = %{
+          source: file.source,
           entry: file.entry,
           complete: false,
           explicit: true,

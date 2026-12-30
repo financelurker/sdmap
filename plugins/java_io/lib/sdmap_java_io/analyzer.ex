@@ -5,7 +5,8 @@ defmodule SdmapJavaIo.Analyzer do
   @moduledoc """
   Analyzer `java_io`: the files and folders that the code of each artifact
   the `jar` analyzer found reads and writes through the JDK
-  (`SdmapJavaIo.Apis`).
+  (`SdmapJavaIo.Apis`). An application and the JARs that only it bundles are looked
+  at as one (`applications/2`).
 
   For each call of such a method in the artifact's own classes, the path
   is read from the bytecode with `SdmapJavaArchive.Addresses`: constant
@@ -65,7 +66,7 @@ defmodule SdmapJavaIo.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{Addresses, ClassFile, Others, Zip}
+  alias SdmapJavaArchive.{Addresses, Applications, ClassFile, Others, Zip}
   alias SdmapJavaFlow.{CallPlaces, Classes, Texts}
   alias SdmapJavaIo.Apis
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
@@ -128,24 +129,14 @@ defmodule SdmapJavaIo.Analyzer do
 
   defp analyze(input, others) do
     by_id = Map.new(input.elements, &{&1.id, &1})
+    shared = %{by_id: by_id, others: others, scheduled: scheduled(input, by_id)}
 
     callers =
       input.links |> Enum.filter(&(&1.type == "calls")) |> Enum.group_by(& &1.to, & &1.from)
 
-    jars = for source <- input.sources, source.type == "jar", do: source.id
-
-    artifacts =
-      input.elements
-      |> Enum.filter(&(&1.type == "artifact" and &1.source in jars))
-      |> Enum.sort_by(& &1.id)
-
-    applications = Values.applications(artifacts, input.elements, input.read)
-
     results =
-      for artifact <- artifacts do
-        bundling = Map.get(applications, artifact.source, [])
-        analyze_artifact(artifact, input, others, {by_id, callers}, bundling)
-      end
+      for app <- applications(input, &calls_files?/1),
+          do: app |> Map.merge(shared) |> analyze_application(input, callers)
 
     {:ok, merge(results)}
   end
@@ -183,75 +174,138 @@ defmodule SdmapJavaIo.Analyzer do
     end
   end
 
-  ## One artifact
+  ## One application
 
-  defp analyze_artifact(artifact, input, others, {by_id, callers}, applications) do
+  defp analyze_application(%{artifact: artifact} = app, input, callers) do
     loc = %{"source" => artifact.source, "item" => "artifact"}
 
-    classes = own_classes(input.elements, artifact)
+    case values(app, input) do
+      {:ok, values} ->
+        app = Map.merge(app, %{values: values, resources: resources(app)})
 
-    case archive(artifact, classes, by_id, input.read, others) do
-      {:ok, archive} ->
-        archive =
-          Map.merge(archive, %{
-            artifact: artifact,
-            values:
-              Values.read_archive(archive.bytes, archive.files, archive.prefix, applications),
-            resources: SdmapFiles.resource_files(input.elements, artifact),
-            scheduled: scheduled(input, by_id),
-            known: MapSet.new(input.elements, & &1.id)
-          })
-
-        archive
-        |> Map.put(:texts, texts(archive, callers, &(field_text(archive, &1) != nil)))
+        app
+        |> Map.put(:texts, texts(app, callers, &(field_text(app, &1) != nil)))
         |> uses()
-        |> contribution(archive, loc)
-
-      nil ->
-        empty()
+        |> contribution(app, loc)
+        |> settled(app)
 
       {:error, reason} ->
-        %{empty() | diagnostics: [broken(reason, loc)]}
+        problem = Diagnostic.error(:invalid_jar, "cannot read the JAR: #{inspect(reason)}", loc)
+        %{elements: [], links: [], diagnostics: [problem]}
     end
   end
 
-  @doc """
-  The JAR of an artifact as `texts/4` takes it, with its own `classes` and also with
-  all `files` in it; `nil` for one without classes. `others` reads the classes of
-  other JARs (`SdmapJavaArchive.Others`).
+  # Of several files with one name the first on the classpath counts.
+  defp resources(app) do
+    for a <- Enum.reverse(app.group),
+        file <- SdmapFiles.resource_files(app.elements, a),
+        into: %{},
+        do: file
+  end
+
+  @typedoc """
+  An application with the JARs that only it bundles (`SdmapJavaArchive.Applications`):
+  its `artifact`, all of them (`group`) and their `elements`, its own `classes` by key
+  with their methods by key, those that are `using` what an analyzer looks for, sorted by
+  key, the applications of the `SdmapSql.homes/2` (`homes`), and the configurations of
+  those that bundle it (`bundling`).
   """
-  @spec archive(
-          Element.t(),
-          map(),
-          map(),
-          (String.t(), String.t() ->
-             {:ok, binary()} | {:error, term()}),
-          Others.reader()
-        ) ::
-          {:ok, map()} | {:error, term()} | nil
-  def archive(artifact, classes, by_id, read, others) do
-    with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
-         {:ok, bytes} <- read.(artifact.source, "artifact"),
-         {:ok, files, _problems} <- Zip.entries(bytes) do
-      {:ok,
-       %{
-         bytes: bytes,
-         files: files,
-         entries: Map.new(files, &{&1.name, &1}),
-         prefix: prefix,
-         by_id: by_id,
-         classes: classes,
-         source: artifact.source,
-         others: others
-       }}
-    end
+  @type application :: %{
+          :artifact => Element.t(),
+          :group => [Element.t(), ...],
+          :elements => [Element.t()],
+          :classes => %{String.t() => class()},
+          :using => [{String.t(), class()}],
+          :homes => [{Element.t(), String.t()}],
+          :bundling => [Values.application()],
+          optional(atom()) => term()
+        }
+
+  @type class :: %{class: Element.t(), methods: %{String.t() => Element.t()}}
+
+  @doc "The applications of the `jar` sources with a class or method for which `uses?` holds."
+  @spec applications(map(), (Element.t() -> boolean())) :: [application()]
+  def applications(input, uses?) do
+    jars = for source <- input.sources, source.type == "jar", do: source.id
+    artifacts = for %{type: "artifact"} = e <- input.elements, e.source in jars, do: e
+    homes = SdmapSql.homes_by_source(artifacts, input.elements)
+    by_source = Enum.group_by(input.elements, & &1.source)
+
+    hosts =
+      for {source, homes} <- homes,
+          hosts = for({%{source: host}, _} <- homes, host != source, do: {host, []}),
+          hosts != [],
+          into: %{},
+          do: {source, hosts}
+
+    found =
+      for [artifact | _] = group <-
+            artifacts |> Enum.sort_by(& &1.id) |> Applications.groups(hosts),
+          classes = own_classes(group, by_source),
+          using = for({_key, class} = one <- classes, any?(class, uses?), do: one),
+          using != [] do
+        %{
+          artifact: artifact,
+          group: group,
+          elements: Enum.flat_map(group, &by_source[&1.source]),
+          classes: classes,
+          using: Enum.sort(using),
+          homes: homes[artifact.source]
+        }
+      end
+
+    bundling =
+      found |> Enum.map(& &1.artifact) |> Values.applications(input.elements, input.read)
+
+    for app <- found, do: Map.put(app, :bundling, Map.get(bundling, app.artifact.source, []))
+  end
+
+  defp any?(%{class: class, methods: methods}, uses?),
+    do: uses?.(class) or Enum.any?(methods, fn {_, method} -> uses?.(method) end)
+
+  # The own classes of the artifacts (not those of their dependencies). Of several with one
+  # name the first on the classpath counts.
+  defp own_classes(group, by_source) do
+    for a <- Enum.reverse(group),
+        elements = by_source[a.source],
+        methods =
+          for(%{type: "function"} = e <- elements, do: e) |> Enum.group_by(& &1.parent),
+        %{type: "unit", attributes: attributes} = c <- elements,
+        not is_map_key(attributes, "origin"),
+        into: %{},
+        do: {c.key, %{class: c, methods: Map.new(Map.get(methods, c.id, []), &{&1.key, &1})}}
+  end
+
+  @doc "The configuration that an application runs with."
+  @spec values(application(), map()) :: {:ok, Values.t()} | {:error, term()}
+  def values(app, input) do
+    read = &input.read.(&1, "artifact")
+    Values.read_artifacts(app.group, read, Zip.default_limits(), app.bundling)
   end
 
   @doc """
-  What follows the texts through the methods of an artifact: its own
-  `classes`, the `entries` of its JAR (`bytes`) by name, with the `prefix` of
-  its classes, and the elements of the map `by_id`. `known?` says whether the
-  configuration names what a field holds, and `gives` what a call of a library
+  Where the new `elements` of an application come from, by the `links` to them
+  (`SdmapJavaArchive.Applications.origins/4`), and what its artifacts have already.
+  """
+  @spec origins(map(), application()) ::
+          {Applications.origins(), %{String.t() => Element.t()}}
+  def origins(result, app) do
+    known = Map.new(app.elements, &{&1.id, &1})
+    known = Map.merge(known, Applications.known(app.group, app.elements))
+    {Applications.origins(result, app.group, known), known}
+  end
+
+  @doc "The result of an application with its new elements in the JARs that they come from."
+  @spec settled(result, application()) :: result when result: map()
+  def settled(result, app) do
+    {origins, known} = origins(result, app)
+    result |> Map.put(:enrichments, []) |> Applications.settle(origins, known)
+  end
+
+  @doc """
+  What follows the texts through the methods of an application with the reader `others` of
+  all JARs (`SdmapJavaArchive.Others`) and the elements of the map `by_id`. `known?` says
+  whether the configuration names what a field holds, and `gives` what a call of a library
   gives (`t:SdmapJavaFlow.Texts.gives/0`).
   """
   @spec texts(
@@ -260,66 +314,15 @@ defmodule SdmapJavaIo.Analyzer do
           (Addresses.member() -> boolean()),
           Texts.gives()
         ) :: Texts.context()
-  def texts(archive, callers, known?, gives \\ fn _call -> nil end) do
-    classes = Map.values(archive.classes)
-    read = Others.beside(archive.others, archive.source, &class_bytes(archive, &1.key))
+  def texts(app, callers, known?, gives \\ fn _call -> nil end) do
+    classes = Map.values(app.classes)
     methods = Enum.flat_map(classes, &Map.values(&1.methods))
 
     classes
     |> Enum.map(& &1.class)
     |> Classes.index(methods)
-    |> Texts.context(archive.by_id, callers, read, known?, %{}, gives)
+    |> Texts.context(app.by_id, callers, app.others, known?, %{}, gives)
   end
-
-  defp empty, do: %{elements: [], links: [], diagnostics: []}
-
-  defp broken(reason, loc),
-    do: Diagnostic.error(:invalid_jar, "cannot read the JAR: #{inspect(reason)}", loc)
-
-  @doc """
-  The artifact's own classes (not those of its dependencies) among the
-  `jar` analyzer's elements: the key of each class to the class and its
-  methods by key.
-  """
-  @spec own_classes([Element.t()], Element.t()) :: %{
-          String.t() => %{class: Element.t(), methods: %{String.t() => Element.t()}}
-        }
-  def own_classes(elements, artifact) do
-    classes =
-      for e <- elements,
-          e.type == "unit",
-          e.source == artifact.source,
-          not Map.has_key?(e.attributes, "origin"),
-          into: %{},
-          do: {e.id, e}
-
-    methods =
-      elements
-      |> Enum.filter(&(&1.type == "function" and Map.has_key?(classes, &1.parent)))
-      |> Enum.group_by(& &1.parent)
-
-    Map.new(classes, fn {id, c} ->
-      {c.key, %{class: c, methods: Map.new(Map.get(methods, id, []), &{&1.key, &1})}}
-    end)
-  end
-
-  @doc """
-  The artifacts with classes that have a method for which `uses?` holds, each with
-  these classes, sorted by key, and all its `own_classes/2`.
-  """
-  @spec using(map(), (Element.t() -> boolean())) :: [{Element.t(), list(), map()}]
-  def using(input, uses?) do
-    jars = for source <- input.sources, source.type == "jar", do: source.id
-
-    for artifact <- Enum.sort_by(input.elements, & &1.id),
-        artifact.type == "artifact" and artifact.source in jars,
-        classes = own_classes(input.elements, artifact),
-        using = for({_, %{methods: methods}} = class <- classes, any?(methods, uses?), do: class),
-        using != [],
-        do: {artifact, Enum.sort(using), classes}
-  end
-
-  defp any?(methods, uses?), do: Enum.any?(methods, fn {_, method} -> uses?.(method) end)
 
   # The methods that a schedule starts (the `spring` analyzer's `handles`
   # links to `schedule` triggers).
@@ -331,51 +334,41 @@ defmodule SdmapJavaIo.Analyzer do
         do: l.from
   end
 
-  @doc "The class file of a class of the artifact, as `texts/3` takes it."
-  @spec class_bytes(map(), String.t()) :: {:ok, binary()} | term()
-  def class_bytes(archive, class_key) do
-    case archive.entries[archive.prefix <> String.replace(class_key, ".", "/") <> ".class"] do
-      nil -> :error
-      entry -> Zip.read(archive.bytes, entry)
-    end
-  end
-
   ## Uses of paths
 
   # Every use of a path in the artifact's methods: the method, the line,
   # how it is used, and its paths (or :unresolved).
-  defp uses(archive) do
+  defp uses(app) do
     calls =
-      for {key, %{methods: methods}} <- Enum.sort(archive.classes),
-          Enum.any?(methods, fn {_, m} -> call_nodes(m) != [] end),
-          {:ok, bytes} <- [class_bytes(archive, key)],
+      for {key, %{class: class, methods: methods}} <- app.using,
+          {:ok, bytes} <- [app.others.(class)],
           {:ok, parsed} <- [ClassFile.parse(bytes, addresses: Apis.targets())],
           m <- parsed.methods,
           method = methods["#{key}##{m.name}#{m.descriptor}"],
           method != nil,
           fields = call_fields(m),
-          site <- Texts.sites(archive.texts, method, m),
+          site <- Texts.sites(app.texts, method, m),
           use <- site_uses(site, fields),
           value = value_of(site, use.where),
           value != nil,
           at = method |> CallPlaces.read() |> CallPlaces.place(site),
           do: {{use.access, base(use.form, key), contract(use.form, site)}, {method, at, value}}
 
-    read = &paths(archive, &1, &2)
+    read = &paths(app, &1, &2)
 
     for {{_access, _base, contract}, place, at, {access, path}} <-
-          Texts.placed(archive.texts, calls, read),
-        access <- accesses(archive, place, access, contract),
+          Texts.placed(app.texts, calls, read),
+        access <- accesses(app, place, access, contract),
         do: %{method: place, at: at, access: access, paths: [path]}
   end
 
   # A folder that a scheduled method lists is also where files arrive that
   # start it.
-  defp accesses(archive, method, :read, {:folder, _patterns}) do
-    if MapSet.member?(archive.scheduled, method.id), do: [:read, :trigger], else: [:read]
+  defp accesses(app, method, :read, {:folder, _patterns}) do
+    if MapSet.member?(app.scheduled, method.id), do: [:read, :trigger], else: [:read]
   end
 
-  defp accesses(_archive, _method, access, _contract), do: [access]
+  defp accesses(_app, _method, access, _contract), do: [access]
 
   # The static fields loaded for each call of a target, by call and
   # occurrence.
@@ -414,11 +407,11 @@ defmodule SdmapJavaIo.Analyzer do
   # contract {address, patterns, sources}, the resource files it reads
   # {:resources, ids}, :unresolved if no part is known, or :skip for a
   # location elsewhere (such as `https:`); each with the access.
-  defp paths(archive, {access, base, contract}, value) do
-    for {resolved, sources} <- resolve(archive.values, text(archive, value)) do
+  defp paths(app, {access, base, contract}, value) do
+    for {resolved, sources} <- resolve(app.values, text(app, value)) do
       case SdmapFiles.location(resolved, base) do
         {:file, path} -> {access, file(path, contract, sources)}
-        {:classpath, name, package} -> {access, resources(archive, name, package)}
+        {:classpath, name, package} -> {access, resources(app, name, package)}
         :other -> {access, :skip}
       end
     end
@@ -426,11 +419,11 @@ defmodule SdmapJavaIo.Analyzer do
 
   @doc """
   A traced value as text, with `{}` for what the code computes and the `${…}`
-  of settings as written; `archive` has the `classes` and `texts`.
+  of settings as written; `app` has the `classes` and `texts`.
   """
   @spec text(map(), [Addresses.part()]) :: String.t()
-  def text(archive, value) do
-    known = &Texts.once(archive.texts, {:field_text, &1}, fn -> field_text(archive, &1) end)
+  def text(app, value) do
+    known = &Texts.once(app.texts, {:field_text, &1}, fn -> field_text(app, &1) end)
     Addresses.render(value, known)
   end
 
@@ -451,8 +444,8 @@ defmodule SdmapJavaIo.Analyzer do
     end
   end
 
-  defp resources(archive, name, package) do
-    case SdmapFiles.resources(archive.resources, name, package) do
+  defp resources(app, name, package) do
+    case SdmapFiles.resources(app.resources, name, package) do
       {:ok, ids, sure?} -> {:resources, {ids, sure?}}
       :unresolved -> :unresolved
     end
@@ -482,9 +475,9 @@ defmodule SdmapJavaIo.Analyzer do
   `@ConfigurationProperties` class; nil if none.
   """
   @spec field_text(map(), Addresses.member()) :: String.t() | nil
-  def field_text(archive, {owner, name, _descriptor}) do
-    with %{class: class, methods: methods} <- archive.classes[owner] do
-      field_value(class, name) || parameter_value(archive, class, methods, name) ||
+  def field_text(app, {owner, name, _descriptor}) do
+    with %{class: class, methods: methods} <- app.classes[owner] do
+      field_value(class, name) || parameter_value(app, class, methods, name) ||
         property_value(class, name)
     end
   end
@@ -516,8 +509,8 @@ defmodule SdmapJavaIo.Analyzer do
     end)
   end
 
-  defp parameter_value(archive, class, methods, name) do
-    with {:ok, bytes} <- class_bytes(archive, class.key),
+  defp parameter_value(app, class, methods, name) do
+    with {:ok, bytes} <- app.others.(class),
          {:ok, parsed} <- ClassFile.parse(bytes, copies: true) do
       Enum.find_value(parsed.methods, &constructor_value(class, methods, &1, name))
     else
@@ -546,7 +539,7 @@ defmodule SdmapJavaIo.Analyzer do
 
   ## The contribution
 
-  defp contribution(uses, archive, loc) do
+  defp contribution(uses, app, loc) do
     {resolved, unresolved} =
       Enum.reduce(uses, {[], []}, fn use, {ok, bad} ->
         ok =
@@ -581,7 +574,7 @@ defmodule SdmapJavaIo.Analyzer do
       triggered
       |> Enum.group_by(& &1.address)
       |> Enum.sort()
-      |> Enum.map(fn {address, group} -> trigger(archive.artifact, address, group) end)
+      |> Enum.map(fn {address, group} -> trigger(app.artifact, address, group) end)
 
     handles =
       for {element, group} <- triggers,
@@ -592,7 +585,7 @@ defmodule SdmapJavaIo.Analyzer do
       resolved
       |> Enum.group_by(& &1.address)
       |> Enum.sort()
-      |> Enum.map(fn {address, group} -> dataset(archive.artifact, address, group) end)
+      |> Enum.map(fn {address, group} -> dataset(app.artifact, address, group) end)
 
     links =
       for {element, group} <- datasets,
@@ -601,8 +594,7 @@ defmodule SdmapJavaIo.Analyzer do
           do: Link.new(link_type(access), method_id, element.id, link_attributes(rs))
 
     %{
-      elements:
-        for({e, _} <- datasets ++ triggers, not MapSet.member?(archive.known, e.id), do: e),
+      elements: for({e, _} <- datasets ++ triggers, not is_map_key(app.by_id, e.id), do: e),
       links: links ++ resource_links ++ handles,
       diagnostics: warnings(unresolved, loc)
     }

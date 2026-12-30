@@ -92,10 +92,10 @@ defmodule SdmapJavaIo.Jdbc do
       input.links |> Enum.filter(&(&1.type == "calls")) |> Enum.group_by(& &1.to, & &1.from)
 
     results =
-      for {artifact, using, classes} <- Analyzer.using(input, &(statements(&1) != [])),
-          found = found(artifact, using, classes, {input, others}, by_id, callers),
-          {home, ns} <- SdmapSql.homes(artifact, input.elements),
-          do: contribution(found, home, ns, tables(artifact, ns, input, by_id))
+      for app <- Analyzer.applications(input, &(statements(&1) != [])),
+          found = app |> Map.merge(%{by_id: by_id, others: others}) |> found(callers),
+          {home, ns} <- app.homes,
+          do: contribution(found, home, ns, tables(app, ns, input))
 
     {:ok,
      %Contribution{
@@ -117,9 +117,8 @@ defmodule SdmapJavaIo.Jdbc do
 
   # The tables that names stand for: those of the application, and those of
   # the entities of other artifacts that the code uses.
-  defp tables(artifact, ns, input, by_id) do
-    own =
-      for {id, %{source: source}} <- by_id, source == artifact.source, into: %{}, do: {id, nil}
+  defp tables(app, ns, input) do
+    own = Map.new(app.elements, &{&1.id, nil})
 
     [
       input.elements |> Tables.contracts("dataset", ns) |> Tables.by_name(),
@@ -130,31 +129,25 @@ defmodule SdmapJavaIo.Jdbc do
   ## The statements
 
   # What the statements say: `{method, place, fact}`.
-  defp found(artifact, using, classes, {input, others}, by_id, callers) do
-    case Analyzer.archive(artifact, classes, by_id, input.read, others) do
-      {:ok, archive} ->
-        texts = Analyzer.texts(archive, callers, fn _ -> false end, &gives/1)
+  defp found(app, callers) do
+    texts = Analyzer.texts(app, callers, fn _ -> false end, &gives/1)
 
-        calls =
-          for {key, %{methods: methods}} <- using,
-              {:ok, bytes} <- [Analyzer.class_bytes(archive, key)],
-              {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @takes)],
-              m <- parsed.methods,
-              method = methods["#{key}##{m.name}#{m.descriptor}"],
-              method != nil,
-              nodes = statements(method),
-              nodes != [],
-              given = given(texts, method, m),
-              leaving = Reaching.leaving(method, &on/1),
-              {node, i} <- nodes,
-              {at, value} <- taken(node, i, given),
-              do: {{method, at, value}, does(node["method"], i in leaving)}
+    calls =
+      for {key, %{class: class, methods: methods}} <- app.using,
+          {:ok, bytes} <- [app.others.(class)],
+          {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @takes)],
+          m <- parsed.methods,
+          method = methods["#{key}##{m.name}#{m.descriptor}"],
+          method != nil,
+          nodes = statements(method),
+          nodes != [],
+          given = given(texts, method, m),
+          leaving = Reaching.leaving(method, &on/1),
+          {node, i} <- nodes,
+          {at, value} <- taken(node, i, given),
+          do: {{method, at, value}, does(node["method"], i in leaving)}
 
-        facts(texts, calls)
-
-      _ ->
-        []
-    end
+    facts(texts, calls)
   end
 
   defp does(@connection <> _, leaves?), do: {:leaves, leaves?}

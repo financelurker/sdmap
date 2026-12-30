@@ -97,7 +97,7 @@ defmodule SdmapCli.Growth.Check do
           "  #{shape_name(shape)}: #{name(what)}: #{before} -> #{count}, #{Float.round(count / before, 1)} times"
   end
 
-  defp shape_name({:split, shape}), do: "#{shape}-in-two-jars"
+  defp shape_name({:split, shape}), do: "#{shape}-in-several-jars"
   defp shape_name(shape), do: to_string(shape)
 
   defp factor(one, two, which) do

@@ -49,7 +49,6 @@ defmodule SdmapJavaIo.Cli do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.Zip
   alias SdmapJavaIo.Analyzer
   alias SdmapSdk.{Cli, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
@@ -102,37 +101,18 @@ defmodule SdmapJavaIo.Cli do
     callees =
       input.links |> Enum.filter(&(&1.type == "calls")) |> Enum.group_by(& &1.from, & &1.to)
 
-    jars = for source <- input.sources, source.type == "jar", do: source.id
-
-    commands =
-      for artifact <-
-            input.elements
-            |> Enum.filter(&(&1.type == "artifact" and &1.source in jars))
-            |> Enum.sort_by(& &1.id),
-          classes = Analyzer.own_classes(input.elements, artifact),
-          Enum.any?(classes, &commands?/1),
-          do: {artifact, classes}
-
-    applications =
-      commands |> Enum.map(&elem(&1, 0)) |> Values.applications(input.elements, input.read)
-
     results =
-      for {artifact, classes} <- commands do
-        application = application(artifact, input, Map.get(applications, artifact.source, []))
-        contribution(artifact, classes, callees, by_id, application)
+      for app <- Analyzer.applications(input, &annotated?/1) do
+        app |> contribution(callees, by_id, name(app, input)) |> Analyzer.settled(app)
       end
 
     {:ok, Analyzer.merge(results)}
   end
 
-  # The application's name (`spring.application.name`) from the
-  # configuration files of the artifact, or of the first application that
-  # bundles it, if any.
-  defp application(artifact, input, applications) do
-    with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
-         {:ok, bytes} <- input.read.(artifact.source, "artifact"),
-         {:ok, entries, _problems} <- Zip.entries(bytes),
-         values = Values.read_archive(bytes, entries, prefix, applications),
+  # The application's name (`spring.application.name`) from its configuration files, or
+  # those of the first application that bundles it, if any.
+  defp name(app, input) do
+    with {:ok, values} <- Analyzer.values(app, input),
          {:ok, name, _sources} <-
            Values.resolve_profile(values, "default", "${spring.application.name}"),
          name when name != "" <- String.trim(name) do
@@ -141,9 +121,6 @@ defmodule SdmapJavaIo.Cli do
       _ -> nil
     end
   end
-
-  defp commands?({_key, %{class: class, methods: methods}}),
-    do: annotated?(class) or Enum.any?(methods, &annotated?(elem(&1, 1)))
 
   defp annotated?(%Element{type: type, attributes: attributes}) when type in ["unit", "function"],
     do:
@@ -159,7 +136,7 @@ defmodule SdmapJavaIo.Cli do
   # by key, `callees` the id of a method to the ids of the methods it
   # calls (in order), `by_id` the elements by id; `application` is the
   # application's name, if known.
-  defp contribution(artifact, classes, callees, by_id, application) do
+  defp contribution(%{artifact: artifact, classes: classes}, callees, by_id, application) do
     namespace = Contract.namespace(application)
     shell = application || artifact.attributes["artifact"] || file_name(artifact.name)
     context = %{classes: classes, callees: callees, by_id: by_id}

@@ -70,6 +70,10 @@ one with another scheme (`https:`) is left out. Turning a path into a
 contract, and a classpath name into resource files, is shared with the
 `spring` analyzer through [`sdmap_files`](../../libs/files/).
 
+An application and the JARs that only it bundles are analyzed as one, by all
+analyzers of this plugin: a value from another of these JARs is followed as
+one from the same JAR.
+
 Files that one system writes and another one reads meet by their
 patterns: the build joins such contracts with `matches` links.
 

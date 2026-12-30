@@ -25,7 +25,8 @@ defmodule SdmapJavaFlow.Texts do
       code says what that is; else the field stays as it is. A text counts
       only for objects that can have it: `host.getName()` is not what
       `wrapper.setName("jsp")` sets, if no class is both a `Host` and a
-      `Wrapper`. If several methods make the statements of a field
+      `Wrapper`. A field of a JPA entity stays as it is, since the database
+      fills it. If several methods make the statements of a field
       (`context/7`), it stays as it is, too: which object has which of them is
       not known;
     * what is read of a constant of an enum (`Status.PAID.sql`) is what that
@@ -49,6 +50,10 @@ defmodule SdmapJavaFlow.Texts do
   alias SdmapJavaFlow.{CallPlaces, Choices, Classes}
   alias SdmapReach.EveryWay
   alias SdmapSdk.{ControlFlow, Element, Link, Parallel}
+
+  @loaded for persistence <- ["jakarta.persistence.", "javax.persistence."],
+              type <- ~w(Embeddable Entity MappedSuperclass),
+              do: persistence <> type
 
   @max_texts 1_000
   @max_places 2_500
@@ -667,7 +672,7 @@ defmodule SdmapJavaFlow.Texts do
 
   defp options(ctx, {:field, {class, _, _} = member} = field, at) do
     class = if member in Map.get(at, :others, []), do: class, else: at[:class] || class
-    fixed? = created(ctx, member) != nil or configured?(ctx, member)
+    fixed? = created(ctx, member) != nil or configured?(ctx, member) or loaded?(ctx, member)
     stored = if fixed?, do: [], else: stored(ctx, member, class)
     if stored == [], do: [[field]], else: stored
   end
@@ -873,6 +878,14 @@ defmodule SdmapJavaFlow.Texts do
   end
 
   defp created_as(ctx, constant), do: ctx |> created(constant) |> elem(0) |> elem(0)
+
+  # Whether a database may fill the field too: it is one of an entity.
+  defp loaded?(ctx, {class, _, _}) do
+    cached(ctx, {:loaded, class}, fn ->
+      type = ctx.java.types[class]
+      type != nil and Enum.any?(Classes.annotations(type), &(&1["type"] in @loaded))
+    end)
+  end
 
   # The constructor of a constant, with what it is given.
   defp created(ctx, {class, _, _} = member) do

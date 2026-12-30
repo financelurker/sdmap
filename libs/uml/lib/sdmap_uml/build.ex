@@ -224,7 +224,10 @@ defmodule SdmapUml.Build do
       |> Enum.map(&without_used_others(&1, full))
 
     owners = owners(roots)
-    relations = relations(elements, by_id, links) ++ events_between(elements, by_id, links)
+
+    by_root =
+      (relations(elements, by_id, links) ++ events_between(elements, by_id, links))
+      |> Enum.group_by(fn relation -> with [root | _] <- owners[elem(relation, 0)], do: root end)
 
     listened = listened(roots)
 
@@ -233,7 +236,7 @@ defmodule SdmapUml.Build do
     types = event_types(elements, roots)
 
     roots
-    |> Enum.map(&add_edges(&1, owners, listened, relations, types))
+    |> Enum.map(&add_edges(&1, owners, listened, Map.get(by_root, &1.id, []), types))
     |> Enum.map(&with_layers/1)
     |> Enum.map(&with_users(&1, entry_users))
     |> Enum.map(&told_apart(&1, by_id))
@@ -2148,7 +2151,6 @@ defmodule SdmapUml.Build do
         with pa when is_list(pa) <- owners[from],
              pb when is_list(pb) <- target,
              {:ok, container, a, b} <- split(pa, pb),
-             true <- hd(pa) == root.id,
              false <- label == "carries" and MapSet.member?(ports, a) do
           [{container, {a, b, kind}, label, heuristic}]
         else

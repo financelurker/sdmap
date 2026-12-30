@@ -115,15 +115,6 @@ defmodule SdmapSpringConfig.Values do
     end)
   end
 
-  @doc """
-  Reads the configuration files of an archive: those among its `entries`
-  below the classpath root `root` (`SdmapJavaArchive.Zip.classpath_root/1`),
-  as the `applications` that bundle it use them (`bundled/2`).
-  """
-  @spec read_archive(binary(), [Zip.entry()], String.t(), [application()]) :: t()
-  def read_archive(bytes, entries, root, applications \\ []),
-    do: bytes |> files(entries, root) |> bundled(applications)
-
   defp files(bytes, entries, root) do
     for e <- entries,
         String.starts_with?(e.name, root),
@@ -135,7 +126,7 @@ defmodule SdmapSpringConfig.Values do
 
   @doc """
   The applications that bundle each of the `artifacts`, by the source of the
-  artifact, as `SdmapSql.homes/2` finds them among the `elements`: those that
+  artifact, as `SdmapSql.homes_by_source/2` finds them among the `elements`: those that
   `read` can read (`SdmapSdk.Analyzer`), sorted by source. An artifact without
   one is missing. Each application is read once.
   """
@@ -146,19 +137,11 @@ defmodule SdmapSpringConfig.Values do
           Zip.limits()
         ) :: %{String.t() => [application()]}
   def applications(artifacts, elements, read, limits \\ Zip.default_limits()) do
-    hosts = for %{type: "artifact"} = e <- elements, into: %{}, do: {e.id, e}
-
-    libraries =
-      for(%{type: "library"} = e <- elements, name <- names(e), do: {name, e})
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-
     bundled =
-      for artifact <- artifacts,
-          same = artifact |> names() |> Enum.flat_map(&Map.get(libraries, &1, [])),
-          {home, _namespace} <- SdmapSql.homes(artifact, with_parents(same, hosts)),
-          home.source != artifact.source,
-          uniq: true,
-          do: {artifact.source, home}
+      for {source, homes} <- SdmapSql.homes_by_source(artifacts, elements),
+          {home, _namespace} <- homes,
+          home.source != source,
+          do: {source, home}
 
     files =
       for home <- bundled |> Enum.map(&elem(&1, 1)) |> Enum.uniq_by(& &1.source),
@@ -173,16 +156,6 @@ defmodule SdmapSpringConfig.Values do
     |> Enum.sort()
     |> Enum.group_by(&elem(&1, 0), &{elem(&1, 1), files[elem(&1, 1)]})
   end
-
-  # What `SdmapSql.homes/2` knows an artifact or a library by.
-  defp names(%{attributes: attributes}) do
-    for name <- [attributes["sha256"], {attributes["group"], attributes["artifact"]}],
-        name not in [nil, {nil, nil}],
-        do: name
-  end
-
-  defp with_parents(libraries, hosts),
-    do: Enum.flat_map(libraries, &[&1 | List.wrap(hosts[&1.parent])])
 
   @doc """
   The configuration that a module with the configuration files `own` runs

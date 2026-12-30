@@ -1177,13 +1177,17 @@ defmodule SdmapSpring.Analyzer do
       |> String.starts_with?("spring-")
 
   defp summary_enrichments(java, classes) do
-    of_spring = Enum.filter(classes, &(Beans.stereotypes(java, &1) != []))
+    of_spring =
+      classes
+      |> Enum.filter(&(Beans.stereotypes(java, &1) != []))
+      |> Enum.frequencies_by(& &1.source)
+
     libraries = java |> spring_libraries() |> Enum.frequencies_by(& &1.source)
 
     for {source, artifact} <- Enum.sort(java.artifacts),
         summary = %{
           "libraries" => Map.get(libraries, source, 0),
-          "classes" => Enum.count(of_spring, &(&1.source == source))
+          "classes" => Map.get(of_spring, source, 0)
         },
         summary != %{"libraries" => 0, "classes" => 0},
         do: Enrichment.new(artifact.id, attributes: %{"spring" => summary})

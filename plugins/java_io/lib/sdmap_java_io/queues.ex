@@ -199,10 +199,8 @@ defmodule SdmapJavaIo.Queues do
           into: MapSet.new(),
           do: methods[use.method].source
 
-    for %{type: "artifact", source: source} = artifact <- elements,
-        source in sources,
-        into: %{},
-        do: {source, SdmapSql.homes(artifact, elements)}
+    artifacts = for %{type: "artifact"} = e <- elements, e.source in sources, do: e
+    SdmapSql.homes_by_source(artifacts, elements)
   end
 
   # A module that several applications bundle has a queue in each of them, for

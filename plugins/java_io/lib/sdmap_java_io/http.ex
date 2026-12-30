@@ -34,7 +34,7 @@ defmodule SdmapJavaIo.Http do
   alias SdmapReach.EveryWay
   alias SdmapSdk.{ControlFlow, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
-  alias SdmapSpringConfig.{Http, Values}
+  alias SdmapSpringConfig.Http
 
   @client "java.net.http.HttpClient"
   @connections ~w(java.net.URLConnection java.net.HttpURLConnection
@@ -92,17 +92,14 @@ defmodule SdmapJavaIo.Http do
     callers =
       input.links |> Enum.filter(&(&1.type == "calls")) |> Enum.group_by(& &1.to, & &1.from)
 
-    using = Analyzer.using(input, &requests?/1)
-
-    applications =
-      using |> Enum.map(&elem(&1, 0)) |> Values.applications(input.elements, input.read)
-
     results =
-      for {artifact, using, classes} <- using,
-          {:ok, archive} <- [Analyzer.archive(artifact, classes, by_id, input.read, others)] do
-        bundling = Map.get(applications, artifact.source, [])
-        values = Values.read_archive(archive.bytes, archive.files, archive.prefix, bundling)
-        archive |> found(using, callers, values) |> contribution(artifact, by_id)
+      for app <- Analyzer.applications(input, &requests?/1),
+          {:ok, values} <- [Analyzer.values(app, input)] do
+        app
+        |> Map.merge(%{by_id: by_id, others: others})
+        |> found(callers, values)
+        |> contribution(app.artifact, by_id)
+        |> Analyzer.settled(app)
       end
 
     {:ok, Analyzer.merge(results)}
@@ -115,13 +112,13 @@ defmodule SdmapJavaIo.Http do
   end
 
   # What the calls request: `{kind, method, place, request}`.
-  defp found(archive, using, callers, values) do
-    texts = Analyzer.texts(archive, callers, &(Analyzer.field_text(archive, &1) != nil))
-    archive = Map.put(archive, :texts, texts)
+  defp found(app, callers, values) do
+    texts = Analyzer.texts(app, callers, &(Analyzer.field_text(app, &1) != nil))
+    app = Map.put(app, :texts, texts)
 
     calls =
-      for {key, %{methods: methods}} <- using,
-          {:ok, bytes} <- [Analyzer.class_bytes(archive, key)],
+      for {key, %{class: class, methods: methods}} <- app.using,
+          {:ok, bytes} <- [app.others.(class)],
           {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @takes)],
           m <- parsed.methods,
           method = methods["#{key}##{m.name}#{m.descriptor}"],
@@ -138,7 +135,7 @@ defmodule SdmapJavaIo.Http do
       {method, url} = Requests.read(value)
 
       if Addresses.anchored?(url),
-        do: Http.requests(method || "GET", Analyzer.text(archive, url), [], values),
+        do: Http.requests(method || "GET", Analyzer.text(app, url), [], values),
         else: [:unresolved]
     end)
   end

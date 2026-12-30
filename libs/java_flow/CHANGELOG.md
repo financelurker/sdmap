@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapJavaFlow.Texts.put_places/3` gives a link the places that `placed/3`
   found, with `runs: possible` if none of them is sure.
 
+### Fixed
+
+- A text from a field of a JPA entity has `{}` there (`products/{}/`) and no longer only the
+  value that code stores (`products/DEFAULT/`), since the database fills the field too.
+
 ### Changed
 
 - `SdmapJavaFlow.Constraints.index/2` takes what `SdmapJavaFlow.Types.new/1` gives, so

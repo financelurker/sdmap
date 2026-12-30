@@ -117,8 +117,13 @@ a method that no class of the source has.
 
 List every module JAR as a `jar` source of one map; the
 [`maven`](../maven/) connector does so for the built modules of a Maven
-project. Each source is analyzed on its own; then the analyzer joins them
-over the classes of all sources (`SdmapJar.Across`):
+project. An application and the JARs that only it bundles are analyzed as
+one, as if all classes were in one JAR; each class stays in the source of its
+JAR. A JAR that has a class that the application or another of these JARs
+has too is analyzed on its own, as the order of the classpath decides which
+one runs, and so is a JAR that several applications or none bundle.
+Then the analyzer joins the results over the classes of all sources
+(`SdmapJar.Across`):
 
 - A call that names a class of another source gets its `calls` link to
   the method there, resolved as the JVM resolves it and with `dispatch`

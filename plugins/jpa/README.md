@@ -55,6 +55,10 @@ applications that bundle it: they are created below each application's
 artifact, in its namespace, and the module's entities map to them. A
 module that no artifact of the map bundles keeps its own tables.
 
+An application and the JARs that only it bundles are analyzed as one: a super
+class, listener, embeddable or mapping file of one JAR counts for the entities
+of the others.
+
 Table names come from `@Table(name, schema)`, else from the entity's name
 (`@Entity(name)`, else the simple class name). A table without a schema of
 its own (also a join, collection or secondary table) is in the default

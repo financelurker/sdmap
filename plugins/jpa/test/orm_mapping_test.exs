@@ -8,7 +8,8 @@ defmodule SdmapJpa.OrmMappingTest do
 
   @jpa "jakarta.persistence."
 
-  defp file(content, entry \\ "META-INF/orm.xml"), do: %{entry: entry, content: content}
+  defp file(content, entry \\ "META-INF/orm.xml"),
+    do: %{source: "app", entry: entry, content: content}
 
   defp mappings(body, head \\ "") do
     """
@@ -362,9 +363,12 @@ defmodule SdmapJpa.OrmMappingTest do
 
     assert {"Table", %{"name" => "first"}} in annotations(classes["p.A"])
 
-    assert [warning] = OrmMapping.unknown(mapping, classes, %{"source" => "app"})
+    assert [warning] = OrmMapping.unknown(mapping, classes)
     assert warning.code == :mapping_class_unknown
-    assert warning.location == %{"source" => "app", "entry" => "META-INF/extra.xml"}
+
+    assert warning.location ==
+             %{"source" => "app", "item" => "artifact", "entry" => "META-INF/extra.xml"}
+
     assert warning.message =~ "p.Missing"
   end
 

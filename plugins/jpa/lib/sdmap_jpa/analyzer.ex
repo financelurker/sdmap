@@ -4,7 +4,8 @@
 defmodule SdmapJpa.Analyzer do
   @moduledoc """
   Analyzer `jpa`: links the JPA entities of each artifact the `jar`
-  analyzer found to the tables they map.
+  analyzer found to the tables they map. An application and the JARs that only it
+  bundles are looked at as one artifact.
 
   It reads the annotations of the artifact's own classes (Jakarta and
   `javax` Persistence): `@Entity`, `@Table(name, schema)`,
@@ -94,7 +95,7 @@ defmodule SdmapJpa.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.Zip
+  alias SdmapJavaArchive.{Applications, Zip}
   alias SdmapJpa.{Access, Callbacks, Envers, HbmMapping, Naming, OrmMapping, OrmXml}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options}
   alias SdmapSpec.Contract
@@ -184,13 +185,18 @@ defmodule SdmapJpa.Analyzer do
     by_id = Map.new(input.elements, &{&1.id, &1})
     jars = for source <- input.sources, source.type == "jar", do: source.id
 
+    artifacts = for %{type: "artifact"} = e <- input.elements, e.source in jars, do: e
+    applications = Values.applications(artifacts, input.elements, input.read)
+    homes = SdmapSql.homes_by_source(artifacts, input.elements)
+
     results =
       SdmapSdk.Analyzer.map_nested(
         input,
-        Enum.filter(input.elements, &(&1.type == "artifact" and &1.source in jars)),
+        Applications.groups(artifacts, applications),
         "artifacts",
-        & &1.source,
-        &analyze_artifact/2
+        &hd(&1).source,
+        fn input -> Enum.group_by(input.elements, & &1.source) end,
+        &analyze_application(&1, &2, &3, homes)
       )
 
     # Tables of modules that several artifacts map end up in one dataset.
@@ -230,27 +236,30 @@ defmodule SdmapJpa.Analyzer do
      }}
   end
 
-  # The tables of an artifact's entities belong to the applications that
-  # bundle it (`SdmapSql.homes/2`), else to the artifact itself.
-  defp analyze_artifact(artifact, input) do
+  # An application and the JARs that only it bundles as one. The tables of its entities
+  # belong to the applications that bundle it (`SdmapSql.homes/2`), else to itself.
+  defp analyze_application([artifact | _] = group, input, by_source, homes) do
+    elements = Enum.flat_map(group, &Map.get(by_source, &1.source, []))
+
+    # Of several classes with one name the first on the classpath counts.
     classes =
-      for e <- input.elements,
-          e.source == artifact.source,
-          e.type == "unit",
+      for %{type: "unit"} = e <- Enum.reverse(elements),
           not Map.has_key?(e.attributes, "origin"),
           into: %{},
           do: {e.key, e}
 
-    archive = if classes != %{}, do: archive(artifact, input.read)
-    files = mapping_files(archive)
-    {hbm, hbm_diagnostics} = HbmMapping.read(hbm_files(archive), location(artifact))
+    archives =
+      if classes == %{}, do: [], else: for(a <- group, z = archive(a, input.read), do: z)
+
+    files = mapping_files(archives)
+    {hbm, hbm_diagnostics} = archives |> Enum.flat_map(&hbm_files/1) |> HbmMapping.read()
     mapping = OrmMapping.combine(OrmMapping.read(files), hbm)
 
     {classes, methods} =
-      OrmMapping.classes(classes, methods_of(artifact, input, classes), mapping)
+      OrmMapping.classes(classes, methods_of(elements, classes), mapping)
 
     classes = classes |> Access.apply(methods) |> OrmMapping.attributes(mapping)
-    unknown = hbm_diagnostics ++ OrmMapping.unknown(mapping, classes, location(artifact))
+    unknown = hbm_diagnostics ++ OrmMapping.unknown(mapping, classes)
 
     embedded = embedded(classes)
 
@@ -266,8 +275,9 @@ defmodule SdmapJpa.Analyzer do
         }
 
       entities ->
-        found =
-          analyze_entities(artifact, input, classes, entities, {archive, files, mapping, methods})
+        found = {elements, files, mapping, methods}
+        homes = homes[artifact.source]
+        found = analyze_entities(group, input, classes, entities, found, homes)
 
         %{
           found
@@ -292,23 +302,19 @@ defmodule SdmapJpa.Analyzer do
         do: Enrichment.new(e.id, attributes: %{"stored_as" => "embedded"})
   end
 
-  defp location(artifact), do: %{"source" => artifact.source, "item" => "artifact"}
-
-  # The methods of the artifact's classes, by the class's id.
-  defp methods_of(artifact, input, classes) do
+  # The methods of the application's classes, by the class's id.
+  defp methods_of(elements, classes) do
     ids = MapSet.new(Map.values(classes), & &1.id)
 
-    input.elements
-    |> Enum.filter(
-      &(&1.type == "function" and &1.source == artifact.source and MapSet.member?(ids, &1.parent))
-    )
+    elements
+    |> Enum.filter(&(&1.type == "function" and MapSet.member?(ids, &1.parent)))
     |> Enum.group_by(& &1.parent)
   end
 
-  defp analyze_entities(artifact, input, classes, entities, {archive, files, mapping, methods}) do
-    config = config(archive)
-    {orm, orm_diagnostics} = OrmXml.read(files, location(artifact))
-    homes = SdmapSql.homes(artifact, input.elements)
+  defp analyze_entities([artifact | _] = group, input, classes, entities, found, homes) do
+    {elements, files, mapping, methods} = found
+    config = config(group, input.read)
+    {orm, orm_diagnostics} = OrmXml.read(files)
     bundling = bundling(artifact, homes, input.read)
 
     {strategy, diagnostics} = strategy(artifact, input, config, bundling)
@@ -348,7 +354,7 @@ defmodule SdmapJpa.Analyzer do
 
     lineages = for {_key, e} <- Enum.sort(entities), not abstract?(e), do: {e, lineage(e, ctx)}
     own_deletes = own_deletes(entities, ctx)
-    elements = with_methods(input.elements, methods)
+    elements = with_methods(elements, methods)
     callbacks = Callbacks.analyze(artifact, lineages, classes, elements, orm)
     audit = audit_tables(artifact, by_class, callbacks.links, config)
 
@@ -433,7 +439,7 @@ defmodule SdmapJpa.Analyzer do
     for {home, _ns} <- homes,
         home.id != artifact.id,
         uniq: true,
-        do: {home, home |> archive(read) |> config()}
+        do: {home, config([home], read)}
   end
 
   # The value that all applications bundling a module have, or nil.
@@ -531,52 +537,52 @@ defmodule SdmapJpa.Analyzer do
     with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
          {:ok, bytes} <- read.(artifact.source, "artifact"),
          {:ok, entries, _problems} <- Zip.entries(bytes) do
-      %{bytes: bytes, entries: entries, prefix: prefix}
+      by_name = Map.new(entries, &{&1.name, &1})
+      source = artifact.source
+      %{source: source, bytes: bytes, entries: entries, by_name: by_name, prefix: prefix}
     else
       _ -> nil
     end
   end
 
-  # The application's configuration in the artifact, or nil.
-  defp config(nil), do: nil
-  defp config(a), do: Values.read_archive(a.bytes, a.entries, a.prefix)
-
-  # The XML mapping files of the artifact, in the order of
-  # `OrmXml.paths/1`.
-  defp mapping_files(nil), do: []
-
-  defp mapping_files(a) do
-    by_name = Map.new(a.entries, &{&1.name, &1})
-
-    # Spring Boot's plugins put the classpath's `META-INF` at the root of
-    # the JAR, not below the classes.
-    file = fn path ->
-      entry = by_name[a.prefix <> path] || by_name[path]
-
-      case entry && Zip.read(a.bytes, entry) do
-        {:ok, content} -> %{entry: entry.name, content: content}
-        _ -> nil
-      end
+  # The configuration that the artifacts have as one application, or nil.
+  defp config(artifacts, read) do
+    case Values.read_artifacts(artifacts, &read.(&1, "artifact"), Zip.default_limits()) do
+      {:ok, config} -> config
+      _ -> nil
     end
+  end
 
-    persistence = file.("META-INF/persistence.xml")
-
-    for path <- OrmXml.paths(persistence && persistence.content),
-        found = file.(path),
+  # The XML mapping files of the persistence units of the archives, each in the order of
+  # `OrmXml.paths/1`. A file is that of its archive, else the first on the classpath.
+  defp mapping_files(archives) do
+    for a <- archives,
+        persistence <- [file(a, "META-INF/persistence.xml")],
+        path <- OrmXml.paths(persistence && persistence.content),
+        found = Enum.find_value([a | archives], &file(&1, path)),
         found != nil,
+        uniq: true,
         do: found
   end
 
-  # Hibernate's mapping files of the artifact, in the order of their
-  # names.
-  defp hbm_files(nil), do: []
+  # Spring Boot's plugins put the classpath's `META-INF` at the root of the JAR, not
+  # below the classes.
+  defp file(a, path) do
+    entry = a.by_name[a.prefix <> path] || a.by_name[path]
 
+    case entry && Zip.read(a.bytes, entry) do
+      {:ok, content} -> %{source: a.source, entry: entry.name, content: content}
+      _ -> nil
+    end
+  end
+
+  # Hibernate's mapping files of an archive, in the order of their names.
   defp hbm_files(a) do
     for e <- Enum.sort_by(a.entries, & &1.name),
         String.starts_with?(e.name, a.prefix),
         HbmMapping.file?(e.name),
         {:ok, c} <- [Zip.read(a.bytes, e)],
-        do: %{entry: e.name, content: c}
+        do: %{source: a.source, entry: e.name, content: c}
   end
 
   # The strategy of the artifact's configuration, else the one that all

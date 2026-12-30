@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An application and the JARs that only it bundles are analyzed as one, so that nothing
+  depends on which class is in which JAR: lambdas, reflection, copied
+  fields, references and the order of calls. A JAR that has a class that the application
+  has too is joined afterwards, as before.
 - In a map of several JARs, a task or listener whose class, or a super class of
   it, lies in another JAR leads to the methods that a thread, an executor or
   another library runs of it, as within one JAR: from where a method creates,

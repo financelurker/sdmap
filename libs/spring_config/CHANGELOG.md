@@ -24,8 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapSpringConfig`, `SdmapSpringConfig.Values` and `SdmapSpringConfig.Yaml`,
   moved from the `spring` plugin (`SdmapSpring.Config`,
   `SdmapSpring.ConfigValues`, `SdmapSpring.Yaml`).
-- `SdmapSpringConfig.Values` reads the configuration files of an archive
-  (`read_archive/3`) and of an artifact (`read_artifacts/4`), and gives the
+- `SdmapSpringConfig.Values` reads the configuration files of an artifact and those that
+  it bundles (`read_artifacts/4`), and gives the
   namespaces of the application's own contracts (`namespace/2`,
   `namespaces/1`) and where a part of a contract came from
   (`resolved_from/2`), as the plugins `grpc_spring`, `java_io`, `jpa`,

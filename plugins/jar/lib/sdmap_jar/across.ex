@@ -6,7 +6,8 @@ defmodule SdmapJar.Across do
   Joins the Java structure of the `jar` sources of one map, which each
   source finds among its own classes only: what leads to a class of
   another source is resolved over the classes of all sources, as the JVM
-  resolves it (see `SdmapJavaArchive.Hierarchy`).
+  resolves it (see `SdmapJavaArchive.Hierarchy`). An application and the
+  JARs that only it bundles are analyzed as one and are one source here.
 
     * A call that names a class of another source gets its `calls` link
       to the method there (a virtual call also to an inherited method
@@ -37,7 +38,7 @@ defmodule SdmapJar.Across do
   alias SdmapSdk.{ControlFlow, Element, Link}
 
   @typedoc """
-  What a source contributes: its id, its classes with what the hierarchy
+  What a source contributes: its id, the ids of all sources that it stands for, its classes with what the hierarchy
   reads of them, and per method (by key) the calls it could not resolve:
   the reference, whether a call of it is virtual, and the number of calls
   resolved before it; what its code keeps, what it starts beside a method, and
@@ -45,6 +46,7 @@ defmodule SdmapJar.Across do
   """
   @type source :: %{
           id: String.t(),
+          sources: [String.t(), ...],
           classes: [map()],
           open: %{String.t() => [{Hierarchy.ref(), boolean(), non_neg_integer()}]},
           kept: Kept.t(),
@@ -86,7 +88,7 @@ defmodule SdmapJar.Across do
           %{"handed" => keys} <- nodes,
           key <- keys,
           into: MapSet.new(),
-          do: {id, known.ids[{source, key}]}
+          do: {id, known.ids[{known.groups[source], key}]}
 
     calls =
       Enum.reject(calls, &(&1.attributes["handed"] == true and {&1.from, &1.to} not in handed))
@@ -123,7 +125,7 @@ defmodule SdmapJar.Across do
           into: MapSet.new(),
           do: from
 
-    users = &(&1.id in getting or &1.key in far[&1.source].users)
+    users = &(&1.id in getting or &1.key in far[known.groups[&1.source]].users)
 
     asked =
       for %Element{type: "function"} = e <- elements, users.(e), into: MapSet.new(), do: e.id
@@ -135,10 +137,11 @@ defmodule SdmapJar.Across do
       Enum.map_reduce(elements, own, fn e, calls ->
         {e, calls} =
           if e.id in asked,
-            do: handing(e, calls, far[e.source].classes, {known, kept, keys}),
+            do: handing(e, calls, far[known.groups[e.source]].classes, {known, kept, keys}),
             else: {e, calls}
 
-        {if(is_map_key(more, e.source), do: beside(e, concurrent, more), else: e), calls}
+        more = more[known.groups[e.source]]
+        {if(more, do: beside(e, concurrent, more), else: e), calls}
       end)
 
     {elements, others ++ (calls |> Enum.sort() |> Enum.flat_map(&elem(&1, 1)))}
@@ -193,7 +196,7 @@ defmodule SdmapJar.Across do
   # What the method starts beside itself and waits for, where that depends on a
   # class of another source.
   defp beside(%Element{attributes: %{"control_flow" => %{"nodes" => _} = flow}} = e, all, more),
-    do: put_in(e.attributes["control_flow"], Concurrent.again(flow, all, more[e.source]))
+    do: put_in(e.attributes["control_flow"], Concurrent.again(flow, all, more))
 
   defp beside(element, _all, _more), do: element
 
@@ -203,7 +206,7 @@ defmodule SdmapJar.Across do
     gained =
       for {{target, how, before}, i} <- Enum.with_index(gained),
           key = key(target),
-          to = known.ids[{caller.source, key}] || id(known, target),
+          to = known.ids[{known.groups[caller.source], key}] || id(known, target),
           to not in [nil, caller.id] do
         {{before, 2, i}, to,
          %{
@@ -294,12 +297,15 @@ defmodule SdmapJar.Across do
     methods = for %Element{type: "function"} = e <- elements, do: e
     inherited = for %Element{attributes: %{"inherited" => _}} = e <- methods, do: ref(e.key)
 
+    groups = for %{id: id, sources: all} <- sources, source <- all, into: %{}, do: {source, id}
+
     %{
       sources: sources,
+      groups: groups,
       owner: owner,
       classes: names,
       hierarchy: classes |> Hierarchy.new() |> Hierarchy.inherit(inherited),
-      ids: Map.new(methods, &{{&1.source, &1.key}, &1.id})
+      ids: Map.new(methods, &{{groups[&1.source], &1.key}, &1.id})
     }
   end
 

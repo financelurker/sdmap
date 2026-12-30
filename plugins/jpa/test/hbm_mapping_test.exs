@@ -10,7 +10,7 @@ defmodule SdmapJpa.HbmMappingTest do
 
   defp read(body) do
     xml = ~s(<hibernate-mapping package="p" schema="s">#{body}</hibernate-mapping>)
-    HbmMapping.read([%{entry: "p/A.hbm.xml", content: xml}], %{"source" => "app"})
+    HbmMapping.read([%{source: "app", entry: "p/A.hbm.xml", content: xml}])
   end
 
   defp short(annotations),
@@ -174,7 +174,7 @@ defmodule SdmapJpa.HbmMappingTest do
 
   test "an unreadable file is reported and left out" do
     {mapping, [warning]} =
-      HbmMapping.read([%{entry: "x.hbm.xml", content: "<broken"}], %{"source" => "app"})
+      HbmMapping.read([%{source: "app", entry: "x.hbm.xml", content: "<broken"}])
 
     assert mapping.classes == %{}
     assert warning.code == :mapping_file_unreadable
