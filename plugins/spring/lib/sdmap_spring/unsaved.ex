@@ -22,7 +22,8 @@ defmodule SdmapSpring.Unsaved do
   column stores (`@Transient`) is no change. An element that is added
   to a collection of an entity writes the join table, and the table of
   the element if JPA cascades `persist` to it (only possible: the element may
-  be stored already); one that is removed is deleted with `orphanRemoval`.
+  be stored already); one that is removed is deleted with `orphanRemoval`, and
+  with it what its cascades remove (`SdmapSpring.Cascades`).
 
   Without a transaction, or in one that only reads (`readOnly`), nothing is
   written. A method runs in one if it is transactional and its proxy is
@@ -52,7 +53,7 @@ defmodule SdmapSpring.Unsaved do
   alias SdmapJavaFlow.{Changes, Classes, Types}
   alias SdmapReach.CalleesFirst
   alias SdmapSdk.{ControlFlow, Diagnostic, Element, Link}
-  alias SdmapSpring.{Data, Java, Lifecycle, Transactions}
+  alias SdmapSpring.{Cascades, Data, Java, Lifecycle, Transactions}
 
   @managers ~w(jakarta.persistence.EntityManager javax.persistence.EntityManager
                org.hibernate.Session org.hibernate.SharedSessionContract)
@@ -98,13 +99,16 @@ defmodule SdmapSpring.Unsaved do
             states = Transactions.of(transactions, change.method),
             do: {change, runs(states, change, change.node in later[change.method.id])}
 
+      tables = stored.tables
       {never, stored} = Enum.split_with(changes, &(elem(&1, 1) == :never))
       by_callers = never |> Enum.map(&elem(&1, 0)) |> by_callers(transactions, java)
 
       writes =
         for {change, runs} <- stored ++ Enum.map(by_callers, &{&1, :possible}),
             table <- change.meaning.tables,
-            do: {"writes", change.method, table, attributes(change, runs, lifecycles)}
+            write = {"writes", change.method, table, attributes(change, runs, lifecycles)},
+            write <- [write | removed(write, change.meaning, java, tables, lifecycles)],
+            do: write
 
       {writes, for(m <- unsettled, is_map_key(java.classes, owner(m.key)), do: unsettled(m))}
     end
@@ -130,6 +134,22 @@ defmodule SdmapSpring.Unsaved do
     # A link names only nodes that call.
     |> Link.put_places([{node["line"], if(node["kind"] != "write", do: at)}])
   end
+
+  # What is deleted with an element that leaves a collection, by its cascades.
+  defp removed(write, %{event: "remove"}, java, tables, lifecycles) do
+    for {type, method, table, attributes} <-
+          Cascades.accesses(write, java, lifecycles, tables, %{}) do
+      operations =
+        attributes["lifecycle"] |> Enum.flat_map(& &1["events"]) |> Lifecycle.operations()
+
+      attributes =
+        Map.merge(attributes, %{"deferred" => "transaction", "operations" => operations})
+
+      {type, method, table, attributes}
+    end
+  end
+
+  defp removed(_write, _meaning, _java, _tables, _lifecycles), do: []
 
   defp operations(nil, _object), do: %{}
 

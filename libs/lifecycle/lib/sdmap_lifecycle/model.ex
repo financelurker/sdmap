@@ -13,7 +13,7 @@ defmodule SdmapLifecycle.Model do
   save it creates a record.
   """
 
-  alias SdmapReach.{CallTargets, Interceptions}
+  alias SdmapReach.{CallTargets, Interceptions, Origins}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{Element, Link}
 
@@ -28,6 +28,8 @@ defmodule SdmapLifecycle.Model do
     :written_on,
     :keys,
     :accesses,
+    :losing,
+    :parts,
     :callees,
     :steps,
     :index,
@@ -85,6 +87,7 @@ defmodule SdmapLifecycle.Model do
       for {field, _, _, e, dataset} <- mapped, into: %{}, do: {{dataset, field}, e["column"]}
 
     accesses = accesses(Map.get(of, "reads", []) ++ Map.get(of, "writes", []), by_id)
+    losing = losing(accesses)
     intercepting = Map.get(of, "intercepts", []) ++ Map.get(of, "represents", [])
 
     %__MODULE__{
@@ -104,6 +107,8 @@ defmodule SdmapLifecycle.Model do
       written_on: written_on(mapped),
       keys: marked(mapped),
       accesses: accesses,
+      losing: losing,
+      parts: parts(losing, mapped, elements),
       callees:
         for(
           %{to: to} = l <- Map.get(of, "calls", []),
@@ -265,6 +270,38 @@ defmodule SdmapLifecycle.Model do
         key <- [{class, name}, field],
         into: %{},
         do: {key, field}
+  end
+
+  # The datasets of which to save an object may delete its own record, by a cascade.
+  defp losing(accesses) do
+    for {_, all} <- accesses,
+        %{does: does, dataset: dataset} <- all,
+        Enum.any?(does, &(&1.object != nil)),
+        Enum.any?(does, &(&1.possible and &1.object == nil and &1.kinds == ["delete"])),
+        into: MapSet.new(),
+        do: dataset
+  end
+
+  # The fields of their classes, also inherited ones, that no column stores, such
+  # as a collection that may lose elements, each with the datasets. Code names
+  # an inherited field by either class.
+  defp parts(losing, mapped, elements) do
+    units = for %{type: "unit", key: class, attributes: a} <- elements, into: %{}, do: {class, a}
+    above = Map.new(units, fn {class, a} -> {class, List.wrap(a["super"])} end)
+    stored = for {field, _, _, _, _} <- mapped, into: MapSet.new(), do: field
+
+    classes =
+      for {_, class, _, _, dataset} <- mapped, dataset in losing, uniq: true, do: {class, dataset}
+
+    for {class, dataset} <- classes,
+        {owner, _} <- Origins.leading([class], above),
+        %{"name" => name} = field <- units[owner]["fields"] || [],
+        {owner, name} not in stored and "static" not in (field["access"] || []),
+        key <- [{owner, name}, {class, name}],
+        uniq: true do
+      {key, dataset}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   # The type of each field of the classes that are mapped.

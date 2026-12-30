@@ -17,6 +17,8 @@ defmodule SdmapLifecycle.TestMap do
     * `{:make, v, status}`: `v` is a new order with the id, or, with `:no_id`
       as a fourth part, without
     * `{:set, v, status}`, `{:save, v}`, `{:delete, v}`, `:delete_id`
+    * `{:take, v}`: sets the items of `v`, which no column stores; with a third part
+      `:in_new`, the constructor of another object does, that gets `v`
     * `{:set_any, v, status}`: sets the status of an object that the map does not
       know, such as `v`, or, with a class as a fourth part, is of that; the
       status may be `%{"parameter" => 2}`
@@ -51,7 +53,7 @@ defmodule SdmapLifecycle.TestMap do
   What the map of a program says after the evaluation: `usage` of `orders` and
   `runs_after` of each entry. The function `main` serves the entry; option
   `role` is its link, `calls` a function and the ids of what it calls for that
-  entry, `id`, `status` and `saved` add to what the map says of
+  entry, `cascades` says that saving an order may delete orders, `id`, `status` and `saved` add to what the map says of
   these fields and of saving, and `more` gives further elements and links.
   """
   def usage(program, opts \\ []) do
@@ -80,7 +82,9 @@ defmodule SdmapLifecycle.TestMap do
 
   @doc "The elements and links of a program."
   def map(program, opts \\ []) do
-    order = unit("x.Order", %{"fields" => [%{"name" => "status", "type" => "x.Status"}]})
+    field = &%{"fields" => [%{"name" => &1, "type" => &2}]}
+    order = unit("x.Order", Map.put(field.("status", "x.Status"), "super", "x.Base"))
+    base = unit("x.Base", field.("items", "x.Set"))
     [store, app, port] = [unit("x.Orders"), unit("x.App"), unit("x.Port", @interface)]
     work = method(port, "work", %{"access" => ["abstract"]})
     table = contract("dataset", "data", "sql", "orders", "orders")
@@ -111,10 +115,13 @@ defmodule SdmapLifecycle.TestMap do
         operations("reads", find, table, [
           %{"operation" => "read", "result" => "object", "where" => where}
         ]),
-        operations("writes", save, table, [
-          Map.put(saved, "operation", "create"),
-          Map.put(saved, "operation", "update")
-        ]),
+        operations(
+          "writes",
+          save,
+          table,
+          [Map.put(saved, "operation", "create"), Map.put(saved, "operation", "update")] ++
+            if(opts[:cascades], do: [%{"operation" => "delete", "runs" => "possible"}], else: [])
+        ),
         operations("writes", merge, table, [
           %{"operation" => "create"},
           %{"operation" => "update"}
@@ -126,7 +133,8 @@ defmodule SdmapLifecycle.TestMap do
         implements ++ calls(Map.values(main), [made, work | stored] ++ Map.values(main))
 
     elements =
-      [order, store, app, port, work, table, entry, made] ++ workers ++ stored ++ Map.values(main)
+      [order, base, store, app, port, work, table, entry, made] ++
+        workers ++ stored ++ Map.values(main)
 
     {elements ++ more, links ++ more_links}
   end
@@ -233,6 +241,12 @@ defmodule SdmapLifecycle.TestMap do
 
   defp step({:set, v, status}, flow, vars),
     do: {write(flow, vars[v], "status", constant(status)), vars}
+
+  defp step({:take, v}, flow, vars),
+    do: {write(flow, vars[v], "items", %{"constant" => "null"}), vars}
+
+  defp step({:take, v, :in_new}, flow, vars),
+    do: {node(flow, "create", %{"method" => "x.App#taking()", "from" => [@id, vars[v]]}), vars}
 
   defp step({:set_any, v, status}, flow, vars),
     do: step({:set_any, v, status, "x.Order"}, flow, vars)

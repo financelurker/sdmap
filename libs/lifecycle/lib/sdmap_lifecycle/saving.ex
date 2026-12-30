@@ -227,8 +227,10 @@ defmodule SdmapLifecycle.Saving do
         {true, sure?} ->
           {["create"], row(dataset, key, {:fresh, tag}), [:absent], sure?}
 
+        # It may lack what the record with its key has, and delete that by a cascade.
         {_, sure?} ->
-          {save.kinds, row(dataset, key, {:at, tag}), [:absent, :present], sure? and not own?}
+          {save.kinds, row(dataset, key, {:at, tag}), [:absent, :present],
+           sure? and not own? and dataset not in model.losing}
       end
 
     state = State.put_access(state, {dataset, kinds}, :sure)

@@ -173,9 +173,24 @@ defmodule SdmapLifecycle do
     %{
       link: link,
       accesses: accesses(state, kept),
-      fields: fields(state, model),
+      fields: state |> fields(model) |> maybe_lost(loose || %Loose{}),
       needs: needs(state, model)
     }
+  end
+
+  # A record may be deleted, by a cascade, where code touches what it consists of.
+  defp maybe_lost(fields, %{touches: touches}) do
+    touched = for {dataset, _} <- touches, do: dataset
+
+    Enum.map(fields, fn
+      {dataset, column, {:change, from, to, :sure}} = found ->
+        if dataset in touched,
+          do: {dataset, column, {:change, from, to, {:possible, nil}}},
+          else: found
+
+      found ->
+        found
+    end)
   end
 
   # The caller of an entry is not in the map, so any object that it hands

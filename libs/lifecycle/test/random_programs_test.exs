@@ -15,7 +15,8 @@ defmodule SdmapLifecycle.RandomProgramsTest do
     on = member_of([nil, nil, ["create"], ["update"], []])
 
     check all(program <- program(), on <- on, max_runs: 1_500) do
-      {usage, needs} = TestMap.usage(program, status: if(on, do: %{"written_on" => on}))
+      opts = [status: if(on, do: %{"written_on" => on}), cascades: true]
+      {usage, needs} = TestMap.usage(program, opts)
       runs = for start <- [:absent | @statuses], run <- runs(program, start, on), do: {start, run}
 
       for {start, run} <- runs, do: assert_told(start, run, usage || %{}, needs)
@@ -40,7 +41,10 @@ defmodule SdmapLifecycle.RandomProgramsTest do
 
     if run.ends == :returned do
       for need <- needs, do: assert(fits?(need, start), "#{start} is no value it runs after")
-      if run.record != start, do: assert(changes?(usage, start, run.record), inspect(run))
+
+      # Of a record that is lost with what it consists of, the map tells the delete.
+      if run.record != start and not run.lost?,
+        do: assert(changes?(usage, start, run.record), inspect(run))
     end
   end
 
@@ -121,6 +125,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
     simple = [
       {3, tuple({constant(:set), v, status})},
       {1, tuple({constant(:set_any), v, status})},
+      {1, tuple({constant(:take), v})},
       {3, tuple({constant(:save), v})},
       {1, tuple({constant(:merge), v})},
       {1, tuple({constant(:delete), v})},
@@ -162,10 +167,18 @@ defmodule SdmapLifecycle.RandomProgramsTest do
   defp runs(program, start, on) do
     for session? <- [true, false],
         run <- play(program.main, [world(start, session?, on)], program),
+        run <- [
+          run
+          | if(run.takes == :saved,
+              do: [%{did(run, "delete") | record: :absent, takes: :lost}],
+              else: []
+            )
+        ],
         uniq: true do
       %{
         record: run.record,
         did: run.did,
+        lost?: run.takes == :lost,
         ends: if(run.ends == :thrown, do: :thrown, else: :returned)
       }
     end
@@ -181,6 +194,9 @@ defmodule SdmapLifecycle.RandomProgramsTest do
       did: [],
       ends: nil,
       loaded: nil,
+      # Whether the elements of an object were set, and that object may be saved:
+      # the record may then be deleted with them when all is stored.
+      takes: nil,
       session?: session?,
       on: on || ["create", "update"]
     }
@@ -284,6 +300,8 @@ defmodule SdmapLifecycle.RandomProgramsTest do
   defp play_step({:set, v, status}, world),
     do: [put_in(world.objects[world.vars[v]], status)]
 
+  defp play_step({:take, _v}, world), do: [%{world | takes: world.takes || :set}]
+
   # It may be any object, or another one of the record, which is stored later
   # without an access that the map has.
   defp play_step({:set_any, _v, status}, world) do
@@ -304,7 +322,13 @@ defmodule SdmapLifecycle.RandomProgramsTest do
         true -> world.record
       end
 
-    [%{did(world, kind) | record: record}]
+    [
+      %{
+        did(world, kind)
+        | record: record,
+          takes: world.takes && if(save == :save, do: :saved, else: world.takes)
+      }
+    ]
   end
 
   defp play_step({:delete, _v}, world), do: [%{did(world, "delete") | record: :absent}]
