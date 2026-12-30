@@ -26,7 +26,7 @@ defmodule SdmapLifecycle.Code do
           state: State.t() | nil,
           value: Value.t(),
           rejects?: boolean(),
-          kept: %{{String.t(), [String.t()]} => Loose.place()}
+          kept: %{{String.t(), [String.t()]} => {String.t(), non_neg_integer() | nil} | nil}
         }
 
   @typedoc """
@@ -146,7 +146,7 @@ defmodule SdmapLifecycle.Code do
     fields = for d <- datasets, field <- Map.get(model.followed, d, []), into: fields, do: field
 
     Enum.any?(loose.fields, fn {field, {_, set}} -> set != [] and field in fields end) or
-      Enum.any?(loose.accesses, fn {{dataset, kinds}, _} ->
+      Enum.any?(loose.accesses, fn {dataset, kinds} ->
         kinds != ["read"] and dataset in datasets
       end)
   end
@@ -197,7 +197,7 @@ defmodule SdmapLifecycle.Code do
   defp again?(state, i, ctx) do
     called = with {_, step} <- ctx.plan.calls[i], do: ctx.loose[step]
     own = for access <- Map.get(ctx.at, i, []), do: access.dataset
-    all = if called, do: for({{d, _}, _} <- called.accesses, do: d), else: []
+    all = if called, do: for({d, _} <- called.accesses, do: d), else: []
     Enum.any?(Map.keys(state.later), fn {_, dataset} -> dataset in own or dataset in all end)
   end
 
@@ -509,7 +509,7 @@ defmodule SdmapLifecycle.Code do
 
     loose =
       loose
-      |> Loose.resolve(given, place(node, ctx), ctx.model)
+      |> Loose.resolve(given, ctx.model)
       |> Loose.union(%Loose{fields: held})
 
     walk = if loose.rejects?, do: reject(walk, state, place(node, ctx)), else: walk
@@ -522,7 +522,7 @@ defmodule SdmapLifecycle.Code do
     sets = for {field, {_, [_ | _] = set}} <- loose.fields, into: %{}, do: {field, set}
 
     datasets =
-      for {{dataset, kinds}, _} <- loose.accesses, kinds != ["read"], reduce: %{} do
+      for {dataset, kinds} <- loose.accesses, kinds != ["read"], reduce: %{} do
         acc ->
           ends =
             if(kinds == ["delete"], do: [], else: [:unknown]) ++
@@ -535,7 +535,7 @@ defmodule SdmapLifecycle.Code do
     state = if loose.more?, do: %{state | open: state.open || {"size", elem(why, 1)}}, else: state
 
     state =
-      Enum.reduce(loose.accesses, state, fn {key, _}, state ->
+      Enum.reduce(loose.accesses, state, fn key, state ->
         State.put_access(state, key, {:possible, why})
       end)
 

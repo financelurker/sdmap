@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `library` of an entry of `diagnostics` names the library that the code calls there and
   whose effects are not known. It is optional.
+- `more: true` of `usage` and of one of its `fields` says that more entries may access the
+  dataset, or ask for the field or set it, than are listed, since a function reaches too
+  much stored data to name it all. `usage` may have no `accesses` then.
 - Technology `queue`: queues in memory over which the threads of a program hand objects
   to each other, as `channel`.
 - `uses` of an `exposes`, `listens` or `handles` link names the contracts that methods

@@ -22,6 +22,8 @@ defmodule SdmapLifecycle.Report do
   @entries ~w(exposes listens handles offers)
   @max_needs 20
   @assumed "the data that has to be there first; assumes that the same id means the same record"
+  @more_accesses "incomplete: more triggers may access it"
+  @more_values "incomplete: more triggers may ask for it or set it"
   @max_entries 5
 
   @typedoc """
@@ -67,9 +69,14 @@ defmodule SdmapLifecycle.Report do
   def sections(%Element{attributes: %{"usage" => usage}}, access) do
     fields = Map.get(usage, "fields", [])
 
+    accesses = accesses(Map.get(usage, "accesses", []), fields, access)
+
     [
-      section("accesses", accesses(usage["accesses"], fields, access))
-      | for(f <- fields, do: section("values of #{f["field"]}", values(f, access)))
+      section("accesses", accesses, if(usage["more"], do: @more_accesses))
+      | for f <- fields do
+          note = if f["more"], do: @more_values
+          section("values of #{f["field"]}", values(f, access), note)
+        end
     ]
   end
 
@@ -80,7 +87,7 @@ defmodule SdmapLifecycle.Report do
 
       needs ->
         {items, _state} = needed(needs, %{left: @max_needs, seen: [element.id]}, access)
-        [%{section("runs after", items) | note: @assumed}]
+        [section("runs after", items, @assumed)]
     end
   end
 
@@ -100,7 +107,9 @@ defmodule SdmapLifecycle.Report do
     end)
   end
 
-  defp section(title, items), do: %{title: title, items: items, note: nil}
+  # A note on no lines is a line itself: outputs show no title without one.
+  defp section(title, [], note) when note != nil, do: section(title, [item(note)], nil)
+  defp section(title, items, note), do: %{title: title, items: items, note: note}
 
   defp item(text, entry \\ nil, notes \\ [], items \\ []),
     do: %{text: text, entry: entry, notes: notes, items: items}

@@ -704,9 +704,11 @@
     },
     "usage": {
       "type": "object",
-      "required": ["accesses"],
+      "if": {"additionalProperties": false, "properties": {"accesses": {}, "fields": {}}},
+      "then": {"required": ["accesses"]},
       "additionalProperties": false,
       "properties": {
+        "more": {"const": true},
         "accesses": {
           "type": "array",
           "minItems": 1,
@@ -737,6 +739,7 @@
             "additionalProperties": false,
             "properties": {
               "field": {"$ref": "#/$defs/text"},
+              "more": {"const": true},
               "changes": {
                 "type": "array",
                 "minItems": 1,

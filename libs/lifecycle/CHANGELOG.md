@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A function that reaches more than 256 accesses no longer loses the others: up to 1,024
+  are kept. A dataset that is left out says so (`more`), as does a field where a function
+  reaches more than 32 fields with values.
 - Where saving an object may delete its own record by a cascade, what it does to the
   values is only possible if the code touches a field that no column stores, such as a
   collection, or saves a new object with the key of a record.

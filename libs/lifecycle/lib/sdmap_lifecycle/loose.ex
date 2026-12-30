@@ -15,45 +15,49 @@ defmodule SdmapLifecycle.Loose do
 
   alias SdmapLifecycle.{Model, Plan, Table, Value}
 
-  # A function that reaches more names the first ones, and `more?` says so.
-  @max_accesses 256
+  # A function that reaches more names the first ones, and `more?` says so. `cut`
+  # names the datasets and fields left out; it is not handed on to what calls it.
+  @max_accesses 1_024
   @max_fields 32
   @this %{"this" => true}
 
-  defstruct accesses: %{}, fields: %{}, given: [], touches: [], rejects?: false, more?: false
-
-  @typedoc "Where an access is made: the id of a function and a line."
-  @type place :: {String.t(), non_neg_integer() | nil} | nil
+  defstruct accesses: MapSet.new(),
+            fields: %{},
+            given: [],
+            touches: [],
+            rejects?: false,
+            more?: false,
+            cut: MapSet.new()
 
   @type t :: %__MODULE__{
-          accesses: %{{String.t(), [String.t()]} => place()},
+          accesses: MapSet.t({String.t(), [String.t()]}),
           fields: %{Model.field() => {[Table.value()], [Table.value()]}},
           given: [{String.t(), non_neg_integer()}],
           touches: [{String.t(), :this | :other}],
           rejects?: boolean(),
-          more?: boolean()
+          more?: boolean(),
+          cut: MapSet.t(String.t() | Model.field())
         }
 
   @doc "Whether the code does nothing with stored data."
   @spec none?(t()) :: boolean()
-  def none?(loose), do: loose.accesses == %{} and loose.fields == %{}
+  def none?(loose), do: Enum.empty?(loose.accesses) and loose.fields == %{}
 
   @doc "What either does."
   @spec union(t(), t()) :: t()
   def union(loose, loose), do: loose
 
   def union(one, other) do
-    {accesses, more?} =
-      one.accesses
-      |> Map.merge(other.accesses, fn _, a, b -> if(a && b, do: min(a, b), else: a || b) end)
-      |> cut(@max_accesses)
+    {accesses, cut} = one.accesses |> MapSet.union(other.accesses) |> cut(@max_accesses)
 
-    {fields, more_fields?} =
+    {fields, cut_fields} =
       one.fields
       |> Map.merge(other.fields, fn _, {a1, s1}, {a2, s2} ->
         {values(a1 ++ a2), values(s1 ++ s2)}
       end)
       |> cut(@max_fields)
+
+    cut = for {name, _} <- cut ++ cut_fields, into: MapSet.union(one.cut, other.cut), do: name
 
     %__MODULE__{
       accesses: accesses,
@@ -61,12 +65,20 @@ defmodule SdmapLifecycle.Loose do
       given: :ordsets.union(one.given, other.given),
       touches: :ordsets.union(one.touches, other.touches),
       rejects?: one.rejects? or other.rejects?,
-      more?: more? or more_fields? or one.more? or other.more?
+      more?: Enum.any?(cut) or one.more? or other.more?,
+      cut: cut
     }
   end
 
-  defp cut(map, max) when map_size(map) <= max, do: {map, false}
-  defp cut(map, max), do: {map |> Enum.sort() |> Enum.take(max) |> Map.new(), true}
+  # The first ones, and the others, if there are more.
+  defp cut(found, max) do
+    if Enum.count(found) <= max do
+      {found, []}
+    else
+      {first, others} = found |> Enum.sort() |> Enum.split(max)
+      {Enum.into(first, if(is_struct(found), do: MapSet.new(), else: %{})), others}
+    end
+  end
 
   defp values(list) do
     values = :ordsets.from_list(list)
@@ -76,24 +88,19 @@ defmodule SdmapLifecycle.Loose do
   @doc "What code does whose caller the map does not tell: it gets any values and objects."
   @spec forget(t(), Model.t()) :: t()
   def forget(loose, model),
-    do: resolve(%{loose | touches: others(loose)}, fn _ -> :unknown end, nil, model)
+    do: resolve(%{loose | touches: others(loose)}, fn _ -> :unknown end, model)
 
   defp others(loose), do: for({dataset, _} <- loose.touches, uniq: true, do: {dataset, :other})
 
-  @doc "What code does that gets these values, called at a place."
-  @spec resolve(t(), (non_neg_integer() -> Value.t()), place(), Model.t()) :: t()
-  def resolve(%{given: given} = loose, argument, place, model) do
+  @doc "What code does that gets these values."
+  @spec resolve(t(), (non_neg_integer() -> Value.t()), Model.t()) :: t()
+  def resolve(%{given: given} = loose, argument, model) do
     fields =
       Map.new(loose.fields, fn {field, {asked, set}} ->
         {field, {asked, set |> Enum.flat_map(&filled(&1, field, argument, model)) |> values()}}
       end)
 
-    loose = %{
-      loose
-      | fields: fields,
-        given: [],
-        accesses: Map.new(loose.accesses, fn {key, at} -> {key, at || place} end)
-    }
+    loose = %{loose | fields: fields, given: []}
 
     Enum.reduce(given, loose, fn {dataset, i}, loose ->
       case argument.(i) do
@@ -122,13 +129,11 @@ defmodule SdmapLifecycle.Loose do
       end
 
     accesses = Map.get(model.accesses, plan.id, [])
-    lines = Map.new(plan.nodes, fn {i, node} -> {i, node["line"]} end)
 
     start =
       for access <- accesses, does <- access.does, reduce: start do
         acc ->
-          place = if access.nodes != [], do: {plan.id, lines[hd(access.nodes)]}
-          add_access(acc, access, does, place, model)
+          add_access(acc, access, does, model)
       end
 
     {loose, values} =
@@ -151,7 +156,7 @@ defmodule SdmapLifecycle.Loose do
     Enum.reduce(tests, loose, &union(&2, asked(&1, values, plan, model)))
   end
 
-  defp add_access(loose, %{dataset: dataset} = access, does, place, model) do
+  defp add_access(loose, %{dataset: dataset} = access, does, model) do
     given = if i = does.object["parameter"], do: [{dataset, i}], else: []
 
     # All of it is only possible: one access, whatever of it is on its own, too.
@@ -159,7 +164,7 @@ defmodule SdmapLifecycle.Loose do
     kinds = same |> Enum.flat_map(& &1.kinds) |> Enum.sort() |> Enum.uniq()
 
     union(loose, %__MODULE__{
-      accesses: %{{dataset, kinds} => place},
+      accesses: MapSet.new([{dataset, kinds}]),
       fields: stored(does, dataset, model),
       given: given
     })
@@ -213,17 +218,16 @@ defmodule SdmapLifecycle.Loose do
         else: Value.read(node["on"], values, plan.class, model)
 
     argument = Value.arguments(node, values, plan.class, model)
-    place = {plan.id, node["line"]}
 
     {loose, value} =
       case plan.calls[i] do
         {:one, callee} ->
-          {resolve(Map.get(known, Plan.function(callee), %__MODULE__{}), argument, place, model),
+          {resolve(Map.get(known, Plan.function(callee), %__MODULE__{}), argument, model),
            Value.returned(returned.(callee), on, argument)}
 
         {_why, step} ->
           loose = known |> Map.get(step, %__MODULE__{}) |> forget(model)
-          {resolve(loose, argument, place, model), :unknown}
+          {resolve(loose, argument, model), :unknown}
 
         nil ->
           {%__MODULE__{}, Value.read(node["same_as"], values, plan.class, model)}

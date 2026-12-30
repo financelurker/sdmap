@@ -630,6 +630,58 @@ defmodule SdmapLifecycleTest do
     assert [%{"reason" => "size"}] = usage["accesses"]
   end
 
+  describe "code that may run and reaches many datasets" do
+    # The usage of each dataset that `find` reads, too, called in a loop.
+    defp many(n, order \\ & &1) do
+      logs = for i <- 1..n, do: Element.new("dataset", "app", "log#{i}", name: "log#{i}")
+      more = fn find, _ -> {logs, for(l <- logs, do: Link.new("reads", find.id, l.id))} end
+      {elements, links} = TestMap.map(%{main: [{:loop, [{:find, :a}]}]}, more: more)
+      {elements, _} = TestMap.evaluate({elements, order.(links)})
+      for %{type: "dataset"} = e <- elements, do: {e.name, e.attributes["usage"]}
+    end
+
+    test "names every one of them" do
+      usages = many(300)
+      assert length(usages) == 301
+      for {_, u} <- usages, do: assert(%{"accesses" => [%{"runs" => "possible"}]} = u)
+      refute Enum.any?(usages, fn {_, usage} -> usage["more"] end)
+    end
+
+    test "says at each one that it left out, and only there, that there is more" do
+      usages = many(1_100)
+      {cut, named} = Enum.split_with(usages, fn {_, usage} -> usage["more"] end)
+      assert length(named) == 1_024
+      assert length(cut) == 77
+      for {_, usage} <- cut, do: assert(usage == %{"more" => true})
+      for {_, usage} <- named, do: assert([_] = usage["accesses"])
+      assert many(1_100, &Enum.reverse/1) == usages
+    end
+
+    test "says so where it left out values of a field" do
+      field = &%{"field" => &1, "column" => &1, "values" => [%{"value" => status("NEW")}]}
+
+      more = fn find, _ ->
+        parts =
+          for i <- 1..40 do
+            unit = Element.new("unit", "app", "x.C#{i}", name: "C#{i}")
+            table = Element.new("dataset", "app", "c#{i}", name: "c#{i}")
+
+            maps = Link.new("maps", unit.id, table.id, %{"fields" => [field.("status")]})
+            {[unit, table], [maps, Link.new("reads", find.id, table.id)]}
+          end
+
+        {Enum.flat_map(parts, &elem(&1, 0)), Enum.flat_map(parts, &elem(&1, 1))}
+      end
+
+      sets = for i <- 1..40, do: {:set_any, :a, "NEW", "x.C#{i}"}
+      {elements, links} = TestMap.map(%{main: [{:loop, sets ++ [{:find, :a}]}]}, more: more)
+      {elements, _} = TestMap.evaluate({elements, links})
+      usages = for %{attributes: %{"usage" => usage}} <- elements, do: usage
+      assert Enum.count(usages, &match?(%{"fields" => [%{"more" => true}]}, &1)) == 8
+      refute Enum.any?(usages, & &1["more"])
+    end
+  end
+
   test "a map without entries or stored data stays as it is" do
     {elements, links} = TestMap.map(%{main: @pay})
     others = Enum.reject(links, &(&1.type == "exposes"))

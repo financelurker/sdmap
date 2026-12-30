@@ -69,6 +69,26 @@ defmodule SdmapLifecycle.ReportTest do
            ]
   end
 
+  test "a dataset says that more triggers may access it" do
+    note = fn usage ->
+      orders = put_in(dataset([]).attributes["usage"], usage)
+
+      for s <- Report.sections(orders, Report.access(%{id("GET") => entry("GET")}, [])),
+          do: {s.title, Enum.map(s.items, & &1.text), s.note}
+    end
+
+    more = "incomplete: more triggers may access it"
+    read = %{"accesses" => [access("GET", ["read"])]}
+    assert note.(%{"more" => true}) == [{"accesses", [more], nil}]
+    assert note.(Map.put(read, "more", true)) == [{"accesses", ["read"], more}]
+    field = %{"field" => "status", "more" => true}
+
+    assert note.(Map.put(read, "fields", [field])) == [
+             {"accesses", ["read"], nil},
+             {"values of status", ["incomplete: more triggers may ask for it or set it"], nil}
+           ]
+  end
+
   test "a field tells its changes, needs and what is open" do
     fields = [
       %{
