@@ -408,6 +408,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query impact --details` and its JSON name the methods of an effect (`via`) with
+  the fewest requests, messages and written data between first.
 - `query chain`, `impact` and `path` and the sequence diagrams of beans name all
   libraries with unknown effects in one line, after the places where one effect is not
   known. JSON still has each place.

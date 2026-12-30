@@ -142,6 +142,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `impact/4` takes about a seventh of the time where code leads through several
+  channels, one after the other, and grows with their number instead of its square.
+  It names the methods of an effect (`via`) with the fewest contracts between first.
+  The query index is written again (format 16).
 - `SdmapCore.Query.impact/4` names of several writes to a table one that does not
   only come at the end of the transaction, if there is one.
 - What follows the last analyzer of a build works out only once what the calls

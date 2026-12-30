@@ -246,6 +246,55 @@ defmodule SdmapCore.QueryLongMethodTest do
     assert {:ok, %{paths: [], least: nil}} = ask.("t1", "POST /orders")
   end
 
+  # A request whose code, `size` methods one after the other, sends to `queues`
+  # channels. The listener of each, whose link names its call, runs the same code.
+  # Each method also calls one that does nothing; the last of them has a gap.
+  defp queued(queues, size) do
+    [methods, plain, listeners] =
+      for {name, n} <- [m: size, plain: size - 1, on: queues],
+          do: for(i <- 1..n, do: method("#{name}#{i}"))
+
+    gap = method("gap", %{"diagnostics" => [%{"code" => "external_call"}]})
+    channels = for i <- 1..queues, do: contract("channel", "queue", "q#{i}")
+    start = contract("operation", "http", "POST /orders")
+    [first | next] = methods
+
+    link = fn type, froms, tos ->
+      Enum.zip_with(froms, tos, &Link.new(type, &1.id, &2.id))
+    end
+
+    heard =
+      for {l, c} <- Enum.zip(listeners, channels),
+          do: Link.new("listens", l.id, c.id, %{"calls" => %{l.id => [first.id]}})
+
+    links =
+      link.("exposes", [first], [start]) ++
+        link.("calls", methods, next) ++
+        link.("calls", methods, plain ++ [gap]) ++
+        link.("publishes", List.duplicate(List.last(methods), queues), channels) ++
+        link.("calls", listeners, List.duplicate(first, queues)) ++ heard
+
+    {[start, gap | methods] ++ plain ++ listeners ++ channels, links}
+  end
+
+  test "the effects of code behind many channels grow with the channels and with the code" do
+    [one, channels, code] =
+      for {queues, size} <- [{6, 60}, {12, 60}, {6, 120}] do
+        {elements, links} = queued(queues, size)
+        index = Index.new(elements, links)
+        ask = fn -> Query.impact(index, [], "POST /orders", []) end
+        {:ok, r} = ask.()
+
+        assert length(r.downstream) == queues
+        assert length(r.repeated) == queues * queues
+        assert [%{name: "gap"}] = r.gaps
+        SdmapTest.CallCount.total([Impact, SdmapCore.Query.Ways], ask)
+      end
+
+    assert channels / one < 2.5
+    assert code / one < 2.5
+  end
+
   # What `Flow.decision/2` says of how a branch ends, with a search each.
   defp ends(kinds, edges, final, d, guard) do
     ways = Enum.map(edges, fn {f, t, _} -> {f, t} end)

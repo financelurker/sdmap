@@ -212,15 +212,16 @@ defmodule SdmapCore.Query.Index do
     rows = List.flatten(rows)
     ids = all |> Enum.map(& &1.id) |> Enum.sort() |> List.to_tuple()
 
-    ways =
-      if whole?,
-        do: [
-          {:gaps, gap_rows(elements, all, saving)}
-          | ways(rows, ids, apart, Dispatched.targets(apart, reaches, certain, objects, by_id))
-        ],
-        else: []
+    rows =
+      if whole? do
+        targets = Dispatched.targets(apart, reaches, certain, objects, by_id)
+        rows = [{:gaps, gap_rows(elements, all, saving)} | rows]
+        ways(rows, ids, apart, targets) ++ rows
+      else
+        rows
+      end
 
-    {ways ++ rows, ids, search(by_key)}
+    {rows, ids, search(by_key)}
   end
 
   # What a run reports about a class concerns each of its methods.

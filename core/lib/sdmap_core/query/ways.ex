@@ -14,7 +14,7 @@ defmodule SdmapCore.Query.Ways do
   """
 
   alias SdmapCore.Query.{Aspects, Index, Steps}
-  alias SdmapReach.{CallTargets, Chains, Effects}
+  alias SdmapReach.{CallTargets, Chains, Effects, Origins}
   alias SdmapSdk.Element
 
   @types ~w(reads writes requests publishes)
@@ -56,11 +56,13 @@ defmodule SdmapCore.Query.Ways do
     elements = Index.elements(index, ids)
     access = Steps.access(index)
     {steps, effects} = steps(elements, access, {numbers, index})
+    others = others(links, numbers)
+    count = length(ids)
 
     [
-      {{:ways, :steps}, steps},
-      {{:ways, :heights}, heights(steps, length(ids))},
-      {{:ways, :others}, others(links, numbers)},
+      {{:ways, :steps}, telling(steps, others, Index.gaps(index), count)},
+      {{:ways, :heights}, heights(steps, count)},
+      {{:ways, :others}, others},
       for({link, n} <- effects, do: {{:effect, n}, link})
       | backwards(elements, links, targets, {index, access, numbers})
     ]
@@ -105,10 +107,42 @@ defmodule SdmapCore.Query.Ways do
     {[head, own, tail | if(nested == 1, do: [<<@stop>>], else: [])], links}
   end
 
+  # The steps without those to code that tells nothing: that uses no contract,
+  # however far it leads, nor leads to an element with `diagnostics` (`gaps`).
+  defp telling(steps, {_none, others}, gaps, count) do
+    targets = for n <- 0..(count - 1)//1, do: {n, steps |> cut(n) |> decode([]) |> targets()}
+    using = for {n, to} <- targets, to == nil or :binary.at(others, n) == 1, do: n
+
+    callers =
+      for({n, [_ | _] = to} <- targets, m <- to, do: {m, n})
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    telling = Origins.leading(using ++ for({n, _id, _parent} <- gaps, do: n), callers)
+    packed(for n <- 0..(count - 1)//1, do: steps |> cut(n) |> kept(telling))
+  end
+
+  defp kept(<<>>, _telling), do: []
+  defp kept(<<@proceed, rest::binary>>, telling), do: [@proceed | kept(rest, telling)]
+
+  defp kept(data, telling) do
+    {step, rest} = decoded(data)
+
+    case step do
+      {n, _happens, use, []} when not is_tuple(use) and not is_map_key(telling, n) ->
+        kept(rest, telling)
+
+      _ ->
+        [binary_part(data, 0, byte_size(data) - byte_size(rest)) | kept(rest, telling)]
+    end
+  end
+
   defp bit(true), do: 1
   defp bit(false), do: 0
 
-  @doc "What the code with a number does, in order, as `t:SdmapCore.Query.Aspects.out/0` has it."
+  @doc """
+  What the code with a number does, in order, as `t:SdmapCore.Query.Aspects.out/0` has it,
+  without steps to code that uses no contract and leads to no gap (`Index.gaps/1`).
+  """
   @spec steps(Index.t(), non_neg_integer()) :: [step() | :proceed]
   def steps(index, n), do: index |> part(:steps, n) |> decode([])
 
