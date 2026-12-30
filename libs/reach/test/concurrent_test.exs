@@ -155,6 +155,20 @@ defmodule SdmapReach.ConcurrentTest do
     end
   end
 
+  test "nothing comes back for a message that nobody takes at once" do
+    link = fn type, attributes -> SdmapSdk.Link.new(type, "m", "c", attributes) end
+    sent = link.("publishes", %{})
+    later = link.("listens", %{})
+    at_once = link.("listens", %{"synchronous" => true})
+
+    assert Concurrent.unanswered?(sent, [])
+    assert Concurrent.unanswered?(sent, [later])
+    refute Concurrent.unanswered?(sent, [later, at_once])
+
+    refute Concurrent.unanswered?(link.("requests", %{}), [])
+    assert Concurrent.unanswered?(link.("requests", %{"synchronous" => false}), [])
+  end
+
   test "only a framework with the concern async lets a call run beside the caller" do
     attributes = %{"aspect" => %{"concerns" => ["async"]}}
 

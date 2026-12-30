@@ -562,10 +562,9 @@ defmodule SdmapCli.Diagram.Abstract do
     end)
   end
 
-  # A listener that runs before publishing returns (`synchronous: true`
-  # on its `listens` link) gets a synchronous message.
-  defp listen_arrow(%{link: %{attributes: %{"synchronous" => true}}}), do: "->>"
-  defp listen_arrow(_listener), do: "-)"
+  # A listener that runs before publishing returns gets a synchronous message.
+  defp listen_arrow(listener),
+    do: if(SdmapReach.Concurrent.at_once?(listener.link), do: "->>", else: "-)")
 
   # As in the diagrams of `SdmapUml.Sequence`.
   defp received(%{possible: true} = listener),

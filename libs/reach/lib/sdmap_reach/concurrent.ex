@@ -156,6 +156,22 @@ defmodule SdmapReach.Concurrent do
   def goes_on?(%Link{}), do: false
 
   @doc """
+  Whether code that takes a message, by its link, runs before the one that sends it
+  goes on: a `listens` link with `synchronous: true`, such as of an event of Spring.
+  """
+  @spec at_once?(Link.t()) :: boolean()
+  def at_once?(%Link{type: "listens", attributes: %{"synchronous" => true}}), do: true
+  def at_once?(%Link{}), do: false
+
+  @doc """
+  Whether nothing comes back for the use `link` of a contract, given the links of the
+  code that offers it: a message that nobody takes at once, or `goes_on?/1`.
+  """
+  @spec unanswered?(Link.t(), [Link.t()]) :: boolean()
+  def unanswered?(%Link{type: "publishes"}, offers), do: not Enum.any?(offers, &at_once?/1)
+  def unanswered?(%Link{} = link, _offers), do: goes_on?(link)
+
+  @doc """
   Whether a method ends without waiting for what its use `link` starts, by
   what runs in parallel in it (`read/1`).
   """

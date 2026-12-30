@@ -1471,29 +1471,40 @@
         // Calls that only prepare a message: one step on the caller's lane.
         if (c[0] === "prepare") { push({ kind: "prepare", to: own, text: c[1] }); continue; }
         // A request (see SdmapWebmap.Uml): a message to the lane of its
-        // handler, a ref to the handler's flow and the reply back; with
-        // several handlers, an alt fragment with a ref for each; with none
-        // in the map, a note that says so.
+        // handler, a ref to the handler's flow and the reply back, if any
+        // comes; with several handlers, an alt fragment with a ref for each,
+        // or a par of a message that several may take; with none in the
+        // map, a note that says so.
         if (c[0] === "request") {
           var hs = c[3], may = function (k) { return c[4] && c[4][k] ? " (possible)" : ""; };
           if (!hs.length) {
             var to = crossOf(here, c[5] || []);
-            if (to) crossSteps(c[1], c[2], to, c[6], null);
+            if (to) crossSteps(c[1], c[2], to, c[6], null, c[7]);
             else push({ kind: "note", to: own, text: c[1] + " → no provider in the map" });
+            continue;
+          }
+          var sent = function (to, h, k) {
+            push({ kind: "msg", to: to, text: c[1], method: h[0], open: c[7] });
+            push({ kind: "ref", to: to, method: h[0], mark: may(k), effects: effectsAt(method, h[0]) });
+          };
+          var laneOf = function (h) { return lane(has(h[2]) ? h[2] : h[1]); };
+          if (hs.length > 1 && c[6]) {
+            fragment("par one or each of, order not fixed", hs.map(function (h, k) {
+              return ["[" + (nameFor(h[1]) || "…") + "]", function () { sent(laneOf(h), h, k); }];
+            }));
             continue;
           }
           if (hs.length > 1) {
             push({ kind: "alt", to: own, alt: { text: c[1], head: true, last: false } });
             for (var q = 0; q < hs.length && !more; q++) {
-              push({ kind: "ref", to: lane(has(hs[q][2]) ? hs[q][2] : hs[q][1]), method: hs[q][0], mark: may(q), effects: effectsAt(method, hs[q][0]),
+              push({ kind: "ref", to: laneOf(hs[q]), method: hs[q][0], mark: may(q), effects: effectsAt(method, hs[q][0]),
                 alt: { guard: hs[q][1], first: q === 0, last: q === hs.length - 1 } });
             }
             continue;
           }
-          var h = hs[0], at = lane(has(h[2]) ? h[2] : h[1]);
-          push({ kind: "msg", to: at, text: c[1], method: h[0] });
-          push({ kind: "ref", to: at, method: h[0], mark: may(0), effects: effectsAt(method, h[0]) });
-          push({ kind: "reply", to: at, text: c[2] });
+          var at = laneOf(hs[0]);
+          sent(at, hs[0], 0);
+          if (!c[7]) push({ kind: "reply", to: at, text: c[2] });
           continue;
         }
         if (typeof c[0] === "string") {
@@ -1561,21 +1572,22 @@
     // A request or message `text` that other maps (`to`, see crossOf)
     // take, each a lane of its own: to one, a message to its lane and a
     // ref with that map's flow inside, then the reply unless it sends a
-    // message; a request that one of several may answer, an alt with a
-    // ref for each; a message that each of several gets, a par with a part
-    // for each, whose order is not fixed.
-    function crossSteps(text, reply, to, message, effects) {
+    // message or does not wait (`unanswered`); a request that one of
+    // several may answer, an alt with a ref for each; a message that each
+    // of several gets, a par with a part for each, whose order is not fixed.
+    function crossSteps(text, reply, to, message, effects, unanswered) {
+      var open = message || unanswered;
       var at = function (c) { return lane("map:" + c.map); };
       var ref = function (c, alt) { return { kind: "ref", to: at(c), cross: c, method: c.n, alt: alt }; };
       if (to.length === 1) {
-        push({ kind: "msg", to: at(to[0]), text: text, effects: effects });
+        push({ kind: "msg", to: at(to[0]), text: text, effects: effects, open: open });
         push(ref(to[0]));
-        if (!message) push({ kind: "reply", to: at(to[0]), text: reply || "" });
+        if (!open) push({ kind: "reply", to: at(to[0]), text: reply || "" });
         return;
       }
       if (message) {
         fragment("par each of, order not fixed", to.map(function (c) {
-          return ["[" + branchGuard(c, to) + "]", function () { push({ kind: "msg", to: at(c), text: text }); push(ref(c)); }];
+          return ["[" + branchGuard(c, to) + "]", function () { push({ kind: "msg", to: at(c), text: text, open: true }); push(ref(c)); }];
         }));
         return;
       }
@@ -1851,11 +1863,12 @@
           // The data structure the method takes and gives, under the arrow.
           drawStructureFrame(st.method, [xa + p, y + p / 4 + marks.also.length * lh, xb - xa - 2 * p, z.row / 2 - p / 2], { x: wx, y: wy, k: k }, here + "/s");
         } else if (st.kind === "msg" || st.kind === "reply") {
-          // A request goes to its handler's lane; its reply comes back dashed.
+          // A request goes to its handler's lane; its reply comes back
+          // dashed. An open arrow says that nothing comes back.
           var reply = st.kind === "reply", req = pickOf(here, st.method || owner, st.method ? "jump" : null);
           var x1 = reply ? xb : xa, x2 = reply ? xa : xb;
           D.poly("line", g, [x1, y, x2, y], { "class": "flow-hit" }).__pick = req;
-          D.poly("line", g, [x1, y, x2 + (reply ? 2 : -2), y], { "class": (reply ? "flow-reply" : "flow-request") + mark(req), "marker-end": "url(#m-flow)" }).__pick = req;
+          D.poly("line", g, [x1, y, x2 + (reply ? 2 : -2), y], { "class": (reply ? "flow-reply" : "flow-request") + mark(req), "marker-end": st.open ? "url(#m-flow-open)" : "url(#m-flow)" }).__pick = req;
           if (showText && st.text) D.text({ x: (xa + xb) / 2, y: y - p / 2, "class": "line " + (reply ? "flow-text" : "flow-request-text"), "text-anchor": "middle" }, g,
             st.text, Math.floor((Math.abs(xb - xa) - 2 * p) / cw)).__pick = req;
         } else if (st.kind === "note") {

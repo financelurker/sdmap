@@ -1146,9 +1146,18 @@ defmodule SdmapWebmap.UmlTest do
       built.([sends | Enum.reject(links, &(&1.type == "exposes"))])
 
     assert [
-             ["request", "grpc Pricing/GetQuote (Basket)", "Quote", [], nil, [contract_n], false],
+             [
+               "request",
+               "grpc Pricing/GetQuote (Basket)",
+               "Quote",
+               [],
+               nil,
+               [contract_n],
+               false,
+               false
+             ],
              [_, _],
-             ["request", _, "", [], nil, [event_n], true]
+             ["request", _, "", [], nil, [event_n], true, true]
            ] = elements["#{number.(run)}"]["calls"]
 
     assert contract_n == number.(contract)
@@ -1170,10 +1179,18 @@ defmodule SdmapWebmap.UmlTest do
 
     {_files, elements} = built.(listens ++ [sends | links])
 
-    assert ["request", _, "", [[handler_number, _]]] =
+    # Nobody takes the event at once: nothing comes back.
+    assert ["request", _, "", [[handler_number, _]], nil, [], true, true] =
              List.last(elements["#{number.(run)}"]["calls"])
 
     assert handler_number == number.(handler)
+
+    # One that runs before `y()` goes on answers.
+    at_once = Link.new("listens", lambda.id, event.id, %{"synchronous" => true})
+    {_files, elements} = built.([hd(listens), at_once, sends | links])
+
+    assert ["request", _, "", [[^handler_number, _]]] =
+             List.last(elements["#{number.(run)}"]["calls"])
   end
 
   test "a dispatched call of an extension point lists the methods it may reach" do
