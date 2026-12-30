@@ -544,7 +544,8 @@ defmodule SdmapLifecycle.Code do
   end
 
   defp call({:one, callee}, node, i, state, on, given, walk, ctx) do
-    state = if node["kind"] == "create", do: known(state, {:new, i}, node["class"]), else: state
+    made? = node["kind"] == "create" and node["class"] in ctx.model.holding
+    state = if made?, do: known(state, {:new, i}, node["class"]), else: state
 
     case ctx.known[callee] do
       %{state: _} = result ->

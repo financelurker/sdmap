@@ -8,6 +8,11 @@ defmodule SdmapLifecycleTest do
   alias SdmapSdk.{Element, Link}
 
   @entry "POST /main"
+  @empty %{
+    "nodes" => [%{"kind" => "initial"}, %{"kind" => "return"}],
+    "edges" => [%{"from" => 0, "to" => 1}],
+    "regions" => []
+  }
   @pay [{:find, :a}, {:if, :a, :not_in, ["NEW"], [:throw], []}, {:set, :a, "PAID"}, {:save, :a}]
 
   defp usage(steps, opts \\ []), do: TestMap.usage(%{main: steps}, opts)
@@ -778,6 +783,18 @@ defmodule SdmapLifecycleTest do
     {usage, needs} = usage([{:find, :a}, {:if, :a, :not_in, many, [:throw], []}, {:delete, :a}])
     assert access(["delete"]) in usage["accesses"]
     assert needs == [%{"dataset" => "orders"}]
+  end
+
+  test "objects that no dataset stores do not make a function too large" do
+    made = fn _find, _table ->
+      function = &Element.new("function", "app", "x.#{&1}()", name: &1)
+      new = %{function.("First#new") | attributes: %{"control_flow" => @empty}}
+      {[new], [Link.new("calls", function.("App#main").id, new.id)]}
+    end
+
+    steps = [{:find, :a} | List.duplicate({:work, :first, :a}, 70)] ++ [{:save, :a}]
+    {usage, _} = TestMap.usage(%{main: steps, first: []}, more: made)
+    assert usage["accesses"] == [access(["read"]), access(["update"])]
   end
 
   test "a function that touches too many records says so" do

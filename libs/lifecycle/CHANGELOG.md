@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Objects of classes that no dataset stores no longer count for the size of a function, so
+  fewer functions are too large to follow.
 - A write is sure if an entry cannot get to its end without it, also where a `catch` that
   always throws on is round it, or where an exception may follow it.
 - A write in a transaction no longer counts as one that stays after an exception.
