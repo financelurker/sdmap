@@ -338,11 +338,10 @@ defmodule SdmapCore.QueryOrderTest do
   defp written(_phase), do: [{"ta", 1}]
 
   # Every effect as often as a way without a loop leads to it, in the
-  # order of the code: `{effect, method, at}`. `around`: the same for the
-  # code that runs before or after the method. Where a method calls itself
+  # order of the code: `{effect, method, at}`. Where a method calls itself
   # again, the code round it has not come to its end: that follows once.
-  defp ways(code, i, way, at, around \\ nil) do
-    {first, last} = code |> advice(i, around || at) |> Enum.split(before(code, i))
+  defp ways(code, i, way, at) do
+    {first, last} = code |> advice(i, at) |> Enum.split(before(code, i))
     again = i in way and Enum.at(code.advice, i) == "around"
     first ++ own(code, i, way, at) ++ if(again, do: [], else: last)
   end
@@ -375,12 +374,11 @@ defmodule SdmapCore.QueryOrderTest do
     listeners = if event in way, do: [], else: code.listeners |> Enum.at(e) |> Enum.sort()
     # Those that run while the sender waits come first.
     listeners = Enum.sort_by(listeners, &rem(&1, 2))
-    behind = %{at | depth: at.depth + 1, behind: event, later: nil}
 
     heard =
       for j <- listeners do
         later = if rem(j, 2) == 1, do: "asynchronous"
-        ways(code, j, [event | way], %{behind | later: later}, behind)
+        ways(code, j, [event | way], %{at | depth: at.depth + 1, behind: event, later: later})
       end
 
     [{"publishes #{event}", "m#{i}", at} | List.flatten(heard)]

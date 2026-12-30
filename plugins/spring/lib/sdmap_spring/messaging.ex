@@ -19,11 +19,18 @@ defmodule SdmapSpring.Messaging do
   placeholders, and `topics/1` reads a `topicPattern`. A `@Queue` without a
   name, which the broker then names, is `:unnamed`.
 
-  Senders (`senders/3`), for Kafka:
+  A `@DltHandler` method listens on the dead letter topic of each listener of
+  its class with `@RetryableTopic`: the topic with `dltTopicSuffix`, else
+  `-dlt`, unless `dltStrategy` is `NO_DLT`.
+
+  Senders (`senders/5`), for Kafka:
 
     * a Kafka listener method with `@SendTo("topic")` sends its result to
       that topic;
-    * a call of `KafkaTemplate.send` (or `KafkaOperations.send`) sends to
+    * a listener with `@RetryableTopic` sends a record that still fails to that
+      dead letter topic (`possible`);
+    * a call of `KafkaTemplate.send` (or `KafkaOperations.send`), or of `sendAndReceive` of a
+      `ReplyingKafkaTemplate`, sends to
       its first argument, followed through the code
       (`SdmapSpring.CodeValues.placed/3`), such as a constant that a caller
       passes or a field with its `@Value` expression; for a field without
@@ -32,7 +39,9 @@ defmodule SdmapSpring.Messaging do
     * with a `ProducerRecord`, it sends to the topic of that record, and with
       a `Message` to the topic of its header `kafka_topic`, else to the
       default topic, both followed the same way;
-    * `sendDefault` sends to `spring.kafka.template.default-topic`.
+    * `sendDefault` sends to the default topic: that of the template it is
+      called on (`SdmapSpring.MessagingSetup`), else
+      `spring.kafka.template.default-topic`.
 
   And for RabbitMQ, a call of `convertAndSend` or `send` on a
   `RabbitTemplate` (`RabbitOperations`, `AmqpTemplate`) through the
@@ -54,6 +63,8 @@ defmodule SdmapSpring.Messaging do
   @kafka "org.springframework.kafka.annotation."
   @rabbit "org.springframework.amqp.rabbit.annotation."
   @jms "org.springframework.jms.annotation."
+  @retryable @kafka <> "RetryableTopic"
+  @dlt_handler @kafka <> "DltHandler"
 
   # {system, listener annotation, its container, class-level handler}
   @listeners [
@@ -84,7 +95,28 @@ defmodule SdmapSpring.Messaging do
           channel <- channels(system, annotation),
           do: {system, channel, method}
 
+    dead =
+      for {class, listened} <- found |> dead_letters(java) |> Enum.group_by(&elem(&1, 0)),
+          m <- Java.methods(java, java.by_id[class]),
+          Java.has?(java, Java.annotations(m), @dlt_handler),
+          {_class, _method, topic} <- listened,
+          do: {"kafka", topic, m}
+
+    found = found ++ dead
+
     found |> Enum.uniq_by(fn {s, c, m} -> {s, c, m.id} end) |> Enum.sort_by(&sort_key/1)
+  end
+
+  # The dead letter topics of the listeners with `@RetryableTopic`: their class,
+  # their method and the topic.
+  defp dead_letters(listeners, java) do
+    for {"kafka", topic, m} when is_binary(topic) <- listeners,
+        class = java.by_id[m.parent],
+        [retry | _] <- [
+          Java.find(java, Java.annotations(m) ++ Java.annotations(class), @retryable)
+        ],
+        retry["values"]["dltStrategy"] != "NO_DLT",
+        do: {class.id, m, topic <> (Java.string(retry, "dltTopicSuffix") || "-dlt")}
   end
 
   defp channels("kafka", annotation) do
@@ -175,9 +207,12 @@ defmodule SdmapSpring.Messaging do
   @send_to "org.springframework.messaging.handler.annotation.SendTo"
   @templates [
     "org.springframework.kafka.core.KafkaTemplate",
-    "org.springframework.kafka.core.KafkaOperations"
+    "org.springframework.kafka.core.KafkaOperations",
+    "org.springframework.kafka.requestreply.ReplyingKafkaTemplate"
   ]
-  @kafka_sends for t <- @templates, name <- ["send", "sendDefault"], do: {t, name}
+  @kafka_sends for t <- @templates,
+                   name <- ["send", "sendDefault", "sendAndReceive"],
+                   do: {t, name}
   @rabbit_sends for t <- [
                       "org.springframework.amqp.rabbit.core.RabbitTemplate",
                       "org.springframework.amqp.rabbit.core.RabbitOperations",
@@ -185,7 +220,11 @@ defmodule SdmapSpring.Messaging do
                     ],
                     name <- ["convertAndSend", "send"],
                     do: {t, name}
-  @markers ["org/springframework/kafka/core/Kafka", "org/springframework/amqp/"]
+  @markers [
+    "org/springframework/kafka/core/Kafka",
+    "org/springframework/kafka/requestreply/",
+    "org/springframework/amqp/"
+  ]
 
   @string "Ljava/lang/String;"
 
@@ -194,6 +233,7 @@ defmodule SdmapSpring.Messaging do
   placeholder for the default topic) or `:unresolved`, the method that
   decides it, whether it was found by a heuristic, the source line of its
   call (`nil` for a reply by `@SendTo`, or where the line is not known),
+  whether it only may send (`possible`),
   and as `sent` the id of a method that sends it on this template, and the
   place there.
   """
@@ -202,15 +242,26 @@ defmodule SdmapSpring.Messaging do
           channel: String.t() | :unresolved,
           method: SdmapSdk.Element.t(),
           heuristic: boolean(),
+          possible: boolean(),
           at: SdmapJavaFlow.Texts.place(),
           sent: {String.t(), pos_integer() | nil} | nil
         }
 
-  @doc "The Kafka and RabbitMQ senders among `classes`, sorted."
-  @spec senders(Java.t(), [SdmapSdk.Element.t()], CodeValues.context()) :: [sender()]
-  def senders(java, classes, context) do
+  @doc """
+  The Kafka and RabbitMQ senders among `classes` and `listeners`, sorted;
+  `default` gives the default topic of the template that a class calls, by the
+  receiver of the call, or nil.
+  """
+  @spec senders(
+          Java.t(),
+          [SdmapSdk.Element.t()],
+          [listener()],
+          CodeValues.context(),
+          (SdmapSdk.Element.t(), term() -> String.t() | nil)
+        ) :: [sender()]
+  def senders(java, classes, listeners, context, default) do
     replies =
-      for {"kafka", _channel, method} <- listeners(java, classes),
+      for {"kafka", _channel, method} <- listeners,
           a <- Java.find(java, Java.annotations(method), @send_to),
           topic <- Java.values(a, "value"),
           is_binary(topic) and topic != "",
@@ -219,9 +270,13 @@ defmodule SdmapSpring.Messaging do
             channel: topic,
             method: method,
             heuristic: false,
+            possible: false,
             at: {nil, nil},
             sent: nil
           }
+
+    failed =
+      for {_class, method, topic} <- dead_letters(listeners, java), do: failed(method, topic)
 
     sends =
       for class <- classes,
@@ -236,8 +291,12 @@ defmodule SdmapSpring.Messaging do
     sent =
       for {kind, {method, at, _}} <- Enum.reverse(sends), into: %{}, do: {kind, {method.id, at}}
 
-    read = fn {system, class, _heuristic, _receiver}, value ->
-      [{system, channel_text(system, java, by_id[class], context, value)}]
+    read = fn
+      {"kafka", class, _heuristic, receiver}, [] ->
+        [{"kafka", default.(by_id[class], receiver) || "${spring.kafka.template.default-topic}"}]
+
+      {system, class, _heuristic, _receiver}, value ->
+        [{system, channel_text(java, by_id[class], context, value)}]
     end
 
     calls =
@@ -248,15 +307,30 @@ defmodule SdmapSpring.Messaging do
             channel: channel,
             method: place,
             heuristic: heuristic,
+            possible: false,
             at: at,
             sent: sent[kind]
           }
 
-    (replies ++ calls)
+    (replies ++ failed ++ calls)
     |> Enum.uniq()
     |> Enum.sort_by(
       &{&1.system, &1.channel, &1.method.key, &1.heuristic, elem(&1.at, 0) || 0, &1.sent}
     )
+  end
+
+  @doc "A listener that sends a record to a Kafka topic (or `:unresolved`) when it fails."
+  @spec failed(SdmapSdk.Element.t(), String.t() | :unresolved) :: sender()
+  def failed(method, topic) do
+    %{
+      system: "kafka",
+      channel: topic,
+      method: method,
+      heuristic: false,
+      possible: true,
+      at: {nil, nil},
+      sent: nil
+    }
   end
 
   # The sends of a class, by system, class, whether it is a heuristic, and template.
@@ -301,11 +375,7 @@ defmodule SdmapSpring.Messaging do
 
   defp channel(_site), do: []
 
-  # A Kafka message that names no topic goes to the default one.
-  defp channel_text("kafka", _java, _class, _context, []),
-    do: "${spring.kafka.template.default-topic}"
-
-  defp channel_text(_system, java, class, context, value) do
+  defp channel_text(java, class, context, value) do
     text = Addresses.render(value, &CodeValues.field_text(context, &1))
 
     cond do

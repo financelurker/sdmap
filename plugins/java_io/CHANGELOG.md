@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Analyzer `java_kafka`: the topics that code sends to and listens on with Kafka's own
+  clients (`KafkaProducer`, `KafkaConsumer`).
 - A note `external_call` names the package of the library as `library`.
 - Analyzer `java_queue`: queues of `java.util.concurrent` over which threads hand objects
   to each other are channels, so that an entry leads on to what the other thread does.

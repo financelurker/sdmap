@@ -41,12 +41,12 @@ defmodule SdmapJavaArchive.Addresses do
       context, for example) and `ResourceUtils.getFile` / `getURL` are
       the location as written; `getFile`, `getURL` and `getURI` keep the
       value;
-    * messages, as the topic they name: `new ProducerRecord(topic, …)` of
-      Kafka is its topic, and a message of Spring (`MessageBuilder`,
+    * messages, as the topic they name: `new ProducerRecord(topic, …)` and
+      `new TopicPartition(topic, …)` of Kafka are their topic, and a message of Spring (`MessageBuilder`,
       `GenericMessage`) is the value of its header `kafka_topic`, also from
       a map (`Map.of`, `put`). One that names no topic is the empty value;
-    * lists: `List.of`, `Arrays.asList` and `Collections.singletonList`
-      are arrays of their arguments (a detail `{:array, values}`);
+    * lists and sets: `List.of`, `Set.of`, `Arrays.asList`,
+      `Collections.singletonList` and `Collections.singleton` are arrays of their arguments (a detail `{:array, values}`);
     * properties: a call without arguments that returns a text, path,
       URI, URL, Spring resource or list, such as a getter or a record's
       accessor, is the property of the class it is called on
@@ -164,7 +164,9 @@ defmodule SdmapJavaArchive.Addresses do
   @resources [@class_path_resource, @url_resource | @file_resources]
   @resource_utils "org.springframework.util.ResourceUtils"
   @objects ["java.io.File", "java.net.URI" | @builders ++ @resources]
-  @record "org.apache.kafka.clients.producer.ProducerRecord"
+  # Whose constructors take a topic first.
+  @of_topic ~w(org.apache.kafka.clients.producer.ProducerRecord
+               org.apache.kafka.common.TopicPartition)
   @message_builder "org.springframework.messaging.support.MessageBuilder"
   @messages ~w(org.springframework.messaging.support.GenericMessage
                org.springframework.messaging.MessageHeaders)
@@ -183,7 +185,9 @@ defmodule SdmapJavaArchive.Addresses do
   @lists [
     {"java.util.List", "of"},
     {"java.util.Arrays", "asList"},
-    {"java.util.Collections", "singletonList"}
+    {"java.util.Collections", "singletonList"},
+    {"java.util.Collections", "singleton"},
+    {"java.util.Set", "of"}
   ]
 
   @doc """
@@ -258,7 +262,7 @@ defmodule SdmapJavaArchive.Addresses do
   end
 
   def step({:new, class}, state)
-      when class in @objects or class in @messages or class in [@uri_builder, @record],
+      when class in @objects or class in @messages or class in [@uri_builder | @of_topic],
       do: allocate(state, {:value, []})
 
   def step({:new, class}, state), do: allocate(state, {:object, class})
@@ -358,7 +362,7 @@ defmodule SdmapJavaArchive.Addresses do
   end
 
   # Messages: the topic that a record is created with, or that a header names.
-  def invoke(state, {@record, "<init>", _}, {:ref, ref}, [topic | _]),
+  def invoke(state, {class, "<init>", _}, {:ref, ref}, [topic | _]) when class in @of_topic,
     do: set(state, ref, text_of(state, topic))
 
   def invoke(state, {class, "<init>", descriptor}, {:ref, ref}, args) when class in @messages do

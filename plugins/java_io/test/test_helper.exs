@@ -15,6 +15,8 @@ defmodule SdmapJavaIo.TestHelper do
   @spring_golden Path.expand("../../spring/test/golden/file-app.jsonl", __DIR__)
   @cli_app Path.expand("../../jar/test/fixtures/cli-app/cli-app.jar", __DIR__)
   @cli_golden Path.expand("../../jar/test/golden/cli-app.jsonl", __DIR__)
+  @messaging Path.expand("../../jar/test/fixtures/messaging-app/messaging-app.jar", __DIR__)
+  @messaging_golden Path.expand("../../jar/test/golden/messaging-app.jsonl", __DIR__)
 
   @doc "The file app: reads and writes files through java.io and java.nio.file."
   def app, do: File.read!(@app)
@@ -54,13 +56,15 @@ defmodule SdmapJavaIo.TestHelper do
 
   @doc """
   An analyzer input with the file app as jar source `app`, or with the
-  command line app (`:cli`), which only the jar analyzer has read.
+  command line app (`:cli`) or the messaging app (`:messaging`), which only the
+  jar analyzer has read.
   """
   def input(options \\ %{}, app \\ :files) do
     {bytes, {elements, links}} =
       case app do
         :files -> {app(), jar_result()}
         :cli -> {File.read!(@cli_app), jar_result([@cli_golden])}
+        :messaging -> {File.read!(@messaging), jar_result([@messaging_golden])}
       end
 
     sha = SdmapSpec.Id.digest(bytes)

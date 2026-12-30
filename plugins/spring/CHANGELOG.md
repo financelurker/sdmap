@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What happens to a Kafka record whose listener throws: `@RetryableTopic` with its
+  `@DltHandler`, the topic of a `DeadLetterPublishingRecoverer`, and the code that an
+  error handler runs. All of it is only possible.
+- Kafka listeners that code gives to a container (`setMessageListener`), sends with
+  `sendAndReceive` of a `ReplyingKafkaTemplate`, and the default topic of a template
+  (`setDefaultTopic`).
+- A template with `@Primary` is the one that a send uses where several fit.
 - A change of a stored object is found, too, where another JAR of the map has the entity
   or the method that loads it, and a transaction that begins in another JAR counts for
   the methods it calls.

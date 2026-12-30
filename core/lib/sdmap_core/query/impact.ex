@@ -488,12 +488,12 @@ defmodule SdmapCore.Query.Impact do
   # `:proceed`.
   defp steps(:contract, n, _inner, level, access, kinds) do
     contract = element(n, access.index)
-    at = &received_at(&1, &2, level, access)
 
     if access.ends?.(contract) do
       []
     else
-      for {_link, steps} <- access.receivers.(contract),
+      for {receives, steps} <- access.receivers.(contract),
+          at = &received_at(&1, &2, receives, level, access),
           step <- steps |> Ways.numbered(access.index) |> stacked([], kinds, nil, at),
           do: step
     end
@@ -534,8 +534,9 @@ defmodule SdmapCore.Query.Impact do
   defp home({application, _link}, named), do: {application, named}
   defp home(application, _named), do: application
 
-  defp received_at(link, _target, level, access) do
-    level = %{level | later: level.through && (later(link) || level.later)}
+  # What intercepts the receiver runs when that does.
+  defp received_at(link, _target, receives, level, access) do
+    level = %{level | later: level.through && (later(receives) || level.later)}
 
     case access.behind.(link, level.home) do
       {application, named} -> %{level | home: {application, {link.from, link.to}}, named: named}

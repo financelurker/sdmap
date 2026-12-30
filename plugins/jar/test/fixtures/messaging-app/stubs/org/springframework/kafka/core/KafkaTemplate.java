@@ -14,6 +14,12 @@ public class KafkaTemplate<K, V> {
         return null;
     }
 
+    public Object sendDefault(V data) {
+        return null;
+    }
+
+    public void setDefaultTopic(String topic) {}
+
     public Object send(ProducerRecord<K, V> record) {
         return null;
     }

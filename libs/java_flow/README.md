@@ -48,6 +48,8 @@ after it may change it.
 
 `SdmapJavaFlow.Queues` finds the queues over which threads hand objects to
 each other: which methods put something in, and which work with what is taken.
+It finds in the same way who works with the messages of a client such as a
+`KafkaConsumer` (`clients/3`).
 
 `SdmapJavaFlow.Changes` finds where methods change the fields of objects
 that a given kind of call returned, such as entities that JPA loaded: in the

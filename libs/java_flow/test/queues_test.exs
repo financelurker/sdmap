@@ -138,4 +138,47 @@ defmodule SdmapJavaFlow.QueuesTest do
 
     assert count.(400) < 2.1 * count.(200)
   end
+
+  @client %{package: "c.", made: ~r/^c\.New$/, on: ~r/^c\.Client#/, takes: ~r/#poll\(/}
+
+  defp on(name, on), do: %{"kind" => "call", "method" => "c.Client##{name}()L", "on" => on}
+
+  # What the clients are used for: the methods with their nodes and whether surely.
+  defp clients(methods) do
+    keys = Map.new(methods, &{&1.id, &1.key})
+    uses = &for(u <- &1, do: {keys[u.method], u.nodes, u.sure})
+
+    for c <- Queues.clients(methods, [], @client), do: {uses.(c.calls), uses.(c.takes)}
+  end
+
+  test "a client is followed from where it is made, or from the field that holds it" do
+    field = %{"field" => "c", "of" => %{"this" => true}}
+    make = %{"kind" => "create", "class" => "c.New"}
+    write = %{"kind" => "write", "class" => "p.A", "field" => "c", "value" => %{"node" => 0}}
+    init = method("p.A#<init>()V", [make, write])
+    run = method("p.A#run()V", [on("subscribe", field), call("p.A#next()L", [])])
+    next = method("p.A#next()L", [on("poll", field), return(%{"node" => 0})])
+    made = [{[{run.key, [0], true}], [{run.key, [1], true}]}]
+
+    assert clients([init, run, next]) == made
+    # Something else makes it, or a call of code that is not there gives it.
+    assert clients([run, next]) == made
+    given = [call("f.Factory#create()L", []), Map.put(write, "value", %{"node" => 0})]
+    assert clients([method("p.A#<init>()V", given), run, next]) == made
+  end
+
+  test "the work for clients grows with the code" do
+    count = fn n ->
+      methods =
+        for i <- 1..n, field = %{"field" => "c", "of" => %{"this" => true}} do
+          method("p.C#{i}#run()V", [on("subscribe", field), on("poll", field)])
+        end
+
+      SdmapTest.CallCount.total([Queues, Enum, Map, List], fn ->
+        assert length(Queues.clients(methods, [], @client)) == n
+      end)
+    end
+
+    assert count.(400) < 2.1 * count.(200)
+  end
 end

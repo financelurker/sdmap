@@ -229,10 +229,12 @@ defmodule SdmapSpring.AnalyzerTest do
     publishes =
       for l <- c.links,
           l.type == "publishes",
-          not (n[l.from] =~ ~r/Envelopes#|Handed/),
+          not (n[l.from] =~ ~r/Envelopes#|Handed|FailingListeners#|RetriedListener#/),
           do: {method.(n[l.from]), n[l.to], Enum.map(l.attributes["clients"] || [], &n[&1])}
 
     assert Enum.sort(publishes) == [
+             {"ask", "kafka kafka questions", ["spring kafka template askingTemplate"]},
+             {"askAgain", "kafka kafka questions", ["spring kafka template askingTemplate"]},
              {"audit", "kafka kafka audit", ["spring kafka template auditTemplate"]},
              {"closed", "amqp - archive", ["spring rabbitmq template rabbitTemplate"]},
              {"closed", "kafka kafka closings", ["spring kafka template auditTemplate"]},
@@ -246,6 +248,7 @@ defmodule SdmapSpring.AnalyzerTest do
     intercepts =
       for l <- c.links,
           l.type == "intercepts",
+          not (n[l.to] =~ ~r/FailingListeners#|RetriedListener#/),
           do:
             {n[l.to] |> String.split(".") |> List.last(), l.attributes["order"],
              short.(n[l.from]), l.attributes["phase"], l.attributes["binding"]}
@@ -257,6 +260,8 @@ defmodule SdmapSpring.AnalyzerTest do
               "global"},
              {"Listeners#onShipment(Ljava/lang/String;)V", 0, "DecompressingPostProcessor",
               "before", "registration"},
+             {"spring kafka template askingTemplate", 0, "TracingProducerInterceptor", "before",
+              "registration"},
              {"spring kafka template auditTemplate", 0, "SigningProducerInterceptor", "before",
               "registration"},
              {"spring kafka template auditTemplate", 1, "TracingProducerInterceptor", "before",

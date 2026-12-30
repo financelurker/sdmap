@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSpringConfig.Kafka` gives the cluster that bootstrap servers name (moved from
+  the `spring` plugin).
 - `SdmapSpringConfig`, `SdmapSpringConfig.Values` and `SdmapSpringConfig.Yaml`,
   moved from the `spring` plugin (`SdmapSpring.Config`,
   `SdmapSpring.ConfigValues`, `SdmapSpring.Yaml`).
