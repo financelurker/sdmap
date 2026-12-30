@@ -84,7 +84,8 @@ defmodule SdmapJavaFlow.Texts do
           known?: (Addresses.member() -> boolean()),
           in_fields: Classes.in_fields(),
           gives: gives(),
-          cache: reference()
+          cache: reference(),
+          shared: :ets.table() | nil
         }
 
   @doc """
@@ -117,8 +118,24 @@ defmodule SdmapJavaFlow.Texts do
       known?: known?,
       in_fields: in_fields,
       gives: gives,
-      cache: make_ref()
+      cache: make_ref(),
+      shared: nil
     }
+  end
+
+  @doc """
+  What `fun` gives for the context whose processes read the code of each class
+  only once between them. It holds only while `fun` runs.
+  """
+  @spec shared(context(), (context() -> result)) :: result when result: term()
+  def shared(ctx, fun) do
+    table = :ets.new(__MODULE__, [:public, read_concurrency: true])
+
+    try do
+      fun.(%{ctx | shared: table})
+    after
+      :ets.delete(table)
+    end
   end
 
   @doc """
@@ -1203,7 +1220,36 @@ defmodule SdmapJavaFlow.Texts do
     end
   end
 
-  defp flows(ctx, class), do: cached(ctx, {:flows, class.id}, fn -> read_flows(ctx, class) end)
+  defp flows(ctx, class) do
+    cached(ctx, {:flows, class.id}, fn ->
+      between(ctx.shared, class.id, fn -> read_flows(ctx, class) end)
+    end)
+  end
+
+  # The first process that asks for `key` works it out, the others wait for it. If
+  # that fails, the next one tries.
+  defp between(nil, _key, find), do: find.()
+
+  defp between(table, key, find) do
+    case :ets.lookup(table, key) do
+      [{_, {:found, value}}] ->
+        value
+
+      _ ->
+        if :ets.insert_new(table, {key, :open}) do
+          try do
+            value = find.()
+            :ets.insert(table, {key, {:found, value}})
+            value
+          after
+            :ets.delete_object(table, {key, :open})
+          end
+        else
+          Process.sleep(1)
+          between(table, key, find)
+        end
+    end
+  end
 
   defp read_flows(ctx, class) do
     gives = fn call, {method, n} ->

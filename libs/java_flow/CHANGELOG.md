@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- With `SdmapJavaFlow.Texts.shared/2`, processes that follow texts at the same time read
+  the code of each class only once between them.
 - `SdmapJavaFlow.Queues.sinks/2` finds who puts elements into a sink of Reactor, and the
   functions that work with them.
 - `SdmapJavaFlow.Queues.clients/3` finds the clients that messages are fetched from,
