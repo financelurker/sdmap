@@ -53,6 +53,10 @@ defmodule SdmapGrpcSpring.Analyzer do
   operation, whose `resolved_from` names the keys it came from. Secrets
   never reach the result: values of secret keys are not used.
 
+  An application and the JARs that only it bundles are analyzed as one
+  (`SdmapJavaArchive.Applications`): a service, a client or an interceptor counts
+  wherever its class is, and each element is in the JAR that it comes from.
+
   ## One source for each statement
 
   `grpc_java` links only what plain grpc-java code sets up completely
@@ -72,7 +76,7 @@ defmodule SdmapGrpcSpring.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapGrpcSpring.{Interceptors, Uses}
-  alias SdmapJavaArchive.Zip
+  alias SdmapJavaArchive.{Applications, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Link, Options}
   alias SdmapSpec.Contract
   alias SdmapSpringConfig.Values
@@ -171,11 +175,17 @@ defmodule SdmapGrpcSpring.Analyzer do
 
     applications = Values.applications(jars, input.elements, input.read, limits)
 
+    context = %{
+      by_id: by_id,
+      by_source: Enum.group_by(input.elements, & &1.source),
+      linked: SdmapSdk.Grpc.linked(input.links, by_id),
+      limits: limits,
+      applications: applications
+    }
+
     results =
-      for artifact <- jars do
-        bundling = Map.get(applications, artifact.source, [])
-        analyze_artifact(artifact, input, by_id, limits, bundling)
-      end
+      for group <- Applications.groups(jars, applications),
+          do: analyze_application(group, input, context)
 
     {:ok,
      %Contribution{
@@ -190,21 +200,27 @@ defmodule SdmapGrpcSpring.Analyzer do
      }}
   end
 
-  @empty %{elements: [], links: [], diagnostics: []}
+  @empty %{elements: [], links: [], enrichments: [], diagnostics: []}
 
-  defp analyze_artifact(artifact, input, by_id, limits, applications) do
-    elements = Enum.filter(input.elements, &(&1.source == artifact.source))
+  # An application and the JARs that only it bundles as one.
+  defp analyze_application([artifact | _] = group, input, context) do
+    elements = Enum.flat_map(group, &Map.get(context.by_source, &1.source, []))
 
-    case Uses.find(elements, input.links, by_id) do
+    case Uses.find(elements, context.linked) do
       [] ->
         @empty
 
       uses ->
-        read = fn -> input.read.(artifact.source, "artifact") end
+        read = &input.read.(&1, "artifact")
+        applications = Map.get(context.applications, artifact.source, [])
 
-        case Values.read_artifact(artifact.attributes["layout"], read, limits, applications) do
+        case Values.read_artifacts(group, read, context.limits, applications) do
           {:ok, values} ->
-            build(artifact, uses, values, by_id, input.links, interceptors(elements))
+            known = Applications.known(group, elements)
+            by_id = Map.merge(context.by_id, known)
+            result = build(artifact, uses, values, by_id, input.links, interceptors(elements))
+            own = elements |> Map.new(&{&1.id, &1}) |> Map.merge(known)
+            Applications.settle(result, Applications.origins(result, group, own), own)
 
           {:error, reason} ->
             loc = %{"source" => artifact.source, "item" => "artifact"}
@@ -330,6 +346,7 @@ defmodule SdmapGrpcSpring.Analyzer do
       links:
         links ++
           carries ++ represents ++ builds ++ intercepts(artifact, interceptors, uses, names, all),
+      enrichments: [],
       diagnostics: []
     }
   end
@@ -362,7 +379,7 @@ defmodule SdmapGrpcSpring.Analyzer do
         uniq: true,
         do:
           SdmapSdk.Grpc.intercepts(artifact, "grpc_spring", i.id, to_key,
-            from: SdmapSdk.Grpc.intercept_call(artifact, i.id, by_id),
+            from: SdmapSdk.Grpc.intercept_call(i.element, i.id, by_id),
             global: global,
             order: i.order
           )

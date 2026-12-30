@@ -708,12 +708,13 @@ defmodule SdmapSpring.Analyzer do
         parts = [own | for({:ok, part} <- bundled, do: part)]
         by_source = Map.new(parts, &{&1.loc["source"], &1})
         context = %{links: input.links, elements: input.elements}
-        own = Map.merge(own, %{parts: parts, by_source: by_source})
+        by_id = Map.merge(java.by_id, Applications.known(artifacts, Map.values(java.by_id)))
+        own = Map.merge(own, %{parts: parts, by_source: by_source, by_id: by_id})
 
         result =
           java
           |> build(archive |> Map.merge(own) |> Map.merge(context))
-          |> settle(java, artifacts)
+          |> settle(by_id, artifacts)
 
         %{result | diagnostics: problems ++ result.diagnostics}
 
@@ -726,12 +727,12 @@ defmodule SdmapSpring.Analyzer do
   @application_wide ["sql", "neo4j", "startup", "spring_event"]
 
   # The result with its elements in the JARs that they come from.
-  defp settle(result, java, artifacts) do
-    origins = Applications.origins(result, artifacts, java.by_id, @application_wide)
+  defp settle(result, by_id, artifacts) do
+    origins = Applications.origins(result, artifacts, by_id, @application_wide)
     linked = fn links -> Enum.map(links, &Applications.link(&1, origins)) end
 
     result
-    |> Applications.settle(origins, java.by_id)
+    |> Applications.settle(origins, by_id)
     |> Map.update!(:stored, fn stored -> Map.update!(stored, :links, linked) end)
   end
 
@@ -2174,10 +2175,10 @@ defmodule SdmapSpring.Analyzer do
 
     new =
       for {_, e} <- Enum.sort_by(elements, &elem(&1, 0)),
-          not Map.has_key?(java.by_id, e.id),
+          not Map.has_key?(archive.by_id, e.id),
           do: e
 
-    by_id = java.by_id |> Map.merge(beans) |> Map.merge(Map.new(new, &{&1.id, &1}))
+    by_id = archive.by_id |> Map.merge(beans) |> Map.merge(Map.new(new, &{&1.id, &1}))
 
     carries =
       SdmapSdk.Grpc.carries_of_new(
@@ -2273,7 +2274,7 @@ defmodule SdmapSpring.Analyzer do
         uniq: true,
         do:
           SdmapSdk.Grpc.intercepts(artifact, "spring", i.id, to_key,
-            from: SdmapSdk.Grpc.intercept_call(artifact, i.id, by_id),
+            from: SdmapSdk.Grpc.intercept_call(i.element, i.id, by_id),
             global: global,
             order: i.order
           )

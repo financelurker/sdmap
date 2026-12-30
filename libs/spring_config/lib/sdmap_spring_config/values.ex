@@ -232,20 +232,27 @@ defmodule SdmapSpringConfig.Values do
   defp without_profile(_name), do: "default"
 
   @doc """
-  Reads the configuration files of an artifact with the layout `layout`,
-  whose bytes `read` gives, as the `applications` that bundle it use them
-  (`bundled/2`). An EAR has none of its own.
+  Reads the configuration files of an artifact, and of the ones that it bundles behind
+  it, whose bytes `read` gives by their source, as the `applications` that bundle it use
+  them (`bundled/2`). The first artifact has a file of several with one path, as on the
+  classpath. An EAR has none of its own, and a bundled one that cannot be read is left
+  out.
   """
-  @spec read_artifact(
-          String.t() | nil,
-          (-> {:ok, binary()} | {:error, reason}),
+  @spec read_artifacts(
+          [Element.t(), ...],
+          (String.t() -> {:ok, binary()} | {:error, reason}),
           Zip.limits(),
           [application()]
         ) :: {:ok, t()} | {:error, reason | term()}
         when reason: term()
-  def read_artifact(layout, read, limits, applications \\ []) do
-    with {:ok, files} <- artifact_files(layout, read, limits),
-         do: {:ok, bundled(files, applications)}
+  def read_artifacts([artifact | further], read, limits, applications \\ []) do
+    files_of = &artifact_files(&1.attributes["layout"], fn -> read.(&1.source) end, limits)
+
+    with {:ok, files} <- files_of.(artifact) do
+      more = for a <- further, {:ok, files} <- [files_of.(a)], file <- files, do: file
+      more = more |> Enum.uniq_by(& &1.path) |> used([{artifact.source, files}])
+      {:ok, bundled(files ++ more, applications)}
+    end
   end
 
   defp artifact_files(layout, read, limits) do

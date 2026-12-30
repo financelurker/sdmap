@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An application and the JARs that only it bundles are analyzed as one, so that nothing
+  depends on which class is in which JAR: a service of one JAR that the server in
+  another registers, constant addresses, interceptors and messages.
 - The target of a channel that a caller in another JAR of the map gives is found.
 - Requests through an asynchronous or a future stub have `synchronous: false`.
 - The `builder` of a message, beside its `class`.

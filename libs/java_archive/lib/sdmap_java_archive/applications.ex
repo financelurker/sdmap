@@ -17,10 +17,13 @@ defmodule SdmapJavaArchive.Applications do
   the contracts of the technologies that the analyzer names.
   """
 
-  alias SdmapSdk.{Aspect, Element, Link}
+  alias SdmapSdk.{Aspect, Element, Link, Setup}
 
   @declaring ["exposes", "represents"]
   @around ["intercepts", "calls"]
+  @found ["component", "data_type", "operation"]
+  # The components that each artifact has its setup and its aspects in.
+  @groups [Setup.key(nil), Aspect.group_key()]
 
   @typedoc "Where elements move to: their artifact and their new id, by their id."
   @type origins :: %{SdmapSpec.Id.t() => {Element.t(), SdmapSpec.Id.t()}}
@@ -55,9 +58,29 @@ defmodule SdmapJavaArchive.Applications do
   end
 
   @doc """
+  What earlier analyzers found in the bundled JARs of a group and an analyzer may look
+  for or make again: the contracts, messages and components among the `elements` of the
+  group, by the id that each would have in the application. An analyzer that has them in
+  its `by_id` links to them there, and `settle/3` leads the links to them.
+  """
+  @spec known([Element.t(), ...], [Element.t()]) :: %{SdmapSpec.Id.t() => Element.t()}
+  def known([_alone], _elements), do: %{}
+
+  def known([application | _], elements) do
+    for %{type: type} = e when type in @found <- elements,
+        e.source != application.source,
+        e.key not in @groups and not application_wide?(e, []),
+        reduce: %{},
+        do: (known -> Map.put_new_lazy(known, id_in(application, e), fn -> e end))
+  end
+
+  defp id_in(artifact, e), do: SdmapSpec.Id.element_id(e.type, artifact.source, e.key)
+
+  @doc """
   Where the new elements of the `result` of a group come from, if that is a bundled JAR:
   by the links of the result to the elements `by_id` that the group has. Those of the
-  technologies `wide` stay in the application. Takes time by the size of the result.
+  technologies `wide` stay in the application. With them the `known/2` elements that
+  `by_id` has. Takes time by the size of the result and of `by_id`.
   """
   @spec origins(map(), [Element.t(), ...], %{SdmapSpec.Id.t() => Element.t()}, [String.t()]) ::
           origins()
@@ -72,11 +95,19 @@ defmodule SdmapJavaArchive.Applications do
     # One may stand for a new one, such as a gRPC service for the bean.
     behind = sources(links, Map.drop(new, Map.keys(direct)), &direct[&1])
 
+    made = MapSet.new(result.elements, & &1.id)
+
+    known =
+      for {id, e} <- by_id,
+          e.id != id and id not in made,
+          into: %{},
+          do: {id, {artifacts[e.source], e.id}}
+
     for {id, source} <- Map.merge(direct, behind),
         e = new[id],
         e.source == application.source and source != e.source,
-        into: %{},
-        do: {id, {artifacts[source], SdmapSpec.Id.element_id(e.type, source, e.key)}}
+        into: known,
+        do: {id, {artifacts[source], id_in(artifacts[source], e)}}
   end
 
   # The source that each of the elements comes from, the application's for several.
@@ -109,7 +140,7 @@ defmodule SdmapJavaArchive.Applications do
 
   @doc """
   The `result` (`elements`, `links`, `enrichments` and `diagnostics`) with its elements
-  where they come from, without those that this makes elements of the map (`by_id`).
+  where they come from, without those that this makes elements that the map has (`by_id`).
   """
   @spec settle(result, origins(), %{SdmapSpec.Id.t() => Element.t()}) :: result
         when result: map()
@@ -118,9 +149,8 @@ defmodule SdmapJavaArchive.Applications do
   def settle(result, origins, by_id) do
     elements =
       for e <- result.elements,
-          e = settled(e, origins),
-          not is_map_key(by_id, e.id),
-          do: e
+          not known?(origins[e.id], by_id),
+          do: settled(e, origins)
 
     %{
       result
@@ -130,6 +160,9 @@ defmodule SdmapJavaArchive.Applications do
         diagnostics: Enum.map(result.diagnostics, &diagnostic(&1, origins, by_id))
     }
   end
+
+  defp known?({_artifact, id}, by_id), do: is_map_key(by_id, id)
+  defp known?(nil, _by_id), do: false
 
   defp settled(element, origins) do
     case origins[element.id] do

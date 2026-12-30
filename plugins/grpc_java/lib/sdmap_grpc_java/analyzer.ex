@@ -14,6 +14,10 @@ defmodule SdmapGrpcJava.Analyzer do
   those classes, with the same limits as the artifact). It then looks at
   the artifact's own code (`SdmapGrpcJava.Code`).
 
+  An application and the JARs that only it bundles are analyzed as one
+  (`SdmapJavaArchive.Applications`): a server, a channel or an interceptor counts
+  wherever its class is, and each element is in the JAR that it comes from.
+
   Enrichments, so that framework analyzers (such as those for Spring gRPC
   or grpc-spring) can build on them without reading generated code:
 
@@ -137,7 +141,7 @@ defmodule SdmapGrpcJava.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapGrpcJava.{Code, Descriptors, Generated, Interceptions, Messages}
-  alias SdmapJavaArchive.{ClassFile, Others, Zip}
+  alias SdmapJavaArchive.{Applications, ClassFile, Others, Zip}
   alias SdmapJavaFlow.{Classes, Texts}
 
   alias SdmapSdk.{
@@ -151,6 +155,7 @@ defmodule SdmapGrpcJava.Analyzer do
   }
 
   alias SdmapSpec.Contract
+  alias SdmapSpringConfig.Values
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   # What enrichments record of a gRPC method.
@@ -227,16 +232,29 @@ defmodule SdmapGrpcJava.Analyzer do
   end
 
   defp analyze(input, limits, others) do
-    all = Map.new(input.elements, &{&1.id, &1})
-
     artifacts = for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
 
-    results =
+    jars =
       for source <- Enum.sort_by(input.sources, & &1.id),
           source.type == "jar",
           artifact = artifacts[source.id],
           artifact != nil,
-          do: analyze_artifact(artifact, input, %{limits: limits, others: others, all: all})
+          do: artifact
+
+    shared = %{
+      limits: limits,
+      others: others,
+      all: Map.new(input.elements, &{&1.id, &1}),
+      by_source: Enum.group_by(input.elements, & &1.source),
+      callers:
+        for(%{type: "calls"} = l <- input.links, do: l) |> Enum.group_by(& &1.to, & &1.from)
+    }
+
+    applications = Values.applications(jars, input.elements, input.read, limits)
+
+    results =
+      for group <- Applications.groups(jars, applications),
+          do: analyze_application(group, input, shared)
 
     elements = results |> Enum.flat_map(& &1.elements) |> Enum.sort_by(& &1.id)
     messages = for %{type: "data_type"} = e <- elements, do: e.attributes["java"]["class"]
@@ -270,36 +288,55 @@ defmodule SdmapGrpcJava.Analyzer do
 
   @empty %{elements: [], links: [], enrichments: [], diagnostics: []}
 
-  defp analyze_artifact(artifact, input, shared) do
-    source = artifact.source
+  # An application and the JARs that only it bundles as one. A bundled JAR that cannot
+  # be read is left out.
+  defp analyze_application([artifact | _] = group, input, shared) do
+    case Enum.map(group, &open(&1, input, shared.limits)) do
+      [{:ok, own} | bundled] ->
+        parts = [own | for({:ok, part} <- bundled, do: part)]
+        elements = for a <- group, do: Map.get(shared.by_source, a.source, [])
+        # Of several classes with one name the first on the classpath counts.
+        by_key = for list <- Enum.reverse(elements), e <- list, into: %{}, do: {e.key, e}
+        elements = Enum.concat(elements)
+        archive = Map.merge(shared, %{parts: parts, by_key: by_key, loc: own.loc})
+        result = build(artifact, elements, archive, input.links)
+        by_id = Map.new(elements, &{&1.id, &1})
+        result = Applications.settle(result, Applications.origins(result, group, by_id), by_id)
+        %{result | diagnostics: problems(bundled) ++ result.diagnostics}
+
+      [{:error, _} = error | _] ->
+        %{@empty | diagnostics: problems([error])}
+    end
+  end
+
+  defp problems(opened), do: for({:error, found} <- opened, d <- found, do: d)
+
+  defp open(%{source: source} = artifact, input, limits) do
     loc = %{"source" => source, "item" => "artifact"}
 
     with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
          {:ok, bytes} <- input.read.(source, "artifact"),
-         {:ok, entries, _problems} <- Zip.entries(bytes, shared.limits) do
-      archive = Map.merge(shared, %{bytes: bytes, entries: entries, prefix: prefix, loc: loc})
-      elements = Enum.filter(input.elements, &(&1.source == source))
-      build(artifact, elements, archive, input.links)
+         {:ok, entries, _problems} <- Zip.entries(bytes, limits) do
+      by_name = Map.new(entries, &{&1.name, &1})
+      {:ok, %{bytes: bytes, entries: entries, by_name: by_name, prefix: prefix, loc: loc}}
     else
       nil ->
-        @empty
+        {:error, []}
 
       {:error, reason} ->
-        %{
-          @empty
-          | diagnostics: [Diagnostic.warning(:invalid_jar, "cannot read the JAR: #{reason}", loc)]
-        }
+        {:error, [Diagnostic.warning(:invalid_jar, "cannot read the JAR: #{reason}", loc)]}
     end
   end
 
   ## Building
 
   defp build(artifact, elements, archive, existing) do
-    by_key = Map.new(elements, &{&1.key, &1})
+    by_key = archive.by_key
 
     own_classes =
       elements
       |> Enum.filter(&(&1.type == "unit" and not Map.has_key?(&1.attributes, "origin")))
+      |> Enum.uniq_by(& &1.key)
       |> Enum.sort_by(& &1.key)
 
     parsed = parse_own(own_classes, archive)
@@ -307,14 +344,20 @@ defmodule SdmapGrpcJava.Analyzer do
     {own_protos, rest} = Enum.split_with(parsed, &proto_class?/1)
     code = Enum.reject(rest, &Generated.generated?(own_generated, &1.name))
 
+    # A library that is a JAR of the group is read too, to say which services it has.
+    in_application = &match?(%{source: source} when source == artifact.source, by_key[&1])
+
     missing =
-      code
-      |> Enum.flat_map(&referenced_outers/1)
-      |> Enum.uniq()
-      |> Enum.reject(&Map.has_key?(own_generated.services, &1))
-      |> Enum.sort()
+      for class <- code,
+          outer <- referenced_outers(class),
+          not is_map_key(own_generated.services, outer) or
+            (in_application.(class.name) and not in_application.(outer)),
+          uniq: true,
+          do: outer
 
     {bundled, libraries, lib_problems} = bundled_generated(missing, archive)
+    names = MapSet.new(parsed, & &1.name)
+    bundled = Enum.reject(bundled, &(&1.name in names))
     {bundled_protos, bundled} = Enum.split_with(bundled, &proto_class?/1)
     generated = parsed |> Enum.filter(&Generated.generated?(own_generated, &1.name))
     {files, descriptor_problems} = Descriptors.read(own_protos ++ bundled_protos)
@@ -335,7 +378,7 @@ defmodule SdmapGrpcJava.Analyzer do
     # callers of all methods.
     flow =
       if applying != [] or Enum.any?(code, &Code.builds_channel?/1),
-        do: flow(own_classes, elements, existing)
+        do: flow(own_classes, elements, archive.callers)
 
     channels = Code.channels(code, by_key, fn -> texts(flow, archive) end)
 
@@ -366,7 +409,7 @@ defmodule SdmapGrpcJava.Analyzer do
         elements: elements
       })
 
-    still_missing = Enum.reject(missing, &Map.has_key?(table.services, &1))
+    still_missing = missing |> Enum.reject(&Map.has_key?(table.services, &1)) |> Enum.sort()
 
     by_id = Map.new(elements ++ operations ++ data_types, &{&1.id, &1})
     {services, represents} = SdmapSdk.Grpc.services(artifact, links, by_id, existing)
@@ -408,15 +451,19 @@ defmodule SdmapGrpcJava.Analyzer do
   # parsed; classes that cannot be read are left to the jar analyzer's
   # diagnostics.
   defp parse_own(classes, archive) do
-    names = Map.new(archive.entries, &{&1.name, &1})
-    paths = for c <- classes, do: archive.prefix <> class_path(c.key) <> ".class"
-    entries = for path <- paths, entry = names[path], entry != nil, do: entry
+    parts = Map.new(archive.parts, &{&1.loc["source"], &1})
 
-    # The processes copy what the function holds, so only the bytes.
-    jar = archive.bytes
+    # The processes copy what they get, so only the bytes.
+    found =
+      for c <- classes,
+          part = parts[c.source],
+          part != nil,
+          entry = entry(part, c),
+          entry != nil,
+          do: {part.bytes, entry}
 
     parsed =
-      SdmapSdk.Parallel.stream(entries, fn entry ->
+      SdmapSdk.Parallel.stream(found, fn {jar, entry} ->
         with {:ok, bytes} <- Zip.read(jar, entry),
              true <- :binary.match(bytes, @markers) != :nomatch,
              do: ClassFile.parse(bytes, addresses: Code.channel_targets())
@@ -426,19 +473,19 @@ defmodule SdmapGrpcJava.Analyzer do
   end
 
   # What follows objects through the artifact's methods.
-  defp flow(classes, elements, links) do
-    calls = Enum.filter(links, &(&1.type == "calls"))
-
+  defp flow(classes, elements, callers) do
     classes
     |> Classes.index(Enum.filter(elements, &(&1.type == "function")))
-    |> SdmapJavaFlow.context(Enum.group_by(calls, & &1.to, & &1.from))
+    |> SdmapJavaFlow.context(callers)
   end
 
   # The same for the targets of channels.
   defp texts(flow, archive) do
-    entries = Map.new(archive.entries, &{&1.name, &1})
-    own = &read_class(archive, entries, &1)
-    read = Others.beside(archive.others, archive.loc["source"], own)
+    read =
+      Enum.reduce(archive.parts, archive.others, fn part, others ->
+        Others.beside(others, part.loc["source"], &read_class(part, &1))
+      end)
+
     Texts.context(flow.java, archive.all, flow.callers, read)
   end
 
@@ -451,12 +498,12 @@ defmodule SdmapGrpcJava.Analyzer do
         do: method
   end
 
-  defp read_class(archive, entries, class) do
-    with %{} = entry <- entries[archive.prefix <> class_path(class.key) <> ".class"],
-         do: Zip.read(archive.bytes, entry)
+  defp read_class(part, class) do
+    with %{} = entry <- entry(part, class), do: Zip.read(part.bytes, entry)
   end
 
-  defp class_path(name), do: String.replace(name, ".", "/")
+  defp entry(part, class),
+    do: part.by_name[part.prefix <> String.replace(class.key, ".", "/") <> ".class"]
 
   defp referenced_outers(class) do
     names =
@@ -470,18 +517,19 @@ defmodule SdmapGrpcJava.Analyzer do
 
   defp bundled_generated([], _archive), do: {[], %{}, []}
 
-  defp bundled_generated(missing, archive) do
+  # Of a group only the application has libraries.
+  defp bundled_generated(missing, %{parts: [own | _], limits: limits}) do
     wanted = MapSet.new(missing)
 
     libs =
-      archive.entries
+      own.entries
       |> Enum.filter(&library_entry?/1)
       |> Enum.sort_by(& &1.name)
 
     # One library per scheduler, in their order: the result is the same.
     results =
       libs
-      |> SdmapSdk.Parallel.stream(&{&1.name, library_classes(&1, wanted, archive)})
+      |> SdmapSdk.Parallel.stream(&{&1.name, library_classes(&1, wanted, own.bytes, limits)})
       |> Enum.to_list()
 
     classes = for {_, {:ok, list}} <- results, c <- list, do: c
@@ -498,7 +546,7 @@ defmodule SdmapGrpcJava.Analyzer do
         Diagnostic.warning(
           :invalid_library,
           "cannot read the bundled library #{path}: #{reason}",
-          Map.put(archive.loc, "path", path)
+          Map.put(own.loc, "path", path)
         )
       end
 
@@ -510,9 +558,9 @@ defmodule SdmapGrpcJava.Analyzer do
       (String.starts_with?(name, "BOOT-INF/lib/") or String.starts_with?(name, "WEB-INF/lib/"))
   end
 
-  defp library_classes(lib, wanted, archive) do
-    with {:ok, bytes} <- Zip.read(archive.bytes, lib),
-         {:ok, entries, _problems} <- Zip.entries(bytes, archive.limits) do
+  defp library_classes(lib, wanted, jar, limits) do
+    with {:ok, bytes} <- Zip.read(jar, lib),
+         {:ok, entries, _problems} <- Zip.entries(bytes, limits) do
       packages = MapSet.new(wanted, &package/1)
 
       classes =
@@ -875,7 +923,7 @@ defmodule SdmapGrpcJava.Analyzer do
         uniq: true,
         do:
           SdmapSdk.Grpc.intercepts(artifact, "grpc_java", i.interceptor, to_key,
-            from: SdmapSdk.Grpc.intercept_call(artifact, i.interceptor, by_id),
+            from: SdmapSdk.Grpc.intercept_call(by_key[i.interceptor], i.interceptor, by_id),
             global: global,
             order: i.order,
             heuristic: true

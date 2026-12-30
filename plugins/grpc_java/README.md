@@ -63,6 +63,10 @@ framework injects or builds on a channel the framework provides, are
 linked by the framework's analyzer only. Where the analyzer cannot see the
 channel, it makes no link rather than one with an unknown namespace.
 
+An application and the JARs that only it bundles, if these are `jar` sources of
+the map too, are analyzed as one, so nothing depends on which class is in which
+JAR. A JAR that several applications bundle is analyzed on its own.
+
 ## Options
 
 The analyzer starts on its own after `jar` when the JAR bundles a library
