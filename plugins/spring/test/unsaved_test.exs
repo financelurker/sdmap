@@ -142,6 +142,31 @@ defmodule SdmapSpring.UnsavedTest do
     refute %{"operation" => "delete"} in operations
   end
 
+  test "a change is only possible where the code may roll the transaction back" do
+    input = callbacks_app()
+    undo = "org.springframework.transaction.TransactionStatus#setRollbackOnly()V"
+
+    # Between the start of the method and its first step.
+    rolled_back = fn %{"nodes" => nodes, "edges" => edges} = flow ->
+      at = length(nodes)
+      steps = [%{"from" => 0, "to" => at}, %{"from" => at, "to" => 1}]
+      nodes = nodes ++ [%{"kind" => "call", "method" => undo}]
+      %{flow | "nodes" => nodes, "edges" => edges ++ steps}
+    end
+
+    elements =
+      for e <- input.elements do
+        if e.type == "function" and String.contains?(e.key, "ChangeService#setter("),
+          do: update_in(e.attributes["control_flow"], rolled_back),
+          else: e
+      end
+
+    assert %{"ChangeService#setter" => {"orders", ["update"], nil, _}} = deferred(input)
+
+    assert %{"ChangeService#setter" => {"orders", ["update"], "possible", _}} =
+             deferred(%{input | elements: elements})
+  end
+
   test "of several accesses, only what happens on every way is sure" do
     node = fn kind -> %{"kind" => kind} end
     edges = &for [from, to] <- &1, do: %{"from" => from, "to" => to}

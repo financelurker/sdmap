@@ -376,7 +376,7 @@ defmodule SdmapLifecycle.Report do
     "loop" => "in a loop",
     "object" => "the map does not tell which record",
     "outside" => "code outside the map gets the object",
-    "read_only" => "in a transaction that only reads",
+    "transaction" => "in a transaction that only reads or may be rolled back",
     "recursion" => "the code calls itself",
     "rejected" => "an exception may follow, and what was written stays",
     "size" => "the code is too large to follow",

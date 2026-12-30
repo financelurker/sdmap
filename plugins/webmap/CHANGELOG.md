@@ -83,8 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Diagrams say "possible" of a write in a transaction that only reads, and the panel
-  says why.
+- Diagrams say "possible" of a write in a transaction that only reads or may be rolled
+  back, and the panel says why.
 - The sequence diagram follows a request or message that leaves the map into
   the maps that take it, as the activity does: a `ref` frame per map with that
   map's flow inside, an `alt` where one of several maps answers, a `par` where

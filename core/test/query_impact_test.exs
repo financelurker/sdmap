@@ -391,7 +391,9 @@ defmodule SdmapCore.QueryImpactTest do
     assert "writes orders via save(String) (possible)" in flat(r.downstream)
     assert "writes inventory via take(String)" in flat(r.downstream)
     write = Enum.find(r.downstream, &(&1.element.name == "orders"))
-    assert SdmapReach.stored(write.link) == "in a transaction that only reads"
+
+    assert SdmapReach.stored(write.link) ==
+             "in a transaction that only reads or may be rolled back"
 
     # The method itself does not say so.
     {:ok, r} = Query.impact(elements, links, save.key, [])

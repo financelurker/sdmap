@@ -4,7 +4,8 @@
 defmodule SdmapSpring.Transactions do
   @moduledoc """
   In which transactions the methods run: in one that writes (`:writes`), in one
-  that only reads (`:reads`, `@Transactional(readOnly = true)`), or outside of
+  that only reads (`:reads`, `@Transactional(readOnly = true)`), in one that
+  writes but that its code may roll back (`:undone`, `setRollbackOnly()`), or outside of
   one (`:none`), in an HTTP request for which JPA keeps the loaded objects until
   its end (`:request`, Spring Boot's `spring.jpa.open-in-view`).
 
@@ -23,10 +24,18 @@ defmodule SdmapSpring.Transactions do
 
   Here `save` runs, but its write may be lost. As others may call `save` in a
   transaction that writes, the call has the mark, not the write.
+
+  The same holds where the code rolls its transaction back without an exception:
+
+      @Transactional
+      void check(Order o) { orders.save(o); if (bad(o)) status().setRollbackOnly(); }
+
+  The method that calls `setRollbackOnly`, and each that leads to it in the same
+  transaction, may do so.
   """
 
   alias SdmapJavaFlow.Classes
-  alias SdmapReach.CalleesFirst
+  alias SdmapReach.{CalleesFirst, Origins}
   alias SdmapSdk.{Aspect, ControlFlow, Element, Link}
   alias SdmapSdk.Aspect.Index
   alias SdmapSpring.Java
@@ -34,8 +43,14 @@ defmodule SdmapSpring.Transactions do
   @begins ~r/^(jakarta|javax)\.persistence\.EntityTransaction#begin|TransactionManager#getTransaction\(/
   @templates ~r/^org\.springframework\.transaction\.support\.Transaction(Template|Operations)#/
   @read_only ~r/^org\.springframework\.transaction\.support\.\w+#setReadOnly\(/
+  @undoes ~r/^(org\.springframework\.transaction\.(support\.)?\w*Transaction(Status|Execution)|(jakarta|javax)\.(persistence\.EntityTransaction|transaction\.(UserTransaction|TransactionManager|Transaction)))#setRollbackOnly\(/
 
-  @enforce_keys [:settings, :calls, :states, :callers, :writing]
+  # The states in which a write may be lost.
+  @lossy [:reads, :undone]
+  # The propagations that leave the transaction of the caller.
+  @apart ~w(requires_new not_supported never)
+
+  @enforce_keys [:settings, :calls, :states, :callers, :writing, :undone]
   defstruct @enforce_keys
 
   @typedoc """
@@ -43,17 +58,19 @@ defmodule SdmapSpring.Transactions do
   they call, and the `states` that they run in. For a request outside of a
   transaction, `callers` has by each method and call what leads to it, and
   `writing` the methods and the calls that lead to a transaction that writes.
+  `undone` are the methods that may mark the transaction they run in to be rolled back.
   """
   @type t :: %__MODULE__{
           settings: settings(),
           calls: %{String.t() => %{String.t() => call()}},
           states: %{(String.t() | call()) => [state()]},
           callers: %{(String.t() | call()) => [String.t() | call()]},
-          writing: MapSet.t(String.t() | call())
+          writing: MapSet.t(String.t() | call()),
+          undone: %{String.t() => true}
         }
 
   @type settings :: %{String.t() => [map()]}
-  @type state :: :writes | :reads | :none | :request
+  @type state :: :writes | :undone | :reads | :none | :request
 
   # The methods that a call may run, by the class of the object, and how. Many
   # calls share one, so that the work does not grow with calls times methods.
@@ -84,14 +101,15 @@ defmodule SdmapSpring.Transactions do
 
   @doc """
   The transactions of the methods. `links` are those of the map so far,
-  `settings` those of the transactional methods (`settings/2`), `requested` the
-  ids of the methods that requests run with `:request`, `injected` the beans in
-  the fields (`SdmapSpring.Injection.in_fields/2`). What the callers of a
-  method, and theirs, hand down to it is passed on once for each of the four
+  `settings` those of the transactional methods (`settings/2`), `in_code` what
+  methods do themselves (`in_code/1`), `requested` the ids of the methods that
+  requests run with `:request`, `injected` the beans in the fields
+  (`SdmapSpring.Injection.in_fields/2`). What the callers of a
+  method, and theirs, hand down to it is passed on once for each of the five
   states, so this is linear in the calls and in what the called methods may run.
   """
-  @spec new(Java.t(), [Link.t()], settings(), MapSet.t(String.t()), Classes.in_fields()) :: t()
-  def new(java, links, settings, requested \\ MapSet.new(), injected \\ %{}) do
+  @spec new(Java.t(), [Link.t()], settings(), in_code(), MapSet.t(), Classes.in_fields()) :: t()
+  def new(java, links, settings, in_code, requested \\ MapSet.new(), injected \\ %{}) do
     methods = for {_, methods} <- java.methods_of, m <- methods, into: %{}, do: {m.id, m}
 
     calls =
@@ -103,21 +121,24 @@ defmodule SdmapSpring.Transactions do
     run = for {_, called} <- calls, {_, call} <- called, uniq: true, do: call
     called = for {run, _how} <- run, id <- run, into: MapSet.new(), do: id
 
-    start =
-      for {id, method} <- methods,
-          outside = if(id in requested, do: :request, else: :none),
-          state <- alone(settings[id], id in called, method, outside),
-          do: {id, state}
+    undone = undone(in_code, calls, settings)
 
-    states = spread(Enum.sort(start), calls, settings, %{})
-    {callers, writing} = requests(states, calls, settings)
+    start =
+      for {id, _method} <- methods,
+          outside = if(id in requested, do: :request, else: :none),
+          state <- alone(settings[id], id in called, in_code[{:begins, id}], outside),
+          do: {id, undo(state, is_map_key(undone, id))}
+
+    states = spread(Enum.sort(start), {calls, undone}, settings, %{})
+    {callers, writing} = requests(states, {calls, undone}, settings)
 
     %__MODULE__{
       settings: settings,
       calls: calls,
       states: states,
       callers: callers,
-      writing: writing
+      writing: writing,
+      undone: undone
     }
   end
 
@@ -131,7 +152,7 @@ defmodule SdmapSpring.Transactions do
           reduce: %{},
           do: (callers -> Map.update(callers, to, [at], &[at | &1]))
 
-    begin = for {at, next} <- steps, List.keymember?(next, :writes, 1), do: at
+    begin = for {at, next} <- steps, Enum.any?(next, &(elem(&1, 1) in [:writes, :undone])), do: at
     groups = CalleesFirst.order(begin, callers)
     {callers, for({group, _} <- groups, at <- group, into: MapSet.new(), do: at)}
   end
@@ -156,7 +177,7 @@ defmodule SdmapSpring.Transactions do
   def own?(transactions, method) do
     Enum.any?(
       Map.get(transactions.settings, method.id, []),
-      &(&1["propagation"] in ~w(requires_new not_supported never))
+      &(&1["propagation"] in @apart)
     )
   end
 
@@ -164,8 +185,8 @@ defmodule SdmapSpring.Transactions do
   The `writes` links and, of the `links` of the map, the calls of methods that
   write to relational tables (`SdmapReach.losable?/2`, among `elements`), where
   they get `persists: possible`: the first if the method only runs in
-  transactions that only read, the others if a method that they may run may do
-  so there.
+  transactions that only read or may be rolled back, the others if a method that
+  they may run may do so there.
   """
   @spec unstored(t(), [Link.t()], [Link.t()], [Element.t()]) :: {[Link.t()], [Link.t()]}
   def unstored(transactions, writes, links, elements) do
@@ -182,10 +203,7 @@ defmodule SdmapSpring.Transactions do
 
     reading =
       for {{run, how}, states} = one <- reading,
-          Enum.any?(
-            run,
-            &(&1 in writing and :reads in ran(how, transactions.settings[&1], states))
-          ),
+          Enum.any?(run, &(&1 in writing and loses?(transactions, &1, how, states))),
           into: MapSet.new(),
           do: one
 
@@ -195,33 +213,68 @@ defmodule SdmapSpring.Transactions do
           {call, Map.get(transactions.states, from)} in reading,
           do: possible(link)
 
-    lost? = &(losable?.(&1) and transactions.states[&1.from] == [:reads])
+    lost? = &(losable?.(&1) and Map.get(transactions.states, &1.from, [:none]) -- @lossy == [])
     calls = Enum.sort_by(calls, &Link.sort_key/1)
     {Enum.map(writes, &if(lost?.(&1), do: possible(&1), else: &1)), calls}
   end
 
-  defp ran(how, settings, states), do: Enum.flat_map(states, &handed(how, settings, &1))
+  # Whether a method called so from one of some states may lose what it writes.
+  defp loses?(%{settings: settings, undone: undone}, id, how, states) do
+    states
+    |> Enum.flat_map(&handed(how, settings[id], &1))
+    |> Enum.any?(&(undo(&1, is_map_key(undone, id)) in @lossy))
+  end
+
+  # The state of a method where what it begins may be rolled back by its code. A
+  # transaction of the caller is so already.
+  defp undo(:writes, true), do: :undone
+  defp undo(state, _undone?), do: state
+
+  # The methods that may mark the transaction which they run in: those that do it
+  # themselves, and those that call one which has none of its own.
+  defp undone(in_code, calls, settings) do
+    marks = for {{:undoes, id}, _} <- in_code, do: id
+
+    callers =
+      for {from, called} <- calls,
+          marks != [],
+          {_, {run, how}} <- called,
+          to <- run,
+          how != :proxy or not Enum.any?(settings[to] || [], &(&1["propagation"] in @apart)),
+          reduce: %{},
+          do: (callers -> Map.update(callers, to, [from], &[from | &1]))
+
+    Origins.leading(marks, callers)
+  end
 
   defp possible(link), do: %{link | attributes: Map.put(link.attributes, "persists", "possible")}
 
   # The state of a method that something outside of the map calls. One that is
   # transactional may always be called from there.
-  defp alone([_ | _] = settings, _called?, _method, outside),
+  defp alone([_ | _] = settings, _called?, _begins?, outside),
     do: handed(:proxy, settings, outside)
 
-  defp alone(nil, called?, method, outside) do
+  defp alone(nil, called?, begins?, outside) do
     cond do
-      begins?(method) -> [:writes, outside]
+      begins? -> [:writes, outside]
       called? and outside == :none -> []
       true -> [outside]
     end
   end
 
-  defp begins?(method) do
-    Enum.any?(
-      ControlFlow.nodes(method.attributes["control_flow"]),
-      &(is_binary(&1["method"]) and &1["method"] =~ @begins)
-    )
+  @typedoc "The methods, by id, whose code begins a transaction or rolls back the one it runs in."
+  @type in_code :: %{{:begins | :undoes, String.t()} => true}
+
+  @doc "Which of the elements of a map do so: found once, not for each artifact."
+  @spec in_code([Element.t()]) :: in_code()
+  def in_code(elements) do
+    for %{id: id, attributes: %{"control_flow" => flow}} <- elements,
+        {what, which} <- [begins: @begins, undoes: @undoes],
+        calls? = &(is_binary(&1["method"]) and &1["method"] =~ which),
+        # Which nodes run is asked only of the few flows with such a call.
+        Enum.any?(flow["nodes"] || [], calls?) and Enum.any?(ControlFlow.nodes(flow), calls?),
+        into: %{},
+        do: {{what, id}, true}
   end
 
   # What a call of a transactional method makes of the caller's state.
@@ -250,14 +303,20 @@ defmodule SdmapSpring.Transactions do
     end
   end
 
-  defp next({run, how}, state, _calls, settings),
-    do: for(to <- run, state <- handed(how, settings[to], state), do: {to, state})
+  defp next({run, how}, state, {_calls, undone}, settings) do
+    for to <- run,
+        state <- handed(how, settings[to], state),
+        do: {to, undo(state, is_map_key(undone, to))}
+  end
 
-  defp next(id, state, calls, _settings),
+  defp next(id, state, {calls, _undone}, _settings),
     do: for({_to, call} <- Map.get(calls, id, %{}), do: {call, state})
 
   defp handed({:template, states}, _settings, _state), do: states
-  defp handed(:unknown, _settings, outer) when outer in [:writes, :request], do: [outer, :none]
+
+  defp handed(:unknown, _settings, outer) when outer in [:writes, :undone, :request],
+    do: [outer, :none]
+
   defp handed(:proxy, [_ | _] = settings, state), do: Enum.flat_map(settings, &within(&1, state))
   defp handed(_how, _settings, state), do: [state]
 

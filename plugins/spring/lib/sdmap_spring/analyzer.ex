@@ -445,6 +445,7 @@ defmodule SdmapSpring.Analyzer do
     settings = for %{settings: s} <- read, one <- s, into: %{}, do: one
     requested = for %{requested: ids} <- read, id <- ids, into: MapSet.new(), do: id
     injected = for %{injected: i} <- read, one <- i, into: %{}, do: one
+    in_code = Transactions.in_code(input.elements)
     by_id = Map.new(input.elements, &{&1.id, &1})
     links = Map.new(read, &{&1.source, &1.links})
     daos = Map.new(read, &{&1.source, &1.daos})
@@ -465,7 +466,7 @@ defmodule SdmapSpring.Analyzer do
       |> Enum.zip(through)
       |> Parallel.stream(fn {group, {through, ambiguous}} ->
         java = %{Java.of(base, group) | by_id: by_id}
-        transactions = Transactions.new(java, input.links, settings, requested, injected)
+        transactions = Transactions.new(java, input.links, settings, in_code, requested, injected)
 
         {unsaved, unsettled} =
           Unsaved.writes(java, Java.classes(java), input.links, transactions, input.elements)

@@ -26,7 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The CLI bundles the analyzer `java_external`: every output names the calls of
   libraries whose effects are not known, such as a cloud storage or a payment provider.
 - `query impact`, `path` and `chain` and the sequence diagrams say `possible` and "in a
-  transaction that only reads" of a write that may not be stored for this reason.
+  transaction that only reads or may be rolled back" of a write that may not be stored for
+  this reason.
 - `query similar` and `diagram structure --similar` name the structures of
   the user's other maps that hold the same data: a class that a call, an
   endpoint or a message carries pairs with the class that the contract it

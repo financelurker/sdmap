@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `impact/4`, `path/5` and `chain/4` follow the attribute `uses` of the link of an entry.
 - `impact/4`, `path/5` and `chain/4` say of a write that it is only possible if the
-  code makes it in a transaction that only reads (`persists`).
+  code makes it in a transaction that only reads or may be rolled back (`persists`).
 - What analyzers report about the application stands in the map at the element that
   it is about (`diagnostics`), such as a method whose file access has a path that
   only the running code knows. `impact/4` and `path/5` give the elements on the way

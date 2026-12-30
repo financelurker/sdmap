@@ -62,7 +62,7 @@ defmodule SdmapSpring.TransactionsTest do
     states = fn injected ->
       java = Java.of(Java.base(elements), artifact)
       links = [link("calls", "Use#go()V", "Store#save()V")]
-      transactions = Transactions.new(java, links, %{}, MapSet.new(["Use#go()V"]), injected)
+      transactions = Transactions.new(java, links, %{}, %{}, MapSet.new(["Use#go()V"]), injected)
 
       for %{key: key} = m <- elements,
           key in ["A#save()V", "B#save()V"],
@@ -73,6 +73,104 @@ defmodule SdmapSpring.TransactionsTest do
     # Where not all are known, any may be there.
     assert states.(%{{"Use", "store"} => {["A"], false}}) == [[:request], [:request]]
     assert states.(%{}) == [[:request], [:request]]
+  end
+
+  # The methods whose writes may not be stored, and how many calls have the mark:
+  # `calls` are those between methods, `undoing` those that roll back, `settings` those
+  # that are transactional, and `writing` those that write.
+  defp marked(
+         calls,
+         undoing,
+         settings,
+         writing,
+         by \\ "org.springframework.transaction.TransactionStatus"
+       ) do
+    artifact = element("artifact", "artifact", nil, %{})
+    undo = by <> "#setRollbackOnly()V"
+    key = &"C#{&1}#m()V"
+
+    called = Enum.group_by(calls, &elem(&1, 0), &key.(elem(&1, 1)))
+    undoes = Map.new(undoing, &{&1, [undo]})
+
+    names = Enum.uniq(Enum.flat_map(calls, &Tuple.to_list/1) ++ undoing ++ Map.keys(settings))
+
+    elements =
+      for name <- names,
+          all = Map.get(called, name, []) ++ Map.get(undoes, name, []),
+          nodes = for(m <- all, do: %{"kind" => "call", "method" => m}),
+          class = %{"kind" => "class", "access" => []},
+          e <- [
+            element("unit", "C#{name}", "artifact", class),
+            element("function", key.(name), "C#{name}", %{"control_flow" => %{"nodes" => nodes}})
+          ],
+          do: e
+
+    java = Java.of(Java.base([artifact | elements]), artifact)
+    transaction = Aspect.id(artifact, "spring", "transaction")
+
+    aspects =
+      for {name, setting} <- settings,
+          do: link("intercepts", transaction, key.(name), %{"transaction" => setting})
+
+    links = for {from, to} <- calls, do: link("calls", key.(from), key.(to))
+    writes = for name <- writing, do: link("writes", key.(name), "t")
+    table = element("dataset", "t", nil, %{"contract" => %{"technology" => "sql"}})
+
+    transactions =
+      Transactions.new(
+        java,
+        links,
+        Transactions.settings(java, aspects),
+        Transactions.in_code(elements)
+      )
+
+    {writes, calls} = Transactions.unstored(transactions, writes, links, [table])
+    {for(%{attributes: %{"persists" => _}} = w <- writes, do: w.from), length(calls)}
+  end
+
+  test "a write may not be stored where the code rolls its transaction back" do
+    begins = %{"A" => %{}}
+    assert marked([], [], begins, ["A"]) == {[], 0}
+    assert marked([], ["A"], begins, ["A"]) == {["CA#m()V"], 0}
+    # Also where a method that it calls does so, and in one that it calls.
+    calls = [{"A", "Undo"}, {"A", "Store"}]
+    assert marked(calls, ["Undo"], begins, ["A", "Store"]) == {["CA#m()V", "CStore#m()V"], 1}
+    assert marked(calls, [], begins, ["A", "Store"]) == {[], 0}
+    # Without a transaction, there is none to roll back.
+    assert marked([], ["A"], %{}, ["A"]) == {[], 0}
+  end
+
+  test "Spring, JPA and JTA roll a transaction back" do
+    marked = &marked([], ["A"], %{"A" => %{}}, ["A"], &1)
+
+    for class <- ~w(org.springframework.transaction.TransactionExecution
+                    org.springframework.transaction.support.AbstractTransactionStatus
+                    org.springframework.transaction.support.DefaultTransactionStatus
+                    jakarta.persistence.EntityTransaction javax.transaction.UserTransaction
+                    jakarta.transaction.TransactionManager jakarta.transaction.Transaction),
+        do: assert({class, marked.(class)} == {class, {["CA#m()V"], 0}})
+
+    assert marked.("shop.Transaction") == {[], 0}
+  end
+
+  test "a transaction of its own that is rolled back leaves the one round it" do
+    calls = [{"A", "Own"}]
+    settings = %{"A" => %{}, "Own" => %{"propagation" => "requires_new"}}
+    assert marked(calls, ["Own"], settings, ["A", "Own"]) == {["COwn#m()V"], 1}
+    assert marked(calls, ["A"], settings, ["A", "Own"]) == {["CA#m()V"], 0}
+  end
+
+  test "the work grows with the methods that a rollback leads through" do
+    calls = fn n ->
+      chain = for i <- 1..n, do: {"#{i}", "#{i + 1}"}
+      undoing = for i <- 1..n//2, do: "#{i}"
+
+      SdmapTest.CallCount.total([Transactions, Enum, Map, MapSet, :lists, :maps], fn ->
+        assert {_, ^n} = marked(chain, undoing, %{"1" => %{}}, for(i <- 1..(n + 1), do: "#{i}"))
+      end)
+    end
+
+    assert calls.(400) / calls.(200) < 2.2
   end
 
   test "the work grows with the callers and the implementations of a method" do
@@ -121,7 +219,14 @@ defmodule SdmapSpring.TransactionsTest do
       SdmapTest.CallCount.total(
         [Transactions, SdmapJavaFlow.Classes, Enum, Map, MapSet, :lists, :maps],
         fn ->
-          transactions = Transactions.new(java, links, Transactions.settings(java, aspects))
+          transactions =
+            Transactions.new(
+              java,
+              links,
+              Transactions.settings(java, aspects),
+              Transactions.in_code(elements)
+            )
+
           assert {writes, calls} = Transactions.unstored(transactions, writes, links, [table])
           assert length(calls) == div(n, 2)
           refute Enum.any?(writes, &Map.has_key?(&1.attributes, "persists"))
@@ -147,12 +252,12 @@ defmodule SdmapSpring.TransactionsTest do
 
       SdmapTest.CallCount.total([Transactions, SdmapReach.CalleesFirst, Enum, Map, MapSet], fn ->
         transactions =
-          Transactions.new(java, links, Transactions.settings(java, aspects), requested)
+          Transactions.new(java, links, Transactions.settings(java, aspects), %{}, requested)
 
         assert Transactions.writing(transactions, hd(methods)) == [key.(1)]
         assert Transactions.of(transactions, List.last(methods)) == [:writes]
 
-        assert Transactions.new(java, links, Transactions.settings(java, aspects)).writing ==
+        assert Transactions.new(java, links, Transactions.settings(java, aspects), %{}).writing ==
                  MapSet.new()
       end)
     end
