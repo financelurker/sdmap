@@ -54,3 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mechanism: pipeline`, `phase: around` and `binding`, so chains follow
   the interceptor's code.
 - Interceptor `intercepts` links carry `stage: transport`.
+
+### Fixed
+
+- Services in a JAR that an application bundles have the application's name.

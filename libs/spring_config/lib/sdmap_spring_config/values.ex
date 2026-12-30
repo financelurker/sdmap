@@ -36,11 +36,21 @@ defmodule SdmapSpringConfig.Values do
   """
 
   alias SdmapJavaArchive.{Properties, Zip}
+  alias SdmapSdk.Element
   alias SdmapSpec.{ConfigValue, Contract}
   alias SdmapSpringConfig, as: Config
   alias SdmapSpringConfig.Yaml
 
   @max_depth 8
+
+  @typedoc "A configuration file: its path below the classpath root, its entry and its content."
+  @type file :: %{path: String.t(), entry: String.t(), content: binary()}
+
+  @typedoc "An application that bundles a module: its source and its configuration files."
+  @type application :: {String.t(), [file()]}
+
+  @typedoc "A profile of one of the applications whose configuration it is."
+  @type profile :: String.t() | {pos_integer(), String.t()}
 
   @typedoc "Where a value came from: its key, file (the entry in the artifact) and profile."
   @type source :: %{key: String.t(), file: String.t(), profile: String.t()}
@@ -63,8 +73,8 @@ defmodule SdmapSpringConfig.Values do
   file, and each secret key's shape and file.
   """
   @opaque t :: %{
-            values: %{String.t() => %{String.t() => {String.t(), String.t()}}},
-            secrets: %{String.t() => %{String.t() => {secret(), String.t()}}}
+            values: %{profile() => %{String.t() => {String.t(), String.t()}}},
+            secrets: %{profile() => %{String.t() => {secret(), String.t()}}}
           }
 
   @doc """
@@ -72,7 +82,7 @@ defmodule SdmapSpringConfig.Values do
   relative to the classpath root, its `entry` in the artifact and its
   `content`.
   """
-  @spec read([%{path: String.t(), entry: String.t(), content: binary()}]) :: t()
+  @spec read([file()]) :: t()
   def read(files) do
     layers =
       for f <- files,
@@ -107,40 +117,146 @@ defmodule SdmapSpringConfig.Values do
 
   @doc """
   Reads the configuration files of an archive: those among its `entries`
-  below the classpath root `root` (`SdmapJavaArchive.Zip.classpath_root/1`).
+  below the classpath root `root` (`SdmapJavaArchive.Zip.classpath_root/1`),
+  as the `applications` that bundle it use them (`bundled/2`).
   """
-  @spec read_archive(binary(), [Zip.entry()], String.t()) :: t()
-  def read_archive(bytes, entries, root) do
-    files =
-      for e <- entries,
-          String.starts_with?(e.name, root),
-          path = String.replace_prefix(e.name, root, ""),
-          Config.config_file(path) != :error,
-          {:ok, content} <- [Zip.read(bytes, e)],
-          do: %{path: path, entry: e.name, content: content}
+  @spec read_archive(binary(), [Zip.entry()], String.t(), [application()]) :: t()
+  def read_archive(bytes, entries, root, applications \\ []),
+    do: bytes |> files(entries, root) |> bundled(applications)
 
-    read(files)
+  defp files(bytes, entries, root) do
+    for e <- entries,
+        String.starts_with?(e.name, root),
+        path = String.replace_prefix(e.name, root, ""),
+        Config.config_file(path) != :error,
+        {:ok, content} <- [Zip.read(bytes, e)],
+        do: %{path: path, entry: e.name, content: content}
   end
 
   @doc """
+  The applications that bundle each of the `artifacts`, by the source of the
+  artifact, as `SdmapSql.homes/2` finds them among the `elements`: those that
+  `read` can read (`SdmapSdk.Analyzer`), sorted by source. An artifact without
+  one is missing. Each application is read once.
+  """
+  @spec applications(
+          [Element.t()],
+          [Element.t()],
+          (String.t(), String.t() -> {:ok, binary()} | {:error, term()}),
+          Zip.limits()
+        ) :: %{String.t() => [application()]}
+  def applications(artifacts, elements, read, limits \\ Zip.default_limits()) do
+    hosts = for %{type: "artifact"} = e <- elements, into: %{}, do: {e.id, e}
+
+    libraries =
+      for(%{type: "library"} = e <- elements, name <- names(e), do: {name, e})
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    bundled =
+      for artifact <- artifacts,
+          same = artifact |> names() |> Enum.flat_map(&Map.get(libraries, &1, [])),
+          {home, _namespace} <- SdmapSql.homes(artifact, with_parents(same, hosts)),
+          home.source != artifact.source,
+          uniq: true,
+          do: {artifact.source, home}
+
+    files =
+      for home <- bundled |> Enum.map(&elem(&1, 1)) |> Enum.uniq_by(& &1.source),
+          layout = home.attributes["layout"],
+          {:ok, files} <- [
+            artifact_files(layout, fn -> read.(home.source, "artifact") end, limits)
+          ],
+          into: %{},
+          do: {home.source, files}
+
+    for({source, home} <- bundled, is_map_key(files, home.source), do: {source, home.source})
+    |> Enum.sort()
+    |> Enum.group_by(&elem(&1, 0), &{elem(&1, 1), files[elem(&1, 1)]})
+  end
+
+  # What `SdmapSql.homes/2` knows an artifact or a library by.
+  defp names(%{attributes: attributes}) do
+    for name <- [attributes["sha256"], {attributes["group"], attributes["artifact"]}],
+        name not in [nil, {nil, nil}],
+        do: name
+  end
+
+  defp with_parents(libraries, hosts),
+    do: Enum.flat_map(libraries, &[&1 | List.wrap(hosts[&1.parent])])
+
+  @doc """
+  The configuration that a module with the configuration files `own` runs
+  with: that of the `applications` that bundle it (`applications/4`), or its own
+  without one. A file of the application hides
+  the module's file of the same path, since Spring Boot reads the first on
+  the classpath.
+
+  The profiles of a further application are profiles of their own
+  (`profiles/1`), named as in its files (`profile_name/1`).
+  """
+  @spec bundled([file()], [application()]) :: t()
+  def bundled(own, []), do: read(own)
+
+  def bundled(own, applications) do
+    applications
+    |> Enum.map(fn {_source, files} = application ->
+      read(files ++ used(own, [application]))
+    end)
+    |> Enum.uniq()
+    |> Enum.with_index(fn
+      config, 0 -> config
+      config, i -> Map.new(config, fn {part, maps} -> {part, renamed(maps, i)} end)
+    end)
+    |> Enum.reduce(&Map.merge(&2, &1, fn _part, a, b -> Map.merge(a, b) end))
+  end
+
+  @doc "Those of the files `own` of a module that one of the `applications` does not hide."
+  @spec used([file()], [application()]) :: [file()]
+  def used(own, []), do: own
+
+  def used(own, applications) do
+    paths = for {_source, files} <- applications, do: MapSet.new(files, & &1.path)
+    Enum.reject(own, fn file -> Enum.all?(paths, &(file.path in &1)) end)
+  end
+
+  defp renamed(maps, i),
+    do:
+      maps |> Map.put_new("default", %{}) |> Map.new(fn {profile, map} -> {{i, profile}, map} end)
+
+  @doc "The name of a profile of `profiles/1` in the files."
+  @spec profile_name(profile()) :: String.t()
+  def profile_name({_application, name}), do: name
+  def profile_name(name), do: name
+
+  defp without_profile({application, _name}), do: {application, "default"}
+  defp without_profile(_name), do: "default"
+
+  @doc """
   Reads the configuration files of an artifact with the layout `layout`,
-  whose bytes `read` gives. An EAR has none of its own.
+  whose bytes `read` gives, as the `applications` that bundle it use them
+  (`bundled/2`). An EAR has none of its own.
   """
   @spec read_artifact(
           String.t() | nil,
           (-> {:ok, binary()} | {:error, reason}),
-          Zip.limits()
+          Zip.limits(),
+          [application()]
         ) :: {:ok, t()} | {:error, reason | term()}
         when reason: term()
-  def read_artifact(layout, read, limits) do
+  def read_artifact(layout, read, limits, applications \\ []) do
+    with {:ok, files} <- artifact_files(layout, read, limits),
+         do: {:ok, bundled(files, applications)}
+  end
+
+  defp artifact_files(layout, read, limits) do
     case Zip.classpath_root(layout) do
       nil ->
-        {:ok, read([])}
+        {:ok, []}
 
       root ->
         with {:ok, bytes} <- read.(),
              {:ok, entries, _problems} <- Zip.entries(bytes, limits),
-             do: {:ok, read_archive(bytes, entries, root)}
+             do: {:ok, files(bytes, entries, root)}
     end
   end
 
@@ -202,7 +318,7 @@ defmodule SdmapSpringConfig.Values do
   The profiles of the configuration: `default` first, then the others by
   name.
   """
-  @spec profiles(t()) :: [String.t()]
+  @spec profiles(t()) :: [profile()]
   def profiles(config) do
     others = Map.keys(config.values) ++ Map.keys(config.secrets)
     ["default" | others |> Enum.uniq() |> Enum.reject(&(&1 == "default")) |> Enum.sort()]
@@ -213,10 +329,11 @@ defmodule SdmapSpringConfig.Values do
   with the file that gives it, or `:error` if neither gives it. Only the
   shape is kept, never the value.
   """
-  @spec secret(t(), String.t(), String.t()) :: {:ok, secret(), String.t()} | :error
+  @spec secret(t(), profile(), String.t()) :: {:ok, secret(), String.t()} | :error
   def secret(config, profile, key) do
     with :error <- fetch_secret(config, profile, key) do
-      if profile == "default", do: :error, else: fetch_secret(config, "default", key)
+      base = without_profile(profile)
+      if profile == base, do: :error, else: fetch_secret(config, base, key)
     end
   end
 
@@ -231,7 +348,7 @@ defmodule SdmapSpringConfig.Values do
   The secret keys of the configuration, sorted, each with its profiles'
   shapes and files: `{key, profile, shape, file}`.
   """
-  @spec secrets(t()) :: [{String.t(), String.t(), secret(), String.t()}]
+  @spec secrets(t()) :: [{String.t(), profile(), secret(), String.t()}]
   def secrets(config) do
     entries =
       for {profile, keys} <- config.secrets,
@@ -245,10 +362,10 @@ defmodule SdmapSpringConfig.Values do
   The keys with a value in `profile` or `default`, each with its value,
   sorted by key: what a profile uses. Secret keys are not among them.
   """
-  @spec effective(t(), String.t()) :: [{String.t(), String.t()}]
+  @spec effective(t(), profile()) :: [{String.t(), String.t()}]
   def effective(config, profile) do
-    default = Map.get(config.values, "default", %{})
-    own = if profile == "default", do: %{}, else: Map.get(config.values, profile, %{})
+    default = Map.get(config.values, without_profile(profile), %{})
+    own = Map.get(config.values, profile, %{})
 
     default
     |> Map.merge(own)
@@ -260,7 +377,7 @@ defmodule SdmapSpringConfig.Values do
   The value of `key` in `profile` or `default`, for the analysis only.
   Secret keys have none.
   """
-  @spec lookup_value(t(), String.t(), String.t()) :: {:ok, String.t()} | :error
+  @spec lookup_value(t(), profile(), String.t()) :: {:ok, String.t()} | :error
   def lookup_value(config, profile, key) do
     case lookup(config, profile, key) do
       {:ok, value, _source} -> {:ok, value}
@@ -309,7 +426,7 @@ defmodule SdmapSpringConfig.Values do
   Resolves the placeholders in `text` for one profile, as `resolve/2`
   does for each: `{:ok, value, sources}` or `{:error, reason}`.
   """
-  @spec resolve_profile(t(), String.t(), String.t()) ::
+  @spec resolve_profile(t(), profile(), String.t()) ::
           {:ok, String.t(), [source()]} | {:error, term()}
   def resolve_profile(config, profile, text) do
     with {:ok, value, sources} <- resolve_in(config, profile, text, [], 0),
@@ -321,7 +438,7 @@ defmodule SdmapSpringConfig.Values do
   name (`spring.application.name`), with the sources it was resolved from;
   `{nil, []}` if it has none.
   """
-  @spec namespace(t(), String.t()) :: {String.t() | nil, [source()]}
+  @spec namespace(t(), profile()) :: {String.t() | nil, [source()]}
   def namespace(config, profile) do
     case resolve_profile(config, profile, "${spring.application.name}") do
       {:ok, name, sources} -> {Contract.namespace(String.trim(name)), sources}
@@ -360,7 +477,7 @@ defmodule SdmapSpringConfig.Values do
     |> Enum.flat_map(fn profile ->
       case fun.(profile) do
         {:ok, value, sources} ->
-          [%{value: value, profile: profile, sources: sort_sources(sources)}]
+          [%{value: value, profile: profile_name(profile), sources: sort_sources(sources)}]
 
         _ ->
           []
@@ -374,14 +491,18 @@ defmodule SdmapSpringConfig.Values do
 
   defp lookup(config, profile, key) do
     with :error <- fetch(config, profile, key) do
-      if profile == "default", do: :error, else: fetch(config, "default", key)
+      base = without_profile(profile)
+      if profile == base, do: :error, else: fetch(config, base, key)
     end
   end
 
   defp fetch(config, profile, key) do
     case config.values |> Map.get(profile, %{}) |> Map.fetch(key) do
-      {:ok, {value, file}} -> {:ok, value, %{key: key, file: file, profile: profile}}
-      :error -> :error
+      {:ok, {value, file}} ->
+        {:ok, value, %{key: key, file: file, profile: profile_name(profile)}}
+
+      :error ->
+        :error
     end
   end
 

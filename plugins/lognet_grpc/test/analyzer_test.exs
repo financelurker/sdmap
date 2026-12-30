@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../libs/spring_config/test/support/bundling.ex", __DIR__)
+
 defmodule SdmapLognetGrpc.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -312,5 +314,26 @@ defmodule SdmapLognetGrpc.AnalyzerTest do
     for op <- operations, role <- ["request", "response"] do
       assert {op, role, "data_type"} in carried
     end
+  end
+
+  test "the services of a module have the names of the applications that bundle it" do
+    files = &%{"application.yml" => "spring.application.name: #{&1}\n"}
+
+    input =
+      SdmapTest.Bundling.in_applications(input(), %{
+        "bill" => files.("bill"),
+        "shop" => files.("shop")
+      })
+
+    names =
+      for {"GreeterService.sayHello", _, operation} <- uses(input, analyze(input)), do: operation
+
+    method = "io.sdmap.greeter.v1.Greeter/SayHello"
+
+    assert [
+             "grpc bill " <> ^method,
+             "grpc greeter-lognet-eu " <> ^method,
+             "grpc shop " <> ^method
+           ] = names
   end
 end

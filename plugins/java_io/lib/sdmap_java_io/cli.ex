@@ -80,7 +80,7 @@ defmodule SdmapJavaIo.Cli do
     do: ["config_source:argument", "exposes:cli", "operation:cli", "requires:argument"]
 
   @impl true
-  def reads, do: ["artifact", "calls", "function", "unit"]
+  def reads, do: ["artifact", "calls", "function", "library", "unit"]
 
   @doc "Applies if a class or method has an annotation of picocli or Spring Shell."
   @impl true
@@ -104,25 +104,35 @@ defmodule SdmapJavaIo.Cli do
 
     jars = for source <- input.sources, source.type == "jar", do: source.id
 
-    results =
+    commands =
       for artifact <-
             input.elements
             |> Enum.filter(&(&1.type == "artifact" and &1.source in jars))
             |> Enum.sort_by(& &1.id),
           classes = Analyzer.own_classes(input.elements, artifact),
           Enum.any?(classes, &commands?/1),
-          do: contribution(artifact, classes, callees, by_id, application(artifact, input))
+          do: {artifact, classes}
+
+    applications =
+      commands |> Enum.map(&elem(&1, 0)) |> Values.applications(input.elements, input.read)
+
+    results =
+      for {artifact, classes} <- commands do
+        application = application(artifact, input, Map.get(applications, artifact.source, []))
+        contribution(artifact, classes, callees, by_id, application)
+      end
 
     {:ok, Analyzer.merge(results)}
   end
 
-  # The application's name (`spring.application.name`) from its
-  # configuration files in the artifact, if any.
-  defp application(artifact, input) do
+  # The application's name (`spring.application.name`) from the
+  # configuration files of the artifact, or of the first application that
+  # bundles it, if any.
+  defp application(artifact, input, applications) do
     with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
          {:ok, bytes} <- input.read.(artifact.source, "artifact"),
          {:ok, entries, _problems} <- Zip.entries(bytes),
-         values = Values.read_archive(bytes, entries, prefix),
+         values = Values.read_archive(bytes, entries, prefix, applications),
          {:ok, name, _sources} <-
            Values.resolve_profile(values, "default", "${spring.application.name}"),
          name when name != "" <- String.trim(name) do

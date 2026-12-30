@@ -14,7 +14,8 @@ defmodule SdmapJavaIo.Analyzer do
   stored in it), and a path that comes from a branch, another method, a
   field or a collection is followed there (`SdmapJavaFlow.Texts`), one
   path per way. Placeholders `${…}` are resolved with the application's
-  configuration (`SdmapSpringConfig.Values`), one path per distinct value
+  configuration (for a JAR that applications bundle, theirs:
+  `SdmapSpringConfig.Values.applications/4`), one path per distinct value
   over the profiles, recorded in `resolved_from`; a placeholder that
   cannot be resolved stays as written. Nothing is executed.
 
@@ -102,6 +103,7 @@ defmodule SdmapJavaIo.Analyzer do
       "dataset:file",
       "handles:file",
       "function",
+      "library",
       "resource_file",
       "trigger:file"
     ]
@@ -128,12 +130,18 @@ defmodule SdmapJavaIo.Analyzer do
 
     jars = for source <- input.sources, source.type == "jar", do: source.id
 
+    artifacts =
+      input.elements
+      |> Enum.filter(&(&1.type == "artifact" and &1.source in jars))
+      |> Enum.sort_by(& &1.id)
+
+    applications = Values.applications(artifacts, input.elements, input.read)
+
     results =
-      for artifact <-
-            input.elements
-            |> Enum.filter(&(&1.type == "artifact" and &1.source in jars))
-            |> Enum.sort_by(& &1.id),
-          do: analyze_artifact(artifact, input, by_id, callers)
+      for artifact <- artifacts do
+        bundling = Map.get(applications, artifact.source, [])
+        analyze_artifact(artifact, input, by_id, callers, bundling)
+      end
 
     {:ok, merge(results)}
   end
@@ -173,7 +181,7 @@ defmodule SdmapJavaIo.Analyzer do
 
   ## One artifact
 
-  defp analyze_artifact(artifact, input, by_id, callers) do
+  defp analyze_artifact(artifact, input, by_id, callers, applications) do
     loc = %{"source" => artifact.source, "item" => "artifact"}
 
     with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
@@ -185,7 +193,7 @@ defmodule SdmapJavaIo.Analyzer do
         prefix: prefix,
         artifact: artifact,
         by_id: by_id,
-        values: Values.read_archive(bytes, entries, prefix),
+        values: Values.read_archive(bytes, entries, prefix, applications),
         classes: own_classes(input.elements, artifact),
         resources: SdmapFiles.resource_files(input.elements, artifact),
         scheduled: scheduled(input, by_id),

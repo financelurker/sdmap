@@ -11,7 +11,8 @@ Adds the gRPC services that LogNet's
 contracts of the technology [`grpc`](../../spec/docs/technologies/grpc.md).
 It builds on the `jar` analyzer and on the enrichments of the
 [`grpc_java`](../grpc_java/) analyzer, and reads the application's Spring
-configuration files through [`sdmap_spring_config`](../../libs/spring_config/).
+configuration files through [`sdmap_spring_config`](../../libs/spring_config/):
+those of the applications that bundle the JAR, or else its own.
 Nothing in the JAR is executed or loaded.
 
 | Plugin | Type | Does |

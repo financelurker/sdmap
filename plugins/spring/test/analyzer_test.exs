@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../libs/spring_config/test/support/bundling.ex", __DIR__)
+
 defmodule SdmapSpring.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -841,6 +843,45 @@ defmodule SdmapSpring.AnalyzerTest do
 
       assert orders.attributes["required"] == ["default"]
       assert Enum.any?(c.elements, &(&1.key == "env shop TOPICS_ORDERS"))
+    end
+  end
+
+  describe "the shop app as a module" do
+    # The shop app without configuration of its own, in these applications.
+    defp shop_in(applications) do
+      input =
+        [{"application.properties", ""}]
+        |> with_config(shop())
+        |> input(shop_elements())
+        |> SdmapTest.Bundling.in_applications(applications)
+
+      {input, analyze(input)}
+    end
+
+    defp keys(c, type), do: for(e <- c.elements, e.type == type, do: e.key)
+
+    test "has the addresses that each application which bundles it configures" do
+      shop =
+        "spring.application.name=shop\nserver.servlet.context-path=/s\ntopics.orders=orders\n"
+
+      bill = "spring.application.name=bill\nserver.servlet.context-path=/b\n"
+
+      {_, c} =
+        shop_in(%{
+          "bill" => %{"application.properties" => bill},
+          "shop" => %{"application.properties" => shop}
+        })
+
+      operations = for "http " <> _ = key <- keys(c, "operation"), do: key
+      assert Enum.any?(operations, &(&1 =~ ~r"^http shop [A-Z]+ /s/"))
+      assert Enum.any?(operations, &(&1 =~ ~r"^http bill [A-Z]+ /b/"))
+      refute Enum.any?(operations, &(&1 =~ ~r"^http (shop [A-Z]+ /b|bill [A-Z]+ /s)/"))
+      assert "kafka - orders" in keys(c, "channel")
+
+      # The one that does not set the topic needs it from its environment.
+      sources = keys(c, "config_source")
+      assert "env bill TOPICS_ORDERS" in sources
+      refute "env shop TOPICS_ORDERS" in sources
     end
   end
 

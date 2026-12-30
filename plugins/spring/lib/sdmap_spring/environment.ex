@@ -69,7 +69,7 @@ defmodule SdmapSpring.Environment do
           link: String.t(),
           technology: String.t(),
           address: String.t(),
-          profile: String.t(),
+          profile: ConfigValues.profile(),
           sources: [ConfigValues.source()],
           optional: boolean(),
           heuristic: boolean(),
@@ -97,27 +97,26 @@ defmodule SdmapSpring.Environment do
   @spec requirements(
           Java.t(),
           [Element.t()],
-          ConfigValues.t(),
+          {ConfigValues.t(), ConfigValues.t()},
           [{Element.t(), String.t()}],
           (Element.t() -> {:ok, binary()} | {:error, term()})
         ) :: t()
-  def requirements(java, classes, values, texts, read) do
+  def requirements(java, classes, {values, own}, texts, read) do
     profiles = ConfigValues.profiles(values)
     sources = property_sources(java, classes)
 
     uses =
       value_uses(java, classes) ++ validated_uses(java, classes) ++ texts ++ file_uses(sources)
 
-    secrets = ConfigValues.secrets(values)
+    secrets = ConfigValues.secrets(own)
     secret_keys = secrets |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
 
     required =
       for p <- profiles,
-          key <- required_in(values, p, uses, secret_keys),
+          key <- required_in(values, own, p, uses, secret_keys),
           reduce: %{} do
         acc -> Map.update(acc, key, [p], &[p | &1])
       end
-      |> Map.new(fn {key, ps} -> {key, ps |> Enum.uniq() |> Enum.sort()} end)
 
     delegations =
       for {key, p, {:placeholders, names, default?}, _file} <- secrets,
@@ -126,7 +125,10 @@ defmodule SdmapSpring.Environment do
     delegated = for {_, _, names, _} <- delegations, name <- names, do: name
 
     %{
-      required: required,
+      required:
+        Map.new(required, fn {key, profiles} ->
+          {key, profiles |> Enum.map(&ConfigValues.profile_name/1) |> Enum.uniq() |> Enum.sort()}
+        end),
       secret: MapSet.new(secret_keys ++ delegated),
       reads:
         for(
@@ -138,7 +140,7 @@ defmodule SdmapSpring.Environment do
       needs:
         key_needs(required) ++
           delegation_needs(delegations) ++
-          import_needs(values, profiles) ++
+          import_needs(own, ConfigValues.profiles(own)) ++
           source_needs(values, profiles, sources) ++
           direct_needs(classes, profiles, read, java)
     }
@@ -171,7 +173,8 @@ defmodule SdmapSpring.Environment do
   @spec contracts(Java.t(), t(), ConfigValues.t(), %{String.t() => Element.t()}) ::
           {[Element.t()], [Link.t()]}
   def contracts(java, requirements, values, properties) do
-    namespaces = Map.new(ConfigValues.profiles(values), &{&1, ConfigValues.namespace(values, &1)})
+    profiles = requirements.needs |> Enum.map(& &1.profile) |> Enum.uniq()
+    namespaces = Map.new(profiles, &{&1, ConfigValues.namespace(values, &1)})
 
     resolved =
       for need <- requirements.needs,
@@ -198,13 +201,13 @@ defmodule SdmapSpring.Environment do
 
   ## Required keys
 
-  defp required_in(values, profile, uses, secret_keys) do
+  defp required_in(values, own, profile, uses, secret_keys) do
     from_uses = Enum.flat_map(uses, fn {_element, text} -> missing(values, profile, text, []) end)
 
     from_config =
-      Enum.flat_map(ConfigValues.effective(values, profile), fn {key, value} ->
-        missing(values, profile, value, [key])
-      end)
+      own
+      |> ConfigValues.effective(ConfigValues.profile_name(profile))
+      |> Enum.flat_map(fn {key, value} -> missing(values, profile, value, [key]) end)
 
     from_secrets = Enum.flat_map(secret_keys, &placeholder(values, profile, &1, nil, []))
     Enum.uniq(from_uses ++ from_config ++ from_secrets)

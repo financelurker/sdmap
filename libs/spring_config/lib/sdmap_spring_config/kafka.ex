@@ -16,7 +16,7 @@ defmodule SdmapSpringConfig.Kafka do
   Spring Boot, for one profile, and the settings that give it. It is `nil` if a
   placeholder has no value.
   """
-  @spec cluster(Values.t(), String.t(), String.t()) :: {String.t() | nil, [Values.source()]}
+  @spec cluster(Values.t(), Values.profile(), String.t()) :: {String.t() | nil, [Values.source()]}
   def cluster(values, profile, text \\ @setting) do
     case Values.resolve_profile(values, profile, text) do
       {:ok, servers, sources} -> {hosts(servers), sources}

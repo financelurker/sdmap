@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSpringConfig.Values` gives a module the configuration of the applications that
+  bundle it (`applications/4`, `bundled/2`, `used/2`), each with its own profiles
+  (`profile_name/1`).
 - `SdmapSpringConfig.Kafka` gives the cluster that bootstrap servers name (moved from
   the `spring` plugin).
 - `SdmapSpringConfig`, `SdmapSpringConfig.Values` and `SdmapSpringConfig.Yaml`,

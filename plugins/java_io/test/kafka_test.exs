@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../libs/spring_config/test/support/bundling.ex", __DIR__)
+
 defmodule SdmapJavaIo.KafkaTest do
   use ExUnit.Case, async: true
 
@@ -68,5 +70,17 @@ defmodule SdmapJavaIo.KafkaTest do
 
     assert Kafka.validate_options(%{"a" => 1}) ==
              {:error, [{"/a", "is not an option of the java_kafka analyzer"}]}
+  end
+
+  test "a module uses the cluster that the application which bundles it names", %{input: input} do
+    # The same as in the code: now only one cluster is known.
+    files = %{"application.yml" => "spring.kafka.bootstrap-servers: meters-1,meters-2\n"}
+    input = SdmapTest.Bundling.in_applications(input, %{"shop" => files})
+    {:ok, c} = Kafka.analyze(input)
+
+    assert [{"PlainKafka$Reader#run", "kafka meters-1,meters-2 readings", _, _}, replay] =
+             links(input, c, "listens")
+
+    assert {"PlainKafka$Replayer#replay", "kafka meters-1,meters-2 history", _, _} = replay
   end
 end

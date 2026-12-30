@@ -144,7 +144,8 @@ defmodule SdmapSpring.Analyzer do
   configuration values: one operation per distinct name over the
   profiles, with the attribute `resolved_from`; no name, no namespace.
   A placeholder in an address that cannot be resolved stays as written,
-  with the warning `unresolved_placeholder`.
+  with the warning `unresolved_placeholder`. For a JAR that applications
+  bundle, their configuration counts (`SdmapSpringConfig.Values.bundled/2`).
     * `component` for each class with a stereotype (a bean), other than
       custom stereotype annotations, with a
       `represents` link to the class; attributes `framework` (`spring`)
@@ -382,7 +383,9 @@ defmodule SdmapSpring.Analyzer do
     ids = Enum.map(sources, & &1.id)
     base = Java.base(input.elements, ids)
     index = &Java.of(base, artifacts[&1])
-    switches = bundling_switches(ids, artifacts, index, input, limits)
+    bundled = Map.values(Map.take(artifacts, ids))
+    applications = ConfigValues.applications(bundled, input.elements, input.read, limits)
+    hosts = host_switches(applications, index)
     imported = imported_beans(ids, index, input, limits)
 
     results =
@@ -391,17 +394,18 @@ defmodule SdmapSpring.Analyzer do
           step = &input.progress.(&1, @steps, "steps")
           step.(0)
           {own, others} = Enum.split_with(imported, &(elem(&1, 0) == source.id))
+          applications = Map.get(applications, source.id, [])
 
           java =
             %{
               Java.of(shared.base, artifacts[source.id])
-              | switches: Map.get(switches, source.id, %{}),
+              | switches: switches(applications, hosts),
                 xml_aop: Enum.flat_map(own, &elem(&1, 1).aop)
             }
             |> with_xml_beans(Enum.flat_map(own, &elem(&1, 1).beans))
             |> with_xml_beans(Enum.flat_map(others, &elem(&1, 1).beans))
 
-          analyze_artifact(java, input, limits, shared.packaging, step)
+          analyze_artifact(java, input, limits, shared.packaging, applications, step)
       end)
 
     {elements, additions} = results |> Enum.flat_map(& &1.elements) |> elements(input.elements)
@@ -473,30 +477,21 @@ defmodule SdmapSpring.Analyzer do
     }
   end
 
-  # What the applications that bundle a source switch on (see
-  # `Aspects.switches/3`), by the id of the source: of several applications,
-  # the first by id that switches it on. An application bundles a source as
-  # `SdmapSql.homes/2` says.
-  defp bundling_switches(ids, artifacts, index, input, limits) do
-    packaging = Enum.filter(input.elements, &(&1.type in ["artifact", "library"]))
+  # What each application that bundles a source switches on
+  # (see `Aspects.switches/3`), by the id of the application.
+  defp host_switches(applications, index) do
+    for {host, files} <- applications |> Map.values() |> List.flatten() |> Enum.uniq(),
+        into: %{} do
+      java = index.(host)
+      {host, Aspects.switches(java, Java.classes(java), ConfigValues.read(files))}
+    end
+  end
 
-    bundled =
-      for id <- ids,
-          {home, _namespace} <- SdmapSql.homes(artifacts[id], packaging),
-          home.source != id and home.source in ids,
-          do: {id, home.source}
-
-    found =
-      for host <- bundled |> Enum.map(&elem(&1, 1)) |> Enum.uniq(), into: %{} do
-        {host, own_switches(index.(host), input.read, limits)}
-      end
-
-    bundled
-    |> Enum.sort()
-    |> Enum.group_by(&elem(&1, 0), &found[elem(&1, 1)])
-    |> Map.new(fn {id, all} ->
-      {id, Enum.reduce(all, &Map.merge(&2, &1, fn _switch, first, later -> first || later end))}
-    end)
+  # Of several applications, the first by id that switches it on.
+  defp switches(applications, hosts) do
+    for {host, _files} <- applications, reduce: %{} do
+      acc -> Map.merge(acc, hosts[host], fn _switch, first, later -> first || later end)
+    end
   end
 
   # The beans of the Spring XML files that the classes of each source name
@@ -554,26 +549,6 @@ defmodule SdmapSpring.Analyzer do
     by_class = Enum.group_by(beans, & &1.class)
     xml_beans = Map.merge(java.xml_beans, by_class, fn _class, a, b -> Enum.uniq(a ++ b) end)
     %{java | xml_beans: xml_beans, xml_ids: ids}
-  end
-
-  # The switches of an application by its own classes and configuration.
-  defp own_switches(java, read, limits) do
-    loc = %{"source" => java.artifact.source, "item" => "artifact"}
-
-    with {:ok, bytes} <- read.(java.artifact.source, "artifact"),
-         {:ok, entries, _problems} <- Zip.open(bytes, limits, loc) do
-      archive = %{
-        bytes: bytes,
-        entries: entries,
-        prefix: Zip.classpath_root(java.artifact.attributes["layout"]),
-        loc: loc
-      }
-
-      {files, _warnings} = files(archive)
-      Aspects.switches(java, Java.classes(java), ConfigValues.read(files))
-    else
-      {:error, %Diagnostic{}} -> %{}
-    end
   end
 
   # Modules of one application, and the `neo4j` analyzer, may each know a
@@ -661,7 +636,7 @@ defmodule SdmapSpring.Analyzer do
     end
   end
 
-  defp analyze_artifact(java, input, limits, packaging, step) do
+  defp analyze_artifact(java, input, limits, packaging, applications, step) do
     source = java.artifact.source
     loc = %{"source" => source, "item" => "artifact"}
 
@@ -679,6 +654,7 @@ defmodule SdmapSpring.Analyzer do
         links: input.links,
         elements: input.elements,
         packaging: packaging,
+        applications: applications,
         step: step
       }
 
@@ -697,7 +673,8 @@ defmodule SdmapSpring.Analyzer do
   defp build(java, archive) do
     {java, views, war_filters, war_warnings} = with_war(java, archive)
     {files, file_warnings} = files(archive)
-    values = ConfigValues.read(files)
+    own_values = files |> ConfigValues.used(archive.applications) |> ConfigValues.read()
+    values = ConfigValues.bundled(files, archive.applications)
     views = views ++ thymeleaf_views(values)
     templates = for f <- files, template?(f, views), do: template(java, f, views)
     # The `jar` analyzer records every file as a resource file; a template
@@ -850,7 +827,13 @@ defmodule SdmapSpring.Analyzer do
     unresolved = for {class, text, {:unresolved, _}} <- problems, uniq: true, do: {class, text}
 
     environment =
-      Environment.requirements(java, classes, values, unresolved, &class_bytes(archive, &1))
+      Environment.requirements(
+        java,
+        classes,
+        {values, own_values},
+        unresolved,
+        &class_bytes(archive, &1)
+      )
 
     {properties, config_links} = config(java, classes, files, environment)
 
