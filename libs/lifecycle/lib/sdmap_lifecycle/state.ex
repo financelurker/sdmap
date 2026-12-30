@@ -31,7 +31,8 @@ defmodule SdmapLifecycle.State do
   # caller knows better, by object and dataset. Of what is only possible, `accesses` has why. With
   # `limits`, more is asked for before than the tables say. `stirred` has what
   # any record of a dataset may have got, by column, `strayed` what any object
-  # may have got, by field, with a tag and place as in `memory`.
+  # may have got, by field, with a tag and place as in `memory`. `wrote` has the calls
+  # that wrote to each dataset, without those known to have given nothing.
   defstruct memory: %{},
             data: %{},
             loaded: MapSet.new(),
@@ -46,7 +47,8 @@ defmodule SdmapLifecycle.State do
             strayed: %{},
             limits: nil,
             open: nil,
-            unstored: %{}
+            unstored: %{},
+            wrote: %{}
 
   @type t :: %__MODULE__{}
 
@@ -369,7 +371,8 @@ defmodule SdmapLifecycle.State do
       loose: Map.merge(one.loose, other.loose, fn _, a, b -> loose(a, b) end),
       limits: one.limits || other.limits,
       open: one.open || other.open,
-      unstored: Map.merge(one.unstored, other.unstored)
+      unstored: Map.merge(one.unstored, other.unstored),
+      wrote: Map.merge(one.wrote, other.wrote, fn _, a, b -> MapSet.union(a, b) end)
     }
   end
 

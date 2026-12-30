@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A write is sure if an entry cannot get to its end without it, also where a `catch` that
   always throws on is round it, or where an exception may follow it.
 - A write in a transaction no longer counts as one that stays after an exception.
+- `stays` no longer names an exception that only comes where the call that writes gives
+  `null`, unless the code of that call shows that it may return `null` after a write.
 - A function that reaches more than 256 accesses no longer loses the others: up to 1,024
   are kept. A dataset that is left out says so (`more`), as does a field where a function
   reaches more than 32 fields with values.

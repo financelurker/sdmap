@@ -534,6 +534,48 @@ defmodule SdmapLifecycleTest do
       end
     end
 
+    test "does not follow it if it only comes where the call that writes gives nothing" do
+      store = [{:save, :given}]
+      missing = {:if_null, [:store], [:throw], []}
+
+      # Whether what the entry wrote stays after an exception.
+      stays? = fn main, more ->
+        {usage, _} = TestMap.usage(Map.merge(%{main: [{:find, :a} | main], store: store}, more))
+        Enum.any?(usage["accesses"], & &1["stays"])
+      end
+
+      call = {:call, :store, :a}
+      refute stays?.([call, missing], %{})
+      # One of several calls, by a condition.
+      either = {:hidden, [call], [{:call, :keep, :a}]}
+      keep = %{keep: store}
+      refute stays?.([either, {:if_null, [:store, :keep], [:throw], []}], keep)
+
+      # The exception has another reason, too.
+      assert stays?.([call, {:hidden, [:throw], [missing]}], %{})
+      assert stays?.([call, {:if_null, [:store], [:throw], [{:hidden, [:throw], []}]}], %{})
+      # Another call wrote before, or comes after and gives the result.
+      assert stays?.([call, {:call, :look, :a}, {:if_null, [:look], [:throw], []}], %{look: []})
+      looked = {:hidden, [{:call, :look, :a}], []}
+      assert stays?.([call, looked, {:if_null, [:store, :look], [:throw], []}], %{look: []})
+      # It writes where the result is missing.
+      assert stays?.([call, {:if_null, [:store], [{:save, :a}, :throw], []}], %{})
+
+      # The code of the call may give null after the write.
+      for {last, more} <- [
+            {[{:return, :null}], %{}},
+            {[{:find, :b}, {:return, :find}], %{}},
+            {[{:call, :look, :a}, {:return, :look}], %{look: [{:return, :null}]}}
+          ] do
+        assert stays?.([call, missing], Map.put(more, :store, store ++ last))
+      end
+
+      refute stays?.([call, missing], %{
+               store: store ++ [{:call, :look, :a}, {:return, :look}],
+               look: []
+             })
+    end
+
     test "may undo it where a handler calls something, such as a rollback" do
       tried = fn object, handler ->
         [{:try, [{:save, object}, {:hidden, [:throw], []}], handler}]

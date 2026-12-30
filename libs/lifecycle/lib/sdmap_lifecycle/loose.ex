@@ -10,7 +10,7 @@ defmodule SdmapLifecycle.Loose do
 
   The caller knows more of what it hands over: values that a function gets are
   known by the parameter, and `given` says as which parameters it gets
-  objects that it saves in a dataset.
+  objects that it saves in a dataset. `nothing?` says whether its code may return `null`.
   """
 
   alias SdmapLifecycle.{Model, Plan, Table, Value}
@@ -20,12 +20,14 @@ defmodule SdmapLifecycle.Loose do
   @max_accesses 1_024
   @max_fields 32
   @this %{"this" => true}
+  @null %{"constant" => "null"}
 
   defstruct accesses: MapSet.new(),
             fields: %{},
             given: [],
             touches: [],
             rejects?: false,
+            nothing?: false,
             more?: false,
             cut: MapSet.new()
 
@@ -35,6 +37,7 @@ defmodule SdmapLifecycle.Loose do
           given: [{String.t(), non_neg_integer()}],
           touches: [{String.t(), :this | :other}],
           rejects?: boolean(),
+          nothing?: boolean(),
           more?: boolean(),
           cut: MapSet.t(String.t() | Model.field())
         }
@@ -65,6 +68,7 @@ defmodule SdmapLifecycle.Loose do
       given: :ordsets.union(one.given, other.given),
       touches: :ordsets.union(one.touches, other.touches),
       rejects?: one.rejects? or other.rejects?,
+      nothing?: one.nothing? or other.nothing?,
       more?: Enum.any?(cut) or one.more? or other.more?,
       cut: cut
     }
@@ -153,7 +157,33 @@ defmodule SdmapLifecycle.Loose do
           do: {dataset, if(node["of"] == @this, do: :this, else: :other)}
 
     loose = union(loose, %__MODULE__{touches: :ordsets.from_list(touches)})
-    Enum.reduce(tests, loose, &union(&2, asked(&1, values, plan, model)))
+    loose = Enum.reduce(tests, loose, &union(&2, asked(&1, values, plan, model)))
+    %{loose | nothing?: nothing?(plan, known, accesses)}
+  end
+
+  # Whether the code shows that it may return null: it says so, has it from code that
+  # does or that gets null (`orElse(null)`), or returns what it reads.
+  defp nothing?(plan, known, accesses) do
+    reading = Enum.filter(accesses, fn a -> Enum.any?(a.does, &("read" in &1.kinds)) end)
+    read = MapSet.new(Enum.flat_map(reading, & &1.nodes))
+    nodes = Map.new(plan.nodes)
+
+    values =
+      for {_, %{"kind" => "return", "value" => %{} = value}} <- plan.nodes,
+          one <- value["one_of"] || [value],
+          do: one
+
+    (plan.nodes == [] and reading != []) or
+      Enum.any?(values, fn
+        %{"node" => i} when is_map_key(plan.calls, i) ->
+          match?(%{nothing?: true}, known[Plan.function(elem(plan.calls[i], 1))])
+
+        %{"node" => i} ->
+          i in read or @null in (nodes[i]["from"] || [])
+
+        value ->
+          value == @null
+      end)
   end
 
   defp add_access(loose, %{dataset: dataset} = access, does, model) do

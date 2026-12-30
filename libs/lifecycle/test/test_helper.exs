@@ -33,6 +33,9 @@ defmodule SdmapLifecycle.TestMap do
       `object`: `:first` or `:second` (new ones, whose classes have the
       functions `first` and `second` as `work()`), `:below` (of a class that
       extends that of `:first`), `:either` of the first two, or `:unknown`
+    * `{:if_null, functions, steps, steps}`: by whether a variable is null that is so
+      at first and then has what the calls of `functions` give
+    * `{:return, :null}`, `{:return, function}`: what that gave
     * `{:loop, steps}`: any number of times
   """
 
@@ -42,6 +45,7 @@ defmodule SdmapLifecycle.TestMap do
   alias SdmapSpec.Contract
 
   @id %{"parameter" => 0}
+  @null %{"constant" => "null"}
   @interface %{"kind" => "interface"}
   # A value of which the map does not tell what it is.
   @any %{"field" => "last", "of" => %{"this" => true}}
@@ -313,6 +317,18 @@ defmodule SdmapLifecycle.TestMap do
     branch(flow, vars, {asked.(how), yes}, {asked.(other), no})
   end
 
+  defp step({:return, value}, flow, vars) do
+    value = if value == :null, do: @null, else: hd(results(flow, [value]))
+
+    {%{node(flow, "return", %{"value" => value}) | open: []}, vars}
+  end
+
+  defp step({:if_null, functions, yes, no}, flow, vars) do
+    result = %{"one_of" => [@null | results(flow, functions)]}
+    asked = &%{"tests" => result, &1 => [@null]}
+    branch(flow, vars, {asked.("in"), yes}, {asked.("not_in"), no})
+  end
+
   defp step({:hidden, yes, no}, flow, vars), do: branch(flow, vars, {nil, yes}, {nil, no})
 
   defp step({:loop, steps}, flow, vars) do
@@ -336,6 +352,14 @@ defmodule SdmapLifecycle.TestMap do
 
     {%{done | edges: edges, open: tried.open ++ done.open, regions: [region | done.regions]},
      vars}
+  end
+
+  # What the last calls of these functions gave.
+  defp results(flow, functions) do
+    for name <- functions,
+        key = if(name == :find, do: "x.Orders#find()", else: "x.App##{name}()"),
+        back = Enum.find_index(flow.nodes, &(&1["method"] == key)),
+        do: %{"node" => length(flow.nodes) - 1 - back}
   end
 
   defp branch(flow, vars, {test, yes}, {opposite, no}) do
