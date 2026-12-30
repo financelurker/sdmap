@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `CalleesFirst.waves/2` gives groups of nodes that may be worked on at the same time.
 - A chain follows the attribute `uses` of the link of an entry: of a method that it
   lists, only the contracts named (`own/3`, `named/1`, `names?/2`, `uses?/3`,
   `SdmapReach.Chains`).
@@ -103,6 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `CallTargets.settled/3` leaves out the links that code follows only under a condition;
+  `CallTargets.with_conditional/2` adds them.
 - `SdmapReach.Effects.reached_each/4` finds what the methods reach for several lists
   of effects in one pass over the calls, and `elsewhere/3` takes several lists.
   `SdmapReach.homes/2` looks only at code that leads to contracts of several sources.

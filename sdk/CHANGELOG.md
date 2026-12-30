@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSdk.Parallel.async/2` takes whether the work runs beside the calling process or
+  only once `await/1` asks for it.
 - `Ui.diagnostic/3` takes `:library`, the library whose effects are not known.
 - An analyzer that provides `"calls.persists"` may give a `calls` link of another
   analyzer once more with the attribute `persists`.

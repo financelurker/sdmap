@@ -129,6 +129,23 @@ defmodule SdmapLifecycle.GrowthTest do
     assert large / small < 2.5
   end
 
+  test "the work grows with entries that each run a method of their own from code in a circle" do
+    [small, large] =
+      for n <- [100, 200] do
+        circle =
+          for i <- 1..n, into: %{} do
+            {:"f#{i}",
+             [{:hidden, [{:call, if(i < n, do: :"f#{i + 1}", else: :base), :given}], []}]}
+          end
+
+        map = services(n, [{:call, :f1, :given}], circle)
+        # Looking for the circle follows it for each entry; that is not what takes the time.
+        CallCount.total(@modules -- [SdmapReach.CalleesFirst], fn -> TestMap.evaluate(map) end)
+      end
+
+    assert large / small < 2.5
+  end
+
   test "a report on every element grows with the entries" do
     [small, large] =
       for n <- [100, 200] do
@@ -144,20 +161,24 @@ defmodule SdmapLifecycle.GrowthTest do
     assert large / small < 2.5
   end
 
-  # Entries that all call `base`, which runs the method of another class for each.
-  defp services(n) do
+  # Entries that all call `base`, which runs the method of another class for each, and
+  # then `steps` with other functions.
+  defp services(n, steps \\ [], functions \\ %{}) do
     {elements, links} =
-      TestMap.map(%{
-        main: [{:find, :a}, {:call, :base, :a}],
-        base: [{:work, :unknown, :given}],
-        first: [{:set, :given, "PAID"}, {:save, :given}]
-      })
+      TestMap.map(
+        Map.merge(functions, %{
+          main: [{:find, :a}, {:call, :base, :a}],
+          base: [{:work, :unknown, :given} | steps],
+          first: [{:set, :given, "PAID"}, {:save, :given}]
+        })
+      )
 
     [entry, main, base, class] =
       for key <- ["http - POST /main", "main", "base", "x.First"],
           do: Enum.find(elements, &(&1.key == key or &1.name == key))
 
     work = Enum.find(elements, &(&1.parent == class.id))
+    next = for %{name: "f1", id: id} <- elements, do: id
 
     copies =
       for i <- 1..n do
@@ -165,7 +186,7 @@ defmodule SdmapLifecycle.GrowthTest do
         [entry_i, main_i] = for e <- [entry, main], do: copy(e, i, e.parent)
         own = copy(work, i, class.id)
         ids = %{entry.id => entry_i.id, main.id => main_i.id, work.id => own.id}
-        calls = %{"calls" => %{base.id => [own.id]}}
+        calls = %{"calls" => %{base.id => [own.id | next]}}
         attributes = &if(&1.to == entry.id, do: calls, else: &1.attributes)
         copied = Enum.filter(links, &is_map_key(ids, &1.from))
 
@@ -225,10 +246,14 @@ defmodule SdmapLifecycle.GrowthTest do
   defp grows(program, sizes, change \\ fn map, _n -> map end) do
     [small, large] =
       for n <- sizes do
-        {elements, links} = n |> program.() |> TestMap.map() |> change.(n)
-        CallCount.total(@modules, fn -> TestMap.evaluate({elements, links}) end)
+        map = n |> program.() |> TestMap.map() |> change.(n)
+        {calls(map, false), calls(map, true)}
       end
 
-    assert large / small < 2.5
+    assert elem(large, 0) / elem(small, 0) < 2.5
+    assert elem(large, 1) / elem(small, 1) < 2.5
   end
+
+  defp calls(map, shared?),
+    do: CallCount.total(@modules, fn -> TestMap.evaluate(map, shared?) end)
 end

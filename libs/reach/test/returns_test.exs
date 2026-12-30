@@ -4,7 +4,7 @@
 defmodule SdmapReach.ReturnsTest do
   use ExUnit.Case, async: true
 
-  alias SdmapReach.{CallTargets, Dispatch, Returns}
+  alias SdmapReach.{CallTargets, Dispatch, Returns, Surely}
   alias SdmapSdk.{Element, Link}
 
   ## Controller.handle: try { service.run(); next.run(); }
@@ -166,6 +166,8 @@ defmodule SdmapReach.ReturnsTest do
         end
 
       assert {now, left} == {elements, links}
+      conditional = Surely.conditional_links(elements, links)
+      targets = CallTargets.with_conditional(targets, conditional)
       assert targets == CallTargets.find(elements, links)
       assert index == Dispatch.index_of(elements, links, Map.new(elements, &{&1.id, &1}))
     end

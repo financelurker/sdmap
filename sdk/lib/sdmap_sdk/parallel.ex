@@ -12,7 +12,7 @@ defmodule SdmapSdk.Parallel do
   too, and logs what the task was given.
   """
 
-  @opaque task :: Task.t()
+  @opaque task :: Task.t() | (-> term())
 
   @doc """
   Maps `fun` over `items` at the same time and returns a stream of the
@@ -32,17 +32,22 @@ defmodule SdmapSdk.Parallel do
   end
 
   @doc """
-  Starts `fun` beside the calling process; `await/1` gives its result.
+  Starts `fun` beside the calling process; `await/1` gives its result. Without
+  `beside?`, for work whose data takes longer to copy than it saves,
+  `await/1` does the work itself.
 
       iex> task = SdmapSdk.Parallel.async(fn -> 1 + 1 end)
       iex> SdmapSdk.Parallel.await(task)
       2
   """
-  @spec async((-> term())) :: task()
-  def async(fun), do: Task.async(fn -> caught(fun) end)
+  @spec async((-> term()), boolean()) :: task()
+  def async(fun, beside? \\ true)
+  def async(fun, true), do: Task.async(fn -> caught(fun) end)
+  def async(fun, false), do: fun
 
   @doc "Waits for what `async/1` started and returns its result."
   @spec await(task()) :: term()
+  def await(fun) when is_function(fun), do: fun.()
   def await(task), do: task |> Task.await(:infinity) |> unwrap()
 
   @doc """

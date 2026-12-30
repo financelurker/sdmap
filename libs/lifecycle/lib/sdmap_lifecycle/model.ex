@@ -15,7 +15,7 @@ defmodule SdmapLifecycle.Model do
 
   alias SdmapReach.{CallTargets, Interceptions, Origins}
   alias SdmapSdk.Aspect.Index
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.{Element, Link, Parallel}
 
   @enforce_keys [
     :by_id,
@@ -68,8 +68,16 @@ defmodule SdmapLifecycle.Model do
 
   @type t :: %__MODULE__{}
 
-  @spec new([Element.t()], [Link.t()], CallTargets.t(), %{String.t() => Element.t()}) :: t()
-  def new(elements, links, targets, by_id) do
+  @spec new(
+          [Element.t()],
+          [Link.t()],
+          CallTargets.t(),
+          %{String.t() => Element.t()},
+          boolean()
+        ) :: t()
+  def new(elements, links, targets, by_id, shared? \\ false) do
+    steps = fn -> CallTargets.steps(targets, links, by_id, Interceptions.places(by_id, links)) end
+    steps = Parallel.async(steps, shared?)
     of = Enum.group_by(links, & &1.type)
     maps = for l <- of["maps"] || [], l.attributes["collection"] != true, do: l
     mapped = mapped(maps, by_id)
@@ -117,10 +125,7 @@ defmodule SdmapLifecycle.Model do
         )
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
         |> Map.new(fn {from, of} -> {from, Map.new(of)} end),
-      steps:
-        targets
-        |> CallTargets.steps(links, by_id, Interceptions.places(by_id, links))
-        |> Map.new(&said_at_caller(&1, by_id, accesses)),
+      steps: steps |> Parallel.await() |> Map.new(&said_at_caller(&1, by_id, accesses)),
       index: Index.new(by_id, intercepting),
       certain: CallTargets.certain(targets),
       passing: CallTargets.passing(targets),
