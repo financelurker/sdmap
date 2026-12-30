@@ -40,6 +40,41 @@ defmodule SdmapSpring.TransactionsTest do
     assert unstored("writes") == ["ReadingService#persist"]
   end
 
+  test "a call on a field runs the beans that are injected there" do
+    artifact = element("artifact", "artifact", nil, %{})
+    class = &element("unit", &1, "artifact", Map.merge(%{"kind" => "class", "access" => []}, &2))
+    code = &%{"control_flow" => %{"nodes" => [&1]}}
+    save = %{"kind" => "call", "method" => "Store#save()V", "dispatch" => true}
+    on = %{"field" => "store", "of" => %{"this" => true}}
+
+    elements = [
+      artifact,
+      class.("Store", %{"kind" => "interface", "access" => ["abstract", "interface"]}),
+      element("function", "Store#save()V", "Store", %{"access" => ["abstract"]}),
+      class.("A", %{"interfaces" => ["Store"]}),
+      element("function", "A#save()V", "A", code.(%{"kind" => "initial"})),
+      class.("B", %{"interfaces" => ["Store"]}),
+      element("function", "B#save()V", "B", code.(%{"kind" => "initial"})),
+      class.("Use", %{}),
+      element("function", "Use#go()V", "Use", code.(Map.put(save, "on", on)))
+    ]
+
+    states = fn injected ->
+      java = Java.index(artifact, elements)
+      links = [link("calls", "Use#go()V", "Store#save()V")]
+      transactions = Transactions.new(java, links, %{}, MapSet.new(["Use#go()V"]), injected)
+
+      for %{key: key} = m <- elements,
+          key in ["A#save()V", "B#save()V"],
+          do: Transactions.of(transactions, m)
+    end
+
+    assert states.(%{{"Use", "store"} => {["A"], true}}) == [[:request], [:none]]
+    # Where not all are known, any may be there.
+    assert states.(%{{"Use", "store"} => {["A"], false}}) == [[:request], [:request]]
+    assert states.(%{}) == [[:request], [:request]]
+  end
+
   test "the work grows with the callers and the implementations of a method" do
     # Every caller may run every implementation; half of them only read.
     calls = fn n ->

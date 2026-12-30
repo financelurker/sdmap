@@ -135,6 +135,7 @@ defmodule SdmapCli.Growth.Apps do
              if (e.getState() != E#{i}.State.NEW) throw new IllegalStateException();
              e.setState(E#{i}.State.PAID); repo.save(e);
            }
+           public void mark(Long id) { one(id).setCount(0); }
            void check(E#{i} e, int x) {
              if (e.getName() == null) throw new IllegalArgumentException();
              #{if o != i, do: "other.touch(1L, x - 1);"}
@@ -151,6 +152,9 @@ defmodule SdmapCli.Growth.Apps do
            @GetMapping("/{id}") public E#{i} one(@PathVariable("id") Long id) { return svc.one(id); }
            @PostMapping public E#{i} add(@RequestBody D#{i} d, int x) { return svc.save(d, x); }
            @PostMapping("/{id}/pay") public void pay(@PathVariable("id") Long id) { svc.pay(id); }
+           @PostMapping("/{id}/mark") public void mark(@PathVariable("id") Long id) {
+             svc.mark(id); svc.touch(id, 1);
+           }
          }
          """}
       ]

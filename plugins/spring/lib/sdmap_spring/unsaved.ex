@@ -39,7 +39,9 @@ defmodule SdmapSpring.Unsaved do
       tickets.save(new Ticket());
 
   Where the method that changes the entity makes such a call behind it, the write
-  has `runs: possible`. One that only a caller makes later is not looked at.
+  has `runs: possible`. Where only a caller makes it, behind the call that leads
+  to the change, the caller has the write, at that call and with `runs: possible`.
+  Callers further up store nothing more.
 
   A change of an entity that is then given to `save`, `merge`, `remove`
   and the like on every way is part of the write of that call. Not looked at:
@@ -48,6 +50,7 @@ defmodule SdmapSpring.Unsaved do
   """
 
   alias SdmapJavaFlow.{Changes, Classes, Types}
+  alias SdmapReach.CalleesFirst
   alias SdmapSdk.{ControlFlow, Diagnostic, Element, Link}
   alias SdmapSpring.{Data, Java, Lifecycle, Transactions}
 
@@ -86,14 +89,20 @@ defmodule SdmapSpring.Unsaved do
 
       later =
         for {id, method} <- Map.new(changes, &{&1.method.id, &1.method}),
+            {calls, before} = before_writing(method, transactions, java),
             into: %{},
-            do: {id, before_writing(method, transactions, java)}
+            do: {id, MapSet.new(calls ++ before)}
 
-      writes =
+      changes =
         for change <- changes,
             states = Transactions.of(transactions, change.method),
-            runs = runs(states, change, change.node in later[change.method.id]),
-            runs != :never,
+            do: {change, runs(states, change, change.node in later[change.method.id])}
+
+      {never, stored} = Enum.split_with(changes, &(elem(&1, 1) == :never))
+      by_callers = never |> Enum.map(&elem(&1, 0)) |> by_callers(transactions, java)
+
+      writes =
+        for {change, runs} <- stored ++ Enum.map(by_callers, &{&1, :possible}),
             table <- change.meaning.tables,
             do: {"writes", change.method, table, attributes(change, runs, lifecycles)}
 
@@ -273,27 +282,81 @@ defmodule SdmapSpring.Unsaved do
 
   ## Whether a change is stored
 
-  # The nodes of a method from which a way leads to a call that begins a
-  # transaction that writes, in a request outside of one.
+  # The changes that a caller stores, as changes at its call. What a method does
+  # not store goes up to its callers, once each, to the first that does.
+  defp by_callers(changes, transactions, java) do
+    open = Enum.group_by(changes, & &1.method.id, & &1.meaning)
+
+    groups =
+      for {group, _} <- CalleesFirst.order(Enum.sort(Map.keys(open)), transactions.callers),
+          reduce: [],
+          do: (groups -> [group | groups])
+
+    storing =
+      for group <- groups, id <- group, is_binary(id), reduce: %{} do
+        storing -> Map.merge(storing, storing(java.by_id[id], transactions, java))
+      end
+
+    {_open, found} =
+      Enum.reduce(groups, {open, []}, fn group, {open, found} ->
+        meanings = group |> Enum.flat_map(&Map.get(open, &1, [])) |> Enum.uniq()
+        steps = for at <- group, to <- transactions.callers[at] || [], do: {to, at}
+        {stored, up} = Enum.split_with(steps, &is_map_key(storing, &1))
+
+        open =
+          for {to, _} <- up, to not in group, reduce: open do
+            open -> Map.update(open, to, meanings, &(meanings ++ &1))
+          end
+
+        changes =
+          for {id, _} = step <- stored, node <- storing[step], meaning <- meanings do
+            %{method: java.by_id[id], node: node, meaning: meaning, object: nil}
+          end
+
+        {open, changes ++ found}
+      end)
+
+    Enum.uniq(found)
+  end
+
+  # By a method and what it calls the nodes of these calls from which a way leads
+  # to one that stores.
+  defp storing(method, transactions, java) do
+    {_calls, before} = before_writing(method, transactions, java)
+    before = MapSet.new(before)
+    nodes = ControlFlow.nodes(method.attributes["control_flow"])
+
+    by_key =
+      for {%{"method" => key}, i} <- Enum.with_index(nodes), i in before, do: {key, i}
+
+    by_key = Enum.group_by(by_key, &elem(&1, 0), &elem(&1, 1))
+
+    for {to, call} <- Map.get(transactions.calls, method.id, %{}),
+        at = by_key[java.by_id[to].key],
+        reduce: %{},
+        do: (storing -> Map.update(storing, {method.id, call}, at, &(at ++ &1)))
+  end
+
+  # The calls of a method that begin a transaction that writes, in a request
+  # outside of one, and the nodes from which a way leads to one of them.
   defp before_writing(method, transactions, java) do
+    flow = method.attributes["control_flow"]
     keys = for id <- Transactions.writing(transactions, method), do: java.by_id[id].key
-    %{"nodes" => nodes, "edges" => edges} = flow = method.attributes["control_flow"]
+    nodes = if keys == [], do: [], else: ControlFlow.nodes(flow)
+    calls = for {%{"method" => key}, i} <- Enum.with_index(nodes), key in keys, do: i
 
-    case for {%{"method" => key}, i} <- Enum.with_index(nodes), key in keys, do: i do
-      [] ->
-        []
+    {calls, if(calls == [], do: [], else: leading(flow, MapSet.new(calls)))}
+  end
 
-      calls ->
-        caught =
-          for r <- flow["regions"], i <- r["nodes"], do: %{"from" => i, "to" => r["handler"]}
-
-        back =
-          for %{"from" => from, "to" => to} <- edges ++ caught, do: %{"from" => to, "to" => from}
-
-        edges = for(i <- calls, do: %{"from" => 0, "to" => i}) ++ back
-        others = ControlFlow.unreached(%{flow | "edges" => edges, "regions" => []})
-        for i <- 0..(length(nodes) - 1), i not in others, into: MapSet.new(), do: i
-    end
+  # The nodes from which a way leads to one of some others.
+  defp leading(flow, others) do
+    caught = for r <- flow["regions"], i <- r["nodes"], do: {i, r["handler"]}
+    steps = for(%{"from" => from, "to" => to} <- flow["edges"], do: {from, to}) ++ caught
+    ends = for {from, to} <- steps, to in others, do: %{"from" => 0, "to" => from}
+    back = for {from, to} <- steps, do: %{"from" => to, "to" => from}
+    never = ControlFlow.unreached(%{flow | "edges" => ends ++ back, "regions" => []})
+    never = MapSet.new(never)
+    for i <- 0..(length(flow["nodes"]) - 1), i not in never, do: i
   end
 
   defp runs(states, change, later?) do
