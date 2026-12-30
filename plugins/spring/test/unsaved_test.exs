@@ -6,8 +6,8 @@ defmodule SdmapSpring.UnsavedTest do
 
   import SdmapSpring.TestHelper
 
-  alias SdmapSdk.Element
-  alias SdmapSpring.{Analyzer, Lifecycle}
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpring.{Analyzer, Data, Lifecycle}
 
   # The writes at the end of a transaction in the callbacks app, by the
   # method of a class: {table, lifecycle events, runs, lines}.
@@ -99,6 +99,20 @@ defmodule SdmapSpring.UnsavedTest do
              )
 
     refute a["deferred"]
+  end
+
+  test "a change joined to a write leaves what that may leave out possible" do
+    method = Element.new("function", "s", "x.C#m()V")
+    # persist(new E()); if (x) remove(e);
+    done = [%{"operation" => "create"}, %{"operation" => "delete", "runs" => "possible"}]
+    link = Link.new("writes", method.id, "t", %{"operations" => done, "nodes" => [1, 2]})
+    changed = %{"operations" => [%{"operation" => "update"}], "nodes" => [1]}
+
+    assert [%{attributes: %{"operations" => operations}}] =
+             Data.join([link], [{"writes", method, "t", changed}])
+
+    assert %{"operation" => "delete", "runs" => "possible"} in operations
+    refute %{"operation" => "delete"} in operations
   end
 
   test "of several accesses, only what happens on every way is sure" do

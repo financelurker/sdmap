@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An operation of a write that is only possible (`runs` in `operations`), such as the
+  delete of a cascade, no longer counts as sure, nor hides which values the object that
+  is saved gets.
 - An entry that sets a field to several values that the map does not tell, such
   as two of its parameters, no longer ends the build with an internal error.
 - A call that all repositories share (`save` in a generic service) no longer

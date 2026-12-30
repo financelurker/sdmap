@@ -1414,6 +1414,24 @@ defmodule SdmapSpring.AnalyzerTest do
       assert cascades[{"OrderRepository#save", "order_lines"}] ==
                for(name <- ~w(create delete update), do: %{"operation" => name})
 
+      # A line that leads back to its order: only that cascade may delete orders.
+      back = fn e ->
+        if e.key == "io.sdmap.cb.OrderLine" do
+          order = %{"field" => "order", "target" => "io.sdmap.cb.Order", "cascade" => ["ALL"]}
+          jpa = Map.put(e.attributes["jpa"], "associations", [order])
+          put_in(e.attributes["jpa"], jpa)
+        else
+          e
+        end
+      end
+
+      circle = Map.update!(callbacks_app(), :elements, &Enum.map(&1, back))
+      saves = operations.(circle, "writes")[{"OrderRepository#save", "orders"}]
+
+      assert %{"operation" => "delete", "runs" => "possible"} in saves
+      assert for(%{"runs" => _} = o <- saves, do: o["operation"]) == ["delete"]
+      assert %{"operation" => "update", "object" => argument} in saves
+
       assert cascades[{"OrderRepository#closeAll", "orders"}] == nil
       assert writes[{"TagImport#first", "tag"}] == [%{"operation" => "create"}]
       assert writes[{"TagImport#clean", "tag"}] == nil

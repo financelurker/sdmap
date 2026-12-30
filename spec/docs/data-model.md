@@ -1505,7 +1505,11 @@ with:
 - `if_unset`: the fields that decide between `create` and `update`: the
   access creates the object if none of them has a value (`null`, or `0` for a
   number that cannot be `null`). If one has, it updates the record with its
-  key, and creates it where there is none.
+  key, and creates it where there is none,
+- `runs`: `possible` if the access may leave this operation out, though the link
+  surely happens: a cascade that only deletes what was removed from a collection, or
+  one of several places of the link, such as `persist(a); if (cancelled) remove(b);`.
+  Of those without it, at least one surely happens where the link does.
 
 A `create` and an `update` with the same `object` are one access that does
 one of them; without `if_unset`, the map does not tell which. A field that is

@@ -697,7 +697,8 @@
             }
           }
         },
-        "if_unset": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}}
+        "if_unset": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+        "runs": {"const": "possible"}
       }
     },
     "usage": {

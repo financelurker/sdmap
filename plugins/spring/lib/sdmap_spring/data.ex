@@ -951,6 +951,7 @@ defmodule SdmapSpring.Data do
         all = Enum.map(found, &elem(&1, 3))
         attrs = attrs |> Map.delete("choices") |> Link.join_places(all)
         attrs = attrs |> EveryWay.put_runs(all, method) |> Lifecycle.put_surely(all, method)
+        attrs = EveryWay.put_operations(attrs, all, method)
         {type, method, table, attrs}
 
       other ->
@@ -973,7 +974,7 @@ defmodule SdmapSpring.Data do
   end
 
   defp without_objects({type, method, table, %{"operations" => operations} = attrs}) do
-    operations = operations |> Enum.map(&Map.take(&1, ["operation"])) |> Enum.uniq()
+    operations = operations |> Enum.map(&Map.take(&1, ["operation", "runs"])) |> Enum.uniq()
     {type, method, table, %{attrs | "operations" => operations}}
   end
 

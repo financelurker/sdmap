@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `uses` of an `exposes`, `listens` or `handles` link names the contracts that methods
   use for this entry, as `calls` names the methods that they call. The attribute is
   optional; it leaves out what a thread does before it waits for messages.
+- `runs: possible` of an entry of `operations` says that the access may leave this
+  operation out, though the link surely happens. It is optional.
 - `external_call` is described as a code of `diagnostics`: a call of a library whose
   effects are not known.
 - `errors` of a `function` says which errors that handlers of errors name may
