@@ -612,12 +612,17 @@ defmodule SdmapSpecTest do
             field.(%{"changes" => [change, Map.merge(change, why)]}),
             field.(%{"changes" => [%{change | "from" => %{"absent" => true}}]}),
             field.(%{"changes" => [%{change | "from" => paid, "to" => %{"absent" => true}}]}),
-            field.(%{"needs" => [need], "open" => [open]})
+            field.(%{"needs" => [need], "open" => [open]}),
+            %{"more" => true},
+            field.(%{"more" => true})
           ],
           do: assert(usage.(good) == [])
 
       for wrong <- [
             %{},
+            %{"fields" => []},
+            %{"more" => false, "accesses" => [read]},
+            Map.delete(field.(%{"more" => true}), "accesses"),
             %{"accesses" => []},
             %{"accesses" => [%{read | "operations" => ["drop"]}]},
             %{"accesses" => [Map.put(read, "reason", "whatever")]},

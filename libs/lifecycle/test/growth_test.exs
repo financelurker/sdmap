@@ -60,7 +60,7 @@ defmodule SdmapLifecycle.GrowthTest do
         l
     end
 
-    grows(program, [100, 200], fn {elements, links} ->
+    grows(program, [100, 200], fn {elements, links}, _n ->
       {elements, links |> Enum.with_index() |> Enum.map(fn {l, i} -> reading.(l, i) end)}
     end)
   end
@@ -177,6 +177,17 @@ defmodule SdmapLifecycle.GrowthTest do
      links ++ Enum.flat_map(copies, &elem(&1, 1))}
   end
 
+  test "the work grows with the datasets that a function may access" do
+    # Up to the bound and past it.
+    for sizes <- [[250, 500], [1_500, 3_000]] do
+      grows(fn _ -> %{main: [{:loop, [{:find, :a}]}]} end, sizes, fn {elements, links}, n ->
+        find = Enum.find(elements, &(&1.key == "x.Orders#find()"))
+        logs = for i <- 1..n, do: Element.new("dataset", "app", "log#{i}", name: "log#{i}")
+        {elements ++ logs, links ++ for(l <- logs, do: Link.new("reads", find.id, l.id))}
+      end)
+    end
+  end
+
   defp copy(e, i, parent) do
     options = [name: e.name, attributes: e.attributes, parent: parent]
     Element.new(e.type, e.source, "#{e.key}#{i}", options)
@@ -211,10 +222,10 @@ defmodule SdmapLifecycle.GrowthTest do
     {[orders, code | entries], links}
   end
 
-  defp grows(program, sizes, change \\ & &1) do
+  defp grows(program, sizes, change \\ fn map, _n -> map end) do
     [small, large] =
       for n <- sizes do
-        {elements, links} = n |> program.() |> TestMap.map() |> change.()
+        {elements, links} = n |> program.() |> TestMap.map() |> change.(n)
         CallCount.total(@modules, fn -> TestMap.evaluate({elements, links}) end)
       end
 

@@ -44,16 +44,23 @@ defmodule SdmapLifecycle do
       {elements, links}
     else
       model = Model.new(elements, links, targets, by_id)
-      base = evaluate(from, model.steps, model, {%{}, %{}, %{}})
+      base = evaluate(from, model.steps, model, {%{}, %{}, %{}, MapSet.new()})
       serving = serving(entries, base, model)
 
       done =
         Map.new(entries, fn %{from: from} = link ->
-          {results, loose, _saves} = Map.get(serving, called(link), base)
+          {results, loose, _saves, _cut} = Map.get(serving, called(link), base)
           {Link.sort_key(link), entry(link, results[from], loose[from], model)}
         end)
 
-      {with_usage(elements, done), links |> with_needs(done) |> with_saves(elem(base, 2))}
+      # The datasets and fields that the bounds of `Loose` left out somewhere.
+      cut =
+        for {_, _, _, cut} <- [base | Map.values(serving)], reduce: MapSet.new() do
+          all -> MapSet.union(all, cut)
+        end
+
+      {with_usage(elements, done, cut, model),
+       links |> with_needs(done) |> with_saves(elem(base, 2))}
     end
   end
 
@@ -112,13 +119,15 @@ defmodule SdmapLifecycle do
   # What each function does that the entries lead to along `ways`.
   defp evaluate(from, ways, model, known) do
     for {group, circle?} <- CalleesFirst.order(from, ways), reduce: known do
-      {results, loose, saves} ->
+      {results, loose, saves, cut} ->
         functions = for id <- group, is_binary(id), function = model.by_id[id], do: function
         plans = Map.new(functions, &{&1.id, Plan.new(&1, model)})
 
         returned = &returned(results[&1])
         own = for id <- group, do: loosely(id, plans[id], loose, returned, model)
-        all = Enum.reduce(own, %Loose{}, &Loose.union/2)
+        found = Enum.reduce(own, %Loose{}, &Loose.union/2)
+        all = %{found | cut: MapSet.new()}
+        cut = MapSet.union(found.cut, cut)
 
         loose =
           if circle?,
@@ -133,7 +142,9 @@ defmodule SdmapLifecycle do
               do: {key, run(plan, circle?, results, loose, model)}
 
         own = for {id, {_, %{} = own}} when own != %{} <- found, into: saves, do: {id, own}
-        {Map.merge(results, Map.new(found, fn {id, {result, _}} -> {id, result} end)), loose, own}
+
+        {Map.merge(results, Map.new(found, fn {id, {result, _}} -> {id, result} end)), loose, own,
+         cut}
     end
   end
 
@@ -368,7 +379,7 @@ defmodule SdmapLifecycle do
     end)
   end
 
-  defp with_usage(elements, done) do
+  defp with_usage(elements, done, cut, model) do
     done = done |> Map.values() |> Enum.sort_by(&Link.sort_key(&1.link))
 
     accesses =
@@ -379,23 +390,33 @@ defmodule SdmapLifecycle do
       )
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
+    more =
+      for field <- cut,
+          dataset <- Map.get(model.followed_in, field, []),
+          column = model.columns[{dataset, field}],
+          do: {dataset, {column, nil, :more}}
+
     fields =
       for(
         %{link: link, fields: fields} <- done,
         {dataset, column, found} <- fields,
         do: {dataset, {column, link.to, found}}
       )
+      |> Enum.concat(more)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
-    Enum.map(elements, fn
-      %Element{id: id} = dataset when is_map_key(accesses, id) ->
-        usage = %{"accesses" => accesses(accesses[id])}
-        fields = fields |> Map.get(id, []) |> by_field()
-        usage = if fields == [], do: usage, else: Map.put(usage, "fields", fields)
-        %{dataset | attributes: Map.put(dataset.attributes, "usage", usage)}
+    Enum.map(elements, fn %Element{id: id} = dataset ->
+      usage = %{
+        "accesses" => accesses |> Map.get(id, []) |> accesses(),
+        "fields" => fields |> Map.get(id, []) |> by_field(),
+        "more" => id in cut
+      }
 
-      element ->
-        element
+      usage = Map.reject(usage, fn {_, value} -> value in [[], false] end)
+
+      if usage["accesses"] || usage["more"],
+        do: %{dataset | attributes: Map.put(dataset.attributes, "usage", usage)},
+        else: dataset
     end)
   end
 
@@ -443,13 +464,14 @@ defmodule SdmapLifecycle do
             do: %{"entry" => entry, how => values(values)}
           ),
         "open" =>
-          for({entry, {:open, asked, set, why}} <- found, do: open(entry, asked, set, why))
+          for({entry, {:open, asked, set, why}} <- found, do: open(entry, asked, set, why)),
+        "more" => {nil, :more} in found
       }
       |> Map.new(fn
         {key, list} when is_list(list) -> {key, list |> Enum.uniq() |> Enum.sort()}
         other -> other
       end)
-      |> Map.reject(&match?({_, []}, &1))
+      |> Map.reject(fn {_, value} -> value in [[], false] end)
     end)
   end
 

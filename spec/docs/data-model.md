@@ -2582,7 +2582,13 @@ the map has no others.
   - `needs`: which values it must have (`in`) or must not have (`not_in`), or
     else the `entry` ends with an exception,
   - `open`: which values the code of the `entry` `asks` for and `sets`
-    where the map does not tell which leads to which, with the `reason`.
+    where the map does not tell which leads to which, with the `reason`,
+  - `more: true` where more entries may ask for the field or set it,
+- `more: true` where more entries may access the dataset. `accesses` may be
+  missing then.
+
+A function that reaches too much of the stored data names only a part of it.
+What it left out has `more`.
 
 A value is a constant as in [Data flow](#data-flow-of-calls), such as
 `{"static": "shop.Status#PAID"}`. `{"absent": true}` stands for no record:
