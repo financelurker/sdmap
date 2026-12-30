@@ -1019,7 +1019,7 @@ the attributes naming files give the full path inside the artifact.
 | `trigger` (technology [`startup`](technologies/startup.md)) | see [contract keys](#contract-elements) | `contract`; one per application, handled by the methods of beans that Spring calls while the application starts |
 | `component` | the class name of the bean | `framework` (`spring`), `stereotypes` (as on the class, see below); it `represents` its class, and the bean of a Spring Data repository also the classes with the code of its fragments (see below) |
 | `channel` (technology `kafka`, `amqp` or `jms`) | see [contract keys](#contract-elements) | `contract`; `kafka`: `topic`; `amqp`: `queue`; `jms`: `destination` (as written in the code; a `${…}` placeholder stays as text) |
-| `channel` (technology [`queue`](technologies/queue.md)) | see [contract keys](#contract-elements) | `contract` |
+| `channel` (technology [`queue`](technologies/queue.md) or [`reactor`](technologies/reactor.md)) | see [contract keys](#contract-elements) | `contract` |
 | `channel` (technology `spring_event`) | see [contract keys](#contract-elements) | `contract`; `spring_event`: `class` |
 
 The `spring` analyzer also adds the layer `spring` and the attribute

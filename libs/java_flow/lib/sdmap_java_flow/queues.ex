@@ -38,10 +38,13 @@ defmodule SdmapJavaFlow.Queues do
   is not found there.
 
   A client from which code fetches messages is an object of the same kind, and
-  what works with a message is found in the same way (`clients/3`).
+  what works with a message is found in the same way (`clients/3`). So is the
+  `Sinks` object of Reactor, through which code hands elements to the functions of
+  the chains that begin with it (`sinks/2`).
   """
 
-  alias SdmapJavaArchive.Holders
+  alias SdmapJavaArchive.{Holders, Publishers}
+  alias SdmapReach.Origins
   alias SdmapSdk.{ControlFlow, Element, Link}
 
   @queue %{
@@ -50,6 +53,19 @@ defmodule SdmapJavaFlow.Queues do
     on: ~r/^java\.util\.concurrent\.\w*(Queue|Deque)#/,
     used: ~r/^java\.util\./
   }
+  @sink_class "reactor.core.publisher.Sinks"
+  @sink %{
+    package: @sink_class,
+    made: ~r/\)Lreactor\/core\/publisher\/Sinks\$(Many|One|Empty);$/,
+    on: ~r/^reactor\.core\.publisher\.Sinks\$(Many|One|Empty)#/,
+    used: ~r/^reactor\.core\.publisher\./,
+    passes: ~r/^reactor\.core\.publisher\.((Mono|Flux)#|Sinks\$\w+#as(Flux|Mono)\()/
+  }
+  # What puts an element into a sink, and what starts a chain.
+  @emits ~r/Sinks\$\w+#(tryEmit|emit)(Next|Value)\(/
+  @starts ~r/#(subscribe|subscribeWith|block|blockFirst|blockLast|toFuture|toIterable|toStream)\(/
+  # Behind these, an element may arrive in another thread.
+  @elsewhere ~r/#(publishOn|delay|sample|buffer|window|concatMap|flatMap|switchMap|switchOn|zip|merge|concat|then)\w*\(/
   # The queues that a place may hold.
   @most 8
   # How many places on what is taken from a queue is looked for in it again.
@@ -60,6 +76,28 @@ defmodule SdmapJavaFlow.Queues do
 
   @typedoc "A queue, by its name `Class#field`: who puts objects in and who works with what is taken."
   @type queue :: %{name: String.t(), puts: [use()], takes: [use()]}
+
+  @typedoc """
+  A sink of Reactor, by its name `Class#field`: who `puts` elements in, and the
+  methods that hand functions to the chains that begin with it (`takes`), at the
+  `nodes` of the operators. `functions` are the nodes of these functions. `each`:
+  whether it is one function that surely gets each element; `synchronous`: whether
+  the functions run before the call that puts the element in returns.
+  """
+  @type sink :: %{
+          name: String.t(),
+          puts: [use()],
+          takes: [
+            %{
+              method: String.t(),
+              nodes: [non_neg_integer()],
+              functions: [non_neg_integer()],
+              sure: boolean(),
+              each: boolean(),
+              synchronous: boolean()
+            }
+          ]
+        }
 
   @typedoc """
   A kind of client: how the names of its classes begin (`package`), what they
@@ -74,12 +112,132 @@ defmodule SdmapJavaFlow.Queues do
   """
   @spec find([Element.t()], [Link.t()]) :: %{queues: [queue()], open: [use()]}
   def find(methods, links) do
-    ctx = context(methods, links, @queue)
-    static = for {:field, _, _} = field <- ctx.on, ctx.static[field], do: field
-    made = Enum.sort(ctx.made ++ Enum.reject(static, &is_map_key(ctx.written, &1)))
-    {_seen, ctx} = follow(made, ctx, :infinity)
+    {made, _seen, ctx} = followed(context(methods, links, @queue))
     queues(ctx, made)
   end
+
+  # Where the objects are made, and what they get to.
+  defp followed(ctx) do
+    static = for {:field, _, _} = field <- ctx.on, ctx.static[field], do: field
+    made = Enum.sort(ctx.made ++ Enum.reject(static, &is_map_key(ctx.written, &1)))
+    {seen, ctx} = follow(made, ctx, :infinity)
+    {made, seen, ctx}
+  end
+
+  @doc """
+  The sinks of Reactor that `methods` put elements into, by name. The functions
+  of a chain count only if something starts it: a `subscribe`, or who gets the
+  chain from a method that no code calls, which is not sure.
+
+      sink.asFlux().map(Order::id).subscribe(this::pack); // takes
+      sink.tryEmitNext(order);                            // puts
+  """
+  @spec sinks([Element.t()], [Link.t()]) :: [sink()]
+  def sinks(methods, links) do
+    {made, reached, ctx} = followed(context(methods, links, @sink))
+    {seen, nearest} = spread(made, ctx)
+    arrives = {started(reached, ctx), late(reached, ctx)}
+
+    sinks =
+      for {made, uses} <- ctx |> uses(seen, &hands/2) |> by_queue(),
+          puts = for({:put, id, _node, i, sure} <- uses, do: use(id, [i], sure)),
+          puts != [] do
+        takes = for {:take, _, _, _, _} = use <- uses, do: hands_over(use, arrives, ctx)
+        %{name: name(nearest[made], ctx), puts: puts, takes: Enum.reject(takes, &is_nil/1)}
+      end
+
+    for {name, sinks} <- sinks |> Enum.group_by(& &1.name) |> Enum.sort() do
+      takes = sinks |> Enum.flat_map(& &1.takes) |> Enum.group_by(& &1.method) |> Enum.sort()
+      puts = sinks |> Enum.flat_map(& &1.puts) |> join()
+      %{name: name, puts: puts, takes: Enum.map(takes, &chain/1)}
+    end
+  end
+
+  # Whether a call puts an element in or hands functions over.
+  defp hands(node, at) do
+    cond do
+      node["method"] =~ @emits -> :put
+      functions(node, at) != [] -> :take
+      true -> nil
+    end
+  end
+
+  # What an operator does with its functions, unless nothing starts its chain.
+  defp hands_over({:take, id, node, i, sure}, {{started, given}, late}, ctx) do
+    place = {:node, id, i}
+
+    if is_map_key(started, place) or is_map_key(given, place) do
+      %{
+        method: id,
+        nodes: [i],
+        functions: functions(node, ctx.code[id]),
+        sure: sure and is_map_key(started, place),
+        each: each?(node, ctx.code[id]),
+        synchronous: not is_map_key(late, place)
+      }
+    end
+  end
+
+  # The functions that a method hands over, as one.
+  defp chain({id, takes}) do
+    all = fn key -> takes |> Enum.flat_map(& &1[key]) |> Enum.uniq() |> Enum.sort() end
+    functions = all.(:functions)
+
+    %{
+      method: id,
+      nodes: all.(:nodes),
+      functions: functions,
+      sure: Enum.any?(takes, & &1.sure),
+      each: match?([_], functions) and Enum.all?(takes, & &1.each),
+      synchronous: Enum.all?(takes, & &1.synchronous)
+    }
+  end
+
+  # The places that lead to where a chain starts, and to where it leaves the code.
+  defp started(reached, ctx) do
+    back =
+      for {place, true} <- reached, to <- next(place, ctx), reduce: %{} do
+        back -> Map.update(back, to, [place], &[place | &1])
+      end
+
+    starts =
+      for {:node, id, i} = place <- Map.keys(reached),
+          (elem(ctx.code[id].nodes, i)["method"] || "") =~ @starts,
+          do: place
+
+    leaves =
+      for {:result, id} = place <- Map.keys(reached),
+          Enum.all?(Map.get(ctx.keys, id, []), &(not is_map_key(ctx.calls, &1))),
+          do: place
+
+    {Origins.leading(starts, back), Origins.leading(leaves, back)}
+  end
+
+  # The places behind an operator that may hand elements to another thread.
+  defp late(reached, ctx) do
+    steps = for {place, true} <- reached, into: %{}, do: {place, next(place, ctx)}
+
+    from =
+      for {{:node, id, i}, next} <- steps, late?(elem(ctx.code[id].nodes, i)), to <- next, do: to
+
+    Origins.leading(from, steps)
+  end
+
+  defp late?(node), do: is_binary(node["method"]) and node["method"] =~ @elsewhere
+
+  defp functions(node, at),
+    do: for(%{"node" => n} = value <- List.wrap(node["from"]), lambda?(value, at), do: n)
+
+  # Whether each element of the sink gets to a call: what is before it leaves out none.
+  defp each?(%{"on" => %{"node" => i}}, at) do
+    case elem(at.nodes, i) do
+      %{"method" => @sink_class <> _} -> true
+      %{"method" => key} = node when is_binary(key) -> Publishers.passes?(key) and each?(node, at)
+      _ -> false
+    end
+  end
+
+  defp each?(_node, _at), do: false
 
   @doc """
   The clients of a kind that `methods` use, such as a `KafkaConsumer`: who works
@@ -122,7 +280,9 @@ defmodule SdmapJavaFlow.Queues do
       for m <- methods,
           [_ | _] = nodes <- [nodes(m)],
           into: %{},
-          do: {m.id, %{method: m, class: class(m.key), nodes: List.to_tuple(nodes)}}
+          do:
+            {m.id,
+             %{method: m, class: class(m.key), nodes: List.to_tuple(nodes), fields: fields(nodes)}}
 
     runs = runs(code, methods, links)
     keys = group(for {key, ids} <- runs, id <- ids, do: {id, key})
@@ -130,14 +290,23 @@ defmodule SdmapJavaFlow.Queues do
     Map.merge(ctx, places(ctx))
   end
 
-  @doc "Whether one of the elements is a method that makes or uses such a queue."
+  # The class of each field that the method reads of another object, such as
+  # `queue` in `packer.queue.add(order)`: the class of the method has none, or another.
+  defp fields(nodes) do
+    for %{"kind" => "read", "class" => class, "field" => name, "of" => of} <- nodes,
+        of != %{"this" => true},
+        into: %{},
+        do: {{name, of}, class}
+  end
+
+  @doc "Whether one of the elements is a method that makes or uses such a queue or sink."
   @spec any?([Element.t()]) :: boolean()
   def any?(elements) do
     # An attribute with patterns compiles them wherever it stands.
-    queue = @queue
+    kinds = [@queue, @sink]
 
     Enum.any?(elements, fn e ->
-      e |> nodes() |> Enum.any?(&(made?(&1, queue) or on?(&1, queue)))
+      e |> nodes() |> Enum.any?(fn n -> Enum.any?(kinds, &(made?(n, &1) or on?(n, &1))) end)
     end)
   end
 
@@ -146,6 +315,9 @@ defmodule SdmapJavaFlow.Queues do
 
   defp made?(%{"kind" => "create", "class" => class}, kind) when is_binary(class),
     do: String.starts_with?(class, kind.package) and class =~ kind.made
+
+  defp made?(%{"kind" => "call", "method" => key}, %{passes: _} = kind) when is_binary(key),
+    do: String.starts_with?(key, kind.package) and key =~ kind.made
 
   defp made?(_node, _kind), do: false
 
@@ -290,7 +462,9 @@ defmodule SdmapJavaFlow.Queues do
   # so that calls and the methods that they may run are not paired.
   defp cells(%{"one_of" => values}, id, at), do: Enum.flat_map(values, &cells(&1, id, at))
   defp cells(%{"parameter" => p}, id, _at), do: [{:parameter, id, p}]
-  defp cells(%{"field" => name} = v, _id, at), do: [{:field, v["in"] || at.class, name}]
+
+  defp cells(%{"field" => name, "of" => of} = v, _id, at),
+    do: [{:field, v["in"] || at.fields[{name, of}] || at.class, name}]
 
   defp cells(%{"static" => key}, _id, _at) do
     case String.split(key, "#") do
@@ -329,6 +503,15 @@ defmodule SdmapJavaFlow.Queues do
           do: {from, {:into, key, p}}
 
     if is_map_key(node, "lambda"), do: given, else: [{{:out, key}, {:node, id, i}} | given]
+  end
+
+  # An operator of a chain gives a chain.
+  defp handed_on({id, at, %{"method" => key} = node, i}, %{kind: %{passes: passes}})
+       when is_binary(key) and not is_map_key(node, "lambda") do
+    for value <- [node["on"] | List.wrap(node["from"])],
+        key =~ passes,
+        from <- cells(value, id, at),
+        do: {from, {:node, id, i}}
   end
 
   defp handed_on(_step, _ctx), do: []

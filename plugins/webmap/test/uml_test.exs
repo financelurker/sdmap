@@ -1062,6 +1062,14 @@ defmodule SdmapWebmap.UmlTest do
         parent: artifact.id
       )
 
+    lambda =
+      Element.new("function", "s", c.key <> "#lambda$start$0()V",
+        name: "lambda$start$0()",
+        parent: c.id,
+        layers: ["java"],
+        attributes: %{"access" => ["private", "synthetic"]}
+      )
+
     basket = message.("grpc shop.v1.Basket", "Basket")
     reply = message.("grpc shop.v1.Quote", "Quote")
 
@@ -1088,7 +1096,7 @@ defmodule SdmapWebmap.UmlTest do
           base
           | elements:
               Enum.sort_by(
-                [run, stub, y, handler, contract, event, basket, reply | others],
+                [run, stub, y, handler, lambda, contract, event, basket, reply | others],
                 & &1.id
               ),
             links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
@@ -1153,6 +1161,19 @@ defmodule SdmapWebmap.UmlTest do
       built.([listens | Enum.reject(links, &(&1.type == "exposes" and &1.from == handler.id))])
 
     assert [["request", _, _, [_], [true]], _] = elements["#{number.(run)}"]["calls"]
+
+    # The page shows no lambda: one that listens stands for the method around it.
+    listens = [
+      Link.new("calls", handler.id, lambda.id, %{"order" => 0}),
+      Link.new("listens", lambda.id, event.id)
+    ]
+
+    {_files, elements} = built.(listens ++ [sends | links])
+
+    assert ["request", _, "", [[handler_number, _]]] =
+             List.last(elements["#{number.(run)}"]["calls"])
+
+    assert handler_number == number.(handler)
   end
 
   test "a dispatched call of an extension point lists the methods it may reach" do

@@ -4,7 +4,7 @@
 #
 # Builds file-app.jar, a small JAR in the Spring Boot layout whose classes
 # read and write files through the JDK (java.io, java.nio.file), from the
-# sources in this folder. The Spring types in stubs/ are placeholders with
+# sources in this folder. The Spring and Reactor types in stubs/ are placeholders with
 # the real names; they are compiled but not packaged.
 #
 #   ./build.sh          rebuild file-app.jar

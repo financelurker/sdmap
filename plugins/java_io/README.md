@@ -136,6 +136,14 @@ pool (its objects are taken and put back), and lambdas in a queue: the method
 that puts a lambda in already leads to its code. Collections that are not made
 for several threads, such as `ArrayDeque`, are not looked at.
 
+A sink of Reactor is found in the same way, as a `channel` of the technology
+[`reactor`](../../spec/docs/technologies/reactor.md):
+
+```java
+sink.asFlux().map(Order::id).subscribe(this::pack); // listens
+sink.tryEmitNext(order);                            // publishes
+```
+
 Not found yet: a queue that Spring injects (`@Bean BlockingQueue<Mail> mails()`),
 and what a `catch` block puts in.
 

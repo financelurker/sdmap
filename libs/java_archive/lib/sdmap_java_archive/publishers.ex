@@ -104,6 +104,10 @@ defmodule SdmapJavaArchive.Publishers do
     end
   end
 
+  @doc "Whether the call `key` gives an element for each that it gets."
+  @spec passes?(String.t()) :: boolean()
+  def passes?(key), do: name(key) in @passes
+
   @doc "Whether the call gives a publisher without any element."
   @spec empty?(map() | nil) :: boolean()
   def empty?(%{"method" => key}), do: name(key) in ~w(empty fromRunnable)

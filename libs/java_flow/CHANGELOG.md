@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Queues.sinks/2` finds who puts elements into a sink of Reactor, and the
+  functions that work with them.
 - `SdmapJavaFlow.Queues.clients/3` finds the clients that messages are fetched from,
   such as a `KafkaConsumer`, with who works with the messages.
 - `SdmapJavaFlow.Queues` finds the queues over which threads hand objects to each other.
@@ -146,6 +148,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A queue or client in the field of another object (`packer.queue.add(order)`) is looked up in
+  the class of that object, no longer in the class of the method.
 - An object that is of one of more than ten classes stays a possible change. Before,
   such a change was missing.
 - Super classes and the constructors that hand a parameter on are followed at any
