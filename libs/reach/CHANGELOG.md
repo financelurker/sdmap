@@ -94,6 +94,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapReach.Effects.reached_each/4` finds what the methods reach for several lists
+  of effects in one pass over the calls, and `elsewhere/3` takes several lists.
+  `SdmapReach.homes/2` looks only at code that leads to contracts of several sources.
 - A call that may run no lambda is no longer compared with every step of its
   method, which grew with the square of the length of a method. The results do
   not change.

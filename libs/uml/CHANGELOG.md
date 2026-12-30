@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entry requests or sends to, however deep and also through what code of the map
   takes on, each with whether that code exists (`open`) and whether the flow only
   may reach it (`possible`).
-- `SdmapUml.Effects.reached/6`: what the methods of a map reach outside the
+- `SdmapUml.Effects.reached/5`: what the methods of a map reach outside the
   application, which the component diagrams and the sequences read.
 - `SdmapUml.Interceptors`: what intercepts the methods of a map, by method.
 - `SdmapUml.Use` says whether a behaviour only may use a contract (`possible`) and
@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapUml.Gaps`: what the analysis reports about an element, in words, for every
   output. Sequence diagrams have a note where they show a method or class with
   such a gap.
-- `SdmapUml.Effects.runs/3`: what runs with the methods of a map without a call
+- `SdmapUml.Effects.runs/4`: what runs with the methods of a map without a call
   of theirs (callbacks, and what intercepts their steps), for
   `SdmapReach.Effects`.
 - `SdmapUml.Names`: names as short as they can be while they tell the items of an
@@ -84,6 +84,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapUml.Effects.facts/4` finds what the outputs of a map read of its code once for all
+  of them, and `reached/5` the effects as each output tells them apart, in one pass.
+  `SdmapUml.Build.build/3` takes these (`context/2`, `own_uses/3`). `runs/4` takes the
+  callbacks instead of finding them again.
 - What runs at a call beside its flow stands in lines instead of one long text: the
   event once (`also possible on persist:`), and below it a line for each.
 - `SdmapUml.DataModel.index/3` works out once what a table or class adds to every

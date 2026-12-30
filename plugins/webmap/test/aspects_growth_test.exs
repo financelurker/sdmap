@@ -74,4 +74,21 @@ defmodule SdmapWebmap.AspectsGrowthTest do
     [once, twice] = for n <- [50, 100], do: count.(n)
     assert twice / once < 2.2
   end
+
+  test "what diagrams and activities both read of the code is found once" do
+    found = [
+      {SdmapReach.Effects, :leaving, 3},
+      {SdmapReach.Effects, :reached_each, 4},
+      {SdmapReach.Effects, :elsewhere, 3},
+      {SdmapReach.Entries, :by_method, 3},
+      {SdmapUml.Aspects, :callbacks, 3},
+      {SdmapUml.Interceptors, :new, 3},
+      {SdmapUml.Sequence, :proceeds, 2}
+    ]
+
+    input = input(5)
+    modules = found |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+    {_, counts} = SdmapTest.CallCount.by_function(modules, fn -> SdmapWebmap.Uml.files(input) end)
+    assert Map.take(counts, found) == Map.new(found, &{&1, 1})
+  end
 end

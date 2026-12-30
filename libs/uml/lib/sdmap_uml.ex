@@ -108,19 +108,19 @@ defmodule SdmapUml do
   end
 
   # What the methods request or send to, themselves and by all that they
-  # run, as `SdmapUml.Effects.reached/6` finds it: a request or message
+  # run, as `SdmapUml.Effects.reached/5` finds it: a request or message
   # goes on in the methods of the map that take it on (`crossings`), the
   # one of several that answers a request only possibly. With the
   # contracts that code of the map takes on (`taken`).
   defp reached(elements, links, by_id, crossings, targets) do
     targets = targets || SdmapReach.CallTargets.find(elements, links)
 
-    own_of = fn runs_for ->
-      for {from, %{type: type, to: to} = l} <-
-            SdmapReach.Effects.leaving(links, by_id, runs_for),
+    facts = SdmapUml.Effects.facts(elements, links, by_id, targets)
+
+    own =
+      for {from, %{type: type, to: to} = l} <- facts.leaving,
           type in ["requests", "publishes"] and is_map_key(by_id, to),
           do: {from, to, l}
-    end
 
     onward =
       for {from, uses} <- crossings,
@@ -138,9 +138,10 @@ defmodule SdmapUml do
           into: MapSet.new(),
           do: u.contract.id
 
-    elements
-    |> SdmapUml.Effects.reached(links, by_id, targets, own_of, onward)
-    |> Map.put(:taken, taken)
+    [reached] =
+      SdmapUml.Effects.reached(facts, links, by_id, [SdmapUml.Effects.own(own)], onward)
+
+    Map.put(reached, :taken, taken)
   end
 
   # The contracts that `reached` says a method requests or sends to: each

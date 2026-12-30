@@ -199,6 +199,31 @@ defmodule SdmapReach.EffectsTest do
     assert found[{:behind, "round"}] == {["t2"], ["log", "t2"], []}
   end
 
+  test "several lists of effects are found as each alone" do
+    op = %{Element.new("operation", "s", "o") | id: "o"}
+    method = %{Element.new("function", "s", "in") | id: "in"}
+    by_id = by_id([contract("t", "sql"), dataset("u"), op, method])
+    read_only = %Link{calls("a", "b") | attributes: %{"persists" => "possible"}}
+    serves = Link.new("exposes", "in", "o", %{"calls" => %{"a" => ["b"]}})
+
+    links = [calls("in", "a"), read_only, calls("a", "c"), calls("c", "a"), serves]
+    links = links ++ [writes("b", "t"), writes("c", "u"), Link.new("reads", "c", "t")]
+    all = own(links, by_id)
+    {some, others} = Enum.split_with(all, fn {_method, to, _link} -> to == "t" end)
+
+    [found, rest, none] = Effects.reached_each([some, others, []], links, by_id, %{})
+
+    assert Map.delete(found, :entered) ==
+             Map.delete(Effects.reached(some, links, by_id), :entered)
+
+    assert rest.by_method == Effects.reached(others, links, by_id).by_method
+    assert none.by_method == %{}
+    assert found.entered["in"]["a"] == {["t"], ["t"]}
+    assert rest.entered["in"]["a"] == {[], []}
+    # What any of the lists writes, a transaction that only reads may lose.
+    assert MapSet.to_list(rest.reading) == [{"a", "b"}]
+  end
+
   test "the work and the room for the effects of n methods grow with n" do
     count = fn n ->
       # Each method calls the next one in its group of ten and writes a table.
