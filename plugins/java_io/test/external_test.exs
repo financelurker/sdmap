@@ -49,7 +49,7 @@ defmodule SdmapJavaIo.ExternalTest do
     calls = [
       {"#{@s3}#createBucket(Ljava/lang/String;)Lcom/amazonaws/services/s3/model/Bucket;", 9},
       {"#{@s3}#doesBucketExistV2(Ljava/lang/String;)Z", 4},
-      {"java.net.URL#openConnection()Ljava/net/URLConnection;", 6},
+      {"java.net.URL#openStream()Ljava/io/InputStream;", 6},
       {"java.lang.String#trim()Ljava/lang/String;", 13}
     ]
 
@@ -57,7 +57,7 @@ defmodule SdmapJavaIo.ExternalTest do
              "save" => %{
                "calls `AmazonS3.doesBucketExistV2`, `AmazonS3.createBucket` (com.amazonaws.services.s3); the effects are not known" =>
                  [4, 9],
-               "calls `URL.openConnection` (java.net); the effects are not known" => [6]
+               "calls `URL.openStream` (java.net); the effects are not known" => [6]
              }
            }
   end

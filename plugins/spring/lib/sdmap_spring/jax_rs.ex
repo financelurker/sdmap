@@ -24,6 +24,7 @@ defmodule SdmapSpring.JaxRs do
   """
 
   alias SdmapSpring.{Java, Web}
+  alias SdmapSpringConfig.Http
 
   @packages ["javax.ws.rs.", "jakarta.ws.rs."]
   @http_methods ~w(GET POST PUT DELETE PATCH HEAD OPTIONS)
@@ -49,7 +50,7 @@ defmodule SdmapSpring.JaxRs do
         base = path(java, resource),
         {method, annotations} <- Web.handlers(java, class, &http_method?(java, &1)),
         http <- http_methods(java, annotations) do
-      path = Web.join(prefix, Web.join(base, path(java, annotations)))
+      path = Http.join(prefix, Http.join(base, path(java, annotations)))
 
       {{http, path}, media(java, annotations, resource, "Produces"),
        media(java, annotations, resource, "Consumes"), {method, class}}

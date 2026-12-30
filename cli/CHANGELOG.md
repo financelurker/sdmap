@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The analyzer `java_http`: queries and diagrams follow requests of the JDK's own HTTP
+  clients to the code that answers them.
 - The analyzer `java_kafka`: queries and diagrams follow messages of Kafka's own clients
   from `KafkaProducer.send` to the code that works with what `KafkaConsumer.poll` gives.
 - `query chain`, `impact` and `path` take `--notes`, which lists each note of the analysis.

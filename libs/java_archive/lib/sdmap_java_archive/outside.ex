@@ -62,7 +62,7 @@ defmodule SdmapJavaArchive.Outside do
          )
   @jdk_outside ~r{^java\.(
       lang\.(ProcessBuilder\#start|Runtime\#exec)
-      |net\.(URL\#(openConnection|openStream|getContent)|(Http)?URLConnection\#(connect|getInputStream|getOutputStream|getResponseCode|getContent))
+      |net\.(URL\#(openStream|getContent)|(Http)?URLConnection\#(getInputStream|getResponseCode|getContent))
       |net\.(ServerSocket\#accept|DatagramSocket\#(send|receive)|Socket\#(connect|getInputStream|getOutputStream))
       |net\.http\.(HttpClient\#send|WebSocket\$Builder\#buildAsync)
       |nio\.channels\.\w*(Socket|Datagram)Channel\#(connect|accept|read|write|send|receive)

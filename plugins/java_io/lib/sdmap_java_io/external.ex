@@ -14,7 +14,8 @@ defmodule SdmapJavaIo.External do
   report it. The analyzer adds no element and no link.
 
   It runs after every analyzer that finds what code does: a call at which
-  one of them found an access, a request or a message is known.
+  one of them found an access, a request or a message is known, and so is one that
+  asks the same `URLConnection` for more of its answer.
   `SdmapJavaArchive.Outside` says which of the others count. The work grows
   with the calls.
   """
@@ -63,15 +64,17 @@ defmodule SdmapJavaIo.External do
     classes = classes(input)
 
     known =
-      for l <- input.links,
-          l.type in @effects,
-          node <- Map.get(l.attributes, "nodes", []),
-          into: MapSet.new(),
-          do: {l.from, node}
+      input.links
+      |> Enum.filter(&(&1.type in @effects))
+      |> Enum.group_by(& &1.from, &Map.get(&1.attributes, "nodes", []))
 
     enrichments =
       for method <- input.elements,
-          calls = for({i, call} <- calls(method, classes), {method.id, i} not in known, do: call),
+          calls = calls(method, classes),
+          known = known |> Map.get(method.id, []) |> List.flatten() |> MapSet.new(),
+          answered = for({i, %{connection: c}} when c != nil <- calls, i in known, do: c),
+          calls =
+            for({i, call} <- calls, i not in known and call.connection not in answered, do: call),
           calls != [],
           do: Enrichment.new(method.id, attributes: %{"diagnostics" => notes(calls)})
 
@@ -103,7 +106,14 @@ defmodule SdmapJavaIo.External do
           [class, method] <- [String.split(key, "#", parts: 2)],
           class not in classes.names,
           Outside.unknown?(key),
-          do: {i, %{class: class, name: hd(String.split(method, "(")), line: node["line"]}}
+          do:
+            {i,
+             %{
+               class: class,
+               name: hd(String.split(method, "(")),
+               line: node["line"],
+               connection: if(class =~ "URLConnection", do: node["on"]["node"])
+             }}
     else
       []
     end

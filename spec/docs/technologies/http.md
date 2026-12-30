@@ -14,7 +14,9 @@ HTTP requests, such as REST APIs. Concept: `call`; contract type:
 side names itself (in Spring Boot, `spring.application.name`); the
 requesting side uses the host of the URL it requests, in lower case and
 without port, after placeholders are resolved by the rules for
-[configuration values](../data-model.md#configuration-values). Within a
+[configuration values](../data-model.md#configuration-values). The hosts
+`localhost`, `127.0.0.1` and `[::1]` name no service: their namespace is
+`null`. Within a
 cluster, where a service is reached by its name, both are the same. Where
 the serving side does not name itself, or is reached under other names, the
 names of the map's `services` stand for it across maps (see

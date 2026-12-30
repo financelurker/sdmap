@@ -12,6 +12,7 @@ Software Documentation Map plugins such as `spring` and `jpa`:
 |---|---|
 | `SdmapSpringConfig` | Spring's conventions: which files hold configuration (`application[-profile].properties/.yml/.yaml`, also in `config/`), the keys of `${…}` placeholders and of `@ConfigurationProperties` fields |
 | `SdmapSpringConfig.Values` | The values of the configuration files per profile, by the specification's rules for configuration values; secret keys keep only their shape. Also reads those of an archive, and gives the namespace of the application |
+| `SdmapSpringConfig.Http` | The HTTP requests that a method and a URL found in the code stand for: joined, with their placeholders resolved |
 | `SdmapSpringConfig.Kafka` | The Kafka cluster that a setting or text with bootstrap servers names |
 | `SdmapSpringConfig.Yaml` | A tolerant reader of the YAML subset used in configuration files |
 

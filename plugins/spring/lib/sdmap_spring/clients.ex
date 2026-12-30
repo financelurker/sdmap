@@ -16,6 +16,7 @@ defmodule SdmapSpring.Clients do
   """
 
   alias SdmapSpring.{Java, Web}
+  alias SdmapSpringConfig.Http
 
   @feign_client "org.springframework.cloud.openfeign.FeignClient"
 
@@ -59,7 +60,7 @@ defmodule SdmapSpring.Clients do
   defp base(java, class, client) do
     mapping = Web.class_mapping(java, class)
     prefix = Java.string(client, "path") || ""
-    %{mapping | paths: Enum.map(mapping.paths, &Web.join(prefix, &1))}
+    %{mapping | paths: Enum.map(mapping.paths, &Http.join(prefix, &1))}
   end
 
   # The mapped methods of the interface and its super interfaces, each

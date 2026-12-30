@@ -371,7 +371,8 @@ defmodule SdmapJsAnalyzer.Analyzer do
   end
 
   defp navigation({:external, host, path}, _entry, holder, artifact, _ns, _event, _ctx) do
-    op = operation(artifact, host, Contract.http_address("GET", path), path)
+    namespace = Contract.http_namespace(host)
+    op = operation(artifact, namespace, Contract.http_address("GET", path), path)
     [{:element, op}, {:link, Link.new("requests", holder.id, op.id)}]
   end
 

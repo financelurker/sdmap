@@ -184,29 +184,53 @@ defmodule SdmapJavaIo.Analyzer do
   defp analyze_artifact(artifact, input, by_id, callers, applications) do
     loc = %{"source" => artifact.source, "item" => "artifact"}
 
-    with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
-         {:ok, bytes} <- input.read.(artifact.source, "artifact"),
-         {:ok, entries, _problems} <- Zip.entries(bytes) do
-      archive = %{
-        bytes: bytes,
-        entries: Map.new(entries, &{&1.name, &1}),
-        prefix: prefix,
-        artifact: artifact,
-        by_id: by_id,
-        values: Values.read_archive(bytes, entries, prefix, applications),
-        classes: own_classes(input.elements, artifact),
-        resources: SdmapFiles.resource_files(input.elements, artifact),
-        scheduled: scheduled(input, by_id),
-        known: MapSet.new(input.elements, & &1.id)
-      }
+    classes = own_classes(input.elements, artifact)
 
-      archive
-      |> Map.put(:texts, texts(archive, callers, &(field_text(archive, &1) != nil)))
-      |> uses()
-      |> contribution(archive, loc)
-    else
-      nil -> empty()
-      {:error, reason} -> %{empty() | diagnostics: [broken(reason, loc)]}
+    case archive(artifact, classes, by_id, input.read) do
+      {:ok, archive} ->
+        archive =
+          Map.merge(archive, %{
+            artifact: artifact,
+            values:
+              Values.read_archive(archive.bytes, archive.files, archive.prefix, applications),
+            resources: SdmapFiles.resource_files(input.elements, artifact),
+            scheduled: scheduled(input, by_id),
+            known: MapSet.new(input.elements, & &1.id)
+          })
+
+        archive
+        |> Map.put(:texts, texts(archive, callers, &(field_text(archive, &1) != nil)))
+        |> uses()
+        |> contribution(archive, loc)
+
+      nil ->
+        empty()
+
+      {:error, reason} ->
+        %{empty() | diagnostics: [broken(reason, loc)]}
+    end
+  end
+
+  @doc """
+  The JAR of an artifact as `texts/4` takes it, with its own `classes` and also with
+  all `files` in it; `nil` for one without classes.
+  """
+  @spec archive(Element.t(), map(), map(), (String.t(), String.t() ->
+                                              {:ok, binary()} | {:error, term()})) ::
+          {:ok, map()} | {:error, term()} | nil
+  def archive(artifact, classes, by_id, read) do
+    with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
+         {:ok, bytes} <- read.(artifact.source, "artifact"),
+         {:ok, files, _problems} <- Zip.entries(bytes) do
+      {:ok,
+       %{
+         bytes: bytes,
+         files: files,
+         entries: Map.new(files, &{&1.name, &1}),
+         prefix: prefix,
+         by_id: by_id,
+         classes: classes
+       }}
     end
   end
 
@@ -264,6 +288,24 @@ defmodule SdmapJavaIo.Analyzer do
       {c.key, %{class: c, methods: Map.new(Map.get(methods, id, []), &{&1.key, &1})}}
     end)
   end
+
+  @doc """
+  The artifacts with classes that have a method for which `uses?` holds, each with
+  these classes, sorted by key, and all its `own_classes/2`.
+  """
+  @spec using(map(), (Element.t() -> boolean())) :: [{Element.t(), list(), map()}]
+  def using(input, uses?) do
+    jars = for source <- input.sources, source.type == "jar", do: source.id
+
+    for artifact <- Enum.sort_by(input.elements, & &1.id),
+        artifact.type == "artifact" and artifact.source in jars,
+        classes = own_classes(input.elements, artifact),
+        using = for({_, %{methods: methods}} = class <- classes, any?(methods, uses?), do: class),
+        using != [],
+        do: {artifact, Enum.sort(using), classes}
+  end
+
+  defp any?(methods, uses?), do: Enum.any?(methods, fn {_, method} -> uses?.(method) end)
 
   # The methods that a schedule starts (the `spring` analyzer's `handles`
   # links to `schedule` triggers).

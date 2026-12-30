@@ -107,6 +107,20 @@ defmodule SdmapSpring.ViewsTest do
            ]
   end
 
+  test "a forward to a path that the application answers leads on to it" do
+    input = mvc_app()
+    {:ok, c} = Analyzer.analyze(input)
+    keys = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
+
+    assert [{@welcome <> "home()Ljava/lang/String;", "http - GET /", [line]}] =
+             for(
+               %{type: "requests"} = l <- c.links,
+               do: {keys[l.from], keys[l.to], l.attributes["lines"]}
+             )
+
+    assert is_integer(line)
+  end
+
   test "ModelAndView, RedirectView, forward and an exception handler" do
     f = facts()
 

@@ -3,11 +3,18 @@
 
 package org.springframework.web.client;
 
+import java.net.URI;
+import java.util.function.Function;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
+import org.springframework.web.util.UriBuilder;
 
 /** Placeholder with the real name and the method names of the fluent API. */
 public interface RestClient {
     static Builder builder() {
+        return null;
+    }
+
+    static RestClient create(String baseUrl) {
         return null;
     }
 
@@ -23,6 +30,8 @@ public interface RestClient {
 
     interface UriSpec<S extends RequestHeadersSpec<?>> {
         S uri(String uri, Object... vars);
+
+        S uri(Function<UriBuilder, URI> uri);
     }
 
     interface RequestHeadersSpec<S extends RequestHeadersSpec<S>> {

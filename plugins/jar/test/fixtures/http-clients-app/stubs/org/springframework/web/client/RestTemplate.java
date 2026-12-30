@@ -4,6 +4,7 @@
 package org.springframework.web.client;
 
 import java.util.List;
+import org.springframework.http.RequestEntity;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
 
 /** Placeholder with the real name and method names. */
@@ -13,6 +14,10 @@ public class RestTemplate {
     }
 
     public <T> T postForObject(String url, Object body, Class<T> type, Object... vars) {
+        return null;
+    }
+
+    public <T> T exchange(RequestEntity<?> request, Class<T> type) {
         return null;
     }
 

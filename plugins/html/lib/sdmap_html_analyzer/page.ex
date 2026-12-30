@@ -993,7 +993,8 @@ defmodule SdmapHtmlAnalyzer.Page do
   end
 
   defp targets({:http, method, path, host}, from, page) do
-    op = operation(page.artifact, "http", host, Contract.http_address(method, path), method, path)
+    ns = Contract.http_namespace(host)
+    op = operation(page.artifact, "http", ns, Contract.http_address(method, path), method, path)
     {[op], [Link.new("requests", from.id, op.id)]}
   end
 

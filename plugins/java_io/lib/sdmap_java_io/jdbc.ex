@@ -35,7 +35,7 @@ defmodule SdmapJavaIo.Jdbc do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
+  alias SdmapJavaArchive.{Addresses, ClassFile}
   alias SdmapJavaFlow.{CallPlaces, Reaching, Texts}
   alias SdmapJavaIo.Analyzer
   alias SdmapSdk.{Analyzer.Contribution, Link}
@@ -88,17 +88,9 @@ defmodule SdmapJavaIo.Jdbc do
     callers =
       input.links |> Enum.filter(&(&1.type == "calls")) |> Enum.group_by(& &1.to, & &1.from)
 
-    jars = for source <- input.sources, source.type == "jar", do: source.id
-
     results =
-      for artifact <-
-            input.elements
-            |> Enum.filter(&(&1.type == "artifact" and &1.source in jars))
-            |> Enum.sort_by(& &1.id),
-          classes = Analyzer.own_classes(input.elements, artifact),
-          using = for({key, class} <- classes, uses?(class), do: {key, class}),
-          using != [],
-          found = found(artifact, Enum.sort(using), classes, input, by_id, callers),
+      for {artifact, using, classes} <- Analyzer.using(input, &(statements(&1) != [])),
+          found = found(artifact, using, classes, input, by_id, callers),
           {home, ns} <- SdmapSql.homes(artifact, input.elements),
           do: contribution(found, home, ns, tables(artifact, ns, input, by_id))
 
@@ -120,9 +112,6 @@ defmodule SdmapJavaIo.Jdbc do
 
   defp statements(_method), do: []
 
-  defp uses?(%{methods: methods}),
-    do: Enum.any?(methods, fn {_, method} -> statements(method) != [] end)
-
   # The tables that names stand for: those of the application, and those of
   # the entities of other artifacts that the code uses.
   defp tables(artifact, ns, input, by_id) do
@@ -139,37 +128,29 @@ defmodule SdmapJavaIo.Jdbc do
 
   # What the statements say: `{method, place, fact}`.
   defp found(artifact, using, classes, input, by_id, callers) do
-    with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
-         {:ok, bytes} <- input.read.(artifact.source, "artifact"),
-         {:ok, entries, _problems} <- Zip.entries(bytes) do
-      archive = %{
-        bytes: bytes,
-        entries: Map.new(entries, &{&1.name, &1}),
-        prefix: prefix,
-        by_id: by_id,
-        classes: classes
-      }
+    case Analyzer.archive(artifact, classes, by_id, input.read) do
+      {:ok, archive} ->
+        texts = Analyzer.texts(archive, callers, fn _ -> false end, &gives/1)
 
-      texts = Analyzer.texts(archive, callers, fn _ -> false end, &gives/1)
+        calls =
+          for {key, %{methods: methods}} <- using,
+              {:ok, bytes} <- [Analyzer.class_bytes(archive, key)],
+              {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @takes)],
+              m <- parsed.methods,
+              method = methods["#{key}##{m.name}#{m.descriptor}"],
+              method != nil,
+              nodes = statements(method),
+              nodes != [],
+              given = given(texts, method, m),
+              leaving = Reaching.leaving(method, &on/1),
+              {node, i} <- nodes,
+              {at, value} <- taken(node, i, given),
+              do: {{method, at, value}, does(node["method"], i in leaving)}
 
-      calls =
-        for {key, %{methods: methods}} <- using,
-            {:ok, bytes} <- [Analyzer.class_bytes(archive, key)],
-            {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @takes)],
-            m <- parsed.methods,
-            method = methods["#{key}##{m.name}#{m.descriptor}"],
-            method != nil,
-            nodes = statements(method),
-            nodes != [],
-            given = given(texts, method, m),
-            leaving = Reaching.leaving(method, &on/1),
-            {node, i} <- nodes,
-            {at, value} <- taken(node, i, given),
-            do: {{method, at, value}, does(node["method"], i in leaving)}
+        facts(texts, calls)
 
-      facts(texts, calls)
-    else
-      _ -> []
+      _ ->
+        []
     end
   end
 

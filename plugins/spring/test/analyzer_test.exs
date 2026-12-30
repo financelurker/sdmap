@@ -310,6 +310,32 @@ defmodule SdmapSpring.AnalyzerTest do
            "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
+  test "URLs that builders assemble, and of an HTTP interface, are followed" do
+    input = http_clients_app()
+    c = analyze(input)
+    keys = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
+
+    requests =
+      for %{type: "requests"} = l <- c.links,
+          [_, method] <- [
+            Regex.run(~r/clients\.((?:Built|Stock(?:Exchange)|Stream)\w*#\w+)/, keys[l.from])
+          ],
+          do: {method, keys[l.to]}
+
+    assert Enum.sort(requests) == [
+             # A computed host names no service, and a computed path no operation.
+             {"BuiltRequests#computed", "http - GET /computed"},
+             {"BuiltRequests#entity", "http built GET /entity"},
+             {"BuiltRequests#entity", "http built POST /entity"},
+             {"BuiltRequests#entity", "http built PUT /entity"},
+             {"BuiltRequests#host", "http other GET /host"},
+             {"BuiltRequests#path", "http built GET /v1/path"},
+             # The base URL of the client with which the code creates the interface.
+             {"StockExchange#stock", "http stock GET /v2/exchange/stock"}
+             # `StreamController#page` forwards to a JSP, which is no endpoint.
+           ]
+  end
+
   # HttpClientConfig builds six clients: paymentClient (AuthInterceptor),
   # auditClient (the TracingInterceptor bean it takes, then
   # AuthInterceptor), ledgerClient (the same, by setInterceptors and
@@ -335,6 +361,7 @@ defmodule SdmapSpring.AnalyzerTest do
       for l <- c.links,
           l.type == "requests",
           not (n[l.from] =~ "Handed"),
+          is_map_key(l.attributes, "clients"),
           do: {short.(n[l.from]), n[l.to], Enum.map(l.attributes["clients"], &n[&1])}
 
     assert Enum.sort(requests) == [
@@ -983,7 +1010,8 @@ defmodule SdmapSpring.AnalyzerTest do
     end
 
     test "RestClient with a configured base URL, one request per profile", %{requests: r} do
-      for host <- ["inventory-service", "localhost"] do
+      # `localhost`, that of the profile `local`, names no service.
+      for host <- ["inventory-service", "-"] do
         assert {"InventoryClient", "http #{host} GET /v1/items/{}/stock", true} in r
         assert {"InventoryClient", "http #{host} POST /v1/items/{}/reservations", true} in r
       end

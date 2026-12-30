@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Analyzer `java_http`: the requests of the JDK's own clients (`HttpClient.send` and
+  `sendAsync`, `URL.openStream`, `HttpURLConnection`), linked to the service that answers them.
 - Analyzer `java_kafka`: the topics that code sends to and listens on with Kafka's own
   clients (`KafkaProducer`, `KafkaConsumer`).
 - A note `external_call` names the package of the library as `library`.

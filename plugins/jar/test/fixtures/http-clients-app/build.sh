@@ -6,7 +6,8 @@
 # beans build Spring HTTP clients (RestTemplate, RestClient, WebClient) with
 # interceptors and filters, and call them, and OpenFeign clients with
 # request interceptors (global, per configuration and in
-# application.properties). The Spring and
+# application.properties); requests with the clients of the JDK, URLs that builders
+# assemble, and an HTTP interface. The Spring and
 # Feign types in stubs/ are placeholders with the real names; they are
 # compiled but not packaged.
 #
