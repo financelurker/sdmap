@@ -182,7 +182,7 @@ defmodule SdmapSpring.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapAspectJ.LoadTime
-  alias SdmapJavaArchive.{ClassFile, Containers, Descriptor, Properties, Zip}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Containers, Descriptor, Properties, Zip}
   alias SdmapJavaFlow.{Constraints, Texts}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options, Parallel}
   alias SdmapSpec.Contract
@@ -215,6 +215,7 @@ defmodule SdmapSpring.Analyzer do
     Injection,
     Java,
     JaxRs,
+    KafkaContainers,
     Libraries,
     Messaging,
     MessagingSetup,
@@ -233,6 +234,7 @@ defmodule SdmapSpring.Analyzer do
   }
 
   alias SdmapSpringConfig, as: Config
+  alias SdmapSpringConfig.Kafka
   alias SdmapSpringConfig.Values, as: ConfigValues
   alias SdmapSpringConfig.Yaml
 
@@ -766,9 +768,12 @@ defmodule SdmapSpring.Analyzer do
 
     callers = CodeValues.callers_of(archive.links)
     code = CodeValues.context(java, &class_bytes(archive, &1), callers, injected)
-    {unresolved_sends, senders} = senders(java, classes, code)
+    annotated = Messaging.listeners(java, classes)
+    listeners = annotated ++ KafkaContainers.listeners(java, classes, code)
+    failures = KafkaContainers.errors(java, classes, annotated, code, spring_kafka(java))
 
-    listeners = Messaging.listeners(java, classes)
+    {unresolved_sends, senders} =
+      senders(java, classes, annotated, code, kafka_templates, failures)
 
     {channels, listens, channel_problems} =
       channels(
@@ -957,6 +962,7 @@ defmodule SdmapSpring.Analyzer do
           grpc_links ++
           http_links ++
           kafka_links ++
+          failing(java, called, failures) ++
           amqp_links ++
           file_access.links ++
           aop.links ++ aspect_links,
@@ -1561,9 +1567,66 @@ defmodule SdmapSpring.Analyzer do
     "jms" => {"jms", "destination"}
   }
 
+  defp publishes(true), do: :may_publish
+  defp publishes(_possible), do: "publishes"
+
+  # Without the methods that only may publish where they surely do, too.
+  defp surest(links) do
+    sure = for {"publishes", m, _, _} <- links, into: MapSet.new(), do: m.id
+    Enum.reject(links, fn {type, m, _, _} -> type == :may_publish and m.id in sure end)
+  end
+
   # The sends whose channel the code does not say, and the others.
-  defp senders(java, classes, code) do
-    java |> Messaging.senders(classes, code) |> Enum.split_with(&(&1.channel == :unresolved))
+  defp senders(java, classes, listeners, code, templates, failures) do
+    default = fn class, receiver ->
+      with [bean] <- MessagingSetup.templates_of(java, templates, class, receiver),
+           %{topic: [_ | _] = topic} <- Enum.find(templates, &(&1.bean == bean)),
+           do: Addresses.render(topic, &CodeValues.field_text(code, &1)),
+           else: (_ -> nil)
+    end
+
+    failed =
+      for {id, %{topics: topics}} <- failures,
+          topic <- topics,
+          do: Messaging.failed(java.by_id[id], topic)
+
+    (Messaging.senders(java, classes, listeners, code, default) ++ failed)
+    |> Enum.split_with(&(&1.channel == :unresolved))
+  end
+
+  # The version of Spring for Apache Kafka that the artifact holds, as its
+  # first two numbers, if it is the only one.
+  defp spring_kafka(java) do
+    found =
+      for %{type: "library", attributes: a} <- Map.values(java.by_id),
+          name =
+            if(a["artifact"],
+              do: "#{a["artifact"]}-#{a["version"]}",
+              else: Path.basename(a["path"] || "")
+            ),
+          [_, major, minor] <- [Regex.run(~r/^spring-kafka-(\d+)\.(\d+)/, name)],
+          uniq: true,
+          do: {String.to_integer(major), String.to_integer(minor)}
+
+    case found do
+      [version] -> version
+      _ -> nil
+    end
+  end
+
+  # What runs when a Kafka listener throws.
+  defp failing(java, called, failures) do
+    opts = [mechanism: "pipeline", binding: "registration", stage: "transport"]
+
+    for {id, %{runs: runs}} <- Enum.sort(failures),
+        requests =
+          for(
+            {what, order} <- Enum.with_index(runs),
+            do: %{what: what, phase: "after_throwing", order: order, possible: true}
+          ),
+        {links, _missing} = AnnotationCode.links(called, java.by_id[id], requests, opts),
+        link <- links,
+        do: link
   end
 
   # Channels that methods listen on or send to: one per distinct channel
@@ -1576,7 +1639,8 @@ defmodule SdmapSpring.Analyzer do
         channel != :unnamed,
         do: {system, channel, m, "listens", false, {nil, nil}}
       ) ++
-        for s <- senders, do: {s.system, s.channel, s.method, "publishes", s.heuristic, s.at}
+        for s <- senders,
+            do: {s.system, s.channel, s.method, publishes(s.possible), s.heuristic, s.at}
 
     class_of = Map.new(classes, &{&1.key, &1})
 
@@ -1624,16 +1688,17 @@ defmodule SdmapSpring.Analyzer do
     links =
       for {key, group} <- groups,
           {type, m, heuristic, places} <-
-            group |> Enum.map(& &1.link) |> Enum.uniq() |> merge_heuristic(),
+            group |> Enum.map(& &1.link) |> Enum.uniq() |> merge_heuristic() |> surest() do
+        attributes =
+          heuristic
+          |> use_attributes(places, m)
+          |> with_templates(java, type, m, places, publish_templates)
+
+        if type == :may_publish,
           do:
-            Link.new(
-              type,
-              m.id,
-              elements[key].id,
-              heuristic
-              |> use_attributes(places, m)
-              |> with_templates(java, type, m, places, publish_templates)
-            )
+            Link.new("publishes", m.id, elements[key].id, Map.put(attributes, "runs", "possible")),
+          else: Link.new(type, m.id, elements[key].id, attributes)
+      end
 
     problems = for %{problem: {class, _, _} = p} <- found, class != nil, uniq: true, do: p
     {elements |> Map.values() |> Enum.sort_by(& &1.key), links, problems}
@@ -1863,42 +1928,8 @@ defmodule SdmapSpring.Analyzer do
     end
   end
 
-  defp channel_namespace(values, profile, "kafka") do
-    case ConfigValues.resolve_profile(values, profile, "${spring.kafka.bootstrap-servers}") do
-      {:ok, servers, sources} -> {kafka_cluster(servers), sources}
-      {:error, _} -> {nil, []}
-    end
-  end
-
+  defp channel_namespace(values, profile, "kafka"), do: Kafka.cluster(values, profile)
   defp channel_namespace(_values, _profile, _system), do: {nil, []}
-
-  # The cluster of a list of bootstrap servers: their host names, sorted,
-  # without ports, user info or scheme, joined with commas.
-  defp kafka_cluster(servers) do
-    hosts =
-      for server <- String.split(servers, ","),
-          server = String.trim(server),
-          server != "",
-          host = server_host(server),
-          host != "",
-          uniq: true,
-          do: host
-
-    case Enum.sort(hosts) do
-      [] -> nil
-      sorted -> Enum.join(sorted, ",")
-    end
-  end
-
-  defp server_host(server) do
-    without_scheme = server |> String.split("://", parts: 2) |> List.last()
-    hostport = without_scheme |> String.split("@") |> List.last() |> String.split("/") |> hd()
-
-    case Regex.run(~r/\A\[([^\]]*)\]/, hostport) do
-      [_, ipv6] -> String.downcase(ipv6)
-      nil -> hostport |> String.split(":") |> hd() |> String.downcase()
-    end
-  end
 
   ## gRPC
 

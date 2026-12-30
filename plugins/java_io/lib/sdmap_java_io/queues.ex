@@ -63,6 +63,26 @@ defmodule SdmapJavaIo.Queues do
 
   @impl true
   def analyze(input) do
+    {found, open, methods} = found(input)
+    publishes = publishes(found, methods)
+
+    {:ok,
+     %Contribution{
+       elements: Enum.map(found, &elem(&1, 0)),
+       links: publishes ++ listens(found, publishes ++ input.links, methods, input.elements),
+       enrichments: notes(open, methods)
+     }}
+  end
+
+  @doc "The `publishes` links to the queues, for what looks at the code before this analyzer."
+  @spec publishes(SdmapSdk.Analyzer.Input.t()) :: [Link.t()]
+  def publishes(input) do
+    {found, _open, methods} = found(input)
+    publishes(found, methods)
+  end
+
+  # The channels with the uses of their queues, what is open, and the methods.
+  defp found(input) do
     methods = for %{type: "function"} = m <- input.elements, do: m
     %{queues: queues, open: open} = Queues.find(methods, input.links)
     methods = if queues ++ open == [], do: %{}, else: Map.new(methods, &{&1.id, &1})
@@ -73,22 +93,28 @@ defmodule SdmapJavaIo.Queues do
           {{home, namespace}, uses} <- applications(queue, methods, homes),
           do: {channel(queue.name, home, namespace), uses}
 
-    publishes =
-      for {channel, uses} <- found,
-          put <- uses.puts,
-          attributes = if(put.sure, do: %{}, else: %{"runs" => "possible"}),
-          do: Link.new("publishes", put.method, channel.id, placed(attributes, put, methods))
-
-    {:ok,
-     %Contribution{
-       elements: Enum.map(found, &elem(&1, 0)),
-       links: publishes ++ listens(found, publishes ++ input.links, methods, input.elements),
-       enrichments: notes(open, methods)
-     }}
+    {found, open, methods}
   end
 
-  # Who takes from each queue, and which `links` follow from that.
-  defp listens(found, links, methods, elements) do
+  defp publishes(found, methods) do
+    for {channel, uses} <- found,
+        put <- uses.puts,
+        attributes = if(put.sure, do: %{}, else: %{"runs" => "possible"}),
+        do: Link.new("publishes", put.method, channel.id, placed(attributes, put, methods))
+  end
+
+  @doc """
+  The `listens` links of the methods that take from each of the channels
+  (`takes`), with those of `links` that follow from that; `methods` are the
+  elements of the methods by id.
+  """
+  @spec listens(
+          [{Element.t(), %{:takes => [Queues.use()], optional(atom()) => term()}}],
+          [Link.t()],
+          %{String.t() => Element.t()},
+          [Element.t()]
+        ) :: [Link.t()]
+  def listens(found, links, methods, elements) do
     takers = for {_channel, uses} <- found, take <- uses.takes, into: %{}, do: {take.method, true}
     keys = Map.new(elements, &{&1.id, &1.key})
 

@@ -275,6 +275,34 @@ defmodule SdmapJavaArchive.AddressesTest do
              ] = Addresses.scan(instructions, targets, "(L#{template};Lcom/x/Tracing;)V", false)
     end
 
+    test "a set or list made of its arguments is an array" do
+      subscribe =
+        {"org.apache.kafka.clients.consumer.Consumer", "subscribe", "(Ljava/util/Collection;)V"}
+
+      for {class, name, type} <- [
+            {"java.util.Set", "of", "Set"},
+            {"java.util.Collections", "singleton", "Set"},
+            {"java.util.Collections", "singletonList", "List"}
+          ] do
+        made = {class, name, "(Ljava/lang/Object;)Ljava/util/#{type};"}
+
+        instructions = [
+          {:load, 1},
+          {:string, "orders"},
+          {:invoke, made, :static},
+          {:invoke, subscribe, :interface}
+        ]
+
+        assert [%{details: [{:array, [[{:text, "orders"}]]}]}] =
+                 Addresses.scan(
+                   instructions,
+                   MapSet.new([Tuple.delete_at(subscribe, 2)]),
+                   "(L#{elem(subscribe, 0)};)V",
+                   false
+                 )
+      end
+    end
+
     test "gives an instance field as the receiver, also through a local variable" do
       template = "org.springframework.web.client.RestTemplate"
       get = {template, "getForObject", "(Ljava/lang/String;)Ljava/lang/Object;"}
@@ -401,7 +429,11 @@ defmodule SdmapJavaArchive.AddressesTest do
           [{:load, 0}, {:string, "p"}]
         )
 
+      partition =
+        new.("org.apache.kafka.common.TopicPartition", "(#{string}I)V", [a, {:int, 0}])
+
       assert used.(record) == [{:parameter, 0}]
+      assert used.(partition) == [{:text, "a"}]
       assert used.(with_payload ++ [build]) == []
       assert used.(with_payload ++ header.("setHeader", b, a) ++ [build]) == []
       assert used.(with_payload ++ header.("setHeader", topic, a) ++ [build]) == [{:text, "a"}]

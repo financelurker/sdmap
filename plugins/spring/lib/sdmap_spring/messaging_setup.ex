@@ -27,6 +27,7 @@ defmodule SdmapSpring.MessagingSetup do
       profile, comma separated, `global`). Of several `@Bean` factories
       none is guessed.
 
+  Its default topic is what the `@Bean` method hands to `setDefaultTopic`.
   A send is made on the template its receiver names
   (`SdmapSpring.Registrations.clients_of/5`); a `KafkaOperations` field
   takes a `KafkaTemplate`.
@@ -51,11 +52,12 @@ defmodule SdmapSpring.MessagingSetup do
   """
 
   alias SdmapJavaArchive.ClassFile
-  alias SdmapSpring.{Beans, Java, Registrations}
+  alias SdmapSpring.{Beans, Injection, Java, Registrations}
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @kafka_template "org.springframework.kafka.core.KafkaTemplate"
   @kafka_operations "org.springframework.kafka.core.KafkaOperations"
+  @replying_template "org.springframework.kafka.requestreply.ReplyingKafkaTemplate"
   @producer_factory "org.springframework.kafka.core.ProducerFactory"
   @producer_interceptor "org.apache.kafka.clients.producer.ProducerInterceptor"
   @kafka_factory "org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory"
@@ -70,7 +72,11 @@ defmodule SdmapSpring.MessagingSetup do
     "org.springframework.kafka.core.DefaultKafkaProducerFactory"
   ]
 
-  @template_registrations %{{@kafka_template, "setProducerInterceptor"} => "onSend"}
+  @kafka_templates [@kafka_template, @replying_template]
+  @default_topics for t <- @kafka_templates, do: {t, "setDefaultTopic"}
+  @template_registrations for t <- @kafka_templates,
+                              into: %{},
+                              do: {{t, "setProducerInterceptor"}, "onSend"}
   @factory_registrations %{
     {@kafka_factory, "setRecordInterceptor"} => "intercept",
     {@kafka_factory, "setBatchInterceptor"} => "intercept"
@@ -104,8 +110,8 @@ defmodule SdmapSpring.MessagingSetup do
     "org.springframework.amqp.core.AmqpTemplate"
   ]
   @sends for(
-           t <- [@kafka_template, @kafka_operations],
-           name <- ["send", "sendDefault"],
+           t <- [@kafka_operations | @kafka_templates],
+           name <- ["send", "sendDefault", "sendAndReceive"],
            do: {t, name}
          ) ++
            for(
@@ -116,14 +122,16 @@ defmodule SdmapSpring.MessagingSetup do
 
   @typedoc """
   A template or listener container factory: its bean name, class, `@Bean`
-  method (`nil` for one that Spring Boot builds) and interceptors in the
-  order they run.
+  method (`nil` for one that Spring Boot builds), whether it is `@Primary`, interceptors in the
+  order they run, and the value of its default `topic`, if the method sets one.
   """
   @type bean :: %{
           bean: String.t(),
           type: String.t(),
           method: SdmapSdk.Element.t() | nil,
-          interceptors: [Registrations.interceptor()]
+          interceptors: [Registrations.interceptor()],
+          primary: boolean(),
+          topic: SdmapJavaArchive.Addresses.value() | nil
         }
 
   @typedoc "Reads the class file of a class: its bytes, or why not."
@@ -153,7 +161,7 @@ defmodule SdmapSpring.MessagingSetup do
     {injected, factory_unresolved} = injected_factory(java, classes, read, values)
 
     {beans, unresolved} =
-      built(java, classes, read, [@kafka_template], @template_registrations, fn m, parsed ->
+      built(java, classes, read, @kafka_templates, @template_registrations, fn m, parsed ->
         {own, missing} = config_interceptors(m, parsed)
 
         injected =
@@ -296,7 +304,7 @@ defmodule SdmapSpring.MessagingSetup do
   def send_receivers(java, classes, read) do
     for class <- classes,
         {:ok, bytes} <- [read.(class)],
-        :binary.match(bytes, ["org/springframework/kafka/core/Kafka", "org/springframework/amqp/"]) !=
+        :binary.match(bytes, ["org/springframework/kafka/", "org/springframework/amqp/"]) !=
           :nomatch,
         {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @sends)],
         methods = Map.new(Java.methods(java, class), &{&1.key, &1}),
@@ -317,7 +325,8 @@ defmodule SdmapSpring.MessagingSetup do
   def templates_of(java, templates, class, receiver),
     do: Registrations.clients_of(java, templates, class, receiver, &assignable?/2)
 
-  defp assignable?(@kafka_operations, @kafka_template), do: true
+  defp assignable?(@kafka_operations, type) when type in @kafka_templates, do: true
+  defp assignable?(@kafka_template, @replying_template), do: true
   defp assignable?(field_type, @rabbit_template), do: field_type in @rabbit_operations
   defp assignable?(_field_type, _bean_type), do: false
 
@@ -335,7 +344,11 @@ defmodule SdmapSpring.MessagingSetup do
           methods != [],
           {:ok, bytes} <- [read.(class)],
           {:ok, parsed} <-
-            [ClassFile.parse(bytes, addresses: Map.keys(registrations) ++ @map_puts)],
+            [
+              ClassFile.parse(bytes,
+                addresses: @default_topics ++ Map.keys(registrations) ++ @map_puts
+              )
+            ],
           m <- methods do
         {own, unresolved} =
           Registrations.registered(m, parsed, class, registrations, @interfaces, "before")
@@ -348,7 +361,9 @@ defmodule SdmapSpring.MessagingSetup do
            bean: Registrations.bean_name(m),
            type: type,
            method: m,
-           interceptors: own ++ later
+           primary: Injection.primary?(java, m),
+           interceptors: own ++ later,
+           topic: default_topic(m, parsed)
          }, unresolved ++ missing}
       end
 
@@ -357,7 +372,28 @@ defmodule SdmapSpring.MessagingSetup do
   end
 
   defp boot_bean(bean, type, interceptors),
-    do: %{bean: bean, type: type, method: nil, interceptors: interceptors}
+    do: %{
+      bean: bean,
+      type: type,
+      method: nil,
+      interceptors: interceptors,
+      topic: nil,
+      primary: false
+    }
+
+  # The value of the topic that a method hands to `setDefaultTopic`.
+  defp default_topic(method, parsed) do
+    signature = Java.signature(method)
+
+    topics =
+      for m <- parsed.methods,
+          "#{m.name}#{m.descriptor}" == signature,
+          site <- m.addresses,
+          registration(site) in @default_topics,
+          do: hd(site.arguments)
+
+    List.first(topics)
+  end
 
   defp property_interceptors(values) do
     for profile <- ConfigValues.profiles(values),

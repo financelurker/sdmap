@@ -311,8 +311,14 @@ defmodule SdmapSpring.Injection do
   end
 
   # The bean name that the annotations of a point or a bean ask for.
-  defp qualifier(annotations) do
-    Enum.find_value(annotations, fn a ->
+  @doc "Whether a class or `@Bean` method is the primary one of its type."
+  @spec primary?(Java.t(), Element.t()) :: boolean()
+  def primary?(java, element), do: Java.has?(java, Java.annotations(element), @primary)
+
+  @doc "The name that the annotations of a point ask for, or nil."
+  @spec qualifier([map()] | nil) :: String.t() | nil
+  def qualifier(annotations) do
+    Enum.find_value(annotations || [], fn a ->
       cond do
         a["type"] == @qualifier or a["type"] in @named -> Java.string(a, "value")
         a["type"] in @resource -> Java.string(a, "name")

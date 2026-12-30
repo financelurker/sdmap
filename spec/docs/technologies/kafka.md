@@ -31,6 +31,14 @@ matches none (`SdmapSpec.Pattern.overlap/3`).
 
 **Attribute `kafka`:** `topic`, the topic name or pattern of the address.
 
+**Failures.** A listener that fails MAY send its record on to a dead letter
+topic. That is a `publishes` of the listener with `runs: possible`, so that the
+chain goes on to what listens there, such as a `@DltHandler` of Spring. Code that
+runs because the listener failed, such as an error handler, links with
+`intercepts` to the listener, with `phase: after_throwing`, `mechanism: pipeline`,
+`binding: registration` and `stage: transport`. The topics in between, on which a
+framework retries a record, are not part of the map.
+
 **Setup.** The [setup](../data-model.md#setup) of the technology `kafka`
 (`setup kafka`) holds the templates and listener container factories
 that the code builds, each a `component` with `setup.kind`:

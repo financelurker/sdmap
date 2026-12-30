@@ -252,7 +252,7 @@ defmodule SdmapSpring.Registrations do
     typed =
       for c <- clients,
           field["type"] == c.type or assignable.(field["type"], c.type),
-          do: %{names: [c.bean]}
+          do: %{names: [c.bean], primary: Map.get(c, :primary, false)}
 
     case typed |> Injection.choose(field) |> Enum.flat_map(& &1.names) |> Enum.uniq() do
       [bean] -> [bean]

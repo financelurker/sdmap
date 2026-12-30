@@ -9,7 +9,7 @@ Finds the files and folders that Java code reads and writes through the
 JDK and common libraries, as `dataset` contracts of the technology
 [`file`](../../spec/docs/technologies/file.md), and the tables that it reads
 and writes through JDBC. It finds the queues over which threads hand objects to
-each other. It builds on the `jar`
+each other, and the topics of code that uses Kafka without a framework. It builds on the `jar`
 analyzer and reads the bytecode of the artifact's own classes; the
 application's configuration files are read through
 [`sdmap_spring_config`](../../libs/spring_config/). Nothing is executed. It
@@ -21,6 +21,7 @@ applications.
 | `SdmapJavaIo.Analyzer` | analyzer `java_io` (requires `jar`) | Links methods to the files and folders they read and write |
 | `SdmapJavaIo.Jdbc` | analyzer `java_jdbc` (requires `jar`) | Links methods to the tables that they read and write through plain JDBC, see [JDBC](#jdbc) |
 | `SdmapJavaIo.External` | analyzer `java_external` (requires `jar`) | Names the calls of libraries whose effects are not known, see [Other libraries](#other-libraries) |
+| `SdmapJavaIo.Kafka` | analyzer `java_kafka` (requires `jar`) | Links methods to the topics that they send to and listen on with Kafka's own clients, see [Kafka](#kafka) |
 | `SdmapJavaIo.Queues` | analyzer `java_queue` (requires `jar`) | Links the methods that hand objects from one thread to another over a queue, see [Queues](#queues) |
 | `SdmapJavaIo.Cli` | analyzer `java_cli` (requires `jar`) | Finds the commands of command line programs and their options, see [Command lines](#command-lines) |
 
@@ -136,6 +137,30 @@ for several threads, such as `ArrayDeque`, are not looked at.
 
 Not found yet: a queue that Spring injects (`@Bean BlockingQueue<Mail> mails()`),
 and what a `catch` block puts in.
+
+## Kafka
+
+The analyzer `java_kafka` (`SdmapJavaIo.Kafka`) applies to an artifact with a
+method that calls a client of Apache Kafka (`KafkaProducer`, `KafkaConsumer` and
+their interfaces). What Spring for Apache Kafka does is found by the
+[`spring`](../spring/) plugin.
+
+```java
+producer.send(new ProducerRecord<>("orders", json));     // publishes orders
+
+consumer.subscribe(List.of("orders"));
+while (true)
+  for (var record : consumer.poll(second)) store(record); // listens on orders
+```
+
+| Element or link | From |
+|---|---|
+| `channel` (technology [`kafka`](../../spec/docs/technologies/kafka.md)) | A topic, followed through the code, with its placeholders resolved. Its cluster comes from `bootstrap.servers`: what the class names, else the only one that the application names in code or as `spring.kafka.bootstrap-servers`, else it is not known |
+| `publishes` | The method that decides the topic of a sent record |
+| `listens` | The method that works with what `poll` gives, for each topic that its consumer gets with `subscribe` or `assign`. The consumer is followed from where it is made, or from the field that holds it ([`SdmapJavaFlow.Queues`](../../libs/java_flow/)). `calls` and `uses` name what may run after the poll |
+| Warning `unresolved_channel` | A topic without a constant part, a `subscribe` with a pattern, or one with a collection that is made elsewhere |
+
+Not found yet: Kafka Streams.
 
 ## Command lines
 

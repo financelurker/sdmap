@@ -501,7 +501,9 @@ defmodule SdmapCli.Growth.Apps do
   # fixture of the `jar` analyzer under other names, of the same length for
   # the descriptor), an implementation, a client that builds its channel and
   # a method that gets the stub from elsewhere.
-  # Listeners that assign a topic, match topics or bind a queue themselves.
+  # Listeners that assign a topic, match topics or bind a queue themselves, and one
+  # whose factory hands its failures to a bean and to a dead letter topic. Clients of
+  # Kafka itself.
   defp sources(:messaging, n) do
     kafka = "#{@spring}.kafka.annotation"
     rabbit = "#{@spring}.amqp.rabbit.annotation"
@@ -516,9 +518,11 @@ defmodule SdmapCli.Growth.Apps do
          public void matching(String m) { System.out.println(m); }
          @#{rabbit}.RabbitListener(bindings = @#{rabbit}.QueueBinding(value = @#{rabbit}.Queue("q#{i}")))
          public void bound(String m) { System.out.println(m); }
+         @#{kafka}.KafkaListener(topics = "failing#{i}", containerFactory = "f#{i}")
+         public void failing(String m) { System.out.println(m); }
        }
        """}
-    end)
+    end) ++ Enum.flat_map(1..n, &kafka/1)
   end
 
   # Statements of plain JDBC, prepared in place and by a helper that all use.
@@ -711,6 +715,39 @@ defmodule SdmapCli.Growth.Apps do
     end
   end
 
+  defp kafka(i) do
+    listener = "#{@spring}.kafka.listener"
+    clients = "org.apache.kafka.clients"
+
+    [
+      {"app.K#{i}",
+       ~s"""
+       import #{listener}.*;
+       #{@configuration} public class K#{i} {
+         #{@bean} public ConsumerRecordRecoverer r#{i}() { return (r, e) -> System.out.println(r); }
+         #{@bean} public #{@spring}.kafka.config.ConcurrentKafkaListenerContainerFactory<String, String> f#{i}(ConsumerRecordRecoverer r#{i}) {
+           var f = new #{@spring}.kafka.config.ConcurrentKafkaListenerContainerFactory<String, String>();
+           f.setCommonErrorHandler(new DefaultErrorHandler(r#{i}));
+           f.setCommonErrorHandler(new DefaultErrorHandler(new DeadLetterPublishingRecoverer(null)));
+           return f;
+         }
+       }
+       """},
+      {"app.P#{i}",
+       ~s"""
+       public class P#{i} {
+         #{clients}.producer.KafkaProducer<String, String> producer = new #{clients}.producer.KafkaProducer<>(new java.util.Properties());
+         #{clients}.consumer.KafkaConsumer<String, String> consumer = new #{clients}.consumer.KafkaConsumer<>(new java.util.Properties());
+         public void send(String m) { producer.send(new #{clients}.producer.ProducerRecord<>("plain#{i}", m)); }
+         public void run() {
+           consumer.subscribe(java.util.List.of("plain#{i}"));
+           while (true) System.out.println(consumer.poll(1));
+         }
+       }
+       """}
+    ]
+  end
+
   # What the shapes use of the frameworks, as far as SDMap reads it.
   defp frameworks(:grpc), do: java_files(Path.join(@grpc, "stubs"))
 
@@ -760,8 +797,32 @@ defmodule SdmapCli.Growth.Apps do
         annotation("#{@spring}.kafka.annotation.TopicPartition", "String topic();"),
         annotation(
           "#{@spring}.kafka.annotation.KafkaListener",
-          ~s|TopicPartition[] topicPartitions() default {}; String topicPattern() default "";|
+          "TopicPartition[] topicPartitions() default {}; String[] topics() default {}; " <>
+            ~s|String topicPattern() default ""; String containerFactory() default "";|
         ),
+        {"#{@spring}.kafka.listener.CommonErrorHandler",
+         "public interface CommonErrorHandler {}"},
+        {"#{@spring}.kafka.listener.ConsumerRecordRecoverer",
+         "public interface ConsumerRecordRecoverer { void accept(Object record, Exception e); }"},
+        {"#{@spring}.kafka.listener.DefaultErrorHandler",
+         "public class DefaultErrorHandler implements CommonErrorHandler { " <>
+           "public DefaultErrorHandler(ConsumerRecordRecoverer r) {} }"},
+        {"#{@spring}.kafka.listener.DeadLetterPublishingRecoverer",
+         "public class DeadLetterPublishingRecoverer implements ConsumerRecordRecoverer { " <>
+           "public DeadLetterPublishingRecoverer(Object template) {} " <>
+           "public void accept(Object record, Exception e) {} }"},
+        {"#{@spring}.kafka.config.ConcurrentKafkaListenerContainerFactory",
+         "public class ConcurrentKafkaListenerContainerFactory<K, V> { " <>
+           "public void setCommonErrorHandler(#{@spring}.kafka.listener.CommonErrorHandler h) {} }"},
+        {"org.apache.kafka.clients.producer.ProducerRecord",
+         "public class ProducerRecord<K, V> { public ProducerRecord(String t, V v) {} }"},
+        {"org.apache.kafka.clients.producer.KafkaProducer",
+         "public class KafkaProducer<K, V> { public KafkaProducer(java.util.Properties p) {} " <>
+           "public Object send(ProducerRecord<K, V> r) { return null; } }"},
+        {"org.apache.kafka.clients.consumer.KafkaConsumer",
+         "public class KafkaConsumer<K, V> { public KafkaConsumer(java.util.Properties p) {} " <>
+           "public void subscribe(java.util.Collection<String> t) {} " <>
+           "public Object poll(long ms) { return null; } }"},
         annotation("#{@spring}.amqp.rabbit.annotation.Queue", ~s|String value() default "";|),
         annotation("#{@spring}.amqp.rabbit.annotation.QueueBinding", "Queue value();"),
         annotation(

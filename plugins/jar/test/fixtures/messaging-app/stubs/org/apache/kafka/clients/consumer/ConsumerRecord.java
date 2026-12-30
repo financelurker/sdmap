@@ -3,4 +3,12 @@
 
 package org.apache.kafka.clients.consumer;
 
-public class ConsumerRecord<K, V> {}
+public class ConsumerRecord<K, V> {
+    public String topic() {
+        return null;
+    }
+
+    public V value() {
+        return null;
+    }
+}

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Technology `kafka` says how a record goes on whose listener fails: a possible
+  `publishes` to its dead letter topic, and `intercepts` with `after_throwing`.
 - `library` of an entry of `diagnostics` names the library that the code calls there and
   whose effects are not known. It is optional.
 - `more: true` of `usage` and of one of its `fields` says that more entries may access the

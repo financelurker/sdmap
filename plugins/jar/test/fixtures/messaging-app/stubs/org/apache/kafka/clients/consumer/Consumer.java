@@ -3,4 +3,15 @@
 
 package org.apache.kafka.clients.consumer;
 
-public interface Consumer<K, V> {}
+import java.io.Closeable;
+import java.time.Duration;
+import java.util.Collection;
+import org.apache.kafka.common.TopicPartition;
+
+public interface Consumer<K, V> extends Closeable {
+    void subscribe(Collection<String> topics);
+
+    void assign(Collection<TopicPartition> partitions);
+
+    ConsumerRecords<K, V> poll(Duration timeout);
+}

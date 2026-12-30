@@ -351,16 +351,23 @@ defmodule SdmapJavaIo.Analyzer do
   # {:resources, ids}, :unresolved if no part is known, or :skip for a
   # location elsewhere (such as `https:`); each with the access.
   defp paths(archive, {access, base, contract}, value) do
-    known = &Texts.once(archive.texts, {:field_text, &1}, fn -> field_text(archive, &1) end)
-    text = Addresses.render(value, known)
-
-    for {resolved, sources} <- resolve(archive.values, text) do
+    for {resolved, sources} <- resolve(archive.values, text(archive, value)) do
       case SdmapFiles.location(resolved, base) do
         {:file, path} -> {access, file(path, contract, sources)}
         {:classpath, name, package} -> {access, resources(archive, name, package)}
         :other -> {access, :skip}
       end
     end
+  end
+
+  @doc """
+  A traced value as text, with `{}` for what the code computes and the `${…}`
+  of settings as written; `archive` has the `classes` and `texts`.
+  """
+  @spec text(map(), [Addresses.part()]) :: String.t()
+  def text(archive, value) do
+    known = &Texts.once(archive.texts, {:field_text, &1}, fn -> field_text(archive, &1) end)
+    Addresses.render(value, known)
   end
 
   defp base({:classpath, :class}, class_key) do
@@ -405,10 +412,13 @@ defmodule SdmapJavaIo.Analyzer do
 
   ## Fields
 
-  # A field or property as text: the `@Value` expression on it, or on the
-  # constructor parameter that is stored in it, or its key in a
-  # `@ConfigurationProperties` class; nil if none.
-  defp field_text(archive, {owner, name, _descriptor}) do
+  @doc """
+  A field or property as text: the `@Value` expression on it, or on the
+  constructor parameter that is stored in it, or its key in a
+  `@ConfigurationProperties` class; nil if none.
+  """
+  @spec field_text(map(), Addresses.member()) :: String.t() | nil
+  def field_text(archive, {owner, name, _descriptor}) do
     with %{class: class, methods: methods} <- archive.classes[owner] do
       field_value(class, name) || parameter_value(archive, class, methods, name) ||
         property_value(class, name)

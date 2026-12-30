@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Queues.clients/3` finds the clients that messages are fetched from,
+  such as a `KafkaConsumer`, with who works with the messages.
 - `SdmapJavaFlow.Queues` finds the queues over which threads hand objects to each other.
 - `SdmapJavaFlow.Texts.context/7` takes what a call of a library gives, so that
   the text of a statement is followed to the call that executes it, through

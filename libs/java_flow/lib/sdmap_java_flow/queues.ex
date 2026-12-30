@@ -36,13 +36,20 @@ defmodule SdmapJavaFlow.Queues do
 
   In a `catch` block the map does not tell what a variable holds, so a queue
   is not found there.
+
+  A client from which code fetches messages is an object of the same kind, and
+  what works with a message is found in the same way (`clients/3`).
   """
 
   alias SdmapJavaArchive.Holders
   alias SdmapSdk.{ControlFlow, Element, Link}
 
-  @created ~r/^java\.util\.concurrent\.\w*(Queue|Deque)$/
-  @on ~r/^java\.util\.concurrent\.\w*(Queue|Deque)#/
+  @queue %{
+    package: "java.util.concurrent.",
+    made: ~r/^java\.util\.concurrent\.\w*(Queue|Deque)$/,
+    on: ~r/^java\.util\.concurrent\.\w*(Queue|Deque)#/,
+    used: ~r/^java\.util\./
+  }
   # The queues that a place may hold.
   @most 8
   # How many places on what is taken from a queue is looked for in it again.
@@ -54,70 +61,134 @@ defmodule SdmapJavaFlow.Queues do
   @typedoc "A queue, by its name `Class#field`: who puts objects in and who works with what is taken."
   @type queue :: %{name: String.t(), puts: [use()], takes: [use()]}
 
+  @typedoc """
+  A kind of client: how the names of its classes begin (`package`), what they
+  match, those of the calls on it, and those of the calls that take messages from
+  it.
+  """
+  @type client :: %{package: String.t(), made: Regex.t(), on: Regex.t(), takes: Regex.t()}
+
   @doc """
   The queues that `methods` use, by name, and as `open` where too many
   queues are possible; `links` say which methods implement which.
   """
   @spec find([Element.t()], [Link.t()]) :: %{queues: [queue()], open: [use()]}
   def find(methods, links) do
+    ctx = context(methods, links, @queue)
+    static = for {:field, _, _} = field <- ctx.on, ctx.static[field], do: field
+    made = Enum.sort(ctx.made ++ Enum.reject(static, &is_map_key(ctx.written, &1)))
+    {_seen, ctx} = follow(made, ctx, :infinity)
+    queues(ctx, made)
+  end
+
+  @doc """
+  The clients of a kind that `methods` use, such as a `KafkaConsumer`: who works
+  with the messages that are taken from each (`takes`), and the other `calls` on
+  it. A client that something else makes, such as a framework, is the field or
+  the call that gives it.
+
+      consumer.subscribe(List.of("orders"));                 // calls
+      for (var record : consumer.poll(second)) pack(record); // takes
+  """
+  @spec clients([Element.t()], [Link.t()], client()) :: [%{takes: [use()], calls: [use()]}]
+  def clients(methods, links, kind) do
+    ctx = context(methods, links, Map.put(kind, :used, kind.on))
+    {seen, ctx} = follow(ctx.made, ctx, :infinity)
+
+    # A field may hold what a call gives, so those come first.
+    {made, _seen, ctx} =
+      Enum.reduce([:node, :field], {ctx.made, seen, ctx}, fn place, {made, seen, ctx} ->
+        more = for on <- ctx.on, elem(on, 0) == place, not is_map_key(seen, on), do: on
+        {seen, ctx} = follow(more, ctx, :infinity, seen)
+        {more ++ made, seen, ctx}
+      end)
+
+    {seen, _nearest} = spread(Enum.sort(made), ctx)
+    does = fn node, _at -> if node["method"] =~ kind.takes, do: :take, else: :call end
+
+    for {_made, uses} <- ctx |> uses(seen, does) |> by_queue() do
+      takes = for {:take, id, node, i, sure} <- uses, do: {id, node, i, sure}
+      takers = Enum.flat_map(takes, &taker(&1, ctx))
+
+      %{
+        takes: join(for {id, i, sure, _last?} <- takers, do: use(id, [i], sure)),
+        calls: for({:call, id, _node, i, sure} <- uses, do: use(id, [i], sure))
+      }
+    end
+  end
+
+  defp context(methods, links, kind) do
     code =
       for m <- methods,
           [_ | _] = nodes <- [nodes(m)],
           into: %{},
           do: {m.id, %{method: m, class: class(m.key), nodes: List.to_tuple(nodes)}}
 
-    found(code, methods, links)
+    runs = runs(code, methods, links)
+    keys = group(for {key, ids} <- runs, id <- ids, do: {id, key})
+    ctx = %{code: code, runs: runs, keys: keys, next: %{}, read: %{}, kind: kind}
+    Map.merge(ctx, places(ctx))
   end
 
   @doc "Whether one of the elements is a method that makes or uses such a queue."
   @spec any?([Element.t()]) :: boolean()
-  def any?(elements),
-    do: Enum.any?(elements, fn e -> e |> nodes() |> Enum.any?(&(made?(&1) or on?(&1))) end)
+  def any?(elements) do
+    # An attribute with patterns compiles them wherever it stands.
+    queue = @queue
+
+    Enum.any?(elements, fn e ->
+      e |> nodes() |> Enum.any?(&(made?(&1, queue) or on?(&1, queue)))
+    end)
+  end
 
   defp nodes(%{type: "function"} = m), do: ControlFlow.nodes(m.attributes["control_flow"])
   defp nodes(_element), do: []
 
-  defp made?(%{"kind" => "create", "class" => "java.util.concurrent." <> _ = class}),
-    do: class =~ @created
+  defp made?(%{"kind" => "create", "class" => class}, kind) when is_binary(class),
+    do: String.starts_with?(class, kind.package) and class =~ kind.made
 
-  defp made?(_node), do: false
+  defp made?(_node, _kind), do: false
 
-  defp on?(%{"kind" => "call", "method" => "java.util.concurrent." <> _ = key}), do: key =~ @on
-  defp on?(_node), do: false
+  defp on?(%{"kind" => "call", "method" => key}, kind) when is_binary(key),
+    do: String.starts_with?(key, kind.package) and key =~ kind.on
 
-  # Only the methods that a queue gets to are looked at closely.
-  defp found(code, methods, links) do
-    runs = runs(code, methods, links)
-    keys = group(for {key, ids} <- runs, id <- ids, do: {id, key})
-    ctx = %{code: code, runs: runs, keys: keys, next: %{}, read: %{}}
-    ctx = Map.merge(ctx, places(code, runs))
-    made = Enum.sort(ctx.made ++ Enum.reject(ctx.static, &is_map_key(ctx.written, &1)))
-    {_seen, ctx} = follow(made, ctx, :infinity)
+  defp on?(_node, _kind), do: false
+
+  # What each object is used for: `{objects, what, method, node, number}`. Only
+  # the methods that one gets to are looked at.
+  defp uses(ctx, seen, does) do
+    for {id, true} <- ctx.read,
+        at = ctx.code[id],
+        {%{"kind" => "call", "method" => key} = node, i} when is_binary(key) <- numbered(at),
+        not is_map_key(node, "lambda") and is_map_key(node, "on"),
+        key =~ ctx.kind.used,
+        cell <- cells(node["on"], id, at),
+        queues = seen[cell],
+        queues != nil,
+        does = does.(node, at),
+        does != nil,
+        uniq: true,
+        do: {queues, does, id, node, i}
+  end
+
+  defp by_queue(uses) do
+    for(
+      {queues, does, id, node, i} <- uses,
+      queues != :many,
+      q <- queues,
+      do: {q, {does, id, node, i, match?([_], queues)}}
+    )
+    |> group()
+    |> Enum.sort()
+  end
+
+  defp queues(ctx, made) do
     {seen, nearest} = spread(made, ctx)
-
-    # What each queue is used for: `{queues, :put | :take, method, node, number}`.
-    uses =
-      for {id, true} <- ctx.read,
-          at = code[id],
-          {%{"kind" => "call", "method" => "java.util." <> _} = node, i} <- numbered(at),
-          not is_map_key(node, "lambda"),
-          cell <- cells(node["on"], id, at),
-          queues = seen[cell],
-          queues != nil,
-          does = does(node, at),
-          does != nil,
-          uniq: true,
-          do: {queues, does, id, node, i}
+    uses = uses(ctx, seen, &does/2)
 
     {queues, _ctx} =
-      for(
-        {queues, does, id, node, i} <- uses,
-        queues != :many,
-        q <- queues,
-        do: {q, {does, id, node, i, match?([_], queues)}}
-      )
-      |> group()
-      |> Enum.sort()
+      uses
+      |> by_queue()
       |> Enum.flat_map_reduce(ctx, fn {made, uses}, ctx ->
         queue(nearest[made], Enum.sort(uses), ctx)
       end)
@@ -132,40 +203,39 @@ defmodule SdmapJavaFlow.Queues do
 
   # One look at all the code: where queues are made, the calls of each key, and
   # the methods that read each field.
-  defp places(code, runs) do
+  defp places(ctx) do
     all =
-      for {id, at} <- code,
+      for {id, at} <- ctx.code,
           {node, i} <- numbered(at),
-          place <- place(node, id, i, runs) ++ reads(node, id, at),
+          place <- place(node, id, i, ctx) ++ reads(node, id, at),
           do: place
 
     %{
       made: for({:made, place} <- all, do: place),
-      static: Enum.uniq(for {:static, field} <- all, do: field),
+      on: Enum.uniq(for {:on, place, _static?} <- all, do: place),
+      static: for({:on, field, true} <- all, into: %{}, do: {field, true}),
       written: for({:write, field} <- all, into: %{}, do: {field, true}),
       calls: group(for {:call, call} <- all, do: call),
       readers: group(for {:read, read} <- all, do: read)
     }
   end
 
-  defp place(%{"kind" => "write", "class" => class, "field" => name}, _id, _i, _runs),
+  defp place(%{"kind" => "write", "class" => class, "field" => name}, _id, _i, _ctx),
     do: [{:write, {:field, class, name}}]
 
-  defp place(%{"method" => key}, id, i, runs) when is_map_key(runs, key),
+  defp place(%{"method" => key}, id, i, ctx) when is_map_key(ctx.runs, key),
     do: [{:call, {key, {id, i}}}]
 
-  defp place(node, id, i, _runs) do
+  defp place(node, id, i, ctx) do
     cond do
-      made?(node) -> [{:made, {:node, id, i}}]
-      on?(node) -> static(node["on"])
+      made?(node, ctx.kind) -> [{:made, {:node, id, i}}]
+      on?(node, ctx.kind) -> on(node["on"], id, ctx.code[id])
       true -> []
     end
   end
 
-  defp static(%{"static" => _} = value),
-    do: for(field <- cells(value, nil, nil), do: {:static, field})
-
-  defp static(_value), do: []
+  defp on(value, id, at),
+    do: for(place <- cells(value, id, at), do: {:on, place, match?(%{"static" => _}, value)})
 
   defp reads(node, id, at) do
     for value <- [node["on"], node["value"] | List.wrap(node["from"])],
@@ -371,21 +441,20 @@ defmodule SdmapJavaFlow.Queues do
 
   # The uses of the queues of one name, those of a method as one.
   defp joined({name, queues}) do
-    join = fn uses ->
-      for {id, uses} <- uses |> Enum.group_by(& &1.method) |> Enum.sort() do
-        use(
-          id,
-          uses |> Enum.flat_map(& &1.nodes) |> Enum.uniq() |> Enum.sort(),
-          Enum.any?(uses, & &1.sure)
-        )
-      end
-    end
-
     %{
       name: name,
-      puts: queues |> Enum.flat_map(& &1.puts) |> join.(),
-      takes: queues |> Enum.flat_map(& &1.takes) |> join.()
+      puts: queues |> Enum.flat_map(& &1.puts) |> join(),
+      takes: queues |> Enum.flat_map(& &1.takes) |> join()
     }
+  end
+
+  @doc "The uses of each method as one, by method."
+  @spec join([use()]) :: [use()]
+  def join(uses) do
+    for {id, uses} <- uses |> Enum.group_by(& &1.method) |> Enum.sort() do
+      nodes = uses |> Enum.flat_map(& &1.nodes) |> Enum.uniq() |> Enum.sort()
+      use(id, nodes, Enum.any?(uses, & &1.sure))
+    end
   end
 
   # Who works with what a call takes, and from which node on.
@@ -432,7 +501,7 @@ defmodule SdmapJavaFlow.Queues do
   defp works?(at, taken) do
     Enum.any?(numbered(at), fn {node, i} ->
       i != taken and node["kind"] == "call" and
-        not ((node["method"] || "") =~ ~r/^java\.(util|lang)\./)
+        not ((node["method"] || "") =~ ~r/^java\.(util|lang|time)\./)
     end)
   end
 

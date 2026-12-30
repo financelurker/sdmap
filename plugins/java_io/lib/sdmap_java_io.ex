@@ -18,6 +18,9 @@ defmodule SdmapJavaIo do
       and finds the commands of command line programs written with
       picocli or Spring Shell, with their options, as `operation`s of the
       technology `cli`.
+    * `SdmapJavaIo.Kafka` (type `java_kafka`) builds on the `jar` analyzer
+      and finds the topics that code sends to and listens on with Kafka's own
+      clients, as `channel`s of the technology `kafka`.
     * `SdmapJavaIo.Queues` (type `java_queue`) builds on the `jar` analyzer
       and finds the queues of `java.util.concurrent` over which threads hand
       objects to each other, as `channel`s of the technology `queue`.
@@ -35,6 +38,7 @@ defmodule SdmapJavaIo do
       SdmapJavaIo.Cli,
       SdmapJavaIo.External,
       SdmapJavaIo.Jdbc,
+      SdmapJavaIo.Kafka,
       SdmapJavaIo.Queues
     ]
 end

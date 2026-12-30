@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The analyzer `java_kafka`: queries and diagrams follow messages of Kafka's own clients
+  from `KafkaProducer.send` to the code that works with what `KafkaConsumer.poll` gives.
 - `query chain`, `impact` and `path` take `--notes`, which lists each note of the analysis.
 - The analyzer `java_queue`: queries and diagrams lead on from the code that puts an object into
   a queue of `java.util.concurrent` to the thread that takes it out.
