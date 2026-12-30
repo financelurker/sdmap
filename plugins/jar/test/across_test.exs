@@ -43,4 +43,80 @@ defmodule SdmapJar.AcrossTest do
     {one, two} = {count.(4), count.(8)}
     assert two < 2.5 * one
   end
+
+  test "steps over all classes run apart, and what one replaces is forgotten" do
+    input = inputs(modules(1))
+    test = self()
+
+    # Each call in a process of its own, as in a build.
+    apart = fn fun ->
+      result = fun |> Task.async() |> Task.await()
+
+      forget = fn ->
+        send(test, {:forgotten, result})
+        :ok
+      end
+
+      {result, forget}
+    end
+
+    whole = [
+      {SdmapJavaArchive.Hierarchy, :new, 2},
+      {SdmapJavaArchive.Endings, :apply, 3},
+      {SdmapJavaArchive.Reflection, :resolve, 2},
+      {SdmapJavaArchive.Objects, :mark, 1},
+      {SdmapJavaArchive.Implied, :mark, 3},
+      {SdmapJar.Across, :join, 3}
+    ]
+
+    {in_place, beside} = {callers(whole, input), callers(whole, %{input | apart: apart})}
+
+    # The two sources and the joining: with `apart`, none of the processes that
+    # keep what is found goes through all classes.
+    assert in_place.kept == Enum.sort(whole)
+    assert beside.kept == []
+    assert beside.result == in_place.result
+
+    # Of each source the parsed classes, then those of the first step.
+    assert [_, _, _, _] = forgotten = for({:forgotten, result} <- flushed(:forgotten), do: result)
+    assert [{[_ | _], _, _, _}, {[_ | _], _, _, _}] = Enum.filter(forgotten, &is_tuple/1)
+    assert [[_ | _], [_ | _]] = Enum.filter(forgotten, &is_list/1)
+  end
+
+  # What the analysis finds, and which of `functions` the processes that
+  # analyze a source or all of them call themselves.
+  defp callers(functions, input) do
+    for {m, _, _} = f <- functions do
+      Code.ensure_loaded!(m)
+      :erlang.trace_pattern(f, true, [])
+    end
+
+    traced = fn ->
+      :erlang.trace(self(), true, [:call, {:tracer, Process.whereis(__MODULE__)}])
+    end
+
+    Process.register(self(), __MODULE__)
+    read = input.read
+
+    {:ok, result} =
+      Task.await(
+        Task.async(fn ->
+          traced.()
+          Analyzer.analyze(%{input | read: &(traced.() && read.(&1, &2))}, max_concurrency: 2)
+        end)
+      )
+
+    for f <- functions, do: :erlang.trace_pattern(f, false, [])
+    Process.unregister(__MODULE__)
+    called = for {:trace, _, :call, {m, f, args}} <- flushed(:trace), do: {m, f, length(args)}
+    %{result: result, kept: called |> Enum.uniq() |> Enum.sort()}
+  end
+
+  defp flushed(kind) do
+    receive do
+      message when elem(message, 0) == kind -> [message | flushed(kind)]
+    after
+      100 -> []
+    end
+  end
 end

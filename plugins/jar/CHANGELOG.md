@@ -179,9 +179,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Conditions name the object and the arguments of a call
   (`StringUtils.isBlank(name)` instead of `isBlank(…)`), also in classes compiled
   without the names of variables (`arg1 == null`).
-- An analysis spends less time on freeing memory: the memory for the classes is
-  set aside for the size of the JAR. H2 takes about 15 % less time, and the
-  result does not change.
+- An analysis takes less than half the memory, and no more time: each step over all
+  classes runs in a process of its own, whose memory is free when it ends, and what the
+  next step replaces is forgotten. The elements of the methods are made on all
+  cores. H2 takes at most 1.0 GB instead of 2.7 GB. The result does not change.
 - Large artifacts take less time: the processes that read the classes no longer
   copy the list of all entries of the JAR, and the calls of a long method are
   looked up instead of searched. The result does not change.

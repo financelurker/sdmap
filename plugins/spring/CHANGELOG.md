@@ -186,6 +186,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A request to `localhost` or a loopback address names no service any more: its `namespace`
   stays empty, and it meets the endpoint of any service in the map.
+- A large JAR is analyzed faster: the events are read beside the other steps, and the
+  steps that do not need the accesses to stored data no longer wait for them.
 - A map of many JARs is analyzed faster: the classes, their types and validation rules
   and the callers of all methods are indexed once, not again for each JAR. Only for a
   JAR with a class that another one has by the same name, that index is made again.

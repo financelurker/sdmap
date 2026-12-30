@@ -81,6 +81,7 @@ defmodule SdmapCore.Build do
     OutputCache,
     Plugins,
     QueryStore,
+    Shared,
     Snapshot,
     ViewNames,
     Writer
@@ -536,7 +537,8 @@ defmodule SdmapCore.Build do
     progress.({:analyzers, length(candidates)})
 
     load_modules()
-    forget_at_end(for c <- candidates, do: shared(self(), c.type))
+    # What is shared stays until the process that builds ends, or builds again.
+    Shared.forget_at_end(for(c <- candidates, do: shared(self(), c.type)), self())
 
     initial = %{
       dialects: dialects(config, plugins),
@@ -574,7 +576,7 @@ defmodule SdmapCore.Build do
     progress.({:map, :started})
     %Found{elements: elements, links: links, by_id: by_id} = state.found
 
-    shared? = Enum.all?(state.done, &(:persistent_term.get(shared(self(), &1), nil) != nil))
+    shared? = shared?(state)
 
     {elements, links, targets, index} =
       SdmapReach.CallTargets.settled(elements, links, by_id)
@@ -659,11 +661,18 @@ defmodule SdmapCore.Build do
   # time; their contributions are merged in the order of the plan, as if
   # they ran one after another.
   defp run_batch(batch, {listed, plugins, sources, readers, source_ids}, state) do
-    runs =
+    ready =
       for analyzer <- batch,
           module = Map.fetch!(plugins.analyzers, analyzer.type),
           Enum.all?(module.requires(), &MapSet.member?(state.done, &1)),
-          do: {analyzer, module, runs?(analyzer, module, listed, state, sources, readers)}
+          do: {analyzer, module}
+
+    asked = for {%{type: type}, module} <- ready, not is_map_key(listed, type), do: module
+    applying = applying(asked, input(state, sources, readers, %{}), shared?(state))
+
+    runs =
+      for {%{type: type} = analyzer, module} <- ready,
+          do: {analyzer, module, is_map_key(listed, type) or module in applying}
 
     report = state.progress
     build = self()
@@ -690,11 +699,6 @@ defmodule SdmapCore.Build do
     end)
   end
 
-  defp runs?(analyzer, module, listed, state, sources, readers),
-    do:
-      Map.has_key?(listed, analyzer.type) or
-        applies?(module, input(state, sources, readers, %{}))
-
   # What becomes of a candidate that never got to run: a listed one is
   # skipped and reported, any other one did not apply.
   defp leave_out(analyzer, state, listed, plugins) do
@@ -715,12 +719,22 @@ defmodule SdmapCore.Build do
     end
   end
 
-  # An analyzer without the optional callback applies only if listed. A
-  # crash counts as not applying; the analyzer's own run would report it.
-  defp applies?(module, input),
-    do:
-      function_exported?(module, :applies?, 1) and
-        Isolated.run(input, &module.applies?/1) == {:ok, true}
+  # Those of the modules that apply, asked at the same time if a process copies
+  # little of the input. An analyzer without the optional callback applies only if
+  # listed. A crash counts as not applying; the analyzer's own run would report it.
+  defp applying(modules, input, shared?) do
+    modules = Enum.filter(modules, &function_exported?(&1, :applies?, 1))
+    ask = & &1.applies?(input)
+
+    answers =
+      if shared?, do: Isolated.map(modules, ask), else: Enum.map(modules, &Isolated.run(&1, ask))
+
+    for {module, {:ok, true}} <- Enum.zip(modules, answers), do: module
+  end
+
+  # Whether all that was found so far is shared (see `share/2`).
+  defp shared?(state),
+    do: Enum.all?(state.done, &(:persistent_term.get(shared(self(), &1), nil) != nil))
 
   # What an analyzer found, read from a persistent term if it fits: then no
   # garbage collection goes through it, and the analyzers that run after it,
@@ -730,7 +744,7 @@ defmodule SdmapCore.Build do
     whole? =
       Enum.all?(elements, &is_struct(&1, Element)) and Enum.all?(links, &is_struct(&1, Link))
 
-    if whole? and shareable?(c) do
+    if whole? and Shared.fits?(c) do
       elements = Enum.sort_by(elements, & &1.id)
       links = Enum.sort_by(links, &Link.sort_key/1)
       :persistent_term.put(key, %{c | elements: elements, links: links})
@@ -757,20 +771,6 @@ defmodule SdmapCore.Build do
 
   # The key of what an analyzer found (see `share/2`).
   defp shared(build, type), do: {__MODULE__, :found, build, type}
-
-  # What is shared stays until the process that builds ends, or builds again:
-  # erasing what it still uses makes that process copy it all.
-  defp forget_at_end(keys) do
-    build = self()
-
-    spawn(fn ->
-      ref = Process.monitor(build)
-
-      receive do
-        {:DOWN, ^ref, _, _, _} -> Enum.each(keys, &:persistent_term.erase/1)
-      end
-    end)
-  end
 
   defp input(state, sources, {read, file_reader}, options) do
     %Input{
@@ -831,6 +831,8 @@ defmodule SdmapCore.Build do
   # Runs an analyzer on its input.
   defp analyzer_result({analyzer, module, input}, build, report) do
     type = analyzer.type
+    # What lies apart is forgotten when this process ends: the result is shared then.
+    analyzing = self()
 
     input = %{
       input
@@ -843,7 +845,8 @@ defmodule SdmapCore.Build do
             report.({:analyzer, type, {:progress, name, done, total, unit}})
             :ok
           end
-        end
+        end,
+        apart: &Shared.apart(&1, analyzing)
     }
 
     report.({:analyzer, type, :started})
@@ -1342,9 +1345,9 @@ defmodule SdmapCore.Build do
   # The map as a persistent term, if it fits, with its key. It takes the place
   # of what the analyzers found, which then nothing reads any more.
   defp share_built(built, plugins) do
-    if shareable?(built) do
+    if Shared.fits?(built) do
       key = {__MODULE__, :built, self()}
-      forget_at_end([key])
+      Shared.forget_at_end([key], self())
       :persistent_term.put(key, built)
       for {type, _} <- plugins.analyzers, do: :persistent_term.erase(shared(self(), type))
       {:persistent_term.get(key), key}
@@ -1377,26 +1380,6 @@ defmodule SdmapCore.Build do
     outputs = render_outputs(config, plugins, {:shared, shared}, use_cache, progress(opts))
     put_view_names(config, built)
     {outputs, Task.await(store, :infinity)}
-  end
-
-  # Whether `term` fits as a persistent term into the VM's literal area
-  # (whose size the release sets), leaving room for what is shared while
-  # it is; a term that does not fit would abort the VM.
-  defp shareable?(term) do
-    sizes = literal_area()
-    bytes = :erts_debug.flat_size(term) * :erlang.system_info(:wordsize)
-    bytes <= div(sizes[:total] - sizes[:used], 2)
-  end
-
-  defp literal_area do
-    with {:literal_mmap, literal} <-
-           List.keyfind(:erlang.system_info({:allocator, :erts_mmap}), :literal_mmap, 0),
-         {:supercarrier, carrier} <- List.keyfind(literal, :supercarrier, 0),
-         {:sizes, sizes} <- List.keyfind(carrier, :sizes, 0) do
-      sizes
-    else
-      _ -> [total: 0, used: 0]
-    end
   end
 
   # Each output is rendered and written, unless the output cache finds it

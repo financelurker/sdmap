@@ -174,13 +174,8 @@ defmodule SdmapJar.Analyzer do
 
   defp option_error(key, _value), do: [{"/" <> key, "is not an option of the jar analyzer"}]
 
-  # The words of the heap that parses a class, and of the one that analyzes
-  # all of them for each byte of their files, and of the one that joins several
-  # sources for each element, but at most 1.6 GB: an archive may claim any size.
+  # The words of the heap that parses a class.
   @class_words 400_000
-  @words_per_byte 12
-  @words_per_element 1_500
-  @max_words 200_000_000
 
   @impl true
   def analyze(input), do: analyze(input, max_concurrency: System.schedulers_online())
@@ -200,19 +195,32 @@ defmodule SdmapJar.Analyzer do
       |> Keyword.put(:control_flow, Map.get(input.options, "control_flow", true))
       |> Keyword.put(:across, match?([_, _ | _], sources))
 
-    results =
-      SdmapSdk.Analyzer.map_nested(
-        input,
-        sources,
-        "sources",
-        & &1.id,
-        fn source, input ->
-          analyze_source(source, input.read, limits, Keyword.put(opts, :progress, input.progress))
-        end
+    analyze = fn source, input ->
+      opts = Keyword.merge(opts, progress: input.progress, apart: input.apart)
+      analyze_source(source, input.read, limits, opts)
+    end
+
+    {{elements, functions, links, diagnostics}, _forget} =
+      input.apart.(fn ->
+        input
+        |> SdmapSdk.Analyzer.map_nested(sources, "sources", & &1.id, analyze)
+        |> joined()
+      end)
+
+    elements =
+      0..(tuple_size(elements) - 1)//1
+      |> Enum.to_list()
+      |> SdmapSdk.Parallel.map({elements, functions}, &with_steps/2,
+        workers: opts[:max_concurrency]
       )
+      |> with_containers()
 
-    diagnostics = Enum.flat_map(results, & &1.diagnostics)
+    {:ok, %Contribution{elements: elements, links: links, diagnostics: diagnostics}}
+  end
 
+  # The elements of all sources, where the function with a key is among them, the
+  # links and the diagnostics.
+  defp joined(results) do
     {elements, links} =
       external_in_sources(
         Enum.flat_map(results, & &1.elements),
@@ -221,42 +229,36 @@ defmodule SdmapJar.Analyzer do
 
     {elements, links} =
       case for(%{across: %{} = across} <- results, do: across) do
-        [_, _ | _] = across ->
-          # As in `make_room/1`: joining, too, replaces much of what is there.
-          room = min(@words_per_element * length(elements), @max_words)
-          Process.flag(:min_heap_size, room)
-          Across.join(elements, links, across)
-
-        _ ->
-          {elements, links}
+        [_, _ | _] = across -> Across.join(elements, links, across)
+        _ -> {elements, links}
       end
 
-    {:ok,
-     %Contribution{
-       elements: elements |> Constants.only_final() |> with_steps() |> with_containers(),
-       links: links,
-       diagnostics: diagnostics
-     }}
+    elements = Constants.only_final(elements)
+
+    functions =
+      for {%Element{type: "function"} = e, i} <- Enum.with_index(elements),
+          into: %{},
+          do: {e.key, i}
+
+    {List.to_tuple(elements), functions, links, Enum.flat_map(results, & &1.diagnostics)}
   end
 
   # Adds to `steps` the chains and where a method creates an object, which
   # takes the methods of every source: a setter may be a class's of
   # another one.
-  defp with_steps(elements) do
-    by_key = for %Element{type: "function"} = e <- elements, into: %{}, do: {e.key, e.attributes}
-    lookup = &by_key[&1]
-    role = &Creation.Roles.role(&1, lookup)
+  defp with_steps(i, {elements, functions}) do
+    lookup = &with at when at != nil <- functions[&1], do: elem(elements, at).attributes
+    element = elem(elements, i)
 
-    for e <- elements do
-      with %Element{type: "function", attributes: %{"control_flow" => flow} = attributes} <- e,
-           steps = Map.get(attributes, "steps", []),
-           chains = Chains.of(flow, steps, "java", SdmapJar.Streams, lookup),
-           [_ | _] = found <- chains ++ Creation.of(flow, steps, "java", role) do
-        {steps, _none} = SdmapSdk.Steps.join(steps, found)
-        %{e | attributes: Map.put(attributes, "steps", steps)}
-      else
-        _ -> e
-      end
+    with %Element{type: "function", attributes: %{"control_flow" => flow} = attributes} <- element,
+         steps = Map.get(attributes, "steps", []),
+         chains = Chains.of(flow, steps, "java", SdmapJar.Streams, lookup),
+         [_ | _] = found <-
+           chains ++ Creation.of(flow, steps, "java", &Creation.Roles.role(&1, lookup)) do
+      {steps, _none} = SdmapSdk.Steps.join(steps, found)
+      %{element | attributes: Map.put(attributes, "steps", steps)}
+    else
+      _ -> element
     end
   end
 
@@ -388,7 +390,6 @@ defmodule SdmapJar.Analyzer do
 
     lib_entries = library_entries(jar, lib_prefixes)
     class_entries = class_entries(jar, classes_prefix)
-    make_room(class_entries)
     report = progress(opts[:progress], length(lib_entries) + length(class_entries))
     {libraries, lib_warnings, bundled} = libraries(jar, lib_entries, artifact, report, opts)
 
@@ -396,14 +397,25 @@ defmodule SdmapJar.Analyzer do
     aop_files = aop_files(jar, classes_prefix)
     opts = Keyword.put(opts, :join_points, aop_files != [])
 
-    {classes, package_infos, class_warnings, advice} =
-      classes(jar, class_entries, opts, &report.(length(lib_entries) + &1))
+    {{parsed, package_infos, class_warnings, advice}, forget_parsed} =
+      opts[:apart].(fn ->
+        classes(jar, class_entries, opts, &report.(length(lib_entries) + &1))
+      end)
 
     # Another source of the map may have more providers.
-    services = if opts[:across], do: %{}, else: services(jar, classes_prefix, classes)
+    services = if opts[:across], do: %{}, else: services(jar, classes_prefix, parsed)
 
     {java_elements, links, call_warnings, resolved} =
-      java(jar.source.id, artifact, {classes, services}, package_infos, bundled, jar.loc)
+      java(
+        jar.source.id,
+        artifact,
+        {{parsed, forget_parsed}, services},
+        package_infos,
+        bundled,
+        {jar.loc, opts[:apart], opts[:max_concurrency]}
+      )
+
+    {classes, _resolved, _gained, _kept, _concurrent} = resolved
 
     {java_elements, advice_links} = Woven.links(java_elements, classes, advice)
 
@@ -793,14 +805,6 @@ defmodule SdmapJar.Analyzer do
         do: {e, rest}
   end
 
-  # The steps after parsing replace the control flows of all classes again
-  # and again. With a heap that only just holds the classes, half the time
-  # went into garbage collections, each of which copies them all.
-  defp make_room(class_entries) do
-    bytes = class_entries |> Enum.map(fn {e, _} -> e.size end) |> Enum.sum()
-    Process.flag(:min_heap_size, min(@words_per_byte * bytes, @max_words))
-  end
-
   defp classes(jar, class_entries, opts, report) do
     # The processes copy what the function holds, so only the bytes.
     bytes = jar.bytes
@@ -899,9 +903,12 @@ defmodule SdmapJar.Analyzer do
 
   ## Java elements and links
 
-  defp java(source, artifact, {classes, services}, package_infos, bundled, loc) do
+  # What `apart` gives (see `SdmapSdk.Analyzer.Input`) and nothing here forgets is
+  # forgotten when the analysis ends: elements still use parts of it.
+  defp java(source, artifact, {{classes, _} = parsed, services}, package_infos, bundled, context) do
+    {loc, apart, workers} = context
     by_name = Map.new(classes, &{&1.name, &1})
-    hierarchy = Hierarchy.new(classes, Map.keys(bundled))
+    {hierarchy, _} = apart.(fn -> Hierarchy.new(classes, Map.keys(bundled)) end)
 
     packages =
       classes
@@ -919,7 +926,9 @@ defmodule SdmapJar.Analyzer do
       end)
 
     constants = enum_constants(classes)
-    {classes, resolved, method_calls, hierarchy} = resolve_calls(classes, hierarchy, services)
+
+    {classes, resolved, method_calls, hierarchy} =
+      resolve_calls(parsed, hierarchy, services, apart)
 
     class_elements =
       Map.new(classes, &{&1.name, class_element(source, &1, by_name, packages, constants)})
@@ -930,14 +939,23 @@ defmodule SdmapJar.Analyzer do
     chains = chains(classes, hierarchy)
 
     overriding = Hierarchy.overrides(hierarchy)
-    code = {resolved, method_calls, hierarchy, Lambdas.read(classes, hierarchy, overriding)}
 
-    passing = Passed.passing(classes)
-    kept = Kept.read(classes, hierarchy, passing)
-    concurrent = Concurrent.read(classes, hierarchy, passing)
+    [method_calls, lambdas, {kept, concurrent}] =
+      [
+        method_calls,
+        fn -> Lambdas.read(classes, hierarchy, overriding) end,
+        fn ->
+          passing = Passed.passing(classes)
+          {Kept.read(classes, hierarchy, passing), Concurrent.read(classes, hierarchy, passing)}
+        end
+      ]
+      |> Enum.map(fn read -> SdmapSdk.Parallel.async(fn -> apart.(read) end) end)
+      |> Enum.map(&elem(SdmapSdk.Parallel.await(&1), 0))
+
+    code = {resolved, method_calls, hierarchy, lambdas}
 
     {own_methods, gained, lambda_ranks} =
-      own_methods(source, classes, code, {class_elements, kept, concurrent}, chains)
+      own_methods(source, classes, code, {class_elements, kept, concurrent}, chains, workers)
 
     inherited_methods =
       for {_ref, {:ok, {class, name, descriptor} = target}} <- resolved,
@@ -1000,32 +1018,38 @@ defmodule SdmapJar.Analyzer do
   # the calls that methods gain (see SdmapJar.Handed) beyond their own, and
   # the lambdas that never run, that they only keep, and that may not run
   # (see SdmapJar.Lambdas).
-  defp own_methods(source, classes, code, {class_elements, kept, concurrent}, chains) do
+  defp own_methods(source, classes, code, {class_elements, kept, concurrent}, chains, workers) do
+    known = {source, code, {class_elements, kept, concurrent}, chains}
+
+    own = fn class, known -> for m <- class.methods, do: own_method(class, m, known) end
+
+    classes
+    |> SdmapSdk.Parallel.map(known, own, workers: workers)
+    |> Enum.concat()
+    |> Enum.reduce({%{}, %{}, %{}}, fn {own, element, new, ranks}, {elements, gained, all} ->
+      {Map.put(elements, own, element),
+       if(new == [], do: gained, else: Map.put(gained, own, new)), Map.put(all, own, ranks)}
+    end)
+  end
+
+  defp own_method(class, method, {source, code, {class_elements, kept, concurrent}, chains}) do
     {resolved, method_calls, hierarchy, lambdas} = code
+    own = {class.name, method.name, method.descriptor}
+    calls = for {{target, _dispatch?}, _rank} <- method_calls[own], do: target
 
-    for class <- classes, method <- class.methods, reduce: {%{}, %{}, %{}} do
-      {elements, gained, lambda_ranks} ->
-        own = {class.name, method.name, method.descriptor}
-        calls = for {{target, _dispatch?}, _rank} <- method_calls[own], do: target
+    {flow, ranks} =
+      method.control_flow
+      |> resolve_flow(resolved, method_calls[own])
+      |> Lambdas.flow(method.lambdas, lambdas)
 
-        {flow, ranks} =
-          method.control_flow
-          |> resolve_flow(resolved, method_calls[own])
-          |> Lambdas.flow(method.lambdas, lambdas)
+    {flow, new} =
+      flow
+      |> without_helpers()
+      |> Handed.flow(own, Enum.map(calls, &method_key/1), hierarchy, kept)
 
-        {flow, new} =
-          flow
-          |> without_helpers()
-          |> Handed.flow(own, Enum.map(calls, &method_key/1), hierarchy, kept)
-
-        method = %{method | control_flow: Concurrent.mark(flow, concurrent)}
-        element = method_element(source, class, method, class_elements, chains)
-        new = Enum.reject(new, &(elem(&1, 0) in calls))
-
-        {Map.put(elements, own, element),
-         if(new == [], do: gained, else: Map.put(gained, own, new)),
-         Map.put(lambda_ranks, own, ranks)}
-    end
+    method = %{method | control_flow: Concurrent.mark(flow, concurrent)}
+    element = method_element(source, class, method, class_elements, chains)
+    {own, element, Enum.reject(new, &(elem(&1, 0) in calls)), ranks}
   end
 
   # The calls of a method with those it gains (see SdmapJar.Handed), each
@@ -1261,13 +1285,13 @@ defmodule SdmapJar.Analyzer do
   defp api_namespace(_coordinates), do: nil
 
   # The classes, their control flows followed through exceptions (see
-  # SdmapJavaArchive.Endings), what each call resolves to, the calls of
-  # each method (see method_calls/4), by method, and the hierarchy with the inherited
+  # SdmapJavaArchive.Endings), what each call resolves to, a function
+  # that gives the calls of each method (see method_calls/4), and the hierarchy with the inherited
   # methods that calls name (see SdmapJavaArchive.Hierarchy.inherit/2).
   # Only a virtual call can reach a method of a library type that the
   # artifact overrides; any other call of one stays unresolved. An
   # inherited method then resolves to itself.
-  defp resolve_calls(classes, hierarchy, services) do
+  defp resolve_calls({classes, _} = parsed, hierarchy, services, apart) do
     invocations =
       for class <- classes,
           method <- class.methods,
@@ -1288,24 +1312,36 @@ defmodule SdmapJar.Analyzer do
         result -> result
       end)
 
-    hierarchy = Hierarchy.inherit(hierarchy, inherited)
+    {{resolved, hierarchy}, _} =
+      apart.(fn -> {resolved, Hierarchy.inherit(hierarchy, inherited)} end)
 
-    classes =
-      classes
-      |> Switches.name()
-      |> Fields.mark()
-      |> Endings.apply(resolved, hierarchy)
-      |> Reflection.resolve(services)
-      |> Objects.mark()
-      |> Implied.mark(resolved, hierarchy)
+    # Each step makes all classes anew, so the ones before go with it.
+    {classes, _} =
+      Enum.reduce(
+        [
+          &(&1
+            |> Switches.name()
+            |> Fields.mark()
+            |> Endings.apply(resolved, hierarchy)
+            |> Reflection.resolve(services)),
+          &(&1 |> Objects.mark() |> Implied.mark(resolved, hierarchy))
+        ],
+        parsed,
+        fn step, {classes, forget} ->
+          made = apart.(fn -> step.(classes) end)
+          forget.()
+          made
+        end
+      )
 
-    method_calls =
+    method_calls = fn ->
       for class <- classes, method <- class.methods, into: %{} do
         {{class.name, method.name, method.descriptor},
          class.name
          |> method_calls(method, resolved, hierarchy)
          |> without_replaced(method.control_flow, resolved)}
       end
+    end
 
     {classes, resolved, method_calls, hierarchy}
   end

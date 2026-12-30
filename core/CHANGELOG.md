@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A build gives analyzers the function `apart`: it runs a step in a process of its
+  own and shares the result between processes without a copy.
+- A build asks the analyzers at the same time whether they apply, not one after another.
 - A build works on the map of a large application on several cores at once: it finds
   what entries do to stored data, checks the map and packs it for the cache, which gets
   it only after the check. This takes between a quarter and half less time.

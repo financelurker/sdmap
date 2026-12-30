@@ -419,6 +419,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap run` and `build` need about half the memory while they analyze JARs, and a
+  fifth to a third less while they write: the VM keeps one of the large blocks of memory
+  it has freed, not ten (`+MMmcs 1`; one in `ELIXIR_ERL_OPTIONS` comes later and wins).
 - `query impact --details` and its JSON name the methods of an effect (`via`) with
   the fewest requests, messages and written data between first.
 - `query chain`, `impact` and `path` and the sequence diagrams of beans name all

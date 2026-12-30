@@ -1,10 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapJavaArchive.PathsTest do
-  use ExUnit.Case, async: true
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
 
-  alias SdmapJavaArchive.{ClassFile, Zip}
+defmodule SdmapJavaArchive.PathsTest do
+  # Counts calls in all processes.
+  use ExUnit.Case, async: false
+
+  alias SdmapJavaArchive.{ClassFile, Paths, Zip}
 
   # Classes built by javac from test/fixtures/paths (build.sh).
   @jar Path.expand("fixtures/paths/paths.jar", __DIR__)
@@ -159,6 +162,47 @@ defmodule SdmapJavaArchive.PathsTest do
              paths("recursive").returns
 
     refute Map.has_key?(unknown, :text)
+  end
+
+  # `static String m(boolean b) { while (b) { p = new Page("a"); … } return "end"; }`,
+  # with `n` pages in the loop, each held by a variable of its own.
+  defp pages(n) do
+    page = @pkg <> "Page"
+
+    pages =
+      for i <- 1..n,
+          instruction <- [
+            {:new, page},
+            :dup,
+            {:string, "a"},
+            {:invoke, {page, "<init>", "(Ljava/lang/String;)V"}, :special},
+            {:store, i}
+          ],
+          do: instruction
+
+    loop = [{:load, 0}, {:if, 1, :eq, 5 * n + 3}] ++ pages ++ [{:goto, 0}]
+    code = loop ++ [{:string, "end"}, {:return, :value}]
+
+    code =
+      for {instruction, pc} <- Enum.with_index(code), into: %{}, do: {pc, {instruction, pc + 1}}
+
+    method = %{
+      code: code,
+      types: Paths.types(code),
+      handlers: [],
+      lines: [],
+      descriptor: "(Z)Ljava/lang/String;",
+      static: true
+    }
+
+    key = {"m", method.descriptor}
+    Paths.scan(%{key => method}, "T", key, MapSet.new())
+  end
+
+  test "a loop that creates objects ends, and the work grows with its code" do
+    assert %{truncated: false, returns: [%{value: %{text: [text: "end"]}}]} = pages(3)
+    [once, twice] = for n <- [10, 20], do: SdmapTest.CallCount.total(Paths, fn -> pages(n) end)
+    assert twice < 2.2 * once
   end
 
   test "the same bytes give the same paths" do
