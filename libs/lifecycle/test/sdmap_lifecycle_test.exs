@@ -361,6 +361,18 @@ defmodule SdmapLifecycleTest do
     assert paid == status("PAID")
   end
 
+  test "names several values that the map does not tell once" do
+    [one, other] = for i <- [2, 3], do: %{"parameter" => i}
+    either = [{:find, :a}, {:hidden, [{:set, :a, one}], [{:set, :a, other}]}]
+    any = [{:find, :a}, {:set_any, :a, one}, {:set_any, :a, other}, {:save, :a}]
+
+    for {steps, reason} <- [{either, "unsaved"}, {any, "object"}] do
+      {usage, _} = usage(steps)
+      assert [%{"open" => [%{"reason" => ^reason, "sets" => sets}]}] = usage["fields"]
+      assert sets == [%{"unknown" => true}]
+    end
+  end
+
   describe "a change of an object that the map does not know" do
     @set_any {:set_any, :a, "SHIPPED"}
 
