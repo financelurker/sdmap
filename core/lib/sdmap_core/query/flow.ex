@@ -13,7 +13,8 @@ defmodule SdmapCore.Query.Flow do
   last, each followed up to the decisions that decision depends on. A node
   reached only from an exception handler runs when that exception is
   thrown: the edge from a `throw` to its handler shows one way there, but
-  any call in the region is another.
+  any call in the region is another. A node that such an exception skips
+  (`SdmapReach.Skipped`) runs unless it is thrown.
 
   A way that ends in an exception or ends the program does not count, so a
   check that only throws is no condition of what comes after it. A node
@@ -27,7 +28,7 @@ defmodule SdmapCore.Query.Flow do
   are lookups. A missing, truncated or inconsistent graph gives `nil`: unknown.
   """
 
-  alias SdmapReach.{Dominators, Order, Words}
+  alias SdmapReach.{Dominators, Order, Skipped, Words}
 
   @typedoc """
   When a node runs: always, under these conditions (outermost first), or
@@ -95,7 +96,8 @@ defmodule SdmapCore.Query.Flow do
   def condition(_read, []), do: nil
 
   def condition(%{graph: g}, nodes) do
-    conditions = g |> either_way(nodes) |> Enum.map(&node_condition(g, &1))
+    nodes = either_way(g, nodes)
+    conditions = Enum.map(nodes, &node_condition(g, &1, nodes))
     if :always in conditions, do: :always, else: Enum.find(conditions, &is_list/1)
   end
 
@@ -132,10 +134,17 @@ defmodule SdmapCore.Query.Flow do
   @typedoc """
   What a node depends on: `[]` if it always runs, the decision edges
   `{decision node, guard}` on the way to it (outermost first), with
-  `{:catch, exception}` for a node of an exception handler; `nil` if
-  unknown.
+  `{:catch, exception}` for a node of an exception handler, and
+  `{:unless, node, exceptions}` where one of these, thrown at the node or
+  behind it, skips the rest; `nil` if unknown.
   """
-  @type dependence :: [{non_neg_integer(), String.t()} | {:catch, String.t()}] | nil
+  @type dependence ::
+          [
+            {non_neg_integer(), String.t()}
+            | {:catch, String.t()}
+            | {:unless, non_neg_integer(), [String.t()]}
+          ]
+          | nil
 
   @typedoc """
   A decision node: its `condition` (or `nil` where the code computes it,
@@ -200,7 +209,8 @@ defmodule SdmapCore.Query.Flow do
   def dependence(_read, []), do: nil
 
   def dependence(%{graph: a}, nodes) do
-    deps = a |> either_way(nodes) |> Enum.map(&node_dependence(a, &1))
+    nodes = either_way(a, nodes)
+    deps = Enum.map(nodes, &node_dependence(a, &1, nodes))
     if [] in deps, do: [], else: Enum.find(deps, &is_list/1)
   end
 
@@ -245,7 +255,7 @@ defmodule SdmapCore.Query.Flow do
   defp guard_rank("default"), do: 3
   defp guard_rank(_case), do: 2
 
-  defp node_dependence(a, t) do
+  defp node_dependence(a, t, nodes) do
     cond do
       t not in 0..(a.n - 1)//1 ->
         nil
@@ -253,16 +263,16 @@ defmodule SdmapCore.Query.Flow do
       not Dominators.reached?(a.dominators, t) ->
         case handler_condition(a, t) do
           nil -> nil
-          _ -> [{:catch, handler_exception(a, t)}]
+          _ -> skipped(a, t, nodes, [{:catch, handler_exception(a, t)}])
         end
 
       postdominates?(a, t, 0) ->
-        []
+        skipped(a, t, nodes, [])
 
       true ->
         case dependence_path(a, t, MapSet.new([t]), []) do
           [] -> nil
-          path -> path
+          path -> skipped(a, t, nodes, path)
         end
     end
   end
@@ -406,9 +416,19 @@ defmodule SdmapCore.Query.Flow do
       exits == :throw_exits -> build(nodes, edges ++ exits(nodes, edges), flow, all)
       true -> with_ends(build(nodes, edges, flow, all), nodes, edges, flow, all)
     end
+    |> with_skipped(flow, edges, exits != :throw_exits)
   end
 
   defp graph(_flow, _exits), do: nil
+
+  # Where a throw leaves the method, what comes after a check that throws depends
+  # on the check already.
+  defp with_skipped(nil, _flow, _edges, _checks?), do: nil
+
+  defp with_skipped(g, flow, edges, checks?) do
+    edges = for {from, to, _guard} <- edges, do: {from, to}
+    Map.put(g, :skipped, Skipped.read(flow, edges, checks?))
+  end
 
   # A node that does not lead to the final one, as before a throw, has its
   # conditions in the graph where a throw leads there, too (`ends`).
@@ -583,23 +603,58 @@ defmodule SdmapCore.Query.Flow do
 
   ## Conditions
 
-  defp node_condition(g, t) do
+  defp node_condition(g, t, nodes) do
     cond do
       t not in 0..(g.n - 1) ->
         nil
 
       not Dominators.reached?(g.dominators, t) ->
-        handler_condition(g, t)
+        with [text] <- handler_condition(g, t), do: said(g, t, nodes, [{:catch, text}])
 
       postdominates?(side(g, t), t, 0) ->
-        :always
+        said(g, t, nodes, [])
 
       true ->
         case guards(g, t, MapSet.new([t]), 0) do
           [] -> nil
-          list -> list |> Enum.uniq() |> innermost()
+          list -> said(g, t, nodes, list)
         end
     end
+  end
+
+  # The condition of `t` with these `guards`, each `{where, text}`.
+  defp said(g, t, nodes, guards) do
+    texts =
+      Enum.map(skipped(g, t, nodes, guards), fn
+        {:unless, _node, exceptions} -> "unless #{Enum.join(exceptions, " or ")} is thrown"
+        {_where, text} -> text
+      end)
+
+    if texts == [], do: :always, else: texts |> Enum.uniq() |> innermost()
+  end
+
+  # What `t` depends on, `on`, with the exceptions that skip it: each behind
+  # the decisions that come before it in the code. Those with nothing between
+  # them are one.
+  defp skipped(g, t, nodes, on) do
+    g.skipped
+    |> Skipped.of(t, nodes)
+    |> Enum.uniq_by(fn {_from, _handler, exception} -> exception end)
+    |> Enum.reduce(Enum.reverse(on), fn {from, _handler, exception}, on ->
+      exception = exception || "an exception"
+
+      {inner, outer} =
+        Enum.split_while(on, fn on -> is_integer(elem(on, 0)) and elem(on, 0) > from end)
+
+      case outer do
+        [{:unless, node, exceptions} | outer] ->
+          inner ++ [{:unless, node, exceptions ++ [exception]} | outer]
+
+        _ ->
+          inner ++ [{:unless, from, [exception]} | outer]
+      end
+    end)
+    |> Enum.reverse()
   end
 
   # With the decisions of which each way comes to one of `nodes`: no way leads
@@ -669,7 +724,7 @@ defmodule SdmapCore.Query.Flow do
 
       {d, guard} ->
         outer = if d in seen, do: [], else: guards(g, d, MapSet.put(seen, d), depth + 1)
-        outer ++ [guard_text(elem(g.nodes, d), guard)]
+        outer ++ [{d, guard_text(elem(g.nodes, d), guard)}]
     end
   end
 

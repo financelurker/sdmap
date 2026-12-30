@@ -93,6 +93,7 @@ defmodule SdmapCore.Query.Impact do
     * `:loop`: as a decision, with `body` (the items that repeat) and
       `stay` (the guards that stay in the loop) instead of branches;
     * `:catch`: `exception`, `items`;
+    * `:unless`: `exceptions`, and the `items` that do not run if one is thrown;
     * `:cut`: `reason` (`:depth`, `:size` or `:expansions`).
   """
   @type item :: map()
@@ -999,6 +1000,7 @@ defmodule SdmapCore.Query.Impact do
     by_head =
       Enum.group_by(nested, fn
         %{dependence: [{:catch, _} = caught | _]} -> caught
+        %{dependence: [{:unless, _, _} = unless | _]} -> unless
         %{dependence: [{d, _} | _]} -> d
       end)
 
@@ -1008,6 +1010,11 @@ defmodule SdmapCore.Query.Impact do
           items = mine |> tail() |> arrange(method, analysis)
           item = %{kind: :catch, exception: exception, items: items, hit: any_hit?(items)}
           {{2_000_000, 0, exception}, item}
+
+        {{:unless, node, exceptions}, mine} ->
+          items = mine |> tail() |> arrange(method, analysis)
+          item = %{kind: :unless, exceptions: exceptions, items: items, hit: any_hit?(items)}
+          {{node, 2, exceptions}, item}
 
         {d, mine} ->
           {{d, 1, 0}, decision_items(d, mine, method, analysis)}
@@ -1059,7 +1066,7 @@ defmodule SdmapCore.Query.Impact do
     {if(items != [], do: %{c | items: items}), ctx}
   end
 
-  defp settled(%{kind: kind} = c, ctx) when kind in [:call, :catch] do
+  defp settled(%{kind: kind} = c, ctx) when kind in [:call, :catch, :unless] do
     {items, ctx} = settle(c.items, ctx)
     {if(items != [], do: %{c | items: items}), ctx}
   end
@@ -1137,7 +1144,7 @@ defmodule SdmapCore.Query.Impact do
       %{kind: :loop} = l ->
         [%{l | body: way(l.body, %{opts | loop: true})}]
 
-      %{kind: :catch} = c ->
+      %{kind: kind} = c when kind in [:catch, :unless] ->
         [%{c | items: way(c.items, opts)}]
 
       other ->
@@ -1190,7 +1197,7 @@ defmodule SdmapCore.Query.Impact do
     {[Map.merge(l, %{body: body, inside: true})], ctx}
   end
 
-  defp through(%{kind: :catch} = c, opts, ctx) do
+  defp through(%{kind: kind} = c, opts, ctx) when kind in [:catch, :unless] do
     {items, ctx} = c.items |> prune(opts, ctx) |> found()
     {[%{c | items: items}], ctx}
   end

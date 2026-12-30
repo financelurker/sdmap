@@ -56,6 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `chain/4` and `path/5` say of a step in a `try` that it does not run if a call
+  before it throws an exception that the code catches and goes on after (`unless … is
+  thrown`, items of kind `:unless`). It counted as one that always runs.
 - Where each way of a decision writes the same (`if (paid) save(order); else
   save(draft);`), `chain`, `path` and diagrams say when the decision runs, such as
   `always`. Before, they said that the condition of the first way must hold.

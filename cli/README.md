@@ -329,7 +329,9 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   the tables it reads (which the chain of `--view code` does not follow). Each says
   when it happens, read from the methods' control flow: `always`, the
   conditions before it (`if express()`, `if not (stock())`, `if the
-  condition on line 24 holds` where the analyzer could not name it, `if the
+  condition on line 24 holds` where the analyzer could not name it, `unless
+  java.io.IOException is thrown` where a call before it in the same `try` may
+  throw one that the code catches and goes on after, `if the
   call goes to OrderPort` where the call may run one of several classes; of
   more than four in one method, `…` and the innermost four), or
   `(condition unknown)`; `after …` the calls before it that reach no
@@ -418,7 +420,8 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
 - `path FROM TO`: what lies between two elements (as for `impact`),
   such as a trigger and an effect that `impact` lists: the effects on the
   way, the decisions that `must be` a branch for the flow to reach `TO`
-  (`◇ c1`, `(every pass)` inside a loop `↻`), the target (`← target`),
+  (`◇ c1`, `(every pass)` inside a loop `↻`), the exceptions that skip what
+  follows (`unless … is thrown`), the target (`← target`),
   and under `side exits` the branches that leave the way. Decisions are
   numbered in the order of the output, cut to 40 characters in the tree,
   and given in full with their method and line under `conditions`.

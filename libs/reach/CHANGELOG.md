@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Skipped` finds which exceptions make a method go on past a node
+  without running it.
 - `SdmapReach.Saves` gives a function that stores an object once for each way that
   its calls save by it, with the operation and the events of that.
 - `SdmapReach.Effects` takes `{:own, method}` in codes: a method without its callbacks.

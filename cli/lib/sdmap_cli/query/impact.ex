@@ -31,7 +31,7 @@ defmodule SdmapCli.Query.Impact do
   and the target with ANSI colors; without, the bytes are the same as before.
   The JSON answers never hold colors. The JSON answer of `path` holds the
   tree: items with a `kind` (`effect`, `call`, `handler`, `decision`,
-  `loop`, `must`, `crossing`, `target`, `catch`, `cut`), decisions by
+  `loop`, `must`, `crossing`, `target`, `catch`, `unless`, `cut`), decisions by
   their number, and the list of `conditions`.
   """
 
@@ -577,8 +577,15 @@ defmodule SdmapCli.Query.Impact do
     {["#{prefix}on exception #{Query.text(c.exception)}" | inner], st}
   end
 
+  defp item_lines(%{kind: :unless} = u, flags, prefix, more?, st) do
+    {inner, st} = tree(flatten(u.items, flags), prefix, more?, st)
+    {["#{prefix}#{unless_text(u)}" | inner], st}
+  end
+
   defp item_lines(%{kind: :cut} = c, _flags, prefix, _more?, st),
     do: {["#{prefix}… #{cut_text(c.reason)}"], st}
+
+  defp unless_text(u), do: "unless #{Query.text(Enum.join(u.exceptions, " or "))} is thrown"
 
   defp cut_text(:depth), do: "goes on deeper than --depth"
   defp cut_text(:size), do: "cut: the tree is too large"
@@ -740,6 +747,11 @@ defmodule SdmapCli.Query.Impact do
     {["#{prefix}on exception #{Query.text(c.exception)}" | inner], st}
   end
 
+  defp path_item(%{kind: :unless} = u, prefix, st) do
+    {inner, st} = path_lines(u.items, prefix, st)
+    {["#{prefix}#{unless_text(u)}" | inner], st}
+  end
+
   defp path_item(%{kind: :decision} = d, prefix, st),
     do:
       item_lines(
@@ -777,7 +789,7 @@ defmodule SdmapCli.Query.Impact do
       %{kind: :must} = m -> [m | Enum.flat_map(m.paths, &musts(&1.items))]
       %{kind: :crossing} = c -> Enum.flat_map(c.paths, &musts(&1.items))
       %{kind: :loop} = l -> musts(l.body)
-      %{kind: :catch} = c -> musts(c.items)
+      %{kind: kind} = c when kind in [:catch, :unless] -> musts(c.items)
       _ -> []
     end)
   end
@@ -886,7 +898,7 @@ defmodule SdmapCli.Query.Impact do
       %{kind: :loop} = l ->
         way_effects(l.body)
 
-      %{kind: :catch} = c ->
+      %{kind: kind} = c when kind in [:catch, :unless] ->
         way_effects(c.items)
 
       %{kind: :decision} = d ->
@@ -900,7 +912,7 @@ defmodule SdmapCli.Query.Impact do
   defp effects(items) do
     Enum.flat_map(items, fn
       %{kind: :effect} = e -> [e.element.id | effects(e.receivers)]
-      %{kind: kind} = c when kind in [:call, :handler, :catch] -> effects(c.items)
+      %{kind: kind} = c when kind in [:call, :handler, :catch, :unless] -> effects(c.items)
       %{kind: :decision} = d -> Enum.flat_map(d.branches, &effects(&1.items))
       %{kind: :loop} = l -> effects(l.body)
       _ -> []
@@ -1170,6 +1182,11 @@ defmodule SdmapCli.Query.Impact do
   defp item_json(%{kind: :catch} = c, st) do
     {items, st} = items_json(c.items, st)
     {%{"kind" => "catch", "exception" => c.exception, "items" => items}, st}
+  end
+
+  defp item_json(%{kind: :unless} = u, st) do
+    {items, st} = items_json(u.items, st)
+    {%{"kind" => "unless", "exceptions" => u.exceptions, "items" => items}, st}
   end
 
   defp item_json(%{kind: :cut} = c, st),
