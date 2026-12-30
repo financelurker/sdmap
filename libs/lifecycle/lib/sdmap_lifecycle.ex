@@ -313,7 +313,7 @@ defmodule SdmapLifecycle do
   defp needs(state, model) do
     fields =
       for {dataset, column, {:need, how, values}} <- fields(state, model),
-          do: %{"dataset" => dataset, "field" => column, how => Enum.map(values, &value/1)}
+          do: %{"dataset" => dataset, "field" => column, how => values(values)}
 
     of = MapSet.new(fields, & &1["dataset"])
 
@@ -425,7 +425,7 @@ defmodule SdmapLifecycle do
         "needs" =>
           for(
             {entry, {:need, how, values}} <- found,
-            do: %{"entry" => entry, how => Enum.map(values, &value/1)}
+            do: %{"entry" => entry, how => values(values)}
           ),
         "open" =>
           for({entry, {:open, asked, set, why}} <- found, do: open(entry, asked, set, why))
@@ -445,15 +445,18 @@ defmodule SdmapLifecycle do
   defp from_value({:any, []}), do: %{"any" => true}
 
   defp from_value({:any, constants}),
-    do: %{"any" => true, "except" => Enum.map(constants, &value/1)}
+    do: %{"any" => true, "except" => values(constants)}
 
   defp from_value(value), do: value(value)
 
   defp open(entry, asked, set, why) do
-    %{"entry" => entry, "asks" => Enum.map(asked, &value/1), "sets" => Enum.map(set, &value/1)}
+    %{"entry" => entry, "asks" => values(asked), "sets" => values(set)}
     |> Map.merge(why(why))
     |> Map.reject(&match?({_, []}, &1))
   end
+
+  # Values that differ in the code, such as two parameters, may both be unknown.
+  defp values(values), do: values |> Enum.map(&value/1) |> Enum.uniq()
 
   defp value({:static, name}), do: %{"static" => name}
   defp value({:constant, text}), do: %{"constant" => text}

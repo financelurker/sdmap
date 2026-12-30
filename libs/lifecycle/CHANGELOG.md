@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An entry that sets a field to several values that the map does not tell, such
+  as two of its parameters, no longer ends the build with an internal error.
 - A call that all repositories share (`save` in a generic service) no longer
   counts for the tables of each: its caller says which one it is.
 - Where the link of an entry names what methods behind it call (`calls`),
