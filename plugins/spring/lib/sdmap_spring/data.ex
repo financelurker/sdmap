@@ -207,7 +207,7 @@ defmodule SdmapSpring.Data do
 
     named =
       file_queries(named_file)
-      |> Map.merge(unit_queries(elements, java.artifact))
+      |> Map.merge(unit_queries(elements, java.artifacts))
       |> Map.merge(named_queries(class_by_id))
 
     entity_java = with_all_classes(java, class_by_id)
@@ -424,13 +424,27 @@ defmodule SdmapSpring.Data do
     }
   end
 
+  # Below this the copies of the context for the processes cost more than they save.
+  @many 128
+
+  defp in_code(ctx, classes, by_name, read) when length(classes) < @many,
+    do: Enum.flat_map(classes, &code_access(ctx, &1, by_name, read))
+
+  defp in_code(ctx, classes, by_name, read) do
+    classes
+    |> SdmapSdk.Parallel.map({ctx, by_name, read}, fn class, {ctx, by_name, read} ->
+      code_access(ctx, class, by_name, read)
+    end)
+    |> Enum.concat()
+  end
+
   defp analyze_home(ctx, classes, read) do
     all = repositories(ctx.java, classes, ctx.entities)
     ctx = Map.put(ctx, :dynamic, dynamic_methods(all))
     repos = Enum.filter(all, &(&1.store == nil))
     repo_access = Enum.flat_map(repos, &repository_access(ctx, &1))
     by_name = Map.new(repos, &{&1.class.key, &1})
-    found = Enum.flat_map(classes, &code_access(ctx, &1, by_name, read))
+    found = in_code(ctx, classes, by_name, read)
     {queries, found} = Enum.split_with(found, &match?({:query, _, _}, &1))
     {foreign, found} = Enum.split_with(found, &match?({:foreign, _, _}, &1))
     {code_access, open, calls, projections} = split_found(found)
@@ -1911,9 +1925,9 @@ defmodule SdmapSpring.Data do
 
   # The named queries of the XML mapping files outside the entities, on
   # the artifact (`jpa.named_queries`), by name.
-  defp unit_queries(elements, artifact) do
-    for %{id: id} = e <- elements,
-        id == artifact.id,
+  defp unit_queries(elements, artifacts) do
+    for %{type: "artifact"} = e <- elements,
+        is_map_key(artifacts, e.source),
         q <- List.wrap(get_in(e.attributes, ["jpa", "named_queries"])),
         into: %{},
         do: {q["name"], q}

@@ -76,7 +76,11 @@ defmodule SdmapSpring.Resources do
           ConfigValues.t()
         ) :: result()
   def analyze(java, classes, context, resource_files, values) do
-    index = SdmapFiles.resource_files(resource_files, java.artifact)
+    index =
+      for {_source, artifact} <- java.artifacts,
+          file <- SdmapFiles.resource_files(resource_files, artifact),
+          into: %{},
+          do: file
 
     calls =
       for class <- classes,

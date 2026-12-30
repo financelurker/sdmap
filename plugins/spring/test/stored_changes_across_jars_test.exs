@@ -82,7 +82,8 @@ defmodule SdmapSpring.StoredChangesAcrossJarsTest do
     artifacts = Enum.map(~w(d c b a), artifact)
 
     ids =
-      for group <- Java.together(artifacts, artifacts ++ elements), do: Enum.map(group, & &1.id)
+      for group <- Java.together(Enum.map(artifacts, &[&1]), artifacts ++ elements),
+          do: Enum.map(group, & &1.id)
 
     assert ids == [["a", "b"], ["c"], ["d"]]
   end
@@ -115,7 +116,7 @@ defmodule SdmapSpring.StoredChangesAcrossJarsTest do
 
     class = fn source, name, super ->
       e = Element.new("unit", source, name, name: name, parent: source)
-      %{e | attributes: %{"kind" => "class", "super" => super}}
+      %{e | attributes: %{"kind" => "class", "super" => super, "major_version" => 61}}
     end
 
     artifacts = Enum.map(~w(a b c), artifact)
