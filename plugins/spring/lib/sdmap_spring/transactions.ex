@@ -35,18 +35,20 @@ defmodule SdmapSpring.Transactions do
   @templates ~r/^org\.springframework\.transaction\.support\.Transaction(Template|Operations)#/
   @read_only ~r/^org\.springframework\.transaction\.support\.\w+#setReadOnly\(/
 
-  @enforce_keys [:settings, :calls, :states, :writing]
+  @enforce_keys [:settings, :calls, :states, :callers, :writing]
   defstruct @enforce_keys
 
   @typedoc """
   By the ids of the methods: the `settings` of the transactional ones, what
-  they call, and the `states` that they run in. `writing` has the methods and
-  the calls that, in a request outside of a transaction, lead to one that writes.
+  they call, and the `states` that they run in. For a request outside of a
+  transaction, `callers` has by each method and call what leads to it, and
+  `writing` the methods and the calls that lead to a transaction that writes.
   """
   @type t :: %__MODULE__{
           settings: settings(),
           calls: %{String.t() => %{String.t() => call()}},
           states: %{(String.t() | call()) => [state()]},
+          callers: %{(String.t() | call()) => [String.t() | call()]},
           writing: MapSet.t(String.t() | call())
         }
 
@@ -55,12 +57,12 @@ defmodule SdmapSpring.Transactions do
 
   # The methods that a call may run, by the class of the object, and how. Many
   # calls share one, so that the work does not grow with calls times methods.
-  @typep call :: {[String.t()], how()}
+  @type call :: {[String.t()], how()}
 
   # How a method is called: through its proxy, past it (`:inside`), as a
   # lambda that a `TransactionTemplate` runs in one of some states, or as one that
   # is run at an unknown time.
-  @typep how :: :proxy | :inside | {:template, [state()]} | :unknown
+  @type how :: :proxy | :inside | {:template, [state()]} | :unknown
 
   @doc """
   The settings of the transactional methods of an artifact by their ids, from the
@@ -83,12 +85,13 @@ defmodule SdmapSpring.Transactions do
   @doc """
   The transactions of the methods. `links` are those of the map so far,
   `settings` those of the transactional methods (`settings/2`), `requested` the
-  ids of the methods that requests run with `:request`. What the callers of a
+  ids of the methods that requests run with `:request`, `injected` the beans in
+  the fields (`SdmapSpring.Injection.in_fields/2`). What the callers of a
   method, and theirs, hand down to it is passed on once for each of the four
   states, so this is linear in the calls and in what the called methods may run.
   """
-  @spec new(Java.t(), [Link.t()], settings(), MapSet.t(String.t())) :: t()
-  def new(java, links, settings, requested \\ MapSet.new()) do
+  @spec new(Java.t(), [Link.t()], settings(), MapSet.t(String.t()), Classes.in_fields()) :: t()
+  def new(java, links, settings, requested \\ MapSet.new(), injected \\ %{}) do
     methods = for {_, methods} <- java.methods_of, m <- methods, into: %{}, do: {m.id, m}
 
     calls =
@@ -96,7 +99,7 @@ defmodule SdmapSpring.Transactions do
           is_map_key(methods, from) and is_map_key(methods, to),
           do: {from, to}
 
-    calls = calls(calls, methods, java)
+    calls = calls(calls, methods, java, injected)
     run = for {_, called} <- calls, {_, call} <- called, uniq: true, do: call
     called = for {run, _how} <- run, id <- run, into: MapSet.new(), do: id
 
@@ -107,11 +110,18 @@ defmodule SdmapSpring.Transactions do
           do: {id, state}
 
     states = spread(Enum.sort(start), calls, settings, %{})
-    writing = writing(states, calls, settings)
-    %__MODULE__{settings: settings, calls: calls, states: states, writing: writing}
+    {callers, writing} = requests(states, calls, settings)
+
+    %__MODULE__{
+      settings: settings,
+      calls: calls,
+      states: states,
+      callers: callers,
+      writing: writing
+    }
   end
 
-  defp writing(states, calls, settings) do
+  defp requests(states, calls, settings) do
     steps =
       for {at, in_} <- states, :request in in_, do: {at, next(at, :request, calls, settings)}
 
@@ -122,7 +132,8 @@ defmodule SdmapSpring.Transactions do
           do: (callers -> Map.update(callers, to, [at], &[at | &1]))
 
     begin = for {at, next} <- steps, List.keymember?(next, :writes, 1), do: at
-    for {group, _} <- CalleesFirst.order(begin, callers), at <- group, into: MapSet.new(), do: at
+    groups = CalleesFirst.order(begin, callers)
+    {callers, for({group, _} <- groups, at <- group, into: MapSet.new(), do: at)}
   end
 
   @doc """
@@ -253,8 +264,9 @@ defmodule SdmapSpring.Transactions do
   # The calls of each method: the called one, with what runs and how: past its proxy
   # (`:inside`), through it, as a lambda that a `TransactionTemplate` runs, or
   # one that is run at an unknown time.
-  defp calls(calls, methods, java) do
+  defp calls(calls, methods, java, injected) do
     by_method = Enum.group_by(calls, &elem(&1, 0), &elem(&1, 1))
+    on = &receivers(&3[methods[&1].key], methods[&2], methods[&1], java, injected)
 
     sites =
       for {from, called} <- by_method, into: %{} do
@@ -262,10 +274,11 @@ defmodule SdmapSpring.Transactions do
         by_key = nodes |> Enum.with_index() |> Enum.group_by(fn {n, _} -> n["method"] end)
 
         {from,
-         {for(to <- called, do: {to, by_key[methods[to].key]}), users(nodes), template(by_key)}}
+         {for(to <- called, do: {to, by_key[methods[to].key], on.(to, from, by_key)}),
+          users(nodes), template(by_key)}}
       end
 
-    on = for {_, {called, _, _}} <- sites, {to, at} <- called, uniq: true, do: {to, receivers(at)}
+    on = for {_, {called, _, _}} <- sites, {to, _, on} <- called, uniq: true, do: {to, on}
     concrete = Classes.concrete(java, :all)
     copies = methods |> Map.values() |> Enum.group_by(& &1.key)
     found = &run(java, {concrete, copies}, methods[&1], &2)
@@ -273,8 +286,8 @@ defmodule SdmapSpring.Transactions do
 
     Map.new(sites, fn {from, {called, users, template}} ->
       {from,
-       Map.new(called, fn {to, at} ->
-         {to, {run[{to, receivers(at)}], how(at, users, template)}}
+       Map.new(called, fn {to, at, on} ->
+         {to, {run[{to, on}], how(at, users, template)}}
        end)}
     end)
   end
@@ -293,11 +306,27 @@ defmodule SdmapSpring.Transactions do
   end
 
   # The classes that the called objects are of, nil for that of the method,
-  # or `[]` where the call runs the named method alone.
-  defp receivers(nil), do: []
+  # or `[]` where the call runs the named method alone. An object in a field is a
+  # bean that is injected there, if these are known.
+  defp receivers(nil, _caller, _called, _java, _injected), do: []
 
-  defp receivers(at),
-    do: for({%{"dispatch" => true} = n, _} <- at, uniq: true, do: n["receiver"]) |> Enum.sort()
+  defp receivers(at, caller, called, java, injected) do
+    [[owner, _], [_, signature]] =
+      for m <- [caller, called], do: String.split(m.key, "#", parts: 2)
+
+    receivers =
+      for {%{"dispatch" => true} = n, _} <- at, uniq: true do
+        with %{"field" => field, "of" => %{"this" => true}} <- n["on"],
+             {classes, true} <-
+               Classes.objects(java, owner, {:field, field}, signature, injected, :all) do
+          classes
+        else
+          _ -> [n["receiver"]]
+        end
+      end
+
+    receivers |> Enum.concat() |> Enum.uniq() |> Enum.sort()
+  end
 
   # A method without code in the classes below, such as one of a repository, is
   # the one that runs. Of a class that several JARs have, any copy may.

@@ -428,6 +428,7 @@ defmodule SdmapSpring.Analyzer do
     read = for %{stored: stored} <- results, do: stored
     settings = for %{settings: s} <- read, one <- s, into: %{}, do: one
     requested = for %{requested: ids} <- read, id <- ids, into: MapSet.new(), do: id
+    injected = for %{injected: i} <- read, one <- i, into: %{}, do: one
     by_id = Map.new(input.elements, &{&1.id, &1})
     links = Map.new(read, &{&1.source, &1.links})
     own = artifacts |> Map.take(Map.keys(links)) |> Map.values()
@@ -438,7 +439,7 @@ defmodule SdmapSpring.Analyzer do
       |> Parallel.stream(fn group ->
         java = Java.index(group, input.elements, Map.keys(artifacts))
         java = %{java | by_id: by_id}
-        transactions = Transactions.new(java, input.links, settings, requested)
+        transactions = Transactions.new(java, input.links, settings, requested, injected)
 
         {unsaved, unsettled} =
           Unsaved.writes(java, Java.classes(java), input.links, transactions, input.elements)
@@ -919,6 +920,7 @@ defmodule SdmapSpring.Analyzer do
         source: java.artifact.source,
         settings: settings,
         requested: requested,
+        injected: injected,
         links: data.links
       },
       elements:

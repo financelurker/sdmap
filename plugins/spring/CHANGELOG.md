@@ -68,6 +68,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A change of a loaded entity that a method makes in a request and does not store is
+  found where only a caller begins a transaction that writes behind it: the caller gets
+  the `writes` link at its call, with `runs: possible`.
+- Which transactions a method runs in follows the beans that are injected into a field,
+  not every class of the field's type.
 - `@Transactional` at a repository interface no longer counts for the methods it
   inherits, such as `save`: these keep the transactions of Spring Data.
 - A change of a loaded entity without a `save` is also found where the method is

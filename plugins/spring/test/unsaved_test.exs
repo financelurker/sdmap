@@ -46,8 +46,14 @@ defmodule SdmapSpring.UnsavedTest do
              "ChangeService#ownTransaction" => order.(160, "possible"),
              "ChangeService#failed" => order.(166, "possible"),
              # Outside of a transaction, but one begins behind the change.
-             "DeskController#savedLater" => order.(26, "possible"),
-             "DeskController#savedDeeper" => order.(32, "possible"),
+             "DeskController#savedDeeper" => order.(33, "possible"),
+             # One of the two is made by a method that it calls.
+             "DeskController#savedLater" => {"orders", ["update"], "possible", [26, 27]},
+             # Changed by called methods, and stored by the first caller that
+             # begins a transaction behind them.
+             "DeskController#callerSaves" => order.(64, "possible"),
+             "DeskController#callerSavesEach" => {"orders", ["update"], "possible", [70, 73]},
+             "DeskController#changeAndSave" => order.(104, "possible"),
              # The annotation is at the class.
              "DeskService#close" => order.(20, nil),
              "DeskService#reopen" => order.(24, nil)
@@ -60,7 +66,8 @@ defmodule SdmapSpring.UnsavedTest do
     end
 
     input = callbacks_app()
-    assert in_requests.(input) == ["savedDeeper", "savedLater"]
+    expected = ~w(callerSaves callerSavesEach changeAndSave savedDeeper savedLater)
+    assert in_requests.(input) == expected
 
     configured = fn text ->
       {:ok, jar} = input.read.("app", "artifact")
@@ -71,7 +78,7 @@ defmodule SdmapSpring.UnsavedTest do
     end
 
     assert configured.("false") == []
-    assert configured.("true") == ["savedDeeper", "savedLater"]
+    assert configured.("true") == expected
   end
 
   test "a change after `persist` joins its write, which is not only a deferred one" do
