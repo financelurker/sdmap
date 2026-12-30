@@ -80,7 +80,7 @@ defmodule SdmapSpring.Fragments do
   """
   @spec classes(Java.t(), [Element.t()]) :: %{String.t() => [Element.t()]}
   def classes(java, repositories) do
-    implementers = Daos.implementers(java)
+    implementers = java |> Java.classes() |> Daos.implementers()
     postfixes = postfixes(java)
 
     Map.new(repositories, fn r ->

@@ -90,15 +90,13 @@ defmodule SdmapSpring.DaosTest do
         {m, called}
       end
 
+    classes = for e <- elements, e.type == "unit", do: e
+    open = for {key, type, at} <- open, do: {methods[key], type, at, @save}
+
     for {type, m, table, attrs, made} <-
-          Daos.access(
-            java,
-            @entities,
-            for({key, type, at} <- open, do: {methods[key], type, at, @save}),
-            calls,
-            Injection.in_fields(java, injects),
-            entity_of
-          ),
+          java
+          |> Daos.index(classes, open, calls, Injection.in_fields(java, injects))
+          |> Daos.access(java, @entities, entity_of, open, calls),
         do: {m.key, type, table, attrs, made}
   end
 

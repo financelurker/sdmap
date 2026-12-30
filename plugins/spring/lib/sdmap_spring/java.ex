@@ -123,6 +123,9 @@ defmodule SdmapSpring.Java do
           conditional: MapSet.t(String.t())
         }
 
+  @typedoc "Classes with one name that differ, by the name (`versions/1`)."
+  @type versions :: %{String.t() => [Element.t()]}
+
   @typedoc """
   What the indexes of all artifacts have in common (`base/2`): the elements by
   source and by parent, the classes of the `jar` sources sorted by name (of
@@ -196,6 +199,18 @@ defmodule SdmapSpring.Java do
   """
   @spec of(base(), Element.t() | [Element.t(), ...]) :: t()
   def of(base, artifact) do
+    {java, known, other?} = seen(base, artifact)
+    java = %{java | others: Enum.reject(base.sorted, &is_map_key(known, &1.key))}
+    if other?, do: again(java), else: java
+  end
+
+  @doc "The index of `of/2` with nothing but the types and their methods, for the cost of the own ones."
+  @spec view(base(), Element.t() | [Element.t(), ...]) :: t()
+  def view(base, artifact), do: base |> seen(artifact) |> elem(0)
+
+  # The types and methods for an artifact, its own classes with the bundled ones, and
+  # whether it sees other types than those of `base/2`.
+  defp seen(base, artifact) do
     artifacts = List.wrap(artifact)
     mine = Enum.map(artifacts, & &1.source)
     own = Enum.flat_map(mine, &Map.get(base.by_source, &1, []))
@@ -214,21 +229,20 @@ defmodule SdmapSpring.Java do
       base.java
       | artifact: hd(artifacts),
         classes: classes,
-        others: Enum.reject(base.sorted, &is_map_key(known, &1.key)),
         by_id: Map.new(own, &{&1.id, &1})
     }
 
     if bundled == [] and Enum.all?(mine, &(&1 in base.sources)) and
          not Enum.any?(classes, fn {key, _} -> key in base.copied end) do
-      java
+      {java, known, false}
     else
-      again(%{java | types: Map.merge(java.types, known)}, own ++ bundled)
+      java = %{java | types: Map.merge(java.types, known)}
+      {with_methods(java, own ++ bundled), known, true}
     end
   end
 
   # The index with what depends on its types, which are other than those of `base/2`.
-  defp again(java, elements) do
-    java = with_methods(java, elements)
+  defp again(java) do
     java = %{java | recoveries: SdmapSpring.Recovery.index(java)}
     if java.described, do: describe(java), else: java
   end
@@ -270,6 +284,24 @@ defmodule SdmapSpring.Java do
 
     {alone, apart} = Enum.split_with(artifacts, &(&1.id in alone))
     if(apart == [], do: [], else: [apart]) ++ Enum.map(alone, &[&1])
+  end
+
+  @doc """
+  The classes of the `jar` sources of which several have different ones with the name,
+  by name, sorted by source.
+  """
+  @spec versions(base()) :: versions()
+  def versions(base) do
+    for(
+      id <- Enum.sort(base.sources),
+      %{type: "unit"} = class <- Map.get(base.by_source, id, []),
+      class.key in base.copied,
+      do: class
+    )
+    |> Enum.group_by(& &1.key)
+    |> Map.filter(fn {_, all} ->
+      match?([_, _ | _], Enum.uniq_by(all, &content(&1, base.children)))
+    end)
   end
 
   defp content(class, children) do

@@ -439,22 +439,33 @@ defmodule SdmapSpring.Analyzer do
     injected = for %{injected: i} <- read, one <- i, into: %{}, do: one
     by_id = Map.new(input.elements, &{&1.id, &1})
     links = Map.new(read, &{&1.source, &1.links})
+    daos = Map.new(read, &{&1.source, &1.daos})
     own = artifacts |> Map.take(Map.keys(links)) |> Map.values()
+    groups = Java.together(own, input.elements)
+
+    # In a process of its own, whose memory is free again for the steps below.
+    through =
+      fn ->
+        all = elements ++ input.elements
+        Data.through_daos(base, groups, daos, all, input.links, injected)
+      end
+      |> Parallel.async()
+      |> Parallel.await()
 
     found =
-      own
-      |> Java.together(input.elements)
-      |> Parallel.stream(fn group ->
+      groups
+      |> Enum.zip(through)
+      |> Parallel.stream(fn {group, {through, ambiguous}} ->
         java = %{Java.of(base, group) | by_id: by_id}
         transactions = Transactions.new(java, input.links, settings, requested, injected)
 
         {unsaved, unsettled} =
           Unsaved.writes(java, Java.classes(java), input.links, transactions, input.elements)
 
-        writes = Enum.flat_map(group, &links[&1.source])
+        writes = group |> Enum.flat_map(&links[&1.source]) |> Data.join(through)
         all = elements ++ input.elements
         {writes, unstored} = Transactions.unstored(transactions, writes, input.links, all)
-        {Data.join(writes, unsaved) ++ unstored, unsettled}
+        {Data.join(writes, unsaved) ++ unstored, ambiguous ++ unsettled}
       end)
       |> Enum.to_list()
 
@@ -842,7 +853,7 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(19)
 
-    data = Parallel.await(data_task)
+    {data, daos} = Parallel.await(data_task)
 
     archive.step.(20)
 
@@ -933,7 +944,8 @@ defmodule SdmapSpring.Analyzer do
         settings: settings,
         requested: requested,
         injected: injected,
-        links: data.links
+        links: data.links,
+        daos: daos
       },
       elements:
         templates ++
