@@ -59,6 +59,7 @@ defmodule SdmapLifecycle.Model do
           kinds: [String.t()],
           object: map() | nil,
           where: [map()] | nil,
+          possible: boolean(),
           if_unset: [String.t()] | nil,
           result?: boolean()
         }
@@ -330,13 +331,14 @@ defmodule SdmapLifecycle.Model do
 
   defp does(%Link{attributes: %{"operations" => operations}}) do
     operations
-    |> Enum.group_by(&{&1["object"], &1["where"]})
+    |> Enum.group_by(&{&1["object"], &1["where"], &1["runs"]})
     |> Enum.sort()
-    |> Enum.map(fn {{object, where}, several} ->
+    |> Enum.map(fn {{object, where, runs}, several} ->
       %{
         kinds: several |> Enum.map(& &1["operation"]) |> Enum.sort(),
         object: object,
         where: where,
+        possible: runs == "possible",
         if_unset: Enum.find_value(several, & &1["if_unset"]),
         result?: Enum.any?(several, &(&1["result"] == "object"))
       }
@@ -345,6 +347,6 @@ defmodule SdmapLifecycle.Model do
 
   defp does(%Link{type: type}) do
     kinds = if type == "reads", do: ["read"], else: []
-    [%{kinds: kinds, object: nil, where: nil, if_unset: nil, result?: false}]
+    [%{kinds: kinds, object: nil, where: nil, possible: false, if_unset: nil, result?: false}]
   end
 end

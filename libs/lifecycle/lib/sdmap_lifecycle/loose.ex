@@ -122,7 +122,7 @@ defmodule SdmapLifecycle.Loose do
       for access <- accesses, does <- access.does, reduce: start do
         acc ->
           place = if access.nodes != [], do: {plan.id, lines[hd(access.nodes)]}
-          add_access(acc, access.dataset, does, place, model)
+          add_access(acc, access, does, place, model)
       end
 
     {loose, values} =
@@ -138,11 +138,15 @@ defmodule SdmapLifecycle.Loose do
     Enum.reduce(tests, loose, &union(&2, asked(&1, values, plan, model)))
   end
 
-  defp add_access(loose, dataset, does, place, model) do
+  defp add_access(loose, %{dataset: dataset} = access, does, place, model) do
     given = if i = does.object["parameter"], do: [{dataset, i}], else: []
 
+    # All of it is only possible: one access, whatever of it is on its own, too.
+    same = Enum.filter(access.does, &({&1.object, &1.where} == {does.object, does.where}))
+    kinds = same |> Enum.flat_map(& &1.kinds) |> Enum.sort() |> Enum.uniq()
+
     union(loose, %__MODULE__{
-      accesses: %{{dataset, does.kinds} => place},
+      accesses: %{{dataset, kinds} => place},
       fields: stored(does, dataset, model),
       given: given
     })

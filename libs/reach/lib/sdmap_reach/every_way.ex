@@ -66,6 +66,47 @@ defmodule SdmapReach.EveryWay do
       else: attributes
   end
 
+  @doc """
+  The attributes `joined` of a link that stands for the `found` ones, as in
+  `put_runs/3`, with `runs: possible` for each of its `operations` that they may
+  leave out: the link surely happens, but this one is only possible there, or not
+  on every way. Those left without it surely happen: each, or one of them. A link of
+  `found` may stand for several accesses itself.
+  """
+  @spec put_operations(map(), [map()], Element.t()) :: map()
+  def put_operations(%{"operations" => [_, _ | _] = operations} = joined, found, method) do
+    operations = operations |> Enum.map(&Map.delete(&1, "runs")) |> Enum.uniq() |> Enum.sort()
+    joined = %{joined | "operations" => operations}
+    if is_map_key(joined, "runs"), do: joined, else: mark_operations(joined, found, method)
+  end
+
+  def put_operations(joined, _found, _method), do: joined
+
+  defp mark_operations(joined, found, method) do
+    places = for a <- found, node <- a["nodes"] || [nil], into: MapSet.new(), do: node
+
+    sure =
+      for %{"operations" => done} = a <- found,
+          a["runs"] != "possible",
+          operation <- done,
+          not is_map_key(operation, "runs"),
+          node <- a["nodes"] || [nil],
+          do: {operation, node}
+
+    sure = Enum.group_by(sure, &elem(&1, 0), &elem(&1, 1))
+
+    always =
+      for {operation, nodes} <- sure,
+          MapSet.equal?(MapSet.new(nodes), places) or
+            passes?(method.attributes["control_flow"], nodes),
+          do: operation
+
+    # Where none is on every way, one of those that a place surely has is.
+    always = if always == [], do: Map.keys(sure), else: always
+    mark = &if(&1 in always, do: &1, else: Map.put(&1, "runs", "possible"))
+    %{joined | "operations" => Enum.map(joined["operations"], mark)}
+  end
+
   defp possible?(joined, found, method) do
     {chosen, others} = Enum.split_with(found, &is_map_key(&1, "choices"))
     open = for %{"node" => node} <- joined["choices"] || [], do: node

@@ -29,15 +29,21 @@ defmodule SdmapLifecycle.Saving do
         ) ::
           {State.t() | nil, Value.t()}
   def access(state, access, value, tag, why, model) do
+    given? = Enum.any?(access.does, &(&1.object != nil))
+
     Enum.reduce(access.does, {state, :unknown}, fn
       _does, {nil, value} ->
         {nil, value}
+
+      # Saving the object may delete records, too, and the map does not tell which.
+      %{possible: true, kinds: ["delete"], object: nil, where: nil}, {before, last} when given? ->
+        {State.put_access(before, {access.dataset, ["delete"]}, {:possible, nil}), last}
 
       does, {before, last} ->
         {now, returned} = does(before, access.dataset, does, value, tag, why, model)
 
         now =
-          if now != nil and (access.possible or not access.stored?),
+          if now != nil and (access.possible or does.possible or not access.stored?),
             do: State.join([before, now], tag, model),
             else: now
 

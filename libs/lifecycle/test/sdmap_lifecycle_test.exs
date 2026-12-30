@@ -252,6 +252,36 @@ defmodule SdmapLifecycleTest do
       assert [%{"changes" => [%{"from" => %{"absent" => true}}]}] = usage["fields"]
     end
 
+    test "may delete other records, which changes none of the known values" do
+      delete = %{"operation" => "delete", "runs" => "possible"}
+
+      # The save as a map has it whose cascades may delete.
+      cascading = fn links ->
+        for l <- links do
+          case l.attributes["operations"] do
+            [%{"if_unset" => _} | _] = saves ->
+              put_in(l.attributes["operations"], [delete | saves])
+
+            _ ->
+              l
+          end
+        end
+      end
+
+      steps = [{:find, :a}, {:set, :a, "PAID"}, {:save, :a}]
+      {usage, _} = usage(steps, order: cascading)
+
+      assert %{"entry" => @entry, "operations" => ["delete"], "runs" => "possible"} in usage[
+               "accesses"
+             ]
+
+      assert access(["update"]) in usage["accesses"]
+
+      assert [%{"changes" => [%{"to" => to} = change]}] = usage["fields"]
+      assert to == status("PAID")
+      refute is_map_key(change, "runs")
+    end
+
     test "is not sure where the framework sets the key, or the map does not say what decides" do
       steps = [{:make, :a, "NEW"}, {:save, :a}]
 

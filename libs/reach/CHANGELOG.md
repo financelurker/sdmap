@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A chain follows the attribute `uses` of the link of an entry: of a method that it
   lists, only the contracts named (`own/3`, `named/1`, `names?/2`, `uses?/3`,
   `SdmapReach.Chains`).
+- `SdmapReach.EveryWay.put_operations/3` marks the operations of a sure link that are
+  only possible.
 - `SdmapReach.Skipped` finds which exceptions make a method go on past a node
   without running it.
 - `SdmapReach.Saves` gives a function that stores an object once for each way that
