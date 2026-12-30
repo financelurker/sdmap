@@ -1961,8 +1961,11 @@ defmodule SdmapJavaArchive.ClassFile do
       for <<start::16, stop::16, handler::16, type::16 <- table>>,
         do: {start, stop, handler, catch_type(pool, type)}
 
+    code = path_decode(code, 0, pool, bootstrap, %{})
+
     %{
-      code: path_decode(code, 0, pool, bootstrap, %{}),
+      code: code,
+      types: Paths.types(code),
       handlers: handlers,
       lines: line_numbers(Map.get(attrs, "LineNumberTable")),
       descriptor: descriptor,

@@ -242,8 +242,8 @@ defmodule SdmapWebmap.UmlTest do
   test "writes the start file, the search index and one file per inner diagram" do
     files = files(input())
     paths = Enum.map(files, &elem(&1, 0))
-    assert ["uml/map.js", "uml/search.js", "uml/across.json" | chunks] = paths
-    assert chunks == Enum.sort(chunks)
+    {chunks, others} = Enum.split_with(paths, &String.starts_with?(&1, "uml/d/"))
+    assert Enum.sort(others) == ["uml/across.json", "uml/map.js", "uml/search.js"]
     assert Enum.all?(chunks, &(&1 =~ ~r"\Auml/d/[0-9a-f]{20}\.js\z"))
 
     {"map", [map]} = files |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()

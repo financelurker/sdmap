@@ -346,6 +346,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The web map is written a little faster: the calls that depend on the class of an
+  object are made on all cores, and the largest diagrams first. The files stay the same.
 - "Notes of the analysis" in the side panel name all libraries with unknown effects in
   one line that unfolds to each place.
 - Component diagrams and activities read what the methods reach from one computation;

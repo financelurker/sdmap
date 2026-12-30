@@ -73,18 +73,33 @@ defmodule SdmapSdk.Parallel do
         ) :: result
         when data: term(), prepared: term(), result: term()
   def with_workers(data, fun, opts \\ []) do
-    prepare = opts[:prepare] || (& &1)
+    data = {:raw, data, opts[:prepare] || (& &1)}
+    number = opts[:workers] || System.schedulers_online()
+    given = :atomics.new(number, [])
 
     # Linked, so that they end with this process, however it ends.
     workers =
-      for _ <- 1..(opts[:workers] || System.schedulers_online()),
-          into: %{},
-          do: :erlang.spawn_opt(fn -> work({:raw, data, prepare}) end, [:link, :monitor])
+      for i <- 1..number, into: %{} do
+        {pid, monitor} =
+          :erlang.spawn_opt(fn -> receive(do: ({:data, data} -> work(data))) end, [
+            :link,
+            :monitor
+          ])
+
+        {pid, {monitor, i}}
+      end
+
+    # A process gets the data with its first item: the others need not wait for the
+    # copies, and one that gets no item needs none.
+    first = fn pid ->
+      {_monitor, i} = workers[pid]
+      if :atomics.exchange(given, i, 1) == 0, do: send(pid, {:data, data})
+    end
 
     try do
-      fun.(&ask(workers, &1, &2))
+      fun.(&ask(workers, first, &1, &2))
     after
-      for {pid, monitor} <- workers do
+      for {pid, {monitor, _}} <- workers do
         Process.demonitor(monitor, [:flush])
         Process.unlink(pid)
         Process.exit(pid, :kill)
@@ -92,13 +107,55 @@ defmodule SdmapSdk.Parallel do
     end
   end
 
+  @doc """
+  What `fun` gives for each item and `data`, in the order of the items, worked on in
+  processes that get `data` and many items at once (see `with_workers/3`, also for
+  the options). For work on each item that takes less than sending it does.
+
+      iex> SdmapSdk.Parallel.map([1, 2, 3], 2, &(&1 * &2))
+      [2, 4, 6]
+  """
+  @spec map([item], data, (item, data -> result), workers: pos_integer()) :: [result]
+        when item: term(), data: term(), result: term()
+  def map(items, data, fun, opts \\ []),
+    do: with_workers(data, &map_with(items, &1, fun), opts)
+
+  @doc """
+  Like `map/4` with the function that `with_workers/3` gives, for several lists
+  with the same data.
+  """
+  @spec map_with(
+          [item],
+          (Enumerable.t(), (term(), data -> term()) -> Enumerable.t()),
+          (item, data -> result)
+        ) :: [result]
+        when item: term(), data: term(), result: term()
+  def map_with(items, map, fun) do
+    items
+    |> chunks()
+    |> map.(fn chunk, data -> Enum.map(chunk, &fun.(&1, data)) end)
+    |> Enum.concat()
+  end
+
+  @doc """
+  The items in chunks, about 64 for each scheduler: items that take long may
+  stand side by side.
+  """
+  @spec chunks([item]) :: [[item]] when item: term()
+  def chunks(items),
+    do: Enum.chunk_every(items, max(div(length(items), 64 * System.schedulers_online()), 1))
+
   # Each worker gets an item, and the next one when it is done; the results
   # wait until it is their turn.
-  defp ask(workers, items, fun) do
+  defp ask(workers, give, items, fun) do
     ref = make_ref()
     items = Enum.with_index(items)
     {first, rest} = Enum.split(items, map_size(workers))
-    for {{pid, _}, item} <- Enum.zip(workers, first), do: send(pid, {self(), ref, item, fun})
+
+    for {{pid, _}, item} <- Enum.zip(workers, first) do
+      give.(pid)
+      send(pid, {self(), ref, item, fun})
+    end
 
     items
     |> Stream.transform({rest, %{}}, fn {_, i}, {rest, done} ->

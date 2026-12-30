@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The input of an analyzer has the function `apart`: it runs a step that needs much
+  memory in a process of its own, and shares its result. `Analyzer.in_place/1`, the
+  default, calls the function where it is.
+- `SdmapSdk.Parallel.map/4`, `map_with/3` and `chunks/1` work on many small items in
+  chunks, in processes that get the data that they all need only once.
 - `SdmapSdk.Parallel.async/2` takes whether the work runs beside the calling process or
   only once `await/1` asks for it.
 - `SdmapSdk.Analyzer.map_nested/6` takes a function that prepares, once in each

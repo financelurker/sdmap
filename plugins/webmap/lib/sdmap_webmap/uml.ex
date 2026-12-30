@@ -53,6 +53,7 @@ defmodule SdmapWebmap.Uml do
 
   alias SdmapLifecycle.Report
   alias SdmapReach.{Blocks, CallTargets, Concurrent, Order}
+  alias SdmapSdk.Parallel
   alias SdmapSpec.CanonicalJson
   alias SdmapUml.{Frames, Layout}
   alias SdmapUml.Layout.{Box, Line, Path}
@@ -356,12 +357,18 @@ defmodule SdmapWebmap.Uml do
   end
 
   # Each file as its path and what `content/2` makes it from, with what only
-  # this file needs, so that not every process holds all of it: the map, the
-  # search index, and sorted by path those of the diagrams, activities,
-  # structures and elements.
+  # this file needs, so that not every process holds all of it, in the lists that a
+  # process makes at once: the map, the search index and each diagram alone, the
+  # largest first, so that no process still works on one when the others are done;
+  # then sorted by path those of the activities, structures and elements.
   defp file_list(hashes, parts) do
+    size = fn {%Box{children: children, paths: paths}, _chain} ->
+      length(children) + length(paths)
+    end
+
     diagrams =
-      for {%Box{inner: inner} = box, _chain} <- parts.boxes, inner != nil do
+      for {%Box{inner: inner} = box, _chain} <- Enum.sort_by(parts.boxes, size, :desc),
+          inner != nil do
         hash = hashes[box.id]
         {"uml/d/#{hash}.js", {:diagram, hash, without_inner(box)}}
       end
@@ -381,14 +388,10 @@ defmodule SdmapWebmap.Uml do
     elements = for {n, _, _, _, _} = e <- parts.elements, do: {"uml/e/#{n}.js", {:element, e}}
     across = [{"uml/across.json", {:across, parts.across}} | parts.effects]
 
-    [
-      {@map_file, {:made, "map", [parts.map]}},
-      {"uml/search.js", {:made, "search", [parts.search]}}
-      | Enum.sort_by(
-          diagrams ++ flows ++ classes ++ structures ++ elements ++ across,
-          &elem(&1, 0)
-        )
-    ]
+    map = {@map_file, {:made, "map", [parts.map]}}
+    search = {"uml/search.js", {:made, "search", [parts.search]}}
+    others = Enum.sort_by(flows ++ classes ++ structures ++ elements ++ across, &elem(&1, 0))
+    Enum.map([map, search | diagrams], &[&1]) ++ Parallel.chunks(others)
   end
 
   # A box without what only the files of the boxes in it show: the process
@@ -459,14 +462,16 @@ defmodule SdmapWebmap.Uml do
   end
 
   # Makes the files of `file_list/2`, reporting the files done after each
-  # chunk, in order.
-  defp make_files(files, map, progress) do
-    total = length(files)
+  # list, in order.
+  defp make_files(lists, map, progress) do
+    total = lists |> Enum.map(&length/1) |> Enum.sum()
     progress.(0, total, "files")
 
-    files
-    |> chunks()
-    |> map.(fn chunk, data -> for {path, from} <- chunk, do: {path, content(from, data)} end)
+    lists
+    |> map.(fn files, data ->
+      # As binaries, which go to this process without a copy.
+      for {path, from} <- files, do: {path, IO.iodata_to_binary(content(from, data))}
+    end)
     |> Enum.map_reduce(0, fn made, done ->
       done = done + length(made)
       progress.(done, total, "files")
@@ -590,7 +595,7 @@ defmodule SdmapWebmap.Uml do
   # on all schedulers if the input is shared, since a process then copies
   # what `data` adds but not the elements and links in it, which are nearly
   # all; else one after another in this process. The results come in order.
-  defp with_data(data, true, fun), do: SdmapSdk.Parallel.with_workers(data, fun)
+  defp with_data(data, true, fun), do: Parallel.with_workers(data, fun)
 
   defp with_data(data, false, fun),
     do: fun.(fn chunks, f -> Stream.map(chunks, &f.(&1, data)) end)
@@ -598,28 +603,15 @@ defmodule SdmapWebmap.Uml do
   # Starts `fun` beside this process if the input is shared; the function
   # returned waits for its result, else makes it.
   defp beside(true, fun) do
-    task = SdmapSdk.Parallel.async(fun)
-    fn -> SdmapSdk.Parallel.await(task) end
+    task = Parallel.async(fun)
+    fn -> Parallel.await(task) end
   end
 
   defp beside(false, fun), do: fun
 
-  # `fun` of each item of `list` and the data of `map` (see `with_data/3`).
-  defp map_items(list, map, fun) do
-    list
-    |> chunks()
-    |> map.(fn chunk, data -> Enum.map(chunk, &fun.(&1, data)) end)
-    |> Enum.concat()
-  end
-
-  # `map_items/3` with data for this one list.
+  # `fun` of each item of `list` and `data` (see `with_data/3`).
   defp map_once(list, data, shared?, fun),
-    do: with_data(data, shared?, &map_items(list, &1, fun))
-
-  # About 64 chunks for each scheduler: items that take long, such as the
-  # data models of tables, may stand side by side.
-  defp chunks(list),
-    do: Enum.chunk_every(list, max(div(length(list), 64 * System.schedulers_online()), 1))
+    do: with_data(data, shared?, &Parallel.map_with(list, &1, fun))
 
   # The file with the lists of effects that the activities have the keys of
   # (see `SdmapWebmap.Activity.EffectSets`): the effects, then each list's key
@@ -724,7 +716,7 @@ defmodule SdmapWebmap.Uml do
     with_data(env, shared?, fn map ->
       found =
         with_activities
-        |> map_items(map, fn {id, items, extra, own}, env ->
+        |> Parallel.map_with(map, fn {id, items, extra, own}, env ->
           {activities, outside} = activities(items, extra, own, env)
           {id, Map.new(activities, &{elem(&1, 0), written(elem(&1, 1), env.kept)}), outside}
         end)
@@ -779,7 +771,7 @@ defmodule SdmapWebmap.Uml do
 
   # Builds the methods of classes for `Activity.classes/3` (see `flows/5`).
   defp class_mapper(map) do
-    fn methods, fun -> map_items(methods, map, &written(fun.(&1, &2), &2.kept)) end
+    fn methods, fun -> Parallel.map_with(methods, map, &written(fun.(&1, &2), &2.kept)) end
   end
 
   # An activity as it goes into its file (see `Shared.written/2`); or those of
@@ -1166,14 +1158,16 @@ defmodule SdmapWebmap.Uml do
     # no other method of the map.
     froms = Enum.flat_map([ordered, requests.links, proceeds, at_steps], &Map.keys/1)
 
-    plain =
+    made =
       froms
       |> Enum.uniq()
       |> Enum.filter(&(is_map_key(numbers, &1) and match?(%{type: "function"}, by_id[&1])))
-      |> map_once({env, beans}, shared?, fn from, {env, beans} ->
-        {from, calls_json(from, env, beans)}
+      |> map_once({env, beans, variants}, shared?, fn from, {env, beans, variants} ->
+        list = calls_json(from, env, beans)
+        {from, list, calls_on(from, Map.get(variants, from, []), list, env, beans)}
       end)
-      |> Map.new()
+
+    plain = Map.new(made, fn {from, list, _on} -> {from, list} end)
 
     provided =
       for {id, _entries} <- aspects.provided,
@@ -1182,14 +1176,7 @@ defmodule SdmapWebmap.Uml do
           into: %{},
           do: {id, [["step", place_json(place, %{env | caller: by_id[id]}, beans), nil, [], ""]]}
 
-    on =
-      for {from, classes} <- variants,
-          list = plain[from],
-          list != nil,
-          on = calls_on(from, classes, list, env, beans),
-          on != %{},
-          into: %{},
-          do: {from, on}
+    on = for {from, _list, on} <- made, on != %{}, into: %{}, do: {from, on}
 
     {Map.merge(plain, provided), on}
   end

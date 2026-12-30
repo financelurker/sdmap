@@ -90,12 +90,13 @@ defmodule SdmapJavaArchive.Paths do
 
   @typedoc """
   The code of a method: each instruction by its pc with the pc of the
-  next, the exception table (`{start, end, handler, class}`, class nil
-  for `finally`), the line numbers (`{start_pc, line}`), its descriptor
-  and whether it is static.
+  next, what the descriptors in it say (`types/1`), the exception table
+  (`{start, end, handler, class}`, class nil for `finally`), the line
+  numbers (`{start_pc, line}`), its descriptor and whether it is static.
   """
   @type code :: %{
           code: %{non_neg_integer() => {instruction(), non_neg_integer()}},
+          types: types(),
           handlers: [{non_neg_integer(), non_neg_integer(), non_neg_integer(), String.t() | nil}],
           lines: [{non_neg_integer(), pos_integer()}],
           descriptor: String.t(),
@@ -152,6 +153,26 @@ defmodule SdmapJavaArchive.Paths do
   @typedoc "The returns and calls of a method, and whether the budget cut the scan."
   @type t :: %{returns: [return_site()], calls: [call_site()], truncated: boolean()}
 
+  @typedoc "The parameter types and the return type of method descriptors, and the types of fields."
+  @type types :: %{String.t() => {[String.t()], String.t() | nil} | String.t() | nil}
+
+  @doc """
+  What the descriptors of the methods and fields that instructions name say,
+  read once: paths come to the same instruction again and again.
+  """
+  @spec types(%{non_neg_integer() => {instruction(), non_neg_integer()}}) :: types()
+  def types(code) do
+    for {_pc, {instruction, _next}} <- code, d = named(instruction), uniq: true, into: %{} do
+      {d, if(String.starts_with?(d, "("), do: method_types(d), else: field_type(d))}
+    end
+  end
+
+  defp named({:invoke, {_class, _name, descriptor}, _kind}), do: descriptor
+  defp named({:get, {_class, _name, descriptor}, _kind}), do: descriptor
+  defp named({:concat, _recipe, _constants, descriptor}), do: descriptor
+  defp named({:indy, descriptor}), do: descriptor
+  defp named(_instruction), do: nil
+
   @doc """
   Follows the paths of the method `key` (name and descriptor) of `class`,
   whose code and that of the class's other methods `methods` holds;
@@ -173,7 +194,7 @@ defmodule SdmapJavaArchive.Paths do
       locals: parameters(class, descriptor, static?, &%{type: &1, parameter: &2})
     }
 
-    state = %{frames: [frame], heap: %{}, next: 0, steps: [], caught: nil}
+    state = %{frames: [frame], heap: %{}, next: 0, steps: [], way: 0, caught: nil}
 
     ctx = %{
       methods: methods,
@@ -183,7 +204,7 @@ defmodule SdmapJavaArchive.Paths do
       handlers: methods[key].handlers
     }
 
-    acc = %{returns: [], calls: [], steps: 0, seen: MapSet.new(), truncated: false}
+    acc = %{returns: [], calls: [], steps: 0, seen: MapSet.new(), ways: %{}, truncated: false}
     acc = run([state], ctx, acc)
 
     %{
@@ -199,8 +220,9 @@ defmodule SdmapJavaArchive.Paths do
     first = if static?, do: %{}, else: %{0 => %{type: class, this: true}}
     start = if static?, do: 0, else: 1
 
-    descriptor
-    |> parameter_types()
+    {parameters, _returns} = method_types(descriptor)
+
+    parameters
     |> Enum.with_index()
     |> Enum.reduce({first, start}, fn {type, i}, {acc, slot} ->
       {Map.put(acc, slot, param.(type, i)), slot + width(type)}
@@ -258,12 +280,59 @@ defmodule SdmapJavaArchive.Paths do
 
   defp handler_paths(_instr, _state, _ctx, acc), do: {[], acc}
 
-  # A state at a jump target, unless it was seen there before.
+  # A state at a jump target, unless it was seen there before. Its `way` stands for
+  # its steps (see `add/3`), so that they are not compared.
   defp visit(state, states, acc) do
-    if MapSet.member?(acc.seen, state),
+    state = compact(state)
+    key = %{state | steps: nil}
+
+    if MapSet.member?(acc.seen, key),
       do: {states, acc},
-      else: {[state | states], %{acc | seen: MapSet.put(acc.seen, state)}}
+      else: {[state | states], %{acc | seen: MapSet.put(acc.seen, key)}}
   end
+
+  # The state with only the objects that its frames still hold, numbered in the
+  # order in which they hold them: a loop that creates objects comes to the same
+  # state again instead of one with ever more of them.
+  defp compact(%{next: 0} = state), do: state
+
+  defp compact(%{frames: frames, heap: heap} = state) do
+    held = for f <- frames, v <- f.stack ++ Map.values(f.locals), do: v
+    refs = held(held, heap, %{})
+    renamed = &renamed(&1, refs)
+
+    frames =
+      for f <- frames do
+        locals = Map.new(f.locals, fn {slot, v} -> {slot, renamed.(v)} end)
+        %{f | stack: Enum.map(f.stack, renamed), locals: locals}
+      end
+
+    heap =
+      for {ref, new} <- refs, into: %{} do
+        %{arguments: arguments, calls: calls} = object = heap[ref]
+        calls = for c <- calls, do: %{c | arguments: Enum.map(c.arguments, renamed)}
+        {new, %{object | arguments: arguments && Enum.map(arguments, renamed), calls: calls}}
+      end
+
+    %{state | frames: frames, heap: heap, next: map_size(heap)}
+  end
+
+  # The new number of each object that the values hold, themselves or through others.
+  defp held([], _heap, refs), do: refs
+
+  defp held([%{ref: ref} | rest], heap, refs)
+       when is_map_key(heap, ref) and not is_map_key(refs, ref) do
+    %{arguments: arguments, calls: calls} = heap[ref]
+    inner = (arguments || []) ++ Enum.flat_map(calls, & &1.arguments)
+    held(inner ++ rest, heap, Map.put(refs, ref, map_size(refs)))
+  end
+
+  defp held([_value | rest], heap, refs), do: held(rest, heap, refs)
+
+  defp renamed(%{ref: ref} = value, refs) when is_map_key(refs, ref),
+    do: %{value | ref: refs[ref]}
+
+  defp renamed(value, _refs), do: value
 
   ## Instructions
 
@@ -295,13 +364,13 @@ defmodule SdmapJavaArchive.Paths do
   defp execute({:class, _}, next, state, ctx, acc), do: execute(:push, next, state, ctx, acc)
   defp execute(:push, next, state, _ctx, acc), do: go(state, next, &push(&1, %{}), acc)
 
-  defp execute({:get, {_, _, d} = field, kind}, next, state, _ctx, acc) do
+  defp execute({:get, {_, _, d} = field, kind}, next, state, ctx, acc) do
     go(
       state,
       next,
       fn f ->
         f = if kind == :instance, do: elem(pop(f), 1), else: f
-        push(f, field_value(field, d))
+        push(f, field_value(field, types_of(d, f, ctx)))
       end,
       acc
     )
@@ -310,12 +379,13 @@ defmodule SdmapJavaArchive.Paths do
   defp execute({:put, _field, kind}, next, state, _ctx, acc),
     do: go(state, next, &drop(&1, if(kind == :instance, do: 2, else: 1)), acc)
 
-  defp execute({:concat, recipe, constants, descriptor}, next, state, _ctx, acc) do
+  defp execute({:concat, recipe, constants, descriptor}, next, state, ctx, acc) do
     go(
       state,
       next,
       fn f ->
-        {args, f} = pop_n(f, arity(descriptor))
+        {parameters, _returns} = types_of(descriptor, f, ctx)
+        {args, f} = pop_n(f, length(parameters))
 
         push(f, %{
           type: "java.lang.String",
@@ -326,13 +396,13 @@ defmodule SdmapJavaArchive.Paths do
     )
   end
 
-  defp execute({:indy, descriptor}, next, state, _ctx, acc) do
+  defp execute({:indy, descriptor}, next, state, ctx, acc) do
     go(
       state,
       next,
       fn f ->
-        {_args, f} = pop_n(f, arity(descriptor))
-        push_result(f, descriptor, nil)
+        {parameters, returns} = types_of(descriptor, f, ctx)
+        f |> drop(length(parameters)) |> push_result(returns, nil)
       end,
       acc
     )
@@ -425,8 +495,8 @@ defmodule SdmapJavaArchive.Paths do
         _ -> {nil, nil}
       end
 
-    taken = %{state | frames: [%{f | pc: target} | fs], steps: add(state.steps, jump)}
-    through = %{state | frames: [%{f | pc: next} | fs], steps: add(state.steps, fall)}
+    {taken, acc} = add(%{state | frames: [%{f | pc: target} | fs]}, jump, acc)
+    {through, acc} = add(%{state | frames: [%{f | pc: next} | fs]}, fall, acc)
 
     {states, acc} = visit(taken, [], acc)
     {[through | states], acc}
@@ -469,9 +539,19 @@ defmodule SdmapJavaArchive.Paths do
 
   defp execute(instr, _next, _state, _ctx, acc) when instr in [:throw, :stop], do: {[], acc}
 
-  # Each step once, so that the states of a loop repeat.
-  defp add(steps, nil), do: steps
-  defp add(steps, step), do: if(step in steps, do: steps, else: [step | steps])
+  # Each step once, so that the states of a loop repeat. The same steps in the same
+  # order have the same number, `way`.
+  defp add(state, nil, acc), do: {state, acc}
+
+  defp add(state, step, acc) do
+    if step in state.steps do
+      {state, acc}
+    else
+      ways = Map.put_new(acc.ways, {state.way, step}, map_size(acc.ways) + 1)
+      way = ways[{state.way, step}]
+      {%{state | steps: [step | state.steps], way: way}, %{acc | ways: ways}}
+    end
+  end
 
   # Applies `fun` to the top frame and moves it to `next`.
   defp go(%{frames: [f | fs]} = state, next, fun, acc),
@@ -481,7 +561,8 @@ defmodule SdmapJavaArchive.Paths do
 
   defp invoke({class, name, descriptor} = member, kind, next, state, ctx, acc) do
     [f | fs] = state.frames
-    {args, f} = pop_n(f, arity(descriptor))
+    {parameters, returns} = types_of(descriptor, f, ctx)
+    {args, f} = pop_n(f, length(parameters))
     {receiver, f} = if kind == :static, do: {nil, f}, else: pop(f)
     target? = MapSet.member?(ctx.targets, {class, name})
 
@@ -492,14 +573,14 @@ defmodule SdmapJavaArchive.Paths do
 
     state = %{state | heap: on_object(state.heap, member, receiver, args, target?)}
 
-    state = if target?, do: %{state | steps: add(state.steps, {:call, member})}, else: state
+    {state, acc} = add(state, if(target?, do: {:call, member}), acc)
 
-    case inline(member, kind, receiver, args, state, ctx) do
+    case inline(member, kind, receiver, Enum.zip(parameters, args), state, ctx) do
       {:ok, frame} ->
         {[%{state | frames: [frame, f | fs]}], acc}
 
       :no ->
-        f = push_result(%{f | pc: next}, descriptor, member)
+        f = push_result(%{f | pc: next}, returns, member)
         {[%{state | frames: [f | fs]}], acc}
     end
   end
@@ -555,10 +636,7 @@ defmodule SdmapJavaArchive.Paths do
       start = if static?, do: 0, else: 1
 
       {locals, _} =
-        descriptor
-        |> parameter_types()
-        |> Enum.zip(args)
-        |> Enum.reduce({first, start}, fn {type, v}, {acc, slot} ->
+        Enum.reduce(args, {first, start}, fn {type, v}, {acc, slot} ->
           {Map.put(acc, slot, v), slot + width(type)}
         end)
 
@@ -568,8 +646,8 @@ defmodule SdmapJavaArchive.Paths do
     end
   end
 
-  defp push_result(f, descriptor, member) do
-    case return_type(descriptor) do
+  defp push_result(f, returns, member) do
+    case returns do
       "void" -> f
       "boolean" when member != nil -> push(f, %{type: "boolean", check: member})
       type -> push(f, %{type: type})
@@ -578,9 +656,7 @@ defmodule SdmapJavaArchive.Paths do
 
   ## Values
 
-  defp field_value({_, _, d} = field, _descriptor) do
-    type = field_type(d)
-
+  defp field_value(field, type) do
     if type == "java.lang.String",
       do: %{type: type, text: [{:field, field}]},
       else: %{type: type}
@@ -640,19 +716,13 @@ defmodule SdmapJavaArchive.Paths do
 
   ## Descriptors
 
-  defp parameter_types(descriptor) do
-    case Descriptor.method(descriptor) do
-      {:ok, {params, _}} -> params
-      :error -> []
-    end
-  end
+  # What a descriptor says that the code of the frame `f` names.
+  defp types_of(descriptor, f, ctx), do: ctx.methods[f.key].types[descriptor]
 
-  defp arity(descriptor), do: length(parameter_types(descriptor))
-
-  defp return_type(descriptor) do
+  defp method_types(descriptor) do
     case Descriptor.method(descriptor) do
-      {:ok, {_, returns}} -> returns
-      :error -> nil
+      {:ok, types} -> types
+      :error -> {[], nil}
     end
   end
 

@@ -102,6 +102,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapJavaArchive.Paths` ends a loop that creates objects when it comes back to where
+  it was: it took each round for something new, up to its limit of 50,000 steps, and
+  then could miss the ways behind the loop. The controllers of Shopizer are read in 0.7 s
+  of computing time instead of 17 s.
 - In a `catch` and behind it, the values of calls (`on`, `from`), fields and returns are
   known: a handler starts with what the variables may hold where the code that it
   guards may fail, instead of with nothing, not even `this`.

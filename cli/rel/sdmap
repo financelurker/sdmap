@@ -65,12 +65,17 @@ case "${1-} ${2-}" in
 esac
 ELIXIR_ERL_OPTIONS="+hmbs $binary_heap${ELIXIR_ERL_OPTIONS:+ $ELIXIR_ERL_OPTIONS}"
 
-# The VM keeps large blocks of memory it has freed for a few seconds, to use
-# them again. The server lets go of its map before it loads a new one;
-# without `+MMmcs 0`, much of the old map would still count as used then.
+# The VM keeps large blocks of memory it has freed for a few seconds, ten of
+# them for each scheduler, to use them again. After a build has let go of a large
+# heap they would hold more memory than the build uses, so it keeps one.
+# The server keeps none: it lets go of its map before it loads a new one, and
+# much of the old map would still count as used then. A `+MMmcs` in
+# ELIXIR_ERL_OPTIONS comes later and wins.
 case "${1-} ${2-}" in
-  "server serve") ELIXIR_ERL_OPTIONS="+MMmcs 0 $ELIXIR_ERL_OPTIONS" ;;
+  "server serve") freed_blocks=0 ;;
+  *) freed_blocks=1 ;;
 esac
+ELIXIR_ERL_OPTIONS="+MMmcs $freed_blocks $ELIXIR_ERL_OPTIONS"
 export ELIXIR_ERL_OPTIONS
 
 run() {

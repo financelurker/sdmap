@@ -53,6 +53,13 @@ defmodule SdmapSdk.Analyzer do
   @spec no_nested(String.t()) :: progress()
   def no_nested(_name), do: &no_progress/3
 
+  @typedoc "Calls a function apart from the caller (see `SdmapSdk.Analyzer.Input`)."
+  @type apart :: ((-> term()) -> {term(), (-> :ok)})
+
+  @doc "The `apart` function that calls the function where it is, the default of an input."
+  @spec in_place((-> result)) :: {result, (-> :ok)} when result: term()
+  def in_place(fun), do: {fun.(), fn -> :ok end}
+
   @doc """
   Opens the files of the source `source_id`: returns a function that reads
   a file by its `path` in the source, the `path` of a file element such as
@@ -277,6 +284,11 @@ defmodule SdmapSdk.Analyzer do
       progress function like `progress`, for a bar under the analyzer's
       own. Its rules are those of `progress`. By default the functions it
       returns do nothing.
+    * `apart`: calls a function in a process of its own, for a step that
+      needs much memory: what it needed is free when it ends. It returns the
+      result, which other processes read without a copy, and a function that
+      forgets the result. Call that as soon as nothing uses the result any
+      more. By default the function is called where it is.
     """
     @enforce_keys [:sources, :read, :elements, :links, :options]
     defstruct [
@@ -289,7 +301,8 @@ defmodule SdmapSdk.Analyzer do
       dialects: [],
       analyzers: [],
       progress: &SdmapSdk.Analyzer.no_progress/3,
-      nested: &SdmapSdk.Analyzer.no_nested/1
+      nested: &SdmapSdk.Analyzer.no_nested/1,
+      apart: &SdmapSdk.Analyzer.in_place/1
     ]
 
     @type t :: %__MODULE__{
@@ -305,7 +318,8 @@ defmodule SdmapSdk.Analyzer do
             dialects: [SdmapSdk.Dialect.entry()],
             analyzers: [String.t()],
             progress: SdmapSdk.Analyzer.progress(),
-            nested: (String.t() -> SdmapSdk.Analyzer.progress())
+            nested: (String.t() -> SdmapSdk.Analyzer.progress()),
+            apart: SdmapSdk.Analyzer.apart()
           }
   end
 

@@ -72,6 +72,10 @@ defmodule SdmapSdk.ParallelTest do
     assert_receive {:prepared, other} when other != one
     refute_received {:prepared, _}
 
+    one = fn map -> Enum.to_list(map.([1], &(&1 + &2))) end
+    assert Parallel.with_workers(10, one, workers: 4, prepare: prepare) == [12]
+    assert_receive {:prepared, _}
+
     assert Parallel.with_workers(10, &Enum.to_list(&1.([], sum)), prepare: prepare) == []
     refute_received {:prepared, _}
 

@@ -762,6 +762,7 @@ defmodule SdmapSpring.Analyzer do
     archive.step.(3)
     {jobs, job_links} = jobs(java, classes)
     called = AnnotationCode.context(java, proxied, &class_bytes(archive, &1))
+    events_task = Parallel.async(fn -> events(java, classes, archive, called) end, beside?(java))
     startup = Startup.analyze(java, classes, proxied, homes)
     archive.step.(4)
     {renders, render_warnings} = renders(java, archive, classes, templates)
@@ -826,8 +827,7 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(12)
 
-    {events, event_links, event_warnings, event_facts} =
-      events(java, classes, archive, called)
+    {events, event_links, event_warnings, event_facts} = Parallel.await(events_task)
 
     archive.step.(13)
 
@@ -880,10 +880,6 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(19)
 
-    {data, daos} = Parallel.await(data_task)
-
-    archive.step.(20)
-
     security =
       SecurityRules.analyze(
         java,
@@ -892,10 +888,10 @@ defmodule SdmapSpring.Analyzer do
         Enum.map(served, &elem(&1, 2))
       )
 
-    archive.step.(21)
+    archive.step.(20)
 
     aop = Aop.analyze(java, classes, proxied, &class_bytes(archive, &1), files, values)
-    archive.step.(22)
+    archive.step.(21)
     extra = security.targets ++ aop.transactions
     aspects = Aspects.analyze(java, classes, proxied, called, values, extra)
 
@@ -904,7 +900,7 @@ defmodule SdmapSpring.Analyzer do
 
     settings = Transactions.settings(java, aspects.links)
 
-    archive.step.(23)
+    archive.step.(22)
 
     web_aspects =
       WebAspects.analyze(
@@ -922,6 +918,10 @@ defmodule SdmapSpring.Analyzer do
         aspects.links ++ web_aspects.links,
         Enum.uniq(aspects.objects ++ web_aspects.objects)
       )
+
+    archive.step.(23)
+
+    {data, daos} = Parallel.await(data_task)
 
     archive.step.(24)
 
