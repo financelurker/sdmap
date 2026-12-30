@@ -35,7 +35,7 @@ defmodule SdmapSpring.Transactions do
   """
 
   alias SdmapJavaFlow.Classes
-  alias SdmapReach.CalleesFirst
+  alias SdmapReach.{CalleesFirst, Origins}
   alias SdmapSdk.{Aspect, ControlFlow, Element, Link}
   alias SdmapSdk.Aspect.Index
   alias SdmapSpring.Java
@@ -244,15 +244,7 @@ defmodule SdmapSpring.Transactions do
           reduce: %{},
           do: (callers -> Map.update(callers, to, [from], &[from | &1]))
 
-    up(marks, callers, %{})
-  end
-
-  defp up([], _callers, seen), do: seen
-
-  defp up([id | rest], callers, seen) do
-    if is_map_key(seen, id),
-      do: up(rest, callers, seen),
-      else: up(Map.get(callers, id, []) ++ rest, callers, Map.put(seen, id, true))
+    Origins.leading(marks, callers)
   end
 
   defp possible(link), do: %{link | attributes: Map.put(link.attributes, "persists", "possible")}
