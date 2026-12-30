@@ -726,7 +726,8 @@
               },
               "runs": {"const": "possible"},
               "reason": {"$ref": "#/$defs/usage_reason"},
-              "at": {"$ref": "#/$defs/usage_place"}
+              "at": {"$ref": "#/$defs/usage_place"},
+              "stays": {"$ref": "#/$defs/usage_place"}
             }
           }
         },

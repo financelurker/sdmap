@@ -65,6 +65,24 @@ defmodule SdmapLifecycle.GrowthTest do
     end)
   end
 
+  test "the work grows with what may stay after an exception" do
+    # Each function saves its object, may throw then, and is followed by the next.
+    grows(
+      fn n ->
+        for i <- 1..n, into: %{main: [{:find, :a}, {:call, :f1, :a}]} do
+          next = if i < n, do: [{:call, :"f#{i + 1}", :given}], else: []
+          {:"f#{i}", [{:save, :given}, {:hidden, [:throw], []} | next]}
+        end
+      end,
+      [100, 200]
+    )
+  end
+
+  test "the work grows with the handlers of exceptions that throw on" do
+    step = {:try, [{:set, :a, "PAID"}, {:save, :a}], [:throw]}
+    grows(fn n -> %{main: [{:find, :a} | List.duplicate(step, n)]} end, [50, 100])
+  end
+
   test "the work grows with changes of objects that the map does not know" do
     pay = Enum.take(@steps, 3)
     changes = &List.duplicate({:set_any, :a, "SHIPPED"}, &1)

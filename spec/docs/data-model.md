@@ -2616,17 +2616,28 @@ entry gets to its end. Where one thing is the cause, `reason` names it, and
 | `reason` | Cause |
 |---|---|
 | `calls` | the code runs at some time in or beside the function (a lambda, an aspect) |
-| `catch` | the function catches exceptions |
+| `catch` | the function catches an exception and may go on, or uses stored data in the handler |
 | `condition` | the entry may also end with an exception, by a condition that the map does not have as data |
 | `dispatch` | the map does not tell which method a dispatched call runs (see [Narrowing a dispatched call](#narrowing-a-dispatched-call)) |
 | `loop` | the function has a loop that reads, writes or changes stored data |
 | `object` | the map does not tell which object or record the code means |
 | `outside` | code outside the map gets the object, and may change it |
 | `recursion` | the function calls itself, by itself or through others |
-| `rejected` | the entry writes and then may end with an exception; without a transaction, what it wrote stays |
+| `rejected` | an exception always follows, so an entry that gets to its end did not write this |
 | `size` | the function is too large to follow, or touches too much |
 | `transaction` | the code writes in a transaction that only reads or that the code may roll back (`persists`, see [Links](#links)), so what it writes may not be stored |
 | `unsaved` | the code sets the value on the object, and nothing in the map saves it |
+
+An access with `stays` is a write after which the entry may end with an
+exception, at the `function` and `line` that `stays` names, and what it wrote
+stays then, for all that the map tells: the exception leaves no function round
+which a transaction (an aspect with the concern `transaction`) runs, and none
+that catches exceptions and calls something, such as a rollback, before it
+throws on. A listener
+that runs before its sender goes on (`synchronous: true`) has no `stays`, as the
+transaction of the sender may undo what it wrote. `stays`
+says nothing of an entry that gets to its end: without `runs`, the write is sure
+there.
 
 `runs_after` lists the records that the entry needs before it can get to its
 end: the `dataset`, and, for a field with `needs`, the `field` with `in` or

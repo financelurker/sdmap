@@ -7,24 +7,29 @@ defmodule SdmapLifecycle.Plan do
   runs, and in which order the nodes come. `hinders` says why the values
   cannot be followed from the beginning to the end, and where:
 
-    * `loop`, `catch`: the code repeats steps, or goes on after an exception;
+    * `loop`, `catch`: the code repeats steps, or goes on after an exception. A
+      handler that always ends with an exception itself does not count: where
+      the function gets to its end, nothing was caught;
     * `size`: the map does not have all of the code;
     * `no_code`: it has none.
   """
 
   alias SdmapLifecycle.Model
-  alias SdmapReach.{CallTargets, Passing}
+  alias SdmapReach.{CallTargets, Origins, Passing}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
 
-  @enforce_keys [:id, :class, :nodes, :next, :order, :calls, :rest, :hinders]
+  @enforce_keys [:id, :class, :nodes, :next, :order, :calls, :rest, :hinders, :handled, :undoes?]
   defstruct @enforce_keys
 
   @typedoc """
   What a call runs: one function, or whatever the step leads to
   (`SdmapReach.CallTargets.steps/4`), with the reason: `dispatch` where the
   map does not tell which function runs, `calls` where code round it may keep
-  it from running or catch its exceptions.
+  it from running or catch its exceptions. `handled` are the steps, with their
+  lines, that run only after an exception which the function throws on.
+  `undoes?` says whether code calls something there, which may undo what was
+  written, such as by a rollback.
   """
   @type call :: {:one | String.t(), String.t() | {:reading, String.t()} | tuple()}
 
@@ -36,7 +41,9 @@ defmodule SdmapLifecycle.Plan do
           order: [non_neg_integer()],
           calls: %{non_neg_integer() => call()},
           rest: [String.t() | tuple()],
-          hinders: {String.t(), non_neg_integer() | nil} | nil
+          hinders: {String.t(), non_neg_integer() | nil} | nil,
+          handled: [{String.t() | tuple(), non_neg_integer() | nil}],
+          undoes?: boolean()
         }
 
   # Interceptors of a framework that go on to what they intercept, or
@@ -71,6 +78,10 @@ defmodule SdmapLifecycle.Plan do
           do: outer
 
     {order, loop} = in_order(next)
+    regions = flow["regions"] || []
+    {caught, thrown_on} = Enum.split_with(regions, going_on(regions, nodes, next, id, model))
+    lines = Map.new(nodes, fn {i, node} -> {i, node["line"]} end)
+    handling = thrown_on |> Enum.map(& &1["handler"]) |> Origins.leading(targets(next))
 
     %__MODULE__{
       id: id,
@@ -80,9 +91,16 @@ defmodule SdmapLifecycle.Plan do
       order: order,
       calls: Map.new(called, fn {i, _step, call} -> {i, call} end),
       rest: Enum.reject(steps, &(&1 in used)) ++ round,
-      hinders: hinders(flow, loop)
+      hinders: hinders(Map.put(flow, "regions", caught), loop),
+      handled: for({i, step, _} <- called, is_map_key(handling, i), do: {step, lines[i]}),
+      undoes?: Enum.any?(nodes, fn {i, node} -> is_map_key(handling, i) and calls?(node) end)
     }
   end
+
+  defp calls?(%{"kind" => "call"} = node),
+    do: node["constructor"] != true and node["standard_library"] != true
+
+  defp calls?(_node), do: false
 
   defp called(step) when is_binary(step), do: step
   defp called(step) when is_binary(elem(step, 0)), do: elem(step, 0)
@@ -161,6 +179,32 @@ defmodule SdmapLifecycle.Plan do
     do: concerns -- @going_on == []
 
   def passes_on?(_element), do: false
+
+  @doc "Whether a transaction round a function may undo what it wrote when an exception leaves it."
+  @spec undone?(String.t(), Model.t()) :: boolean()
+  def undone?(id, model) do
+    Enum.any?(Index.interceptors(model.index, id), fn %{from: from} ->
+      match?(%Element{attributes: %{"aspect" => %{"concerns" => _}}}, model.by_id[from]) and
+        "transaction" in model.by_id[from].attributes["aspect"]["concerns"]
+    end)
+  end
+
+  # Whether the handler of a region may go on to the end of the function, or
+  # accesses stored data itself.
+  defp going_on([], _nodes, _next, _id, _model), do: fn _region -> false end
+
+  defp going_on(_regions, nodes, next, id, model) do
+    accesses = Map.get(model.accesses, id, [])
+    ends = for {i, %{"kind" => "return"}} <- nodes, do: i
+    back = for {from, edges} <- next, %{"to" => to} <- edges, do: {to, from}
+    ways = Enum.group_by(back, &elem(&1, 0), &elem(&1, 1))
+    on = Origins.leading(Enum.flat_map(accesses, & &1.nodes) ++ ends, ways)
+    # Where an access is not known, it may be there.
+    unplaced? = Enum.any?(accesses, &(&1.nodes == []))
+    &(unplaced? or is_map_key(on, &1["handler"]))
+  end
+
+  defp targets(next), do: Map.new(next, fn {i, edges} -> {i, Enum.map(edges, & &1["to"])} end)
 
   defp hinders(%{"nodes" => []}, _loop), do: {"no_code", nil}
   defp hinders(%{"truncated" => true}, _loop), do: {"size", nil}

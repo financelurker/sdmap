@@ -362,11 +362,20 @@ defmodule SdmapLifecycle.Report do
   defp value(%{"constant" => text}), do: text
   defp value(_unknown), do: "(not known)"
 
-  defp possible(%{"runs" => "possible", "reason" => _} = found, access),
+  defp possible(found, access), do: runs(found, access) ++ stays(found, access)
+
+  defp runs(%{"runs" => "possible", "reason" => _} = found, access),
     do: ["possible: " <> because(found, access)]
 
-  defp possible(%{"runs" => "possible"}, _access), do: ["possible"]
-  defp possible(_found, _access), do: []
+  defp runs(%{"runs" => "possible"}, _access), do: ["possible"]
+  defp runs(_found, _access), do: []
+
+  defp stays(%{"stays" => _, "reason" => "rejected"}, _access), do: ["what was written stays"]
+
+  defp stays(%{"stays" => at}, access),
+    do: ["stays even if an exception follows" <> place(at, access)]
+
+  defp stays(_found, _access), do: []
 
   @reasons %{
     "calls" => "code runs beside it, such as a lambda or an aspect",
@@ -378,7 +387,7 @@ defmodule SdmapLifecycle.Report do
     "outside" => "code outside the map gets the object",
     "transaction" => "in a transaction that only reads or may be rolled back",
     "recursion" => "the code calls itself",
-    "rejected" => "an exception may follow, and what was written stays",
+    "rejected" => "an exception always follows",
     "size" => "the code is too large to follow",
     "unsaved" => "no save of this value was found"
   }

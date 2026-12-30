@@ -207,13 +207,13 @@ defmodule SdmapLifecycle.TestMap do
   # ---- The flow of the steps ----
 
   defp flow(steps, app) do
-    start = %{nodes: [%{"kind" => "initial"}], edges: [], open: [{0, nil}], app: app}
+    start = %{nodes: [%{"kind" => "initial"}], edges: [], open: [{0, nil}], app: app, regions: []}
     done = steps |> steps(start, %{given: %{"parameter" => 1}}) |> elem(0) |> node("return")
 
     %{
       "nodes" => done.nodes |> Enum.reverse() |> Enum.with_index(&Map.put_new(&1, "line", &2)),
       "edges" => Enum.reverse(done.edges),
-      "regions" => []
+      "regions" => done.regions
     }
   end
 
@@ -321,6 +321,21 @@ defmodule SdmapLifecycle.TestMap do
     {round, _} = steps(steps, flow, vars)
     back = for {from, test} <- round.open, do: edge(from, decision, test)
     {%{round | edges: back ++ round.edges, open: [{decision, nil}]}, vars}
+  end
+
+  defp step({:try, steps, handler}, flow, vars) do
+    first = length(flow.nodes)
+    {tried, _} = steps(steps, flow, vars)
+    last = length(tried.nodes)
+    # The node of the handler has no edge to it.
+    caught = node(%{tried | open: [{nil, nil}]}, "decision")
+    {done, _} = steps(handler, %{caught | open: [{last, nil}]}, vars)
+
+    region = %{"nodes" => Enum.to_list(first..(last - 1)//1), "handler" => last}
+    edges = Enum.reject(done.edges, &(&1["from"] == nil))
+
+    {%{done | edges: edges, open: tried.open ++ done.open, regions: [region | done.regions]},
+     vars}
   end
 
   defp branch(flow, vars, {test, yes}, {opposite, no}) do

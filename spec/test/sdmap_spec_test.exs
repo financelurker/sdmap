@@ -609,6 +609,7 @@ defmodule SdmapSpecTest do
 
       for good <- [
             %{"accesses" => [read, Map.merge(%{read | "operations" => []}, why)]},
+            %{"accesses" => [Map.put(read, "stays", why["at"])]},
             field.(%{"changes" => [change, Map.merge(change, why)]}),
             field.(%{"changes" => [%{change | "from" => %{"absent" => true}}]}),
             field.(%{"changes" => [%{change | "from" => paid, "to" => %{"absent" => true}}]}),
@@ -626,6 +627,7 @@ defmodule SdmapSpecTest do
             %{"accesses" => []},
             %{"accesses" => [%{read | "operations" => ["drop"]}]},
             %{"accesses" => [Map.put(read, "reason", "whatever")]},
+            %{"accesses" => [Map.put(read, "stays", true)]},
             field.(%{"changes" => [%{change | "from" => %{"unknown" => true}}]}),
             field.(%{"changes" => [%{change | "to" => any}]}),
             field.(%{"needs" => [Map.put(need, "in", [paid])]}),

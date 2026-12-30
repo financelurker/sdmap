@@ -83,6 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A dataset says of a write that it stays even if an exception follows, and no longer that
+  it is only possible for this reason.
 - Diagrams say "possible" of a write in a transaction that only reads or may be rolled
   back, and the panel says why.
 - The sequence diagram follows a request or message that leaves the map into
