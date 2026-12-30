@@ -67,7 +67,7 @@ defmodule SdmapSpring.DomainEventsTest do
   # The publishers as {method, event class, below}, without the package.
   defp publishers(elements, calls \\ []) do
     artifact = Element.new("artifact", "app", "app")
-    java = Java.index(artifact, [artifact | elements])
+    java = Java.of(Java.base([artifact | elements]), artifact)
     by_key = Map.new(elements, &{&1.key, &1.id})
     callers = Map.new(calls, fn {from, to} -> {by_key[@p <> to], [by_key[@p <> from]]} end)
 

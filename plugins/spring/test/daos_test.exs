@@ -76,7 +76,7 @@ defmodule SdmapSpring.DaosTest do
 
   defp made(elements, open, injects, entity_of \\ fn _type -> "T" end) do
     artifact = element("artifact", "artifact", nil, %{})
-    java = Java.index(artifact, [artifact | elements])
+    java = Java.of(Java.base([artifact | elements]), artifact)
     methods = for e <- elements, e.type == "function", into: %{}, do: {e.key, e}
 
     calls =

@@ -291,7 +291,7 @@ defmodule SdmapSpring.ViewsTest do
         })
       ] ++ extra
 
-    java = Java.index(artifact, [artifact, handler | classes])
+    java = Java.of(Java.base([artifact, handler | classes]), artifact)
     facts = Views.facts(java, classes, MapSet.new(["handler"]), fn _ -> {:error, :none} end)
     for m <- facts["handler"]["model"] || [], do: {m["name"], m["type"], m["heuristic"]}
   end

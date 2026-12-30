@@ -122,6 +122,30 @@ defmodule SdmapSdkTest do
     end
   end
 
+  test "map_nested gives each call what is prepared of the input" do
+    input = %SdmapSdk.Analyzer.Input{
+      sources: ["x", "y"],
+      read: fn _, _ -> {:error, nil} end,
+      elements: [],
+      links: [],
+      options: %{}
+    }
+
+    count = &length(&1.sources)
+
+    for items <- [["a"], ["a", "b", "c"]] do
+      assert SdmapSdk.Analyzer.map_nested(
+               input,
+               items,
+               "sources",
+               & &1,
+               count,
+               &{&1, &2.links, &3}
+             ) ==
+               for(item <- items, do: {item, [], 2})
+    end
+  end
+
   defp collect do
     receive do
       message -> [message | collect()]

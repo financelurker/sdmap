@@ -183,7 +183,7 @@ defmodule SdmapSpring.Analyzer do
 
   alias SdmapAspectJ.LoadTime
   alias SdmapJavaArchive.{Addresses, ClassFile, Containers, Descriptor, Properties, Zip}
-  alias SdmapJavaFlow.{Constraints, Texts}
+  alias SdmapJavaFlow.Texts
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options, Parallel}
   alias SdmapSpec.Contract
 
@@ -380,30 +380,32 @@ defmodule SdmapSpring.Analyzer do
 
     sources = Enum.filter(input.sources, &(&1.type == "jar" and artifacts[&1.id] != nil))
     ids = Enum.map(sources, & &1.id)
-    index = &Java.index(artifacts[&1], input.elements, ids)
+    base = Java.base(input.elements, ids)
+    index = &Java.of(base, artifacts[&1])
     switches = bundling_switches(ids, artifacts, index, input, limits)
     imported = imported_beans(ids, index, input, limits)
 
     results =
-      SdmapSdk.Analyzer.map_nested(input, sources, "sources", & &1.id, fn source, input ->
-        step = &input.progress.(&1, @steps, "steps")
-        step.(0)
-        {own, others} = Enum.split_with(imported, &(elem(&1, 0) == source.id))
+      SdmapSdk.Analyzer.map_nested(input, sources, "sources", & &1.id, &shared(&1, ids), fn
+        source, input, shared ->
+          step = &input.progress.(&1, @steps, "steps")
+          step.(0)
+          {own, others} = Enum.split_with(imported, &(elem(&1, 0) == source.id))
 
-        java =
-          %{
-            index.(source.id)
-            | switches: Map.get(switches, source.id, %{}),
-              xml_aop: Enum.flat_map(own, &elem(&1, 1).aop)
-          }
-          |> with_xml_beans(Enum.flat_map(own, &elem(&1, 1).beans))
-          |> with_xml_beans(Enum.flat_map(others, &elem(&1, 1).beans))
+          java =
+            %{
+              Java.of(shared.base, artifacts[source.id])
+              | switches: Map.get(switches, source.id, %{}),
+                xml_aop: Enum.flat_map(own, &elem(&1, 1).aop)
+            }
+            |> with_xml_beans(Enum.flat_map(own, &elem(&1, 1).beans))
+            |> with_xml_beans(Enum.flat_map(others, &elem(&1, 1).beans))
 
-        analyze_artifact(java, input.read, limits, input.links, input.elements, step)
+          analyze_artifact(java, input, limits, shared.packaging, step)
       end)
 
     {elements, additions} = results |> Enum.flat_map(& &1.elements) |> elements(input.elements)
-    {stored_links, unsettled} = stored(results, input, elements, Map.take(artifacts, ids))
+    {stored_links, unsettled} = stored(results, input, elements, base, Map.take(artifacts, ids))
 
     {:ok,
      %Contribution{
@@ -425,7 +427,7 @@ defmodule SdmapSpring.Analyzer do
 
   # The accesses of all artifacts, with what depends on the transactions, which
   # reach over the artifacts: so this is done once, not for each of them.
-  defp stored(results, input, elements, artifacts) do
+  defp stored(results, input, elements, base, artifacts) do
     # A JAR that cannot be read has none.
     read = for %{stored: stored} <- results, do: stored
     settings = for %{settings: s} <- read, one <- s, into: %{}, do: one
@@ -439,8 +441,7 @@ defmodule SdmapSpring.Analyzer do
       own
       |> Java.together(input.elements)
       |> Parallel.stream(fn group ->
-        java = Java.index(group, input.elements, Map.keys(artifacts))
-        java = %{java | by_id: by_id}
+        java = %{Java.of(base, group) | by_id: by_id}
         transactions = Transactions.new(java, input.links, settings, requested, injected)
 
         {unsaved, unsettled} =
@@ -459,6 +460,17 @@ defmodule SdmapSpring.Analyzer do
   defp containers(elements) do
     for {id, containers} <- Enum.sort(Containers.by_artifact(elements, @containers)),
         do: Enrichment.new(id, attributes: %{"containers" => containers})
+  end
+
+  # What the sources have in common, once for all of them.
+  defp shared(input, ids) do
+    base = input.elements |> Java.base(ids) |> Java.described()
+    callers = CodeValues.callers_of(input.links)
+
+    %{
+      base: %{base | java: %{base.java | callers: callers}},
+      packaging: Enum.filter(input.elements, &(&1.type in ["artifact", "library"]))
+    }
   end
 
   # What the applications that bundle a source switch on (see
@@ -649,11 +661,11 @@ defmodule SdmapSpring.Analyzer do
     end
   end
 
-  defp analyze_artifact(java, read, limits, links, elements, step) do
+  defp analyze_artifact(java, input, limits, packaging, step) do
     source = java.artifact.source
     loc = %{"source" => source, "item" => "artifact"}
 
-    with {:ok, bytes} <- read.(source, "artifact"),
+    with {:ok, bytes} <- input.read.(source, "artifact"),
          {:ok, entries, _problems} <- Zip.open(bytes, limits, loc) do
       prefix = Zip.classpath_root(java.artifact.attributes["layout"])
 
@@ -664,8 +676,9 @@ defmodule SdmapSpring.Analyzer do
         classes: class_entries(bytes, entries, prefix),
         prefix: prefix,
         loc: loc,
-        links: links,
-        elements: elements,
+        links: input.links,
+        elements: input.elements,
+        packaging: packaging,
         step: step
       }
 
@@ -676,6 +689,10 @@ defmodule SdmapSpring.Analyzer do
   end
 
   ## Building
+
+  # Whether steps of an artifact run beside its others, in processes that copy the
+  # map: for artifacts with at least an eighth of the classes, so eight at most.
+  defp beside?(java), do: map_size(java.classes) * 8 >= map_size(java.types)
 
   defp build(java, archive) do
     {java, views, war_filters, war_warnings} = with_war(java, archive)
@@ -690,7 +707,7 @@ defmodule SdmapSpring.Analyzer do
     template_files = template_files(java, templates)
     archive.step.(1)
 
-    homes = SdmapSql.homes(java.artifact, archive.elements)
+    homes = SdmapSql.homes(java.artifact, archive.packaging)
     {tables, table_warnings} = tables(java, files, homes)
     found = for e <- archive.elements, e.type == "dataset", into: MapSet.new(), do: e.id
     {known_tables, tables} = Enum.split_with(tables, &MapSet.member?(found, &1.id))
@@ -705,24 +722,30 @@ defmodule SdmapSpring.Analyzer do
     # The longest steps depend only on what is known by now, so they run
     # beside the others; each result is taken where the step used to run.
     data_task =
-      Parallel.async(fn ->
-        Data.analyze(
-          java,
-          classes,
-          tables,
-          archive.links,
-          injected,
-          &class_bytes(archive, &1),
-          archive.elements,
-          named_queries_file(archive)
-        )
-      end)
+      Parallel.async(
+        fn ->
+          Data.analyze(
+            java,
+            classes,
+            tables,
+            archive.links,
+            injected,
+            &class_bytes(archive, &1),
+            archive.elements,
+            named_queries_file(archive)
+          )
+        end,
+        beside?(java)
+      )
 
     clients_task =
-      Parallel.async(fn ->
-        read = &class_bytes(archive, &1)
-        HttpClients.requests(java, classes, read, values, archive.links, injected)
-      end)
+      Parallel.async(
+        fn ->
+          read = &class_bytes(archive, &1)
+          HttpClients.requests(java, classes, read, values, injected)
+        end,
+        beside?(java)
+      )
 
     {routes, route_warnings} = routes(java, archive, classes)
     served = endpoints(java, classes, routes, deployments(values))
@@ -737,9 +760,12 @@ defmodule SdmapSpring.Analyzer do
     {components, represents} = components(java, classes)
 
     grpc_task =
-      Parallel.async(fn ->
-        grpc(java, classes, values, archive, Map.new(components, &{&1.id, &1}), represents)
-      end)
+      Parallel.async(
+        fn ->
+          grpc(java, classes, values, archive, Map.new(components, &{&1.id, &1}), represents)
+        end,
+        beside?(java)
+      )
 
     archive.step.(6)
 
@@ -766,8 +792,7 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(11)
 
-    callers = CodeValues.callers_of(archive.links)
-    code = CodeValues.context(java, &class_bytes(archive, &1), callers, injected)
+    code = CodeValues.context(java, &class_bytes(archive, &1), injected)
     annotated = Messaging.listeners(java, classes)
     listeners = annotated ++ KafkaContainers.listeners(java, classes, code)
     failures = KafkaContainers.errors(java, classes, annotated, code, spring_kafka(java))
@@ -793,7 +818,7 @@ defmodule SdmapSpring.Analyzer do
     archive.step.(12)
 
     {events, event_links, event_warnings, event_facts} =
-      events(java, classes, archive, callers, called)
+      events(java, classes, archive, called)
 
     archive.step.(13)
 
@@ -848,7 +873,6 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(21)
 
-    java = %{java | constraints: Constraints.index(java)}
     aop = Aop.analyze(java, classes, proxied, &class_bytes(archive, &1), files, values)
     archive.step.(22)
     extra = security.targets ++ aop.transactions
@@ -1000,7 +1024,7 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(29)
     by_id = Map.merge(java.by_id, Map.new(result.elements, &{&1.id, &1}))
-    flow = SdmapJavaFlow.context(java, callers)
+    flow = SdmapJavaFlow.context(java, java.callers)
     carries = SdmapSpring.Carries.links(java, flow, result.links, by_id)
     %{result | links: result.links ++ carries}
   end
@@ -1716,11 +1740,11 @@ defmodule SdmapSpring.Analyzer do
   # every class above that is published as a declared type.
   # `heard_across/1` does the same between the sources, with the last part
   # of the result.
-  defp events(java, classes, archive, callers, called) do
-    {read, elements} = {&class_bytes(archive, &1), archive.elements}
+  defp events(java, classes, archive, called) do
+    {read, packaging} = {&class_bytes(archive, &1), archive.packaging}
     {deciding, undecided} = Events.deciding_listeners(java, classes, read)
     listeners = Events.listeners(java, classes) ++ deciding
-    {publishers, unresolved} = Events.publishers(java, classes, read, callers)
+    {publishers, unresolved} = Events.publishers(java, classes, read, java.callers)
     lifecycle = Events.lifecycle(java, classes, listeners)
 
     published = (publishers ++ lifecycle) |> Enum.map(& &1.event) |> Enum.uniq()
@@ -1746,7 +1770,7 @@ defmodule SdmapSpring.Analyzer do
 
     publishers = publishers ++ Enum.filter(lifecycle, &List.keymember?(listened, &1.event, 0))
 
-    {channels, listens, publishes} = event_links(java, listened, publishers, elements)
+    {channels, listens, publishes} = event_links(java, listened, publishers, packaging)
 
     warnings =
       for(m <- undecided, do: undecided_warning(java, m)) ++
@@ -1778,14 +1802,14 @@ defmodule SdmapSpring.Analyzer do
   # links to them. A method of another source that passes its event to a
   # publisher here (`SdmapJavaFlow`) publishes in the applications
   # that it shares with the artifact, if it shares one.
-  defp event_links(java, listened, publishers, elements) do
-    homes = SdmapSql.homes(java.artifact, elements)
+  defp event_links(java, listened, publishers, packaging) do
+    homes = SdmapSql.homes(java.artifact, packaging)
     own = Enum.map(homes, &elem(&1, 1))
-    artifacts = for %{type: "artifact"} = a <- elements, into: %{}, do: {a.source, a}
+    artifacts = for %{type: "artifact"} = a <- packaging, into: %{}, do: {a.source, a}
 
     reach =
       for source <- publishers |> Enum.map(& &1.method.source) |> Enum.uniq(), into: %{} do
-        theirs = SdmapSql.homes(Map.get(artifacts, source, java.artifact), elements)
+        theirs = SdmapSql.homes(Map.get(artifacts, source, java.artifact), packaging)
         shared = Enum.filter(own, &List.keymember?(theirs, &1, 1))
         {source, if(shared == [], do: own, else: shared)}
       end
@@ -1940,7 +1964,7 @@ defmodule SdmapSpring.Analyzer do
   defp grpc(java, classes, values, archive, beans, bean_links) do
     read = &class_bytes(archive, &1)
 
-    code = CodeValues.context(java, read, CodeValues.callers_of(archive.links))
+    code = CodeValues.context(java, read)
     {channel_beans, bean_uses} = GrpcBeans.beans(java, classes, code)
 
     uses = Grpc.uses(java, classes, read, archive.links, grpc_bean_uses(java, bean_uses))

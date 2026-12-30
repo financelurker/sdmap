@@ -195,7 +195,7 @@ defmodule SdmapSpring.Data do
 
     entity_java = with_all_classes(java, class_by_id)
     projection_ctx = projection_context(entity_java, class_by_id, links)
-    values = CodeValues.context(java, read, CodeValues.callers_of(links), injected)
+    values = CodeValues.context(java, read, injected)
     bases = RepositoryBase.bases(java, read)
     entity_keys = entity_keys(class_by_id, links)
     mapped = MapSet.new(entity_keys)

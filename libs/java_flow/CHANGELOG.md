@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaFlow.Constraints.index/2` takes what `SdmapJavaFlow.Types.new/1` gives, so
+  that it is made once.
 - `SdmapJavaFlow.CallPlaces.conditional/1` no longer has the calls of libraries that
   get a function which may not run: `jdbc.query(sql, mapper)` reads without a row, too.
 - `SdmapJavaFlow.Changes.find/3` also returns the methods calling each other that it

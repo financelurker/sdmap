@@ -40,7 +40,7 @@ defmodule SdmapSpring.LifecycleEventsTest do
   # The listeners as {class#method, event, heuristic}, without the packages.
   defp listeners(elements) do
     artifact = Element.new("artifact", "app", "app")
-    java = Java.index(artifact, [artifact | elements])
+    java = Java.of(Java.base([artifact | elements]), artifact)
 
     for l <- Events.listeners(java, Java.classes(java)) do
       {l.method.key |> short() |> String.split("(") |> hd(), short(l.event), l.heuristic}
@@ -98,7 +98,7 @@ defmodule SdmapSpring.LifecycleEventsTest do
 
     # What a callback returns is the aggregate, not an event it publishes.
     artifact = Element.new("artifact", "app", "app")
-    java = Java.index(artifact, [artifact | elements])
+    java = Java.of(Java.base([artifact | elements]), artifact)
     read = fn _class -> {:error, :enoent} end
     assert Events.publishers(java, Java.classes(java), read, %{}) == {[], []}
   end

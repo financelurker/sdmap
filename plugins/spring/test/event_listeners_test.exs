@@ -30,7 +30,7 @@ defmodule SdmapSpring.EventListenersTest do
   # The listeners as {method, event class}, both without the package.
   defp listeners(elements) do
     artifact = Element.new("artifact", "app", "app")
-    java = Java.index(artifact, [artifact | elements])
+    java = Java.of(Java.base([artifact | elements]), artifact)
 
     for l <- Events.listeners(java, Java.classes(java)),
         do: {String.replace(l.method.key, @p, ""), String.replace(l.event, @p, "")}
@@ -103,7 +103,7 @@ defmodule SdmapSpring.EventListenersTest do
     ]
 
     artifact = Element.new("artifact", "app", "app")
-    java = Java.index(artifact, [artifact | elements])
+    java = Java.of(Java.base([artifact | elements]), artifact)
 
     beans =
       for l <- Events.listeners(java, Java.classes(java)),
@@ -483,7 +483,7 @@ defmodule SdmapSpring.EventListenersTest do
       })
 
     artifact = Element.new("artifact", "app", "app")
-    java = Java.index(artifact, [artifact, bean, listener])
+    java = Java.of(Java.base([artifact, bean, listener]), artifact)
     none = fn _ -> {:error, :none} end
     {found, []} = Events.publishers(java, Java.classes(java), none, %{})
     for p <- found, do: {String.replace(p.event, @p, ""), p.heuristic, p.below}

@@ -84,9 +84,9 @@ defmodule SdmapJavaFlow.Constraints do
   """
   @type validation :: %{checks: [check()], rejects: :never | :possible | nil}
 
-  @doc "Reads the rules of all types."
-  @spec index(Classes.t()) :: t()
-  def index(java) do
+  @doc "Reads the rules of all types, which `SdmapJavaFlow.Types.new/1` describes."
+  @spec index(Classes.t(), Types.t()) :: t()
+  def index(java, types) do
     validators = validators(java)
     checks = for {_, several} <- validators, m <- Enum.concat(several), do: m
     rejecting = for m <- Enum.uniq(checks), rejects?(m), into: MapSet.new(), do: m.key
@@ -105,7 +105,7 @@ defmodule SdmapJavaFlow.Constraints do
     if index.validators == %{} do
       index
     else
-      index = %{index | types: Types.new(java)}
+      index = %{index | types: types}
       members = Map.new(java.types, fn {name, class} -> {name, members(java, class)} end)
 
       own =

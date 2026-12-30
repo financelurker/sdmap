@@ -159,6 +159,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A map of many JARs is analyzed faster: the classes, their types and validation rules
+  and the callers of all methods are indexed once, not again for each JAR. Only for a
+  JAR with a class that another one has by the same name, that index is made again.
 - The transactions of all methods, and the changes of stored objects in them, are read
   once for all JARs of the map instead of once for each JAR.
 - Writes that JPA cascades, writes of join and collection tables, reads of

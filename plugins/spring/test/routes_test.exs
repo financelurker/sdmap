@@ -57,7 +57,7 @@ defmodule SdmapSpring.RoutesTest do
     ]
   end
 
-  defp java(elements), do: Java.index(hd(elements), elements)
+  defp java(elements), do: Java.of(Java.base(elements), hd(elements))
 
   @list {"org.example.OwnerHandler", "list",
          "(Lorg/springframework/web/servlet/function/ServerRequest;)V"}

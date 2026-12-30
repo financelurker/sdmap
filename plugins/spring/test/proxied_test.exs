@@ -139,7 +139,7 @@ defmodule SdmapSpring.ProxiedTest do
 
   defp world(elements, annotations \\ []) do
     elements = List.flatten([artifact(), config(annotations) | elements])
-    java = Java.index(artifact(), elements)
+    java = Java.of(Java.base(elements), artifact())
     {java, Java.classes(java)}
   end
 

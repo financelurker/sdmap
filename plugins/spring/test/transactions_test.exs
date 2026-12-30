@@ -60,7 +60,7 @@ defmodule SdmapSpring.TransactionsTest do
     ]
 
     states = fn injected ->
-      java = Java.index(artifact, elements)
+      java = Java.of(Java.base(elements), artifact)
       links = [link("calls", "Use#go()V", "Store#save()V")]
       transactions = Transactions.new(java, links, %{}, MapSet.new(["Use#go()V"]), injected)
 
@@ -101,7 +101,7 @@ defmodule SdmapSpring.TransactionsTest do
               ],
               do: e
 
-      java = Java.index(artifact, elements)
+      java = Java.of(Java.base(elements), artifact)
       links = for i <- 1..n, do: link("calls", "Use#{i}#go()V", "Store#save()V")
       writes = for i <- 1..n, do: link("writes", "Store#{i}#save()V", "t")
       table = element("dataset", "t", nil, %{"contract" => %{"technology" => "sql"}})
@@ -139,7 +139,7 @@ defmodule SdmapSpring.TransactionsTest do
       class = element("unit", "C", "artifact", %{"kind" => "class", "access" => []})
       key = &"C#m#{&1}()V"
       methods = for i <- 0..n, do: element("function", key.(i), "C", %{})
-      java = Java.index(artifact, [artifact, class | methods])
+      java = Java.of(Java.base([artifact, class | methods]), artifact)
       links = for i <- 1..n, do: link("calls", key.(i - 1), key.(i))
       requested = MapSet.new(1..n, &key.(&1 - 1))
 

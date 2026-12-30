@@ -58,7 +58,7 @@ defmodule SdmapSpring.CreatedQueriesTest do
   end
 
   defp base_methods(input) do
-    java = Java.index(Enum.find(input.elements, &(&1.type == "artifact")), input.elements)
+    java = Java.of(Java.base(input.elements), Enum.find(input.elements, &(&1.type == "artifact")))
     {:ok, jar} = input.read.("app", "artifact")
     {:ok, files} = :zip.extract(jar, [:memory])
 

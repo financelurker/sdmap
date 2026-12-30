@@ -122,20 +122,18 @@ defmodule SdmapSpring.HttpClients do
   @doc """
   The requests of the HTTP clients among `classes`, the placeholders
   that could not be resolved, each with the class it is in, and the
-  requests whose URL has no constant part. `links` are the links of the
-  map so far, whose `calls` lead to the callers of a method, `injected` the
-  beans in the fields (`SdmapSpring.Injection.in_fields/2`).
+  requests whose URL has no constant part. `injected` are the beans in the
+  fields (`SdmapSpring.Injection.in_fields/2`).
   """
   @spec requests(
           Java.t(),
           [SdmapSdk.Element.t()],
           read(),
           ConfigValues.t(),
-          [SdmapSdk.Link.t()],
           SdmapJavaFlow.Classes.in_fields()
         ) ::
           {[request()], [{SdmapSdk.Element.t(), String.t(), term()}], [unresolved()]}
-  def requests(java, classes, read, values, links \\ [], injected \\ %{}) do
+  def requests(java, classes, read, values, injected \\ %{}) do
     parsed =
       for class <- classes,
           {:ok, bytes} <- [read.(class)],
@@ -143,7 +141,7 @@ defmodule SdmapSpring.HttpClients do
           {:ok, c} <- [ClassFile.parse(bytes, addresses: url_targets())],
           do: {class, c}
 
-    context = CodeValues.context(java, read, CodeValues.callers_of(links), injected)
+    context = CodeValues.context(java, read, injected)
 
     bases = Map.new(parsed, fn {class, c} -> {class.id, base_texts(java, class, c)} end)
     shared = bases |> Map.values() |> List.flatten() |> Enum.uniq()

@@ -87,10 +87,15 @@ defmodule SdmapSdk.Analyzer do
   are done, in order. `fun` gets each item and the input with `progress`
   set to `nested` of the item's name (`name`), so that what it reports
   shows under the analyzer's own bar. With more than one item, the items
-  are worked on at the same time, each in a process of its own, so `fun`
+  are worked on at the same time, in one process for each scheduler, so `fun`
   must not depend on the process it runs in; what it raises or throws is
   raised or thrown here. Returns what `fun` returns, in order; the result
   does not depend on the progress or on the number of schedulers.
+
+  Each process copies the input once, however many items there are. What
+  `fun` itself holds is copied for each item, so it takes the input from its
+  argument. With `prepare`, `fun` gets a third argument: what `prepare` makes
+  of the input, once in each process, such as an index over all sources.
   """
   @spec map_nested(
           SdmapSdk.Analyzer.Input.t(),
@@ -100,20 +105,51 @@ defmodule SdmapSdk.Analyzer do
           (item, SdmapSdk.Analyzer.Input.t() -> result)
         ) :: [result]
         when item: term(), result: term()
-  def map_nested(input, items, unit, name, fun) do
+  def map_nested(input, items, unit, name, fun),
+    do: map_nested(input, items, unit, name, fn _input -> nil end, &call(fun, &1, &2, &3))
+
+  defp call(fun, item, input, _prepared), do: fun.(item, input)
+
+  @doc "`map_nested/5` with `prepare`."
+  @spec map_nested(
+          SdmapSdk.Analyzer.Input.t(),
+          [item],
+          String.t(),
+          (item -> String.t()),
+          (SdmapSdk.Analyzer.Input.t() -> prepared),
+          (item, SdmapSdk.Analyzer.Input.t(), prepared -> result)
+        ) :: [result]
+        when item: term(), prepared: term(), result: term()
+  def map_nested(input, items, unit, name, prepare, fun) do
     total = length(items)
     if total > 0, do: input.progress.(0, total, unit)
-    work = fn item -> fun.(item, %{input | progress: input.nested.(name.(item))}) end
+    prepare = &{&1, prepare.(&1)}
 
-    results =
-      case items do
-        [item] -> [work.(item)]
-        _ -> SdmapSdk.Parallel.stream(items, work)
+    work = fn item, {input, prepared} ->
+      fun.(item, %{input | progress: input.nested.(name.(item))}, prepared)
+    end
+
+    done = fn results ->
+      for {result, done} <- Enum.with_index(results, 1) do
+        input.progress.(done, total, unit)
+        result
       end
+    end
 
-    for {result, done} <- Enum.with_index(results, 1) do
-      input.progress.(done, total, unit)
-      result
+    case items do
+      [] ->
+        []
+
+      [item] ->
+        done.([work.(item, prepare.(input))])
+
+      _ ->
+        workers = min(total, System.schedulers_online())
+
+        SdmapSdk.Parallel.with_workers(input, &done.(&1.(items, work)),
+          workers: workers,
+          prepare: prepare
+        )
     end
   end
 

@@ -27,7 +27,7 @@ defmodule SdmapSpring.Java do
   services.
   """
 
-  alias SdmapJavaFlow.{CallPlaces, Classes, Constraints}
+  alias SdmapJavaFlow.{CallPlaces, Classes, Constraints, Types}
   alias SdmapSdk.Element
 
   @configuration %{
@@ -68,6 +68,8 @@ defmodule SdmapSpring.Java do
     prefix: "",
     switches: %{},
     constraints: nil,
+    described: nil,
+    callers: %{},
     recoveries: %{},
     conditional: MapSet.new()
   ]
@@ -94,6 +96,9 @@ defmodule SdmapSpring.Java do
     (see `SdmapSpring.Aspects.switches/3`)
   * `constraints`: the validation rules of its types, for
     `SdmapSpring.Aspects` and `SdmapSpring.WebAspects`
+  * `described`: what `SdmapJavaFlow.Types` tells of its types
+    (`described/1`), or `nil`
+  * `callers`: the ids of the methods that call each method, by its id
   * `recoveries`: the `@Recover` methods of its types, by class
   * `conditional`: the names of the classes that are beans only under a
     condition (`SdmapSpring.Proxied`)
@@ -112,67 +117,133 @@ defmodule SdmapSpring.Java do
           prefix: String.t(),
           switches: %{atom() => SdmapSpring.Aspects.reach() | nil},
           constraints: Constraints.t() | nil,
+          described: Types.t() | nil,
+          callers: %{SdmapSpec.Id.t() => [SdmapSpec.Id.t()]},
           recoveries: SdmapSpring.Recovery.index(),
           conditional: MapSet.t(String.t())
         }
 
-  @doc """
-  Indexes the elements below `artifact`, from the elements of the map: its
-  own, those that the `sdmap` analyzer bundled below its libraries from
-  the maps of its modules, and those of the other `jar` sources of the
-  map, given by the ids of `sources`. Several artifacts
-  (`together/2`) can be indexed as one.
+  @typedoc """
+  What the indexes of all artifacts have in common (`base/2`): the elements by
+  source and by parent, the classes of the `jar` sources sorted by name (of
+  several with one name the first), the names that several of them have
+  (`copied`), and the index without an artifact.
   """
-  @spec index(Element.t() | [Element.t(), ...], [Element.t()], [String.t()]) :: t()
-  def index(artifact, elements, sources \\ []) do
+  @type base :: %{
+          by_source: %{String.t() => [Element.t()]},
+          children: %{(SdmapSpec.Id.t() | nil) => [Element.t()]},
+          sources: MapSet.t(String.t()),
+          sorted: [Element.t()],
+          copied: MapSet.t(String.t()),
+          java: t()
+        }
+
+  @doc """
+  What `of/2` needs of the elements of the map, once for all artifacts: so
+  indexing them takes time by the size of the map, not by that times their
+  number. `sources` are the ids of its `jar` sources.
+  """
+  @spec base([Element.t()], [String.t()]) :: base()
+  def base(elements, sources \\ []) do
+    by_source = Enum.group_by(elements, & &1.source)
+
+    # The elements of the `jar` sources, first source by id first.
+    all = for id <- Enum.sort(sources), e <- Map.get(by_source, id, []), do: e
+    {types, copied} = Enum.reduce(all, {%{}, MapSet.new()}, &type/2)
+    none = %__MODULE__{artifact: nil, classes: %{}, types: types, methods_of: %{}, by_id: %{}}
+    java = with_methods(none, all)
+
+    %{
+      by_source: by_source,
+      children: Enum.group_by(elements, & &1.parent),
+      sources: MapSet.new(sources),
+      sorted: types |> Map.values() |> Enum.sort_by(& &1.key),
+      copied: copied,
+      java: %{java | recoveries: SdmapSpring.Recovery.index(java)}
+    }
+  end
+
+  defp type(%{type: "unit", key: key}, {types, copied}) when is_map_key(types, key),
+    do: {types, MapSet.put(copied, key)}
+
+  defp type(%{type: "unit"} = e, {types, copied}), do: {Map.put(types, e.key, e), copied}
+  defp type(_element, acc), do: acc
+
+  defp with_methods(java, elements) do
+    methods =
+      elements |> Enum.filter(&(&1.type == "function")) |> SdmapJavaFlow.Classes.index_methods()
+
+    %{
+      java
+      | methods_of: Map.merge(java.methods_of, methods.methods_of),
+        method_by_key: Map.merge(java.method_by_key, methods.method_by_key)
+    }
+  end
+
+  @doc """
+  The rules and the descriptions of the types of a `base/2`, which every artifact
+  shares that sees the same types.
+  """
+  @spec described(base()) :: base()
+  def described(base), do: %{base | java: describe(base.java)}
+
+  @doc """
+  The index of an artifact, or of several as one (`together/2`): its own
+  elements, those that the `sdmap` analyzer bundled below its libraries from the
+  maps of its modules, and those of the other `jar` sources. An artifact that
+  shares no class name with another source sees the types as all do; for another
+  one, what depends on them is made again.
+  """
+  @spec of(base(), Element.t() | [Element.t(), ...]) :: t()
+  def of(base, artifact) do
     artifacts = List.wrap(artifact)
     mine = Enum.map(artifacts, & &1.source)
-    by_source = Enum.group_by(elements, & &1.source)
-    own = Enum.flat_map(mine, &Map.get(by_source, &1, []))
-    children = Enum.group_by(elements, & &1.parent)
+    own = Enum.flat_map(mine, &Map.get(base.by_source, &1, []))
 
     bundled =
       for one <- artifacts,
-          e <- descendants(one.id, children, []),
+          e <- descendants(one.id, base.children, []),
           e.source not in mine and Map.has_key?(e.attributes, "origin"),
-          do: e
-
-    # The elements of the other `jar` sources, first source by id first.
-    others =
-      for id <- Enum.sort(sources),
-          id not in mine,
-          e <- Map.get(by_source, id, []),
           do: e
 
     classes = for e <- own, e.type == "unit", into: %{}, do: {e.key, e}
     bundled_classes = for e <- bundled, e.type == "unit", into: %{}, do: {e.key, e}
     known = Map.merge(bundled_classes, classes)
 
-    other_classes =
-      for e <- others, e.type == "unit", not is_map_key(known, e.key), reduce: %{} do
-        acc -> Map.put_new(acc, e.key, e)
-      end
-
-    methods =
-      (own ++ bundled ++ others)
-      |> Enum.filter(&(&1.type == "function"))
-      |> SdmapJavaFlow.Classes.index_methods()
-
-    java = %__MODULE__{
-      artifact: hd(artifacts),
-      classes: classes,
-      types: Map.merge(other_classes, known),
-      others: other_classes |> Map.values() |> Enum.sort_by(& &1.key),
-      methods_of: methods.methods_of,
-      method_by_key: methods.method_by_key,
-      by_id: Map.new(own, &{&1.id, &1})
+    java = %{
+      base.java
+      | artifact: hd(artifacts),
+        classes: classes,
+        others: Enum.reject(base.sorted, &is_map_key(known, &1.key)),
+        by_id: Map.new(own, &{&1.id, &1})
     }
 
-    %{java | recoveries: SdmapSpring.Recovery.index(java)}
+    if bundled == [] and Enum.all?(mine, &(&1 in base.sources)) and
+         not Enum.any?(classes, fn {key, _} -> key in base.copied end) do
+      java
+    else
+      again(%{java | types: Map.merge(java.types, known)}, own ++ bundled)
+    end
   end
 
+  # The index with what depends on its types, which are other than those of `base/2`.
+  defp again(java, elements) do
+    java = with_methods(java, elements)
+    java = %{java | recoveries: SdmapSpring.Recovery.index(java)}
+    if java.described, do: describe(java), else: java
+  end
+
+  defp describe(java) do
+    types = Types.new(java)
+    %{java | described: types, constraints: Constraints.index(java, types)}
+  end
+
+  @doc "What `SdmapJavaFlow.Types` tells of the types, which `described/1` makes once."
+  @spec described_types(t()) :: Types.t()
+  def described_types(java), do: java.described || Types.new(java)
+
   @doc """
-  The artifacts in groups for `index/3`: one of all those whose classes, also the
+  The artifacts in groups for `of/2`: one of all those whose classes, also the
   bundled ones, any other artifact has with the same content if it has them, and
   each other one alone, as of several classes with one name each artifact runs its
   own.

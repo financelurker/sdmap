@@ -96,7 +96,7 @@ defmodule SdmapSpring.LibrariesTest do
           attributes: %{"kind" => "method", "access" => [], "annotations" => [@listener]}
         )
 
-      java = Java.index(artifact, [artifact, placed, handler, on])
+      java = Java.of(Java.base([artifact, placed, handler, on]), artifact)
       {java, Events.listeners(java, Java.classes(java))}
     end
 

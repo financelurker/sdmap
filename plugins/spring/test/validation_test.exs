@@ -99,8 +99,8 @@ defmodule SdmapSpring.ValidationTest do
       attributes: %{"layout" => layout}
     }
 
-    java = Java.index(artifact, List.flatten([artifact, libraries | elements]))
-    %{java | constraints: Constraints.index(java)}
+    java = Java.of(Java.base(List.flatten([artifact, libraries | elements])), artifact)
+    %{java | constraints: Constraints.index(java, SdmapJavaFlow.Types.new(java))}
   end
 
   # The code that checks, and the validation of objects by its name, with what

@@ -52,7 +52,8 @@ defmodule SdmapJavaFlow.ConstraintsTest do
 
   defp index(elements) do
     {functions, units} = elements |> List.flatten() |> Enum.split_with(&(&1.type == "function"))
-    units |> Classes.index(functions) |> Constraints.index()
+    java = Classes.index(units, functions)
+    Constraints.index(java, SdmapJavaFlow.Types.new(java))
   end
 
   defp names(checks),
