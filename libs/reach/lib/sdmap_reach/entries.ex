@@ -182,6 +182,7 @@ defmodule SdmapReach.Entries do
 
     ctx = %{
       index: index,
+      twins: twins(steps, index),
       reached:
         Map.filter(CallTargets.reached(targets), fn {{from, _to}, _ids} ->
           is_map_key(open, from) and is_map_key(behind, from)
@@ -217,24 +218,39 @@ defmodule SdmapReach.Entries do
 
     %{
       at: List.to_tuple(nodes),
-      steps: if(whole?, do: Enum.filter(nodes, &step?(&1, ctx)), else: []),
+      steps: if(whole?, do: Enum.filter(nodes, &step?(&1, m, ctx)), else: []),
       links: open
     }
   end
 
-  defp step?(%{"kind" => "write", "class" => class, "field" => name}, ctx),
+  defp step?(%{"kind" => "write", "class" => class, "field" => name}, _m, ctx),
     do: of_interest?(ctx, (Dispatch.field(ctx.index, class, name) || %{})["type"])
 
-  defp step?(%{"kind" => "return"}, _ctx), do: true
+  defp step?(%{"kind" => "return"}, _m, _ctx), do: true
 
-  defp step?(node, ctx) do
-    called = ctx.index.functions[node["method"]]
+  defp step?(node, m, ctx) do
+    called = function(node["method"], m, ctx)
 
     is_map_key(node, "handed") or
       (called != nil and
          (is_map_key(node, "lambda") or entered?(called, ctx) or
             (node["dispatch"] == true and is_map_key(ctx.index.implementations, called.id))))
   end
+
+  # By caller and key the methods that calls run and the index does not have:
+  # where several sources have the same class, it knows the last of them.
+  defp twins(steps, index) do
+    for {from, to} <- steps,
+        m = index.by_id[to],
+        %{id: last} when last != to <- [index.functions[m.key]],
+        into: %{},
+        do: {{from, m.key}, m}
+  end
+
+  # The method that code of `m` names by its key.
+  defp function(key, m, ctx), do: ctx.twins[{m.id, key}] || ctx.index.functions[key]
+
+  defp own(target, m, ctx), do: Map.get(ctx.twins, {m.id, target.key}, target)
 
   defp below(index, %{attributes: %{"dispatch" => true}, to: to}),
     do: for(m <- Map.get(index.implementations, to, []), do: m.id)
@@ -426,7 +442,7 @@ defmodule SdmapReach.Entries do
   end
 
   defp node(%{"method" => key} = n, m, state, ctx) when is_map_key(ctx.index.functions, key) do
-    called = ctx.index.functions[key]
+    called = function(key, m, ctx)
 
     # What such a node hands on may all run.
     state = ran(state, {m.id, :handed}, n["handed"] || [])
@@ -541,8 +557,11 @@ defmodule SdmapReach.Entries do
     run = fn -> Dispatch.run_for(ctx.index, called, keys) end
 
     case known(state, {called.id, keys}, run) do
-      {[], state} -> dispatched(n, called, m, :any, state, ctx)
-      {found, state} -> {for({key, target} <- found, do: {target, by_key[key]}), state}
+      {[], state} ->
+        dispatched(n, called, m, :any, state, ctx)
+
+      {found, state} ->
+        {for({key, target} <- found, do: {own(target, m, ctx), by_key[key]}), state}
     end
   end
 
@@ -551,7 +570,7 @@ defmodule SdmapReach.Entries do
     targets =
       for key <- if(beans == [], do: [nil], else: beans),
           {class, target} <- Dispatch.targets(ctx.index, called, n, m, ctx.index.classes[key]),
-          do: {target, if(class, do: [{:class, class.key}], else: :any)}
+          do: {own(target, m, ctx), if(class, do: [{:class, class.key}], else: :any)}
 
     if targets == [], do: [{called, :any}], else: targets
   end
@@ -623,7 +642,7 @@ defmodule SdmapReach.Entries do
         seen(%{"one_of" => values}, m, state, ctx, depth + 1)
 
       %{"kind" => "call", "method" => key} = n when is_map_key(ctx.index.functions, key) ->
-        {targets, state} = targets(n, ctx.index.functions[key], m, state, ctx, depth)
+        {targets, state} = targets(n, function(key, m, ctx), m, state, ctx, depth)
         results(targets, m, state, ctx)
 
       _ ->
