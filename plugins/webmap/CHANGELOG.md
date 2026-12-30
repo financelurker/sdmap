@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- One sees at every zoom level where the selection is: where it is too small to be drawn,
+  the smallest box drawn around it has a dashed blue frame, and the lines of its links
+  begin there. A link to an element too small to be drawn ends at the box around that.
 - A sequence diagram shows an asynchronous message as an open arrow without a reply, as
   nothing comes back to who sends it. Several listeners of one message stand in a frame
   `par one or each of, order not fixed`, no longer as alternatives.
