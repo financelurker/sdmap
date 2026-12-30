@@ -312,9 +312,13 @@ defmodule SdmapCli.Growth.Apps do
              import java.util.concurrent.*;
              #{@service} public class Q#{i} implements Runnable {
                final BlockingQueue<Integer> queue = new LinkedBlockingQueue<>();
+               final reactor.core.publisher.Sinks.Many<Integer> sink =
+                 reactor.core.publisher.Sinks.many().multicast().onBackpressureBuffer();
                final S#{i} service;
                public Q#{i}(S#{i} s) { service = s; new Thread(this).start(); }
                public void put(int x) { queue.add(x); }
+               public void listen() { sink.asFlux().doOnNext(service::run).subscribe(this::put); }
+               public void send(Q#{i} other) { other.queue.add(1); other.sink.tryEmitNext(1); }
                public void run() {
                  service.run(0);
                  try { while (true) service.run(queue.take()); } catch (InterruptedException e) { }
@@ -799,6 +803,15 @@ defmodule SdmapCli.Growth.Apps do
       [
         annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
         annotation("#{@spring}.core.annotation.Order", "int value();"),
+        {"reactor.core.publisher.Sinks",
+         "public abstract class Sinks { public static ManySpec many() { return null; } " <>
+           "public interface ManySpec { MulticastSpec multicast(); } " <>
+           "public interface MulticastSpec { <T> Many<T> onBackpressureBuffer(); } " <>
+           "public interface Many<T> { Object tryEmitNext(T t); Flux<T> asFlux(); } }"},
+        {"reactor.core.publisher.Flux",
+         "public abstract class Flux<T> { " <>
+           "public final Flux<T> doOnNext(java.util.function.Consumer<? super T> c) { return null; } " <>
+           "public final void subscribe(java.util.function.Consumer<? super T> c) {} }"},
         {"#{@spring}.web.util.UriBuilder",
          "public interface UriBuilder { UriBuilder path(String p); java.net.URI build(Object... v); }"},
         {"#{@spring}.web.client.RestClient",

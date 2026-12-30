@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `java_queue` finds the sinks of Reactor (technology `reactor`): what `tryEmitNext` leads to.
 - Analyzer `java_http`: the requests of the JDK's own clients (`HttpClient.send` and
   `sendAsync`, `URL.openStream`, `HttpURLConnection`), linked to the service that answers them.
 - Analyzer `java_kafka`: the topics that code sends to and listens on with Kafka's own
@@ -101,6 +102,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- What is put into a queue in the field of another object leads on to the code that takes it.
 - Code in a JAR that an application bundles uses the application's configuration files:
   for the paths of files, the topics and cluster of Kafka, and the name of a program.
 - Options of a command come from its super classes and mixins at any depth.

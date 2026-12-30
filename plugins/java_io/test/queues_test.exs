@@ -117,10 +117,54 @@ defmodule SdmapJavaIo.QueuesTest do
     assert named(context, "Kinds.polled", "uses") == %{}
   end
 
+  test "a queue in the field of another object is that of its class", context do
+    # `Sinker` has a field `jobs`, too, which only it uses.
+    assert uses(context, "Sinking.jobs") == [
+             {"listens", "Sinking#work", :sure},
+             {"publishes", "Sinker#job", :sure}
+           ]
+  end
+
+  test "who gets the elements of a sink", context do
+    # The only function of a chain listens itself, and before `tryEmitNext` returns.
+    assert uses(context, "Sinking.one") == [
+             {"listens", "Sinking#first", :sure},
+             {"publishes", "Sinker#one", :sure}
+           ]
+
+    assert synchronous?(context, "Sinking.one")
+
+    # Of several, the method that builds the chain knows their order. What else it does
+    # belongs to no element.
+    assert [{"listens", "Sinking#start", :sure} | _] = uses(context, "Sinking.chain")
+
+    assert named(context, "Sinking.chain", "calls") == %{
+             "Sinking#start" => ["Sinking#first", "Sinking#lambda$start$0"]
+           }
+
+    assert named(context, "Sinking.chain", "uses") == %{"Sinking#start" => []}
+    assert synchronous?(context, "Sinking.chain")
+
+    # `publishOn` hands it to another thread.
+    assert [{"listens", "Sinking#first", :sure} | _] = uses(context, "Sinking.late")
+    refute synchronous?(context, "Sinking.late")
+
+    # No one subscribes, or it is not known who does.
+    assert uses(context, "Sinking.cold") == [{"publishes", "Sinker#others", :sure}]
+    assert [{"listens", "Sinking#first", :possible} | _] = uses(context, "Sinking.given")
+  end
+
+  defp synchronous?(%{input: input, c: c}, sink) do
+    by_id = by_id(input, c)
+    [link] = for %{type: "listens"} = l <- c.links, by_id[l.to].name == sink, do: l
+    link.attributes["synchronous"] == true
+  end
+
   test "a pool, a queue of one method or thread, and tasks are no hand-over", %{c: c} do
     assert c.elements |> Enum.map(& &1.name) |> Enum.sort() ==
              ~w(Asking.Job.back Asking.jobs Kinds.deque Kinds.drained Kinds.helped Kinds.inLambda) ++
-               ~w(Kinds.polled Queues.waiting Retrying.work Several.blue Several.red Several.shared)
+               ~w(Kinds.polled Queues.waiting Retrying.work Several.blue Several.red Several.shared Sinker.jobs) ++
+               ~w(Sinking.chain Sinking.cold Sinking.given Sinking.jobs Sinking.late Sinking.one)
   end
 
   test "the channel is that of the application, named after the field", %{c: c} do

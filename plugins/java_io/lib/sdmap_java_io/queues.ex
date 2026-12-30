@@ -20,6 +20,13 @@ defmodule SdmapJavaIo.Queues do
   thread does once before its loop is left out.
 
   Where too many queues are possible, the method gets the note `open_queue`.
+
+  A sink of Reactor, through which code hands elements to the functions of a
+  `Flux` or `Mono`, is a channel of the technology
+  [`reactor`](../../../../spec/docs/technologies/reactor.md):
+
+      sink.asFlux().subscribe(this::pack);   // pack listens on OrderController.sink
+      sink.tryEmitNext(order);               // publishes, and pack runs at once
   """
 
   @behaviour SdmapSdk.Analyzer
@@ -42,7 +49,9 @@ defmodule SdmapJavaIo.Queues do
 
   @impl true
   def provides,
-    do: ["channel:queue", "function.diagnostics", "listens:queue", "publishes:queue"]
+    do:
+      for(kind <- ~w(channel listens publishes), of <- ~w(queue reactor), do: kind <> ":" <> of) ++
+        ["function.diagnostics"]
 
   @doc "Reads the methods, and what the other analyzers found that they use."
   @impl true
@@ -63,13 +72,16 @@ defmodule SdmapJavaIo.Queues do
 
   @impl true
   def analyze(input) do
-    {found, open, methods} = found(input)
-    publishes = publishes(found, methods)
+    {queues, sinks, open, methods} = found(input)
+    publishes = publishes(queues ++ sinks, methods)
+    links = publishes ++ input.links
 
     {:ok,
      %Contribution{
-       elements: Enum.map(found, &elem(&1, 0)),
-       links: publishes ++ listens(found, publishes ++ input.links, methods, input.elements),
+       elements: Enum.map(queues ++ sinks, &elem(&1, 0)),
+       links:
+         publishes ++
+           listens(queues, links, methods, input.elements) ++ subscribed(sinks, links, methods),
        enrichments: notes(open, methods)
      }}
   end
@@ -77,23 +89,26 @@ defmodule SdmapJavaIo.Queues do
   @doc "The `publishes` links to the queues, for what looks at the code before this analyzer."
   @spec publishes(SdmapSdk.Analyzer.Input.t()) :: [Link.t()]
   def publishes(input) do
-    {found, _open, methods} = found(input)
-    publishes(found, methods)
+    {queues, sinks, _open, methods} = found(input)
+    publishes(queues ++ sinks, methods)
   end
 
   # The channels with the uses of their queues, what is open, and the methods.
   defp found(input) do
     methods = for %{type: "function"} = m <- input.elements, do: m
     %{queues: queues, open: open} = Queues.find(methods, input.links)
-    methods = if queues ++ open == [], do: %{}, else: Map.new(methods, &{&1.id, &1})
-    homes = homes(queues, methods, input.elements)
+    sinks = Queues.sinks(methods, input.links)
+    used? = queues ++ sinks ++ open != []
+    methods = if used?, do: Map.new(methods, &{&1.id, &1}), else: %{}
+    homes = homes(queues ++ sinks, methods, input.elements)
 
-    found =
-      for queue <- queues,
+    channels = fn found, technology ->
+      for queue <- found,
           {{home, namespace}, uses} <- applications(queue, methods, homes),
-          do: {channel(queue.name, home, namespace), uses}
+          do: {channel(technology, queue.name, home, namespace), uses}
+    end
 
-    {found, open, methods}
+    {channels.(queues, "queue"), channels.(sinks, "reactor"), open, methods}
   end
 
   defp publishes(found, methods) do
@@ -131,6 +146,49 @@ defmodule SdmapJavaIo.Queues do
     end
   end
 
+  # The `listens` links to sinks: of the function, if it is the only one and gets
+  # each element, else of the method that builds the chain, for its functions alone.
+  defp subscribed(sinks, links, methods) do
+    builders =
+      for {_channel, uses} <- sinks, take <- uses.takes, into: %{}, do: {take.method, true}
+
+    links_of =
+      links
+      |> Enum.filter(&(is_map_key(builders, &1.from) and &1.type in ["calls" | @effects]))
+      |> Enum.group_by(& &1.from)
+
+    for {channel, uses} <- sinks, take <- uses.takes do
+      attributes = if take.sure, do: %{}, else: %{"heuristic" => true}
+
+      attributes =
+        if take.synchronous, do: Map.put(attributes, "synchronous", true), else: attributes
+
+      own = for l <- Map.get(links_of, take.method, []), l.to != channel.id, do: l
+
+      case {take.each, handed(take, own, methods)} do
+        {true, {[one], []}} ->
+          Link.new("listens", one, channel.id, attributes)
+
+        {_each, {calls, uses}} ->
+          named = %{"calls" => %{take.method => calls}, "uses" => %{take.method => uses}}
+          Link.new("listens", take.method, channel.id, Map.merge(attributes, named))
+      end
+    end
+  end
+
+  # The methods that the functions of a chain are, and the contracts that they use.
+  defp handed(take, links, methods) do
+    nodes = methods[take.method] |> nodes() |> List.to_tuple()
+    keys = for i <- take.functions, into: %{}, do: {elem(nodes, i)["method"], true}
+    {calls, uses} = Enum.split_with(links, &(&1.type == "calls"))
+    at = take.nodes ++ take.functions
+
+    calls = for l <- calls, is_map_key(methods, l.to), is_map_key(keys, methods[l.to].key), do: l
+    uses = for l <- uses, Enum.any?(l.attributes["nodes"] || [], &(&1 in at)), do: l
+    ids = fn links -> links |> Enum.map(& &1.to) |> Enum.uniq() |> Enum.sort() end
+    {ids.(calls), ids.(uses)}
+  end
+
   # ---- The applications that a queue belongs to ----
 
   # The applications of each source with a method that uses a queue.
@@ -164,14 +222,14 @@ defmodule SdmapJavaIo.Queues do
     if found == [], do: Enum.map(Enum.take(all, 1), &{&1, queue}), else: found
   end
 
-  defp channel(name, home, namespace) do
+  defp channel(technology, name, home, namespace) do
     shown = name |> String.split(".") |> List.last() |> ClassName.dotted()
 
-    Element.new("channel", home.source, Contract.key("queue", namespace, name),
+    Element.new("channel", home.source, Contract.key(technology, namespace, name),
       name: String.replace(shown, "#", "."),
       parent: home.id,
       layers: ["messaging"],
-      attributes: %{"contract" => Contract.attribute("message", "queue", namespace, name)}
+      attributes: %{"contract" => Contract.attribute("message", technology, namespace, name)}
     )
   end
 

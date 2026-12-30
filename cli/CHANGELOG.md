@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Queries and diagrams follow elements of a Reactor sink from `tryEmitNext` to the functions
+  that work with them.
 - The analyzer `java_http`: queries and diagrams follow requests of the JDK's own HTTP
   clients to the code that answers them.
 - The analyzer `java_kafka`: queries and diagrams follow messages of Kafka's own clients

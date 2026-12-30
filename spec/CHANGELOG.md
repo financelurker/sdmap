@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Technology `reactor`: sinks of Project Reactor in memory, through which code hands elements
+  to the functions of a `Flux` or `Mono`.
 - `SdmapSpec.Contract.http_namespace/1`: the service that the host of a URL names. `localhost`
   and the loopback addresses name none, because every program has its own.
 - `SdmapSpec.Rules.check/3` takes how to run the parts of the check, so that a caller

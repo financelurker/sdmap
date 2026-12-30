@@ -167,6 +167,53 @@ defmodule SdmapJavaFlow.QueuesTest do
     assert clients([method("p.A#<init>()V", given), run, next]) == made
   end
 
+  test "the work for sinks grows with the code" do
+    sinks = "reactor.core.publisher.Sinks"
+    flux = "reactor.core.publisher.Flux"
+    of = &%{"field" => &1, "of" => %{"this" => true}}
+    on = &%{"kind" => "call", "method" => &1, "on" => &2}
+
+    count = fn n ->
+      methods =
+        for i <- 1..n do
+          make =
+            call(
+              "#{sinks}$MulticastSpec#onBackpressureBuffer()L#{String.replace(sinks, ".", "/")}$Many;",
+              []
+            )
+
+          write = %{
+            "kind" => "write",
+            "class" => "p.C#{i}",
+            "field" => "s",
+            "value" => %{"node" => 0}
+          }
+
+          function = %{"kind" => "call", "lambda" => true, "method" => "p.C#{i}#next()V"}
+
+          [
+            method("p.C#{i}#<init>()V", [make, write]),
+            method("p.C#{i}#give()V", [on.("#{sinks}$Many#tryEmitNext(L)L", of.("s"))]),
+            method("p.C#{i}#take()V", [
+              on.("#{sinks}$Many#asFlux()L", of.("s")),
+              function,
+              Map.put(on.("#{flux}#subscribe(L)L", %{"node" => 0}), "from", [%{"node" => 1}])
+            ])
+          ]
+        end
+
+      methods = List.flatten(methods)
+
+      SdmapTest.CallCount.total([Queues, Enum, Map, List], fn ->
+        found = Queues.sinks(methods, [])
+        assert length(found) == n
+        assert Enum.all?(found, &match?(%{puts: [_], takes: [%{each: true, sure: true}]}, &1))
+      end)
+    end
+
+    assert count.(400) < 2.1 * count.(200)
+  end
+
   test "the work for clients grows with the code" do
     count = fn n ->
       methods =

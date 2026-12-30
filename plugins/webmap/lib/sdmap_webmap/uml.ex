@@ -1145,6 +1145,7 @@ defmodule SdmapWebmap.Uml do
       by_key:
         for(e <- Map.values(by_id), e.type in ["function", "unit"], into: %{}, do: {e.key, e}),
       numbers: numbers,
+      around: around(links, by_id, numbers),
       dispatches: dispatches,
       dispatch: dispatch,
       this: nil,
@@ -1508,8 +1509,9 @@ defmodule SdmapWebmap.Uml do
 
     handlers =
       for {h, possible} <- SdmapUml.Requests.handlers(links, env.requests),
-          Map.has_key?(env.numbers, h.id),
-          c <- call_json(h.id, env, beans),
+          id = shown(h.id, env),
+          c <- call_json(id, env, beans),
+          uniq: true,
           do: {c, possible}
 
     possible = Enum.map(handlers, &elem(&1, 1))
@@ -1536,6 +1538,23 @@ defmodule SdmapWebmap.Uml do
   defp call_json(to, env, beans) do
     class = class_number(env.by_id[to], env.numbers) || env.numbers[to]
     [with_bean([env.numbers[to], class], class, beans)]
+  end
+
+  # The method that the page shows for one: for a lambda, the method around it.
+  defp shown(id, env) do
+    if is_map_key(env.numbers, id),
+      do: id,
+      else: env.around[id] && shown(env.around[id], %{env | around: Map.delete(env.around, id)})
+  end
+
+  # The methods that make the lambdas that the page does not show.
+  defp around(links, by_id, numbers) do
+    for %{type: "calls", from: from, to: to} <- links,
+        not is_map_key(numbers, to),
+        %{attributes: attributes} <- [by_id[to]],
+        "synthetic" in Map.get(attributes, "access", []),
+        into: %{},
+        do: {to, from}
   end
 
   # Where one of the handlers may not get the request; with none in the map,
