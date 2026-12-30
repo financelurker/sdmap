@@ -164,7 +164,7 @@ defmodule SdmapWebmap.Uml do
     # are not in the view, but in the full map.
     by_id = full_elements |> Map.new(&{&1.id, &1}) |> Map.merge(in_view)
 
-    # Nor do the calls and the effects of methods.
+    # What the calls run and the methods do; the diagrams wait for it.
     code = beside(input.shared, fn -> code(by_id, others.full) end)
 
     # Nor do the structures: which of them are shown is known later.
@@ -175,7 +175,12 @@ defmodule SdmapWebmap.Uml do
         {env, made_structures(keys, env, input.shared)}
       end)
 
-    roots = SdmapUml.diagrams(input.elements, input.links, others.full)
+    context = SdmapUml.Build.context(full_elements, full_links)
+    requests = SdmapUml.Requests.index(Map.values(by_id), full_links)
+    dispatches = SdmapUml.Sequence.dispatches(full_elements, full_links, targets)
+    code = code.()
+    uses = Map.put(code.uses, :interceptors, code.aspects)
+    roots = SdmapUml.diagrams(input.elements, input.links, {context, uses})
 
     layout = Layout.layout(roots)
     mermaid = roots |> SdmapUml.mermaid() |> Map.new(&{&1.node, &1.text})
@@ -224,11 +229,9 @@ defmodule SdmapWebmap.Uml do
 
     structure_numbers = structure_numbers(structures, shown)
     used = Structures.used(structures, env)
-    requests = SdmapUml.Requests.index(Map.values(by_id), full_links)
     step.(3)
 
-    %{dispatch: dispatch, variants: variants, aspects: aspects, proceeds: proceeds} =
-      code = code.()
+    %{dispatch: dispatch, variants: variants, aspects: aspects, proceeds: proceeds} = code
 
     lineage = lineage.()
     lifecycle = lifecycle(numbers, by_id, full_links)
@@ -239,7 +242,7 @@ defmodule SdmapWebmap.Uml do
         by_id,
         numbers,
         beans,
-        {SdmapUml.Sequence.dispatches(full_elements, full_links, targets), dispatch, variants},
+        {dispatches, dispatch, variants},
         {builders, requests},
         {aspects, proceeds, code.effects, structure_numbers},
         input.shared
@@ -500,32 +503,23 @@ defmodule SdmapWebmap.Uml do
     {SdmapUml.Structure.with_parts(resolve, parts), Structures.refs(parts)}
   end
 
-  # What the calls of the map run, what intercepts them, and what each method
-  # reads and writes.
-  defp code(by_id, {_elements, full_links, targets}) do
+  # What the calls of the map run, what intercepts them, what each method reads and
+  # writes, and what the diagrams of components show of that (`uses`).
+  defp code(by_id, {_elements, links, targets}) do
     elements = Map.values(by_id)
-    dispatch = CallTargets.index(targets, elements)
+    facts = SdmapUml.Effects.facts(elements, links, by_id, targets)
+    outside = Activity.outside(facts.leaving, links, by_id)
+    used = SdmapUml.Build.own_uses(facts.leaving, links, by_id)
+    [effects, uses] = SdmapUml.Effects.reached(facts, links, by_id, [outside, used])
 
-    code = %{
-      by_id: by_id,
-      dispatch: dispatch,
+    %{
+      dispatch: CallTargets.index(targets, elements),
       variants: CallTargets.variants(targets, by_id),
-      aspects: Activity.Aspects.index(full_links, by_id, CallTargets.object(targets, by_id)),
-      proceeds: SdmapUml.Sequence.proceeds(elements, full_links)
+      aspects: Activity.Aspects.index(facts.interceptors, links, by_id),
+      proceeds: facts.proceeds,
+      effects: Activity.effects(outside, effects, links, by_id),
+      uses: uses
     }
-
-    effects =
-      Activity.effects(
-        full_links,
-        by_id,
-        dispatch.implementations,
-        CallTargets.reached(targets),
-        &intercepted(&1, &2, code),
-        code.proceeds,
-        CallTargets.certain(targets)
-      )
-
-    code |> Map.delete(:by_id) |> Map.put(:effects, effects)
   end
 
   # What structures read, but for the numbers of the elements shown.
@@ -1867,10 +1861,6 @@ defmodule SdmapWebmap.Uml do
 
   defp with_signature(json, _element, _structures), do: json
 
-  # What a call runs, if something intercepts it (see `Activity.effects/6`).
-  defp intercepted(from, to, ctx),
-    do: SdmapUml.Interceptors.running(ctx.aspects, to, parent(to, ctx), ctx.by_id[from])
-
   # What its sequence diagram shows beside the calls of a method (see
   # `place_json/3`): `aspects` has `own`, what runs round the whole flow, and
   # `calls`, `[method, items, also, mark]` for each method it calls with any (those
@@ -1924,13 +1914,6 @@ defmodule SdmapWebmap.Uml do
         effects = row_effects(env.ids[n], Map.get(runs, n, :always), env),
         effects != [],
         do: [n, effects]
-  end
-
-  defp parent(id, ctx) do
-    case ctx.by_id[id] do
-      %SdmapSdk.Element{parent: parent} -> parent
-      _ -> nil
-    end
   end
 
   defp with_entries(json, []), do: json

@@ -153,20 +153,26 @@ defmodule SdmapReach.Effects do
           entered: %{String.t() => %{key() => {[term()], possible :: [term()]}}},
           reading: MapSet.t({String.t(), String.t()})
         }
-  def reached(own, links, by_id, follow \\ %{})
+  def reached(own, links, by_id, follow \\ %{}),
+    do: [own] |> reached_each(links, by_id, follow) |> hd()
 
-  def reached([], _links, _by_id, _follow),
-    do: %{by_method: %{}, entered: %{}, reading: MapSet.new()}
-
-  def reached(own, links, by_id, follow) do
+  @doc """
+  `reached/4` of each of several lists of effects, such as those that two
+  outputs tell apart in different ways: what runs what is found once for all.
+  `reading` is the same in each, with the calls that any of the lists has a
+  write for.
+  """
+  @spec reached_each([[own()]], [Link.t()], %{String.t() => Element.t()}, follow()) :: [
+          %{by_method: map(), entered: map(), reading: MapSet.t({String.t(), String.t()})}
+        ]
+  def reached_each(owns, links, by_id, follow) do
     implementations = Map.get(follow, :implementations, %{})
     sides = sides(links, Map.get(follow, :sides, %{}))
     losable? = &SdmapReach.losable?(&1, by_id[&1.to])
-    calls_reading = reading(own, losable?, links, by_id, follow)
+    calls_reading = reading(owns, losable?, links, by_id, follow)
     reading = MapSet.new(calls_reading, &elem(&1, 1))
     read = &if(&1 in reading, do: [{:reading, &1}], else: [])
     at = &(sides.(&1, &2) ++ read.(&1))
-    direct = direct(own, at)
     callbacks = run(Map.get(follow, :callbacks, []), at, losable?)
 
     edges =
@@ -178,56 +184,67 @@ defmodule SdmapReach.Effects do
       |> Enum.concat(provided(by_id, links))
 
     with_own = with_own(edges)
-    direct = with_own.(direct)
+    directs = for own <- owns, do: own |> direct(at) |> with_own.()
 
     # Only the methods that reach one with effects matter.
     callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
-    relevant = Origins.leading(Map.keys(direct), callers)
+    relevant = Origins.leading(Enum.flat_map(directs, &Map.keys/1), callers)
     edges = for {f, t, _} = e <- edges, is_map_key(relevant, f), is_map_key(relevant, t), do: e
 
     stored = &if(losable?.(&2), do: sides.(&1, &2), else: at.(&1, &2))
 
-    sure = %{
-      direct:
-        with_own.(direct(for({_, _, l} = o <- own, SdmapReach.runs(l) == :always, do: o), stored)),
-      next: next(for {_, _, true} = e <- edges, do: e)
-    }
+    sure = fn own -> Enum.filter(own, &(SdmapReach.runs(elem(&1, 2)) == :always)) end
+    sure_directs = for own <- owns, do: own |> sure.() |> direct(stored) |> with_own.()
 
-    all = %{direct: direct, next: next(edges)}
+    next = next(edges)
+    sure_next = next(for {_, _, true} = e <- edges, do: e)
     always = Enum.group_by(callbacks, &elem(&1, 0), &elem(&1, 1))
     serving = Entries.by_method(links, by_id, implementations)
     one = one_named(serving, links, follow)
 
     entered =
-      for {method, graph} <- serving |> by_way_of(edges) |> Entries.behind(all.next, always),
-          into: %{} do
-        named = one[method]
+      for {method, graph} <- serving |> by_way_of(edges) |> Entries.behind(next, always),
+          do: {method, entered(graph, one[method], sure_next, directs, sure_directs)}
 
-        surely = fn {id, to} ->
-          known = MapSet.new(Map.get(sure.next, id, []))
-          {id, Enum.filter(to, &(&1 in known or {called(id), called(&1)} in named))}
-        end
-
-        found = closure(graph, Map.take(direct, Map.keys(graph)))
-        certain = closure(Map.new(graph, surely), Map.take(sure.direct, Map.keys(graph)))
-
-        {method,
-         Map.new(graph, fn {id, _to} ->
-           reached = Map.get(found, id, [])
-           {id, {reached, :ordsets.subtract(reached, Map.get(certain, id, []))}}
-         end)}
-      end
-
-    certain = closure(sure.next, sure.direct)
-
-    by_method =
-      Map.new(closure(all.next, direct), fn {id, all} ->
-        possible = :ordsets.subtract(all, Map.get(certain, id, []))
-        {id, {:ordsets.intersection(direct_of(direct, id), all), all, possible}}
-      end)
-
-    %{by_method: by_method, entered: entered, reading: calls_reading}
+    [directs, closures(next, directs), closures(sure_next, sure_directs)]
+    |> Enum.zip()
+    |> Enum.with_index(fn {direct, found, certain}, i ->
+      %{
+        by_method: by_method(direct, found, certain),
+        entered: Map.new(entered, fn {method, each} -> {method, Enum.at(each, i)} end),
+        reading: calls_reading
+      }
+    end)
   end
+
+  defp by_method(direct, found, certain) do
+    Map.new(found, fn {id, all} ->
+      {id, {:ordsets.intersection(direct_of(direct, id), all), all, possible(all, certain, id)}}
+    end)
+  end
+
+  # What each method of the `graph` behind one that runs for entries alone reaches for
+  # them, of each of the lists of effects; `named` are the calls whose target these name.
+  defp entered(graph, named, sure_next, directs, sure_directs) do
+    surely = fn {id, to} ->
+      known = MapSet.new(Map.get(sure_next, id, []))
+      {id, Enum.filter(to, &(&1 in known or {called(id), called(&1)} in named))}
+    end
+
+    ids = Map.keys(graph)
+    behind = &Enum.map(&1, fn direct -> Map.take(direct, ids) end)
+    found = closures(graph, behind.(directs))
+    certain = graph |> Map.new(surely) |> closures(behind.(sure_directs))
+
+    for {found, certain} <- Enum.zip(found, certain) do
+      Map.new(ids, fn id ->
+        all = Map.get(found, id, [])
+        {id, {all, possible(all, certain, id)}}
+      end)
+    end
+  end
+
+  defp possible(all, certain, id), do: :ordsets.subtract(all, Map.get(certain, id, []))
 
   defp next(edges) do
     edges
@@ -263,7 +280,8 @@ defmodule SdmapReach.Effects do
 
   @doc """
   The effects that a chain in an application does not have, for each
-  application that shares code with others.
+  application that shares code with others, of each of several lists of
+  effects.
 
   Code that several applications share is in the map once and has the
   effects of each of them. A chain is in one application (rule 9 of
@@ -272,20 +290,23 @@ defmodule SdmapReach.Effects do
   (`SdmapReach.others/2`), but not those that a contract of its own has too, such
   as a message both carry.
   """
-  @spec elsewhere([own()], [Link.t()], %{String.t() => Element.t()}) ::
-          %{String.t() => MapSet.t()}
-  def elsewhere(own, links, by_id) do
+  @spec elsewhere([[own()]], [Link.t()], %{String.t() => Element.t()}) ::
+          [%{String.t() => MapSet.t()}]
+  def elsewhere(owns, links, by_id) do
     case SdmapReach.homes(links, &by_id[&1]) do
-      [] -> %{}
-      homes -> elsewhere(own, links, by_id, homes)
+      [] ->
+        Enum.map(owns, fn _own -> %{} end)
+
+      homes ->
+        steps =
+          for(l <- links, target = by_id[l.to], do: {l, target})
+          |> Enum.group_by(fn {l, _target} -> l.from end)
+
+        Enum.map(owns, &elsewhere(&1, steps, by_id, homes))
     end
   end
 
-  defp elsewhere(own, links, by_id, homes) do
-    steps =
-      for(l <- links, target = by_id[l.to], do: {l, target})
-      |> Enum.group_by(fn {l, _target} -> l.from end)
-
+  defp elsewhere(own, steps, by_id, homes) do
     {there, here} =
       for {_from, e, l} <- own,
           %Element{source: source} = contract <- [by_id[l.to]],
@@ -345,8 +366,9 @@ defmodule SdmapReach.Effects do
   end
 
   # The calls in a transaction that only reads that lead to a method whose writes it may lose.
-  defp reading(own, losable?, links, by_id, follow) do
-    writing = for {from, _, link} <- own, losable?.(link), into: MapSet.new(), do: from
+  defp reading(owns, losable?, links, by_id, follow) do
+    writing =
+      for own <- owns, {from, _, link} <- own, losable?.(link), into: MapSet.new(), do: from
 
     for %{type: "calls"} = l <- links,
         SdmapReach.unstored?(l),
@@ -487,13 +509,16 @@ defmodule SdmapReach.Effects do
     end)
   end
 
-  # The union of the sets of the nodes that each node leads to, itself
-  # included. Nodes whose union is empty are left out.
-  defp closure(next, sets) do
-    from = Enum.sort(Map.keys(Map.merge(next, sets)))
+  # For each map of sets, the union of those of the nodes that each node leads to,
+  # itself included. Nodes whose union is empty are left out.
+  defp closures(next, several) do
+    from = [next | several] |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
+    groups = CalleesFirst.order(from, next)
 
-    for {group, _circle?} <- CalleesFirst.order(from, next), reduce: %{} do
-      found -> together(group, next, sets, found)
+    for sets <- several do
+      for {group, _circle?} <- groups, reduce: %{} do
+        found -> together(group, next, sets, found)
+      end
     end
   end
 

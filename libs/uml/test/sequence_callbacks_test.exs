@@ -148,7 +148,7 @@ defmodule SdmapUml.SequenceCallbacksTest do
   test "the callbacks of an access run with the method that accesses" do
     {elements, links, save} = shop()
     by_id = Map.new(elements, &{&1.id, &1})
-    runs = SdmapUml.Effects.runs(links, by_id, %{})
+    runs = SdmapUml.Effects.runs(links, by_id, %{}, Aspects.callbacks(by_id, links))
 
     assert [{from, %{type: "writes"}, "check()"}, {from, _, "created()"}, {from, _, "Envers"}] =
              for({m, link, {code, _}} <- runs.callbacks, do: {m, link, by_id[code].name})

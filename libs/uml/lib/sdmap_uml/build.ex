@@ -157,10 +157,30 @@ defmodule SdmapUml.Build do
   # The realization links that make a method an entry of its bean.
   @entry_links ["exposes", "handles", "listens"]
 
-  @typedoc "The elements and links of a map, and what its calls run."
+  @typedoc """
+  The elements and links of a map, and what its calls run if the caller has it; or its
+  `context/2`, and what its methods use (`t:uses/0`).
+  """
   @type full ::
           {[SdmapSdk.Element.t()], [SdmapSdk.Link.t()]}
           | {[SdmapSdk.Element.t()], [SdmapSdk.Link.t()], CallTargets.t() | nil}
+          | {context(), uses()}
+
+  @typedoc "What `context/2` reads of a map."
+  @opaque context :: map()
+
+  @typedoc """
+  What the methods of a map use (`own_uses/3`, as `SdmapUml.Effects.reached/5`
+  finds it), with what intercepts them.
+  """
+  @type uses :: %{
+          optional(atom()) => term(),
+          by_method: map(),
+          entered: map(),
+          elsewhere: map(),
+          all: tuple(),
+          interceptors: Interceptors.t()
+        }
 
   @doc """
   The UML root nodes of the map: one per root element, sorted by name and
@@ -602,11 +622,24 @@ defmodule SdmapUml.Build do
 
   # The full map, indexed: what representers take their contents from.
   defp full_context(nil), do: nil
-
-  defp full_context({elements, links}),
-    do: full_context({elements, links, nil})
+  defp full_context({%{} = context, uses}), do: Map.put(context, :effects, uses)
+  defp full_context({elements, links}), do: full_context({elements, links, nil})
 
   defp full_context({elements, links, targets}) do
+    context = context(elements, links)
+    targets = targets || CallTargets.find(elements, links)
+    facts = Effects.facts(elements, links, context.by_id, targets)
+    own = own_uses(facts.leaving, links, context.by_id)
+    [uses] = Effects.reached(facts, links, context.by_id, [own])
+    full_context({context, Map.put(uses, :interceptors, facts.interceptors)})
+  end
+
+  @doc """
+  What `build/3` reads of the full map but for what its methods use, for a caller
+  that finds the latter beside it.
+  """
+  @spec context([SdmapSdk.Element.t()], [SdmapSdk.Link.t()]) :: context()
+  def context(elements, links) do
     by_id = Map.new(elements, &{&1.id, &1})
 
     uses =
@@ -621,7 +654,6 @@ defmodule SdmapUml.Build do
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Map.new(fn {m, list} -> {m, list |> Enum.uniq() |> Enum.sort()} end)
 
-    targets = targets || CallTargets.find(elements, links)
     pairs = fn type -> for l <- links, l.type == type, do: {l.from, l.to} end
 
     # Contracts realized by each method: operations it serves or requests,
@@ -655,7 +687,6 @@ defmodule SdmapUml.Build do
       # value keeps its place among the public operations.
       offered: realized_by.(@entry_links),
       uses: uses,
-      effects: effects(elements, links, by_id, targets),
       carries: carried(links, by_id),
       same: same_channels(elements),
       same_operations: same_operations(elements),
@@ -664,22 +695,28 @@ defmodule SdmapUml.Build do
     }
   end
 
-  # What the methods reach of the contracts that they do not offer, as
-  # `SdmapReach.Effects` finds it: each effect is a number in `all`, which says
-  # the class of a method that uses a contract, the type of the link and the contract.
-  defp effects(elements, links, by_id, targets) do
-    Effects.reached(elements, links, by_id, targets, &own_uses(links, by_id, &1))
-  end
-
-  # A class that a method is in, and what it uses there.
-  defp own_uses(links, by_id, runs_for) do
+  @doc """
+  What the methods themselves use of the contracts that they do not offer, for
+  `SdmapUml.Effects.reached/5`, of the links by which code leaves the application
+  (`leaving`, see `t:SdmapUml.Effects.facts/0`) and the others: the class of the
+  method, the type of the link and the contract.
+  """
+  @spec own_uses(
+          [{String.t(), SdmapSdk.Link.t()}],
+          [SdmapSdk.Link.t()],
+          %{String.t() => SdmapSdk.Element.t()}
+        ) :: Effects.own()
+  def own_uses(leaving, links, by_id) do
     others = Map.keys(SdmapSpec.Contract.realization_links()) -- @entry_links
 
-    for {from, %{to: to} = l} <-
-          Reached.leaving(links, by_id, runs_for) ++
-            for(l <- links, l.type in others, not Reached.leaves?(l, by_id), do: {l.from, l}),
-        is_map_key(by_id, from) and is_map_key(by_id, to) and not api?(by_id[to]),
-        do: {from, {by_id[from].parent, l.type, to}, l}
+    rest = for l <- links, l.type in others, not Reached.leaves?(l, by_id), do: {l.from, l}
+
+    for(
+      {from, %{to: to} = l} <- leaving ++ rest,
+      is_map_key(by_id, from) and is_map_key(by_id, to) and not api?(by_id[to]),
+      do: {from, {by_id[from].parent, l.type, to}, l}
+    )
+    |> Effects.own()
   end
 
   # The messages each operation carries, as `data_type` elements of the
@@ -834,7 +871,7 @@ defmodule SdmapUml.Build do
   end
 
   # The contracts a behaviour uses (see `SdmapUml.Use`): those of its own
-  # realization links, then those that it reaches (`effects/4`), of what
+  # realization links, then those that it reaches (`own_uses/3`), of what
   # intercepts it too (`ahead`), except what starts the methods there; a contract
   # reached only through methods of other classes is `deep`, one reached
   # through a method of the same class (such as a private helper) is the

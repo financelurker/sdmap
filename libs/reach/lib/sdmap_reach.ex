@@ -247,7 +247,25 @@ defmodule SdmapReach do
   """
   @spec homes([Link.t()], (String.t() -> Element.t() | nil)) :: [String.t()]
   def homes(links, element) do
-    for(l <- links, c = element.(l.to), key = copy(l, c), do: {{l.from, key}, c.source})
+    # Only code that leads to contracts of several sources can use copies.
+    {_source, several} =
+      for %Link{from: from, to: to} <- links,
+          %Element{attributes: %{"contract" => _}, source: source} <- [element.(to)],
+          reduce: {%{}, %{}} do
+        {first, several} ->
+          case first do
+            %{^from => ^source} -> {first, several}
+            %{^from => _other} -> {first, Map.put(several, from, true)}
+            _ -> {Map.put(first, from, source), several}
+          end
+      end
+
+    for(
+      %Link{from: from} = l when is_map_key(several, from) <- links,
+      c = element.(l.to),
+      key = copy(l, c),
+      do: {{from, key}, c.source}
+    )
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Enum.flat_map(fn {_use, sources} -> several(Enum.uniq(sources)) end)
     |> Enum.uniq()

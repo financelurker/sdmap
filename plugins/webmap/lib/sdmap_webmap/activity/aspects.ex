@@ -38,7 +38,7 @@ defmodule SdmapWebmap.Activity.Aspects do
   @typedoc """
   What intercepts methods and contracts, by element id, and for the steps of code
   round a call the `effects` by method and the calls in `reading`
-  (`SdmapWebmap.Activity.effects/6`).
+  (`SdmapWebmap.Activity.effects/4`).
   """
   @type t :: %{
           optional(:effects) => %{term() => term()},
@@ -69,17 +69,15 @@ defmodule SdmapWebmap.Activity.Aspects do
   @leaving ~w(requests publishes)
 
   @doc """
-  What intercepts each method and contract of the map. `object` gives the
-  object that a method calls another on (`SdmapReach.Passing.lookup/2`).
+  What intercepts each method and contract of the map (`index`, see
+  `SdmapUml.Interceptors.new/3`), with what only the page shows.
   """
   @spec index(
+          Interceptors.t(),
           [SdmapSdk.Link.t()],
-          %{String.t() => SdmapSdk.Element.t()},
-          (String.t(), String.t() -> SdmapReach.Passing.at())
+          %{String.t() => SdmapSdk.Element.t()}
         ) :: t()
-  def index(links, by_id, object \\ fn _from, _to -> nil end) do
-    index = Interceptors.new(links, by_id, object)
-
+  def index(index, links, by_id) do
     if index.elements == %{} do
       Map.merge(index, %{leaving: %{}, intercepted: %{}, provided: %{}, possible: MapSet.new()})
     else
@@ -92,7 +90,7 @@ defmodule SdmapWebmap.Activity.Aspects do
     end
   end
 
-  @doc "The index with what `SdmapWebmap.Activity.effects/6` found."
+  @doc "The index with what `SdmapWebmap.Activity.effects/4` found."
   @spec with_effects(t(), %{by_method: map(), reading: map()}) :: t()
   def with_effects(index, effects),
     do: Map.merge(index, %{effects: effects.by_method, reading: effects.reading})

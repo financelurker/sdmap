@@ -85,7 +85,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
   @nothing {[:place], nil}
 
   test "a map without intercepts links has nothing at its methods", c do
-    index = Aspects.index([c.exposes], c.by_id)
+    index = SdmapWebmap.Facts.aspects([c.exposes], c.by_id)
 
     assert index == %{
              methods: %{},
@@ -114,7 +114,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
         settings: %{"transaction" => %{"propagation" => "requires_new"}}
       )
 
-    index = Aspects.index([tx], c.by_id)
+    index = SdmapWebmap.Facts.aspects([tx], c.by_id)
     place = {[:place], "also: Transactions (propagation requires_new)"}
     assert Aspects.own(index, c.run.id) == place
     assert Aspects.own(index, c.helper.id) == place
@@ -135,7 +135,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
         scope: %{"represented_by" => %{"framework" => "spring"}}
       )
 
-    index = Aspects.index([advice, Link.new("represents", bean.id, c.class.id)], by_id)
+    index =
+      SdmapWebmap.Facts.aspects([advice, Link.new("represents", bean.id, c.class.id)], by_id)
 
     # Service is a Spring bean, Filter is not.
     assert own(index, c.run.id) == {[{"Filter.doFilter", [:place]}], nil}
@@ -171,19 +172,19 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       )
     ]
 
-    index = Aspects.index(links, by_id)
+    index = SdmapWebmap.Facts.aspects(links, by_id)
 
     leaving = &(index |> Aspects.leaving(&1, &2) |> brief())
     assert leaving.(c.run.id, get.id) == {[{"Filter.doFilter", :before}], "also: Transactions"}
     assert leaving.(c.helper.id, get.id) == {[{"Filter.doFilter", :before}], nil}
     assert leaving.(c.run.id, c.operation.id) == {[], nil}
 
-    assert Aspects.index(Enum.reverse(links), by_id).leaving == index.leaving
+    assert SdmapWebmap.Facts.aspects(Enum.reverse(links), by_id).leaving == index.leaving
   end
 
   test "a proxy intercepts calls on other objects only", c do
     tx = Aspect.intercepts(c.tx, c.run.id, phase: "around", mechanism: "proxy")
-    index = Aspects.index([tx], c.by_id)
+    index = SdmapWebmap.Facts.aspects([tx], c.by_id)
 
     some = {{[:place], "also: Transactions"}, :always}
     assert Aspects.call(index, c.run.id, c.class.id, nil) == some
@@ -195,7 +196,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
            ]
 
     # On another object, the class of the caller does not matter.
-    on = fn object -> Aspects.index([tx], c.by_id, fn _from, _to -> object end) end
+    on = fn object -> SdmapWebmap.Facts.aspects([tx], c.by_id, fn _from, _to -> object end) end
     assert Aspects.call(on.(:outside), c.run.id, c.class.id, c.helper) == some
     assert Aspects.call(on.(:inside), c.run.id, c.class.id, c.filter) == {@nothing, :always}
 
@@ -203,7 +204,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
              {{[:place], "also: Transactions (possible)"}, :always}
 
     stop = put_in(tx.attributes["proceeds"], "never")
-    index = Aspects.index([stop], c.by_id)
+    index = SdmapWebmap.Facts.aspects([stop], c.by_id)
 
     assert Aspects.call(index, c.run.id, c.class.id, nil) ==
              {{[:place], "also: Transactions (never proceeds)"}, :never}
@@ -216,13 +217,16 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     scope = %{"objects" => ["com.shop.A"]}
     tx = Aspect.intercepts(c.tx, c.run.id, phase: "around", mechanism: "proxy", scope: scope)
 
-    index = Aspects.index([tx], c.by_id)
+    index = SdmapWebmap.Facts.aspects([tx], c.by_id)
 
     assert Aspects.own(index, c.run.id) ==
              {[:place], "also: Transactions (possible) (on objects of A)"}
 
     held = &{:outside, %{{c.run.id, c.tx} => &1}}
-    on = fn holds -> Aspects.index([tx], c.by_id, fn _from, _to -> held.(holds) end) end
+
+    on = fn holds ->
+      SdmapWebmap.Facts.aspects([tx], c.by_id, fn _from, _to -> held.(holds) end)
+    end
 
     assert Aspects.call(on.(:yes), c.run.id, c.class.id, c.filter) ==
              {{[:place], "also: Transactions (on objects of A)"}, :always}
@@ -243,12 +247,12 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       )
     ]
 
-    index = Aspects.index(links, c.by_id)
+    index = SdmapWebmap.Facts.aspects(links, c.by_id)
 
     assert own(index, c.run.id) == {[{"Filter.doFilter", [:place]}], "also: Transactions"}
 
     # The same, whatever the order of the links.
-    assert Aspects.own(Aspects.index(Enum.reverse(links), c.by_id), c.run.id) ==
+    assert Aspects.own(SdmapWebmap.Facts.aspects(Enum.reverse(links), c.by_id), c.run.id) ==
              Aspects.own(index, c.run.id)
   end
 
@@ -291,8 +295,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     inside = [{"Filter.preHandle", :before}, :place, {"Filter.afterCompletion", :after}]
     expected = {[{"Filter.doFilter", inside}], "also: Transactions"}
 
-    assert own(Aspects.index(links, by_id), c.run.id) == expected
-    assert own(Aspects.index(Enum.reverse(links), by_id), c.run.id) == expected
+    assert own(SdmapWebmap.Facts.aspects(links, by_id), c.run.id) == expected
+    assert own(SdmapWebmap.Facts.aspects(Enum.reverse(links), by_id), c.run.id) == expected
   end
 
   # Service.run writes the table orders through the life of an Order
@@ -325,15 +329,15 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       )
     ]
 
-    index = Aspects.index(links, by_id)
+    index = SdmapWebmap.Facts.aspects(links, by_id)
     call = Aspects.call(index, c.run.id, c.class.id, c.filter)
     assert brief(call) == {{[:place, {"Service.helper", :after}], nil}, :always}
     assert {{[:place, {:step, %{kind: "callbacks", on: ["on persist"]}}], nil}, :always} = call
     assert Aspects.call(index, bulk.id, c.class.id, c.filter) == {@nothing, :always}
-    assert Aspects.index(Enum.reverse(links), by_id) == index
+    assert SdmapWebmap.Facts.aspects(Enum.reverse(links), by_id) == index
 
     # What the callback writes is an effect of the call that runs it.
-    effects = SdmapWebmap.Activity.effects(links, by_id, %{})
+    effects = SdmapWebmap.Facts.effects(links, by_id)
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["order_log", "orders"]
     assert effects.by_method[c.run.id] == {[1], [0, 1], []}
@@ -359,12 +363,12 @@ defmodule SdmapWebmap.Activity.AspectsTest do
         )
       ]
 
-      index = Aspects.index(links, by_id)
+      index = SdmapWebmap.Facts.aspects(links, by_id)
       class = &by_id[&1].parent
 
       intercepted = &Interceptors.running(index, &2, class.(&2), by_id[&1])
 
-      SdmapWebmap.Activity.effects(links, by_id, %{}, %{}, intercepted)
+      SdmapWebmap.Facts.effects(links, by_id, %{}, %{}, intercepted: intercepted)
     end
 
     # log is effect 0, orders effect 1.
@@ -430,7 +434,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
     elements = Map.values(by_id)
     targets = SdmapReach.CallTargets.find(elements, links)
-    index = Aspects.index(links, by_id, SdmapReach.CallTargets.object(targets, by_id))
+    index = SdmapWebmap.Facts.aspects(links, by_id, SdmapReach.CallTargets.object(targets, by_id))
     class = &by_id[&1].parent
 
     intercepted = &Interceptors.running(index, &2, class.(&2), by_id[&1])
@@ -452,7 +456,11 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       files: %{filter.id => "f1"},
       aspects: index,
       dispatch: if(opts[:dispatch], do: SdmapReach.CallTargets.index(targets, elements)),
-      effects: SdmapWebmap.Activity.effects(links, by_id, %{}, %{}, intercepted, proceeds)
+      effects:
+        SdmapWebmap.Facts.effects(links, by_id, %{}, %{},
+          intercepted: intercepted,
+          proceeds: proceeds
+        )
     }
 
     activity = SdmapWebmap.Activity.build(caller, env, nil)
@@ -582,7 +590,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     by_id = Map.merge(c.by_id, %{filter.id => filter, helper.id => helper})
     link = Aspect.intercepts(filter.id, c.run.id, phase: "around", mechanism: "proxy")
 
-    assert Aspects.index([link], by_id).intercepted ==
+    assert SdmapWebmap.Facts.aspects([link], by_id).intercepted ==
              %{filter.id => {[c.run.id], 1}, helper.id => {[c.run.id], 1}}
   end
 
@@ -630,7 +638,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       Link.new("writes", envers.id, revinfo.id)
     ]
 
-    effects = SdmapWebmap.Activity.effects(links, by_id, %{})
+    effects = SdmapWebmap.Facts.effects(links, by_id)
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["orders", "orders_aud", "revinfo"]
     # Its own write and the audit of orders, then REVINFO through Envers.
@@ -669,7 +677,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
           )
         end
 
-    index = Aspects.index(links, by_id)
+    index = SdmapWebmap.Facts.aspects(links, by_id)
     intercepted = &Interceptors.running(index, &2, by_id[&2].parent, by_id[&1])
     numbers = by_id |> Map.keys() |> Enum.sort() |> Enum.with_index() |> Map.new()
 
@@ -686,7 +694,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       links: %{},
       files: %{},
       aspects: index,
-      effects: SdmapWebmap.Activity.effects(links, by_id, %{}, %{}, intercepted)
+      effects: SdmapWebmap.Facts.effects(links, by_id, %{}, %{}, intercepted: intercepted)
     }
 
     {SdmapWebmap.Activity.build(helper, env, nil), env.effects.by_method[helper.id]}

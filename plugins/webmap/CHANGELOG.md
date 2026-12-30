@@ -333,6 +333,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Component diagrams and activities read what the methods reach from one computation;
+  each made its own before. The files stay the same.
 - What runs at a call beside its flow, in an activity or a sequence, stands in lines
   instead of one long text: the event once (`also possible on persist:`), and below it
   a line for each. A sequence no longer cuts it.

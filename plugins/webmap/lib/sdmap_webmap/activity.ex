@@ -115,7 +115,7 @@ defmodule SdmapWebmap.Activity do
 
   A method through which the application leaves itself by a contract and
   that calls no further code of the application (`calling`) is a
-  boundary: it has effects of its own (see `effects/3`) and no activity
+  boundary: it has effects of its own (see `effects/4`) and no activity
   to open. One that calls further code opens like any other; its own
   effects stay on its node. A node that calls something names its effects: those of the
   method it calls itself, and those that method reaches further in.
@@ -262,7 +262,7 @@ defmodule SdmapWebmap.Activity do
   @type places :: [non_neg_integer()]
 
   @typedoc """
-  The effects of the methods (see `effects/3`): all effects, sorted, as
+  The effects of the methods (see `effects/4`): all effects, sorted, as
   a tuple, and for each method with any, its direct ones, all it
   reaches and those of them that are only possible as `t:places/0` in that
   tuple, and for each contract that code
@@ -551,9 +551,10 @@ defmodule SdmapWebmap.Activity do
   (shape `message`), except those of a request, which only the call
   itself shows (`by_contract`); and those of all the methods it calls and
   of what runs with it, as `SdmapReach.Effects.reached/4` finds them, with
-  its direct ones (`all`); each sorted. A call has the effects its activity
-  shows: of the methods that its places reach (`reached`, see
-  `SdmapReach.Dispatch.reached/2`), or else of those in `implementations`.
+  its direct ones (`all`); each sorted: `reached` of `SdmapUml.Effects.reached/5`
+  with those of `outside/3`. A call has the effects its activity
+  shows: of the methods that its places reach (see `SdmapReach.Dispatch.reached/2`),
+  or else of all implementations.
   Contracts that the output does not
   show are named "…"; the same gRPC method in several namespaces is one
   effect (see `SdmapUml.Build.same_operations/1`). Methods without any are
@@ -568,39 +569,60 @@ defmodule SdmapWebmap.Activity do
   leaves out the effects in `elsewhere` (see
   `SdmapReach.Effects.elsewhere/3`).
 
-  Where something intercepts a call (`intercepted`, see
-  `SdmapUml.Interceptors.running/4`), or code goes on to what it
-  intercepts (`proceeds`, see `SdmapUml.Sequence.proceeds/2`), the effects are
+  Where something intercepts a call (see `SdmapUml.Interceptors.running/4`), or code
+  goes on to what it intercepts (see `SdmapUml.Sequence.proceeds/2`), the effects are
   also apart, under the other keys of `t:SdmapReach.Effects.key/0`.
   """
   @spec effects(
+          outside(),
+          %{by_method: map(), entered: map(), reading: MapSet.t(), elsewhere: map()},
           [SdmapSdk.Link.t()],
-          %{String.t() => SdmapSdk.Element.t()},
-          %{String.t() => [SdmapSdk.Element.t()]},
-          %{{String.t(), String.t()} => [String.t()]},
-          (String.t(), String.t() -> [SdmapReach.Effects.code()] | nil),
-          SdmapUml.Sequence.proceeds(),
-          %{{String.t(), String.t()} => [String.t()]}
+          %{String.t() => SdmapSdk.Element.t()}
         ) :: effects()
-  def effects(
-        links,
-        by_id,
-        implementations,
-        reached \\ %{},
-        intercepted \\ fn _, _ -> nil end,
-        proceeds \\ %{},
-        certain \\ %{}
-      ) do
+  def effects(outside, reached, links, by_id) do
+    %{
+      all: outside.all,
+      by_method: reached.by_method,
+      by_contract: outside.by_contract,
+      entered: reached.entered,
+      unsure:
+        for(
+          %{type: "calls"} = l <- links,
+          SdmapReach.runs(l) == :possible,
+          into: MapSet.new(),
+          do: {l.from, l.to}
+        ),
+      reading: round_lambdas(reached.reading, links, by_id),
+      elsewhere: reached.elsewhere,
+      roots: outside.all |> Tuple.to_list() |> join_roots()
+    }
+  end
+
+  @typedoc "The effects of the methods themselves, and those of each contract (see `t:effects/0`)."
+  @type outside :: %{
+          own: [{String.t(), non_neg_integer(), SdmapSdk.Link.t()}],
+          all: tuple(),
+          by_contract: %{String.t() => places()}
+        }
+
+  @doc """
+  The effects outside the application of the methods themselves, for
+  `SdmapUml.Effects.reached/5`, of the links by which code leaves it (`leaving`, see
+  `t:SdmapUml.Effects.facts/0`), and those of each contract.
+  """
+  @spec outside([{String.t(), SdmapSdk.Link.t()}], [SdmapSdk.Link.t()], %{
+          String.t() => SdmapSdk.Element.t()
+        }) :: outside()
+  def outside(leaving, links, by_id) do
     carried = carried(links, by_id)
     served = served(links, by_id, carried)
 
-    runs = SdmapUml.Effects.runs(links, by_id, proceeds)
     entity_tables = entity_tables(links, by_id)
     same = SdmapUml.Build.same_operations(Map.values(by_id))
     canon = fn l -> %{l | to: Map.get(same, l.to, l.to)} end
 
     found =
-      for {from, l} <- SdmapReach.Effects.leaving(links, by_id, runs.runs_for),
+      for {from, l} <- leaving,
           e <- [
             joined(l, effect(canon.(l), by_id, served), entity_tables)
             | method_messages(l, carried)
@@ -609,54 +631,29 @@ defmodule SdmapWebmap.Activity do
 
     found = gaps(by_id) ++ found
 
-    request_messages =
-      for l <- links, l.type in ["requests", "publishes"], e <- messages(l, carried), do: e
+    contracts =
+      for %{type: type, to: to} when type in ["requests", "publishes"] <- links,
+          uniq: true,
+          do: to
 
     all =
-      (Enum.map(found, &elem(&1, 1)) ++ request_messages)
+      (Enum.map(found, &elem(&1, 1)) ++ Enum.flat_map(contracts, &Map.get(carried, &1, [])))
       |> Enum.uniq()
       |> Enum.sort_by(&effect_order/1)
 
     place = all |> Enum.with_index() |> Map.new()
-    own = for {from, e, l} <- found, do: {from, place[e], l}
-
-    follow =
-      runs
-      |> Map.delete(:runs_for)
-      |> Map.merge(%{
-        implementations: implementations,
-        reached: reached,
-        certain: certain,
-        intercepted: intercepted
-      })
-
-    %{by_method: by_method, entered: entered, reading: reading} =
-      SdmapReach.Effects.reached(own, links, by_id, follow)
 
     by_contract =
-      for l <- links,
-          l.type in ["requests", "publishes"],
-          e <- [effect(canon.(l), by_id, served) | messages(l, carried)],
-          reduce: %{} do
-        acc -> Map.update(acc, l.to, [place[e]], &union(&1, [place[e]]))
+      for to <- contracts, into: %{} do
+        effects = [
+          effect(canon.(%{type: "requests", to: to}), by_id, served) | Map.get(carried, to, [])
+        ]
+
+        {to, effects |> Enum.map(&place[&1]) |> :ordsets.from_list()}
       end
 
-    %{
-      all: List.to_tuple(all),
-      by_method: by_method,
-      by_contract: by_contract,
-      entered: entered,
-      unsure:
-        for(
-          %{type: "calls"} = l <- links,
-          SdmapReach.runs(l) == :possible,
-          into: MapSet.new(),
-          do: {l.from, l.to}
-        ),
-      reading: round_lambdas(reading, links, by_id),
-      elsewhere: SdmapReach.Effects.elsewhere(own, links, by_id),
-      roots: join_roots(all)
-    }
+    own = for {from, e, l} <- found, do: {from, place[e], l}
+    %{own: own, all: List.to_tuple(all), by_contract: by_contract}
   end
 
   # A sequence diagram shows the calls of a lambda as those of the method round
@@ -812,7 +809,7 @@ defmodule SdmapWebmap.Activity do
   file trigger it `handles` (a folder whose arriving files start it), the
   folder with the patterns of its files, as an effect of shape `trigger`
   that comes in: the page draws it as an accept event action. They are
-  no effects of the method (see `effects/3`): offering a contract does
+  no effects of the method (see `effects/4`): offering a contract does
   not leave the application.
   """
   @spec offered([SdmapSdk.Link.t()], %{String.t() => SdmapSdk.Element.t()}) ::
@@ -882,16 +879,10 @@ defmodule SdmapWebmap.Activity do
   defp directions(attributes),
     do: for(r <- SdmapSpec.Carries.responses(attributes), do: if(r, do: "in", else: "out"))
 
-  # The messages that go out or come in with a request or publication.
-  defp messages(%{type: type, to: to}, carried) when type in ["requests", "publishes"],
-    do: Map.get(carried, to, [])
-
-  defp messages(_link, _carried), do: []
-
-  # As `messages/2`, but without those of a request: only the request
-  # action itself and the handler's activity show them.
-  defp method_messages(%{type: "requests"}, _carried), do: []
-  defp method_messages(link, carried), do: messages(link, carried)
+  # The messages that go out with a publication: those of a request only the request
+  # action itself and the activity of its handler show (`by_contract`).
+  defp method_messages(%{type: "publishes", to: to}, carried), do: Map.get(carried, to, [])
+  defp method_messages(_link, _carried), do: []
 
   defp technology(%SdmapSdk.Element{attributes: %{"contract" => %{"technology" => tech}}})
        when is_binary(tech),
@@ -942,7 +933,7 @@ defmodule SdmapWebmap.Activity do
 
   defp leaving(%SdmapSdk.Element{} = method, env), do: method |> called_id(env) |> found(env)
 
-  # The effects kept under a key (see `effects/6`), as `leaving/2` gives
+  # The effects kept under a key (see `effects/4`), as `leaving/2` gives
   # them.
   defp found(id, env) do
     effects = Map.get(env, :effects, @no_effects)
@@ -977,7 +968,7 @@ defmodule SdmapWebmap.Activity do
   defp without(places, there), do: Enum.reject(places, &MapSet.member?(there, &1))
 
   # The key of a method's effects where the method whose activity is built
-  # calls it (see `effects/6`).
+  # calls it (see `effects/4`).
   defp called_id(%{id: id, parent: class}, %{aspects: %{} = index, caller: caller}) do
     case caller.id != id && SdmapUml.Interceptors.running(index, id, class, caller) do
       [_ | _] = running -> {id, running}
@@ -1101,7 +1092,7 @@ defmodule SdmapWebmap.Activity do
   in the flow and 2 for one that is only possible, then the structure it names as
   `{:structure, key}` (or `nil`) and the element's number, if the output shows the
   element, then the number of tables it joins, if any. `all` are the effects
-  that `effects/6` found.
+  that `effects/4` found.
   """
   @spec effect_json(non_neg_integer(), tuple(), %{String.t() => non_neg_integer()}) :: list()
   def effect_json(number, all, numbers) do
@@ -1283,7 +1274,7 @@ defmodule SdmapWebmap.Activity do
 
   @doc """
   The effects of a method that the method `env.caller` calls, or of code that
-  intercepts (by its key, see `effects/6`), beside a row of a sequence: as those
+  intercepts (by its key, see `effects/4`), beside a row of a sequence: as those
   of an action, without the list of all. `runs` tells whether the row runs.
   """
   @spec row_effects(term(), SdmapSdk.Aspect.Index.runs(), map()) :: list()
