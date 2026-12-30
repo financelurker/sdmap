@@ -572,7 +572,8 @@ defmodule SdmapSpring.Aop do
           do: {target, rest}
 
     options = [scope: Map.put(@spring_scope, "methods", rules), heuristic: tree != :all]
-    {[link(advice, java.artifact.id, setup, options)], others}
+    all = for {_source, artifact} <- java.artifacts, do: link(advice, artifact.id, setup, options)
+    {all, others}
   end
 
   defp everywhere(_java, _advice, selected, _setup), do: {[], selected}

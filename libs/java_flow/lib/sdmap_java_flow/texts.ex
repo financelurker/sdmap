@@ -48,7 +48,7 @@ defmodule SdmapJavaFlow.Texts do
   alias SdmapJavaArchive.{Addresses, ClassFile, TextFlow}
   alias SdmapJavaFlow.{CallPlaces, Choices, Classes}
   alias SdmapReach.EveryWay
-  alias SdmapSdk.{ControlFlow, Element, Link}
+  alias SdmapSdk.{ControlFlow, Element, Link, Parallel}
 
   @max_texts 1_000
   @max_places 2_500
@@ -298,7 +298,7 @@ defmodule SdmapJavaFlow.Texts do
 
     places = Enum.reduce(start, %{}, &places(ctx, &1, &2, map_size(&2) + @max_places))
     texts = for {_, %{own: own}} <- places, text <- own, uniq: true, do: text
-    facts = Map.new(texts, &{&1, read.(&1)})
+    facts = facts(texts, read)
     says = says(places, facts)
 
     below =
@@ -324,6 +324,14 @@ defmodule SdmapJavaFlow.Texts do
     end)
     |> then(&{facts, &1})
   end
+
+  # From how many texts on they are read in processes, which copy what `read` holds.
+  @many 128
+
+  defp facts(texts, read) when length(texts) < @many, do: Map.new(texts, &{&1, read.(&1)})
+
+  defp facts(texts, read),
+    do: texts |> Parallel.map(read, fn text, read -> {text, read.(text)} end) |> Map.new()
 
   # A call that may do nothing does not do one of its choices each time.
   defp unless_sure(at, true), do: at

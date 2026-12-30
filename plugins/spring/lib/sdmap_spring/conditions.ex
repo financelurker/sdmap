@@ -9,7 +9,8 @@ defmodule SdmapSpring.Conditions do
   annotations of the application that carry one.
 
   The map does not know the profiles and settings of a deployment, so
-  none is evaluated: what depends on one is possible.
+  none is evaluated: what depends on one is possible. So is a class of a bundled
+  JAR that the application does not find (`absent` of `t:SdmapSpring.Java.t/0`).
   """
 
   alias SdmapSdk.Element
@@ -21,10 +22,12 @@ defmodule SdmapSpring.Conditions do
   @typedoc "The conditions of a declaration, sorted: all of them must hold."
   @type t :: [map()]
 
-  @doc "The conditions that an element's own annotations name."
+  @doc "The conditions that an element's own annotations name, and whether it is found at all."
   @spec of(Java.t(), Element.t()) :: t()
-  def of(java, element),
-    do: java |> named(Java.annotations(element), []) |> Enum.uniq() |> Enum.sort()
+  def of(java, element) do
+    absent = if element.key in java.absent, do: [%{"absent" => element.key}], else: []
+    (absent ++ named(java, Java.annotations(element), [])) |> Enum.uniq() |> Enum.sort()
+  end
 
   @doc "The conditions of the bean of a `@Bean` method of `class`: its own and those of the class."
   @spec of_bean(Java.t(), Element.t(), Element.t()) :: t()

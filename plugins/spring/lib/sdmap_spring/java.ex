@@ -3,8 +3,9 @@
 
 defmodule SdmapSpring.Java do
   @moduledoc """
-  An index over the Java elements of one artifact, as the `jar` analyzer
-  found them, with helpers to read their annotations.
+  An index over the Java elements of one artifact, or of an application with the
+  JARs that only it bundles, as the `jar` analyzer found them, with helpers to
+  read their annotations.
 
   Classes that the `sdmap` analyzer bundled from the maps of the
   artifact's modules, and the classes of the other `jar` sources of the
@@ -60,6 +61,7 @@ defmodule SdmapSpring.Java do
     :types,
     :methods_of,
     :by_id,
+    artifacts: %{},
     method_by_key: %{},
     others: [],
     xml_beans: %{},
@@ -72,11 +74,14 @@ defmodule SdmapSpring.Java do
     callers: %{},
     all: %{},
     recoveries: %{},
-    conditional: MapSet.new()
+    conditional: MapSet.new(),
+    absent: MapSet.new()
   ]
 
   @typedoc """
-  * `classes`: the artifact's own classes, by name
+  * `artifact`: the artifact, or the application of several `artifacts` (by source)
+  * `classes`: the artifact's own classes, by name, of several with one name the
+    first on the classpath
   * `types`: those, the classes bundled from referenced maps of its
     modules and the classes of the other `jar` sources of the map (own
     classes win on equal names, then bundled ones, then the first source
@@ -105,9 +110,12 @@ defmodule SdmapSpring.Java do
   * `recoveries`: the `@Recover` methods of its types, by class
   * `conditional`: the names of the classes that are beans only under a
     condition (`SdmapSpring.Proxied`)
+  * `absent`: the names of the classes in bundled JARs that the application does not
+    surely find (`SdmapSpring.Scans`)
   """
   @type t :: %__MODULE__{
           artifact: Element.t(),
+          artifacts: %{String.t() => Element.t()},
           classes: %{String.t() => Element.t()},
           types: %{String.t() => Element.t()},
           others: [Element.t()],
@@ -124,7 +132,8 @@ defmodule SdmapSpring.Java do
           all: %{SdmapSpec.Id.t() => Element.t()},
           callers: %{SdmapSpec.Id.t() => [SdmapSpec.Id.t()]},
           recoveries: SdmapSpring.Recovery.index(),
-          conditional: MapSet.t(String.t())
+          conditional: MapSet.t(String.t()),
+          absent: MapSet.t(String.t())
         }
 
   @typedoc "Classes with one name that differ, by the name (`versions/1`)."
@@ -156,7 +165,9 @@ defmodule SdmapSpring.Java do
 
     # The elements of the `jar` sources, first source by id first.
     all = for id <- Enum.sort(sources), e <- Map.get(by_source, id, []), do: e
-    {types, copied} = Enum.reduce(all, {%{}, MapSet.new()}, &type/2)
+    {external, read} = all |> Enum.filter(&(&1.type == "unit")) |> Enum.split_with(&external?/1)
+    {types, copied} = Enum.reduce(read, {%{}, MapSet.new()}, &type/2)
+    types = Enum.reduce(external, types, &Map.put_new(&2, &1.key, &1))
     none = %__MODULE__{artifact: nil, classes: %{}, types: types, methods_of: %{}, by_id: %{}}
     java = with_methods(none, all)
 
@@ -170,11 +181,14 @@ defmodule SdmapSpring.Java do
     }
   end
 
-  defp type(%{type: "unit", key: key}, {types, copied}) when is_map_key(types, key),
+  # A class of a library that the `jar` analyzer only knows by its name. Another JAR
+  # of the map may be that library.
+  defp external?(class), do: not is_map_key(class.attributes, "major_version")
+
+  defp type(%{key: key}, {types, copied}) when is_map_key(types, key),
     do: {types, MapSet.put(copied, key)}
 
-  defp type(%{type: "unit"} = e, {types, copied}), do: {Map.put(types, e.key, e), copied}
-  defp type(_element, acc), do: acc
+  defp type(e, {types, copied}), do: {Map.put(types, e.key, e), copied}
 
   defp with_methods(java, elements) do
     methods =
@@ -195,7 +209,7 @@ defmodule SdmapSpring.Java do
   def described(base), do: %{base | java: describe(base.java)}
 
   @doc """
-  The index of an artifact, or of several as one (`together/2`): its own
+  The index of an artifact, or of several as one, the first on the classpath first: its own
   elements, those that the `sdmap` analyzer bundled below its libraries from the
   maps of its modules, and those of the other `jar` sources. An artifact that
   shares no class name with another source sees the types as all do; for another
@@ -225,13 +239,20 @@ defmodule SdmapSpring.Java do
           e.source not in mine and Map.has_key?(e.attributes, "origin"),
           do: e
 
-    classes = for e <- own, e.type == "unit", into: %{}, do: {e.key, e}
+    classes =
+      for e <- Enum.reverse(own),
+          e.type == "unit",
+          not external?(e) or base.java.types[e.key] in [nil, e],
+          into: %{},
+          do: {e.key, e}
+
     bundled_classes = for e <- bundled, e.type == "unit", into: %{}, do: {e.key, e}
     known = Map.merge(bundled_classes, classes)
 
     java = %{
       base.java
       | artifact: hd(artifacts),
+        artifacts: Map.new(artifacts, &{&1.source, &1}),
         classes: classes,
         by_id: Map.new(own, &{&1.id, &1})
     }
@@ -261,21 +282,22 @@ defmodule SdmapSpring.Java do
   def described_types(java), do: java.described || Types.new(java)
 
   @doc """
-  The artifacts in groups for `of/2`: one of all those whose classes, also the
-  bundled ones, any other artifact has with the same content if it has them, and
-  each other one alone, as of several classes with one name each artifact runs its
-  own.
+  The applications, each with the artifacts that only it bundles, in groups for `of/2`:
+  one of all those whose classes, also the bundled ones, any other artifact has with
+  the same content if it has them, and each other one alone, as of several classes
+  with one name each application runs its own.
   """
-  @spec together([Element.t()], [Element.t()]) :: [[Element.t(), ...]]
-  def together(artifacts, elements) do
+  @spec together([[Element.t(), ...]], [Element.t()]) :: [[Element.t(), ...]]
+  def together(applications, elements) do
     children = Enum.group_by(elements, & &1.parent)
-    artifacts = Enum.sort_by(artifacts, & &1.source)
+    applications = Enum.sort_by(applications, &hd(&1).source)
 
     copies =
       for(
-        a <- artifacts,
+        application <- applications,
+        a <- application,
         %{type: "unit"} = class <- descendants(a.id, children, []),
-        do: {class.key, a, class}
+        do: {class.key, hd(application), class}
       )
       |> Enum.group_by(&elem(&1, 0))
 
@@ -286,8 +308,8 @@ defmodule SdmapSpring.Java do
           into: MapSet.new(),
           do: a.id
 
-    {alone, apart} = Enum.split_with(artifacts, &(&1.id in alone))
-    if(apart == [], do: [], else: [apart]) ++ Enum.map(alone, &[&1])
+    {alone, apart} = Enum.split_with(applications, &(hd(&1).id in alone))
+    if(apart == [], do: [], else: [Enum.concat(apart)]) ++ alone
   end
 
   @doc """

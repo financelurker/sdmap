@@ -12,19 +12,17 @@ defmodule SdmapSpring.WebParts do
   In another JAR than the endpoint, a class is surely there only
 
     * if each application that bundles the endpoint has it, and
-    * if it is a bean of the application without a condition: the packages that
-      the application scans (`@SpringBootApplication`, `@ComponentScan`) have it or
-      the class whose `@Bean` method makes it, or an `@Import` names one of them.
+    * if it is a bean of the application without a condition: the application finds
+      it or the class whose `@Bean` method makes it (`SdmapSpring.Scans`).
 
-  Any other one only may be there, such as what a starter configures by itself.
+  Any other one only may be there.
+
+  This is for the JARs that several applications bundle. One that only one of them
+  bundles is analyzed as a part of that application.
   """
 
   alias SdmapSdk.Element
-  alias SdmapSpring.{Beans, Conditions, Java, WebAspects}
-
-  @application "org.springframework.boot.autoconfigure.SpringBootApplication"
-  @component_scan "org.springframework.context.annotation.ComponentScan"
-  @import "org.springframework.context.annotation.Import"
+  alias SdmapSpring.{Beans, Conditions, Java, Scans, WebAspects}
 
   @typedoc "By application and by source in it: the classes, each with whether it is surely there."
   @type t :: %{String.t() => %{String.t() => [{Element.t(), boolean()}]}}
@@ -89,20 +87,20 @@ defmodule SdmapSpring.WebParts do
       classes:
         for(c <- parts, do: {c, Beans.stereotypes(java, c) != [], Conditions.of(java, c) == []}),
       makers: Enum.group_by(makers, &elem(&1, 0), &elem(&1, 1)),
-      packages: Enum.flat_map(classes, &scanned(java, &1)),
-      imports: for(c <- classes, name <- named(java, c, @import, "value"), do: name)
+      declarations: Scans.declarations(java, classes)
     }
   end
 
   defp application(host, bundled, parts) do
     all = for source <- [host | bundled], do: parts[source]
-    packages = parts[host].packages
-    imports = MapSet.new(Enum.flat_map(all, & &1.imports))
+
+    reach =
+      Scans.reach(parts[host].declarations, Enum.flat_map(bundled, &parts[&1].declarations))
 
     makers =
       all |> Enum.map(& &1.makers) |> Enum.reduce(&Map.merge(&1, &2, fn _, a, b -> a ++ b end))
 
-    there? = &(&1 in imports or Enum.any?(packages, fn p -> String.starts_with?(&1, p) end))
+    there? = &Scans.there?(reach, &1)
 
     Map.new([host | bundled], fn source ->
       {source,
@@ -114,33 +112,5 @@ defmodule SdmapSpring.WebParts do
          {class, sure?}
        end}
     end)
-  end
-
-  # The packages that a class has scanned, each with a dot at its end.
-  defp scanned(java, class) do
-    for {type, names, classes} <- [
-          {@application, ~w(scanBasePackages), "scanBasePackageClasses"},
-          {@component_scan, ~w(basePackages value), "basePackageClasses"}
-        ],
-        a <- Java.find(java, Java.annotations(class), type),
-        package <- packages(a, names, named(java, class, type, classes), class),
-        do: package
-  end
-
-  defp packages(annotation, names, classes, class) do
-    named = for name <- names, value <- Java.values(annotation, name), is_binary(value), do: value
-
-    case named ++ Enum.map(classes, &package/1) do
-      [] -> [package(class.key) <> "."]
-      found -> Enum.map(found, &(&1 <> "."))
-    end
-  end
-
-  defp package(name), do: name |> String.split(".") |> Enum.drop(-1) |> Enum.join(".")
-
-  defp named(java, class, type, name) do
-    for a <- Java.find(java, Java.annotations(class), type),
-        %{"class" => value} <- Java.values(a, name),
-        do: value
   end
 end

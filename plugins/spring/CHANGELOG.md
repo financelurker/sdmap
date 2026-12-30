@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An application and the JARs that only it bundles are analyzed as one, so that nothing
+  depends on which class is in which JAR: aspects, transactions, caches, `@Async`,
+  schedulers, events, messaging and queries of one JAR reach the code of the others. A
+  bean of a bundled JAR that the application does not surely find is possible.
 - What an application uses of a JAR that it bundles, or the other way round: the methods of
   Spring Data on a repository of another JAR, and texts such as a table, a URL or a topic
   that a caller in another JAR gives.
