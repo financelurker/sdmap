@@ -1367,12 +1367,13 @@
   // `bare` leaves out what intercepts the methods in `starts`. `spans` are
   // what stands round steps, each after those it is in: the first and the
   // last step, and `round` for code that goes round them, or `part` for a
-  // part of a fragment (`name`: `par`, or `alt` with what intercepts its
-  // methods), with how many parts it is in and has inside.
+  // part of a fragment (`name`: such as `opt` or `par`, or `alt` with the called
+  // method), with how many parts it is in and has inside.
   function flowModel(starts, own, behaviours, bare) {
-    var lanes = [own], steps = [], more = false, complete = true, spans = [], left = 0, here = inOther || data.name;
-    // Each helper is followed into once, and the walk stops once the flow
-    // is full: helpers that call each other must not make it exponential.
+    var lanes = [own], steps = [], more = false, complete = true, spans = [], left = {}, here = inOther || data.name;
+    // Each helper is followed into once in a row of steps, and the walk stops
+    // once the flow is full: helpers that call each other must not make it
+    // exponential.
     var known = {};
     var lane = function (b) { if (lanes.indexOf(b) < 0) lanes.push(b); return b; };
     var full = function () { return steps.length >= FLOW_MAX; };
@@ -1382,8 +1383,15 @@
       if (!known.hasOwnProperty(k)) known[k] = callsFor(n, cls);
       return known[k];
     };
-    // `run` holds whose method it is (`own`, a bean) and the helpers followed
-    // into.
+    // `run` holds whose method it is (`own`, a bean), the helpers followed into
+    // since the last frame began or ended, and those that the walk is in
+    // (`path`). One without a step (`silent`) has none until the walk is out of
+    // the next helper with steps; `led` counts calls of what stands above.
+    var silent = {}, quiet = [], led = 0;
+    function again(run) {
+      run.followed = {};
+      run.path.forEach(function (n) { run.followed[n] = true; });
+    }
     function follow(method, cls, run) {
       var list = calls(method, cls);
       if (list === null) complete = false;
@@ -1438,11 +1446,19 @@
           });
           continue;
         }
-        // Code that runs in parallel, a part each with what it is.
-        if (c[0] === "par") {
-          fragment("par", c[1].map(function (part) { return ["[" + part[0] + "]", function () { walk(part[1], method, run); }]; }));
+        // What runs under conditions, again, until an exception or in parallel,
+        // a part each with when it does. A part, and what comes after them,
+        // has the helpers again that were followed into before.
+        if (c[0] === "frame") {
+          fragment(c[1], c[2].map(function (part) {
+            return ["[" + part[0] + "]", function () { again(run); walk(part[1], method, Object.create(run)); }];
+          }));
+          again(run);
           continue;
         }
+        // How the steps before it end: by an exception (`thrown`), it says
+        // nothing without them.
+        if (c[0] === "ends") { push({ kind: "note", to: own, text: c[1], thrown: c[2] }); continue; }
         // What the method waits for (see `SdmapUml.Sequence`).
         if (c[0] === "note") { push({ kind: "note", to: own, text: c[1] }); continue; }
         // Calls that only prepare a message: one step on the caller's lane.
@@ -1484,11 +1500,20 @@
         // A call of a class that is no bean and leads to nothing that a flow
         // shows is left out and counted (`left`).
         if (!has(c[2]) && !((call || run.step) && has(c[1]))) {
-          if (!crossed(labelFor(c[0]) || "…", effectsAt(method, c[0]))) left++;
+          if (!crossed(labelFor(c[0]) || "…", effectsAt(method, c[0]))) left[c[0]] = true;
           continue;
         }
         if (!call && !run.step && c[2] === run.own && !(run.own === own && behaviours[c[0]])) {
-          if (!run.followed[c[0]]) { run.followed[c[0]] = true; follow(c[0], undefined, run); }
+          if (silent[c[0]]) continue;
+          if (run.followed[c[0]]) { if (run.path.indexOf(c[0]) < 0) led++; continue; }
+          var before = steps.length, above = led, inner = quiet.length;
+          run.followed[c[0]] = true;
+          run.path.push(c[0]);
+          follow(c[0], undefined, run);
+          run.path.pop();
+          if (steps.slice(before).every(function (t) { return t.thrown; })) steps.length = before;
+          if (steps.length === before && led === above) { silent[c[0]] = true; quiet.push(c[0]); }
+          else quiet.splice(inner).forEach(function (n) { delete silent[n]; });
           continue;
         }
         // The lanes stand in the order of the steps.
@@ -1551,19 +1576,30 @@
       to.forEach(function (c, q) { push(ref(c, { label: branchGuard(c, to), first: q === 0, last: q === to.length - 1 })); });
     }
     // A fragment `name` of parts ([text, function that adds its steps]),
-    // each a span with its text (`part`); those without steps are left out.
+    // each a span with its text (`part`); those without steps are left out, and
+    // `critical` itself if it only throws on what it catches.
     function fragment(name, parts) {
-      var shown = [], up = 1;
+      var shown = [], up = 1, first = spans.length, thrown = 0;
       parts.forEach(function (part) {
         var span = { a: steps.length, name: name, part: part[0], level: 0, up: 1 }, at = spans.length;
         spans.push(span);
         part[1]();
+        if (steps.slice(span.a).every(function (t) { return t.thrown; })) {
+          if (steps.length > span.a) thrown++;
+          steps.length = span.a;
+          spans.length = at;
+          return;
+        }
         span.b = steps.length - 1;
-        if (span.b < span.a) { spans.length = at; return; }
         nest(span, at + 1);
         up = Math.max(up, span.up);
         shown.push(span);
       });
+      if (name === "critical" && thrown && thrown === parts.length - shown.length && spans[first] === shown[0] && shown.length === 1) {
+        spans.splice(first, 1);
+        for (var i = first; i < spans.length; i++) spans[i].level--;
+        return;
+      }
       shown.forEach(function (span, i) { span.up = up; span.first = !i; span.last = i === shown.length - 1; });
     }
     // Puts the spans from `from` on into `span`.
@@ -1598,7 +1634,7 @@
     }
     starts.forEach(function (st) {
       if (more) return;
-      var run = { own: own, followed: {} }, placed = !bare && ownAspects(st[0]) || [[null]];
+      var run = { own: own, followed: {}, path: [st[0]] }, placed = !bare && ownAspects(st[0]) || [[null]];
       run.followed[st[0]] = true;
       around(placed[0], true, function () {
         push({ kind: "call", to: own, method: st[0], also: placed[1] });
@@ -1612,7 +1648,7 @@
     });
     // A full flow has no steps for what comes after it.
     spans = spans.filter(function (sp) { return sp.b >= sp.a; });
-    return { lanes: lanes, names: laneNames(lanes), steps: steps, more: more, complete: complete, spans: spans, left: left };
+    return { lanes: lanes, names: laneNames(lanes), steps: steps, more: more, complete: complete, spans: spans, left: Object.keys(left).length };
   }
 
   // What runs round the whole flow of a method ([items, text]), and what at

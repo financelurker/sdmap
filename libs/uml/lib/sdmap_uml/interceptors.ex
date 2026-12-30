@@ -114,11 +114,6 @@ defmodule SdmapUml.Interceptors do
   def entry(link, by_id, access),
     do: link |> Interceptions.nested(access) |> Aspects.entry(by_id)
 
-  @doc "What intercepts every step of the method `caller` that calls `callee`."
-  @spec round(t(), String.t() | nil, String.t()) :: [Link.t()]
-  def round(index, caller, callee),
-    do: with(%{round: round} <- index.at_steps[caller], do: round[callee]) || []
-
   @doc """
   What a call of `callee` from the method `caller` (nil for code outside the
   map) passes (`SdmapReach.Passing.passes/4`): a call on the same object does
@@ -199,4 +194,8 @@ defmodule SdmapUml.Interceptors do
     passed(index, method_id, nil, nil) ++
       Enum.flat_map(contracts, &Map.get(index.contracts, &1, []))
   end
+
+  # What intercepts every step of the method `caller` that calls `callee`.
+  defp round(index, caller, callee),
+    do: with(%{round: round} <- index.at_steps[caller], do: round[callee]) || []
 end

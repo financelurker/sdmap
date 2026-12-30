@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Sequence diagrams show the branches, loops and error paths of the code in frames,
+  as `sdmap diagram` does, and a call in each branch that makes it. Before, all calls
+  stood in one row, as if each always ran.
 - A sequence that one zooms into far enough to open it in its own room, also one
   in another map, shows its lifelines again.
 - Diagrams show a handler of an error only where the error may occur. Of the

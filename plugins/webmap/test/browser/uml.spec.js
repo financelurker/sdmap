@@ -13,6 +13,7 @@
 //   * pipelines: Java streams, Reactor Mono and Flux, and callbacks
 //   * aspects: frames of cross-cutting behaviour in activities and sequences
 //   * parallel: a sequence with code that runs in parallel
+//   * branches: a sequence with branches, a loop and an error path
 //   * frames: calls of each kind that an aspect intercepts
 //   * namesakes: classes of the same name in one diagram
 //   * effects: a method with more effects than its activity draws
@@ -935,7 +936,7 @@ test.describe("behaviours", () => {
     // Lifelines are the beans, repeated for each section; a class that is
     // no bean (Owner) has none.
     const heads = await texts(page, box + " > text.flow-head-text");
-    expect(heads.slice(0, 6)).toEqual(["Caller", "ClinicService", "OwnerRepository", "ClinicSettings", "PetRepository", "Caller"]);
+    expect(heads.slice(0, 6)).toEqual(["Caller", "ClinicService", "PetRepository", "OwnerRepository", "ClinicSettings", "Caller"]);
     expect(heads).not.toContain("Owner");
     const marks = await texts(page, box + " > text.flow-state-text");
     expect(marks).toContain("◆ defaultCity");
@@ -1261,7 +1262,7 @@ test.describe("behaviours activities", () => {
     // of beans and of own behaviours are actions; a getter and a setter
     // are data flow, so is the field written after the create.
     expect(words).toContain("internal: check()");
-    expect(words).toContain("reaches PetRepository");
+    expect(words).toContain("reaches OwnerRepository,");
     expect(words).toContain("internal: List.add()");
     expect(words).toContain("OwnerRepository.query1()");
     expect(words).toContain("operation05()");
@@ -1442,6 +1443,28 @@ test.describe("creations", () => {
     await shot(page, "creations", "getter-open");
     expect(await page.locator("text.act-tag", { hasText: "Order.getId()" }).count()).toBe(1);
     expect(await page.locator("#uml-deep g.activity > text.act-title").count()).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("branches", () => {
+  test.skip(!maps.includes("branches"), "no branches map");
+
+  test("shows when the steps of a sequence run in frames, a helper in each branch", async ({ page }) => {
+    const errors = await open(page, "branches");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    expect(await flyTo(page, await numberOf(page, "OrderService", "component"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"place()\"))", flow = box + " > g.flow";
+    await zoomToNode(page, box);
+    await shot(page, "branches", "sequence");
+    await expectClean(page, "sequence of place()");
+    expect(await texts(page, flow + " > text.flow-alt-text")).toEqual([
+      "alt [if order.isNew()]", "loop [while mails.hasNext()]", "alt [if order.failed()]", "critical [until an exception]"]);
+    expect(await texts(page, flow + " > text.flow-alt-guard")).toEqual([
+      "[if not (order.isNew())]", "[if not (order.failed())]", "[if com.shop.MailException is thrown]"]);
+    expect(await texts(page, flow + " > text.flow-ref-text")).toEqual([
+      "Stock.count()", "Orders.save()", "Stock.count()", "Orders.update()", "Mails.send()",
+      "Orders.undo()", "Mails.invoice()", "Mails.log()", "Orders.close()"]);
     expect(errors).toEqual([]);
   });
 });

@@ -648,7 +648,7 @@ defmodule SdmapWebmap.ActivityTest do
     for {wrap, name} <- [
           {&["alt", "x()", [&1], []], "RepoBean"},
           {&["alt", "x()", [nil, &1], ["a", "b"]], "RepoBean (possible)"},
-          {&["par", [["part", [&1]]]], "RepoBean"},
+          {&["frame", "opt", [["part", [&1]]]], "RepoBean"},
           {&["step", [], "x()", [&1], nil], "RepoBean"}
         ] do
       e = chained(2)

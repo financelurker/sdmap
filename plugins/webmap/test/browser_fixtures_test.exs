@@ -169,6 +169,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     write(Path.join(dir, "parallel"), "Parallel", elements, links)
   end
 
+  test "writes a map of a bean whose code branches", %{dir: dir} do
+    {elements, links} = branches_map()
+    write(Path.join(dir, "branches"), "Branches", elements, links)
+  end
+
   test "writes a map of calls of each kind that an aspect intercepts", %{dir: dir} do
     {elements, links} = frames_map()
     write(Path.join(dir, "frames"), "Frames", elements, links)
@@ -817,6 +822,83 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         guards(guards_class, stock) ++ conditions(conditions_class, stock)
 
     {[artifact, package, offer, refresh, close] ++ called ++ classes ++ beans ++ rounds, links}
+  end
+
+  # OrderService.place() checks and saves a new order, or verifies, which only
+  # checks, and updates it; sends mails in a loop; ends early where an order
+  # failed; logs what sending an invoice throws, and closes the order.
+  defp branches_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "shop 1.0")
+    package = Element.new("namespace", "app", "com.shop", parent: artifact.id, layers: ["java"])
+
+    [orders, stock, store, mails] =
+      classes = for n <- ~w(OrderService Stock Orders Mails), do: fixture_class(package, n, [])
+
+    beans = for c <- classes, do: fixture_bean(artifact, c, "service")
+
+    [count, save, update, undo, close, send, invoice, log] =
+      called =
+      for {c, n} <- [
+            {stock, "count()"},
+            {store, "save()"},
+            {store, "update()"},
+            {store, "undo()"},
+            {store, "close()"},
+            {mails, "send()"},
+            {mails, "invoice()"},
+            {mails, "log()"}
+          ],
+          do: fixture_method(c, n, "public")
+
+    helper = fn name, called ->
+      attributes = %{"control_flow" => flow([call_node(called.key, 40)])}
+      fixture_method(orders, name, "private", attributes)
+    end
+
+    check = helper.("check()", count)
+    verify = helper.("verify()", check)
+
+    # A decision's "true" way first.
+    steps = [
+      {"order.isNew()", [2, 5]},
+      {check, [3]},
+      {verify, [4]},
+      {save, [7]},
+      {verify, [6]},
+      {update, [7]},
+      {"mails.hasNext()", [8, 9]},
+      {send, [7]},
+      {"order.failed()", [10, 11]},
+      {undo, [14]},
+      {invoice, [13]},
+      {log, [13]},
+      {close, [14]}
+    ]
+
+    nodes =
+      for {{step, _}, line} <- Enum.with_index(steps, 10) do
+        if is_binary(step),
+          do: %{"kind" => "decision", "condition" => step, "line" => line},
+          else: call_node(step.key, line)
+      end
+
+    edges =
+      for {{_, to}, i} <- Enum.with_index([{nil, [1]} | steps]), e <- round_edges(i, to), do: e
+
+    region = %{"nodes" => [11], "handler" => 12, "exception" => "com.shop.MailException"}
+
+    place =
+      fixture_method(orders, "place()", "public", %{
+        "control_flow" => Map.merge(flow(nodes), %{"edges" => edges, "regions" => [region]})
+      })
+
+    links =
+      fixture_calls(place, [check, verify, save, update, send, undo, invoice, log, close]) ++
+        fixture_calls(check, [count]) ++
+        fixture_calls(verify, [check]) ++
+        for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
+
+    {[artifact, package, place, check, verify] ++ called ++ classes ++ beans, links}
   end
 
   # Methods whose edges have steps in their way: each with its edges, a

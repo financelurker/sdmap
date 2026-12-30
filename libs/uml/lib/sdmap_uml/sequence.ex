@@ -755,17 +755,12 @@ defmodule SdmapUml.Sequence do
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
-  @doc """
-  The calls of a method, as `calls/1` gives them, with `:proceed` where
-  it goes on to what it intercepts (its entry in `t:proceeds/0`, or `nil`),
-  and `{:again, id}` for a call that it makes before and behind that.
-  """
-  @spec with_proceed([String.t()], tuple() | nil) :: [
-          String.t() | :proceed | {:again, String.t()}
-        ]
-  def with_proceed(calls, nil), do: calls
+  # The calls of a method, as `calls/1` gives them, with `:proceed` where
+  # it goes on to what it intercepts (its entry in `t:proceeds/0`, or `nil`),
+  # and `{:again, id}` for a call that it makes before and behind that.
+  defp with_proceed(calls, nil), do: calls
 
-  def with_proceed(calls, {at, _contracts, again, _line}) do
+  defp with_proceed(calls, {at, _contracts, again, _line}) do
     {before, later} = Enum.split(calls, at)
     repeated = fn n -> for id <- Map.get(again, n, []), do: {:again, id} end
 
@@ -914,15 +909,12 @@ defmodule SdmapUml.Sequence do
      count}
   end
 
-  @doc """
-  The calls of a method, as `with_proceed/2` gives them, with
-  `{:at_step, node, at_step}` for what runs at its other steps (`behind` of
-  its entry in `t:at_steps/0`), each behind the calls before it.
-  """
-  @spec with_at_steps(list(), map()) :: list()
-  def with_at_steps(calls, at_steps) when at_steps == %{}, do: calls
+  # The calls of a method, as `with_proceed/2` gives them, with
+  # `{:at_step, node, at_step}` for what runs at its other steps (`behind` of
+  # its entry in `t:at_steps/0`), each behind the calls before it.
+  defp with_at_steps(calls, at_steps) when at_steps == %{}, do: calls
 
-  def with_at_steps(calls, at_steps) do
+  defp with_at_steps(calls, at_steps) do
     here = fn n -> for {node, step} <- Map.get(at_steps, n, []), do: {:at_step, node, step} end
 
     {calls, _n} =
@@ -1785,7 +1777,7 @@ defmodule SdmapUml.Sequence do
         ["  Note over #{ids[from]}: #{label(SdmapUml.Prepare.label(prepared))}"]
 
       %{note: :jumps} ->
-        ["  Note over #{ids[from]}: in the order of the code, without its branches"]
+        ["  Note over #{ids[from]}: #{Frames.no_blocks()}"]
 
       %{unknown: calls} ->
         ["  opt condition unknown"] ++

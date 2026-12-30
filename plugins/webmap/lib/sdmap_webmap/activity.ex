@@ -2479,11 +2479,20 @@ defmodule SdmapWebmap.Activity do
   def flat_calls(calls, sure? \\ false),
     do:
       Enum.flat_map(calls, fn
-        ["alt", _name, [_, _ | _] | _guards] when sure? -> []
-        ["alt", _name, targets | _guards] -> Enum.reject(targets, &is_nil/1)
-        ["par", parts] -> Enum.flat_map(parts, fn [_, calls] -> flat_calls(calls, sure?) end)
-        ["step", _place, _text, calls, _mark] -> flat_calls(calls, sure?)
-        call -> [call]
+        ["alt", _name, [_, _ | _] | _guards] when sure? ->
+          []
+
+        ["alt", _name, targets | _guards] ->
+          Enum.reject(targets, &is_nil/1)
+
+        ["frame", _name, parts] ->
+          Enum.flat_map(parts, fn [_, calls] -> flat_calls(calls, sure?) end)
+
+        ["step", _place, _text, calls, _mark] ->
+          flat_calls(calls, sure?)
+
+        call ->
+          [call]
       end)
 
   # The beans and resources that a helper of bean `own` reaches: the beans
