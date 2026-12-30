@@ -24,22 +24,14 @@ defmodule SdmapReach.EntriesTest do
   # the app: each key with its nodes and, if any, other attributes; the
   # links follow from the nodes. The app has an entry for `App.a()` and one
   # for `App.b()`. Gives, for both, the keys of the methods that `caller`
-  # calls for it, or nil where the entry says nothing.
+  # calls for it, or nil where the entry says nothing. `copy` are the
+  # elements and links of another source.
   defp calls(caller, code, options \\ []) do
-    units = units(options[:field] || %{})
-    bodies = Map.merge(%{@run => nil, @a => [], @b => []}, code)
-    methods = for {key, body} <- bodies, into: %{}, do: {key, method(key, body, units)}
-    contract = Element.new("operation", "s", "http GET /", name: "GET /")
-    elements = Map.values(units) ++ Map.values(methods) ++ [contract]
+    {elements, links, methods} = app("s", code, options)
     keys = Map.new(elements, &{&1.id, &1.key})
-
-    entries =
-      for name <- ["a", "b"], do: Link.new("exposes", methods["x.App##{name}()V"].id, contract.id)
-
-    links =
-      Enum.shuffle(entries ++ overrides(methods) ++ Enum.flat_map(methods, &out(&1, methods)))
-
-    found = entries(elements, links)
+    {before, copied, behind} = options[:copy] || {[], [], []}
+    links = Enum.shuffle(links ++ copied)
+    found = entries(before ++ elements ++ behind, links)
     assert Enum.map(found, &{&1.from, &1.to}) == Enum.map(links, &{&1.from, &1.to})
 
     for name <- ["a", "b"] do
@@ -49,7 +41,20 @@ defmodule SdmapReach.EntriesTest do
     end
   end
 
-  defp units(field) do
+  defp app(source, code, options \\ []) do
+    units = units(source, options[:field] || %{})
+    bodies = Map.merge(%{@run => nil, @a => [], @b => []}, code)
+    methods = for {key, body} <- bodies, into: %{}, do: {key, method(key, body, units)}
+    contract = Element.new("operation", source, "http GET /", name: "GET /")
+
+    entries =
+      for name <- ["a", "b"], do: Link.new("exposes", methods["x.App##{name}()V"].id, contract.id)
+
+    links = entries ++ overrides(methods) ++ Enum.flat_map(methods, &out(&1, methods))
+    {Map.values(units) ++ Map.values(methods) ++ [contract], links, methods}
+  end
+
+  defp units(source, field) do
     port = %{"name" => "port", "type" => "x.Port", "access" => ["private"], "annotations" => []}
 
     for {name, attributes} <- [
@@ -62,14 +67,15 @@ defmodule SdmapReach.EntriesTest do
           {"x.High", %{"super" => "x.Sender"}}
         ],
         into: %{},
-        do: {name, Element.new("unit", "s", name, name: name, attributes: attributes)}
+        do: {name, Element.new("unit", source, name, name: name, attributes: attributes)}
   end
 
   defp method(key, {nodes, more}, units) do
     [class, name] = String.split(key, "#")
+    %{id: parent, source: source} = units[class]
     flow = %{"control_flow" => %{"nodes" => [%{"kind" => "initial"} | nodes || []]}}
     attributes = Map.merge(if(nodes, do: flow, else: %{"access" => ["abstract"]}), more)
-    Element.new("function", "s", key, name: name, parent: units[class].id, attributes: attributes)
+    Element.new("function", source, key, name: name, parent: parent, attributes: attributes)
   end
 
   defp method(key, nodes, units), do: method(key, {nodes, %{}}, units)
@@ -127,6 +133,21 @@ defmodule SdmapReach.EntriesTest do
       Map.merge(code, %{via => takes([call(send, nil, [@first])]), send => takes([run(@first)])})
 
     assert calls(send, code) == [[@a], [@b]]
+  end
+
+  test "each source with the same classes runs its own" do
+    send = "x.App#send(x.Port)V"
+    pick = "x.App#pick(x.Port)V"
+    code = both(&[new(&1), call(pick, nil, [at(1)]), call(send, nil, [at(2)])])
+    picks = {[return(@first)], %{"parameters" => ["x.Port"], "returns" => "x.Port"}}
+    code = Map.merge(code, %{pick => picks, send => takes([run(@first)])})
+    {elements, links, _methods} = app("t", code)
+    # A library has the classes, but no entry leads to it.
+    library = Enum.reject(links, &(&1.type == "exposes"))
+
+    for links <- [links, library],
+        copy <- [{elements, links, []}, {[], links, elements}],
+        do: assert(calls(send, code, copy: copy) == [[@a], [@b]])
   end
 
   test "an entry that hands over something unknown says nothing" do
