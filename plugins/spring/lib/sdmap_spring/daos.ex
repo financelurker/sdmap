@@ -84,65 +84,124 @@ defmodule SdmapSpring.Daos do
   @type calls :: {Element.t(), [call()]}
 
   @doc """
-  The classes of the artifact by the interfaces they implement directly,
-  each list sorted by class name.
+  Those of `classes`, sorted by name, by the interfaces they implement directly.
   """
-  @spec implementers(Java.t()) :: %{String.t() => [String.t()]}
-  def implementers(java) do
+  @spec implementers([Element.t()]) :: %{String.t() => [String.t()]}
+  def implementers(classes) do
     for(
-      c <- Java.classes(java),
+      c <- classes,
       c.attributes["kind"] != "interface",
       i <- c.attributes["interfaces"] || [],
+      uniq: true,
       do: {i, c.key}
     )
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   @doc """
-  The `reads` and `writes` of the callers of generic DAO methods, as
-  `{type, caller, table, attributes, made}`. `entities` maps class names to their
-  tables (see `SdmapSpring.Data`), `injected` are the beans in fields
-  (`SdmapSpring.Injection.in_fields/2`), and `entity_of` tells the type
-  argument of a generic type that is the entity of a Spring Data interface.
+  The index for `access/6`, once for all artifacts: `open` are the accesses whose
+  entity a class leaves open and `calls` the calls of the methods, of any artifact.
+  `classes` are all of the map, and `java` knows them. If several have one name, the
+  index has what holds for any of them. `injected` are the beans in fields
+  (`SdmapSpring.Injection.in_fields/2`), `versions` the classes that differ between
+  the artifacts (`SdmapSpring.Java.versions/1`).
   """
-  @spec access(
+  @spec index(
           Java.t(),
-          %{String.t() => [String.t()]},
+          [Element.t()],
           [unresolved()],
           [calls()],
           Classes.in_fields(),
-          (String.t() -> String.t() | nil)
-        ) :: [{String.t(), Element.t(), String.t(), map(), made()}]
-  def access(_java, _entities, [], _calls, _injected, _entity_of), do: []
-
-  def access(java, entities, unresolved, calls, injected, entity_of) do
-    ctx = %{
-      java: java,
-      entities: entities,
-      open: Enum.group_by(unresolved, &elem(&1, 0).key, &Tuple.delete_at(&1, 0)),
-      entity_of: entity_of,
-      calls: Map.new(calls, fn {m, list} -> {m.key, list} end),
-      implementers: implementers(java),
-      below: below(java),
+          Java.versions()
+        ) :: map()
+  def index(java, classes, open, calls, injected, versions \\ %{}) do
+    %{
+      open: Enum.group_by(open, &elem(&1, 0).id, &Tuple.delete_at(&1, 0)),
+      calls: Map.new(calls, fn {m, list} -> {m.id, list} end),
+      leading: leading(classes, open, calls),
+      implementers: classes |> Enum.sort_by(& &1.key) |> implementers(),
+      below: below(classes),
       injected: injected,
-      replaced: replaced(java),
-      getters: Unchanged.getters(java)
+      replaced: replaced(java, classes),
+      getters: Unchanged.getters(java, classes),
+      versions: versions
     }
+  end
 
-    named = Enum.flat_map(unresolved, &named(ctx, &1))
+  @doc """
+  The `reads` and `writes` of the methods with `open` accesses and `calls`, which
+  are those of artifacts that `java` is the index of, that generic DAO methods make
+  for them, as `{type, caller, table, attributes, made}`.
+  `entities` maps class names to their tables (see `SdmapSpring.Data`), and
+  `entity_of` tells the type argument of a generic type that is the entity of a
+  Spring Data interface. Of a class that only other artifacts have, but
+  differently, each may be the one that runs.
+  """
+  @spec access(
+          map(),
+          Java.t(),
+          %{String.t() => [String.t()]},
+          (String.t() -> String.t() | nil),
+          [unresolved()],
+          [calls()]
+        ) :: [{String.t(), Element.t(), String.t(), map(), made()}]
+  def access(index, java, entities, entity_of, open, calls) do
+    ctx = Map.merge(index, %{java: java, entities: entities, entity_of: entity_of})
+    named = Enum.flat_map(open, &named(ctx, &1))
 
     {found, _known} =
       for({m, _} = caller <- calls, not bridge?(m), do: caller)
       |> Enum.flat_map_reduce(%{}, fn {caller, list}, known ->
         caller
-        |> sites(list)
+        |> sites(Enum.filter(list, fn {_, name, _} -> is_map_key(ctx.leading, name) end))
         |> Enum.flat_map_reduce(known, fn site, known ->
-          {found, known} = at_site(ctx, caller, site, known)
+          {found, known} = at_any(ctx, caller, site, known)
           {links(caller, site, found), known}
         end)
       end)
 
     named ++ found
+  end
+
+  # The names of the methods that may lead to an open access through others of
+  # their object (`called/6`): no other call needs a look.
+  defp leading(classes, open, calls) do
+    above = above(classes, &[&1.attributes["super"] | &1.attributes["interfaces"] || []])
+
+    callers =
+      for(
+        {method, list} <- calls,
+        class = class_of(method),
+        {owner, name, _} <- list,
+        is_map_key(Map.get(above, class, %{}), owner) or
+          is_map_key(Map.get(above, owner, %{}), class),
+        uniq: true,
+        do: {name, name_of(method)}
+      )
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    names = for {method, _, _, _} <- open, uniq: true, do: name_of(method)
+    up(names, callers, %{})
+  end
+
+  # The names of each class and of what is above it, as `parents` tells it of any of
+  # the classes with a name.
+  defp above(classes, parents) do
+    parents =
+      classes
+      |> Enum.group_by(& &1.key, parents)
+      |> Map.new(fn {key, all} -> {key, all |> Enum.concat() |> Enum.uniq()} end)
+
+    Map.new(parents, fn {key, _} -> {key, up([key], parents, %{})} end)
+  end
+
+  # What `next` leads to from some names, with these, as the keys of a map.
+  defp up([], _next, seen), do: seen
+
+  defp up([key | rest], next, seen) do
+    if is_map_key(seen, key),
+      do: up(rest, next, seen),
+      else: up(Map.get(next, key, []) ++ rest, next, Map.put(seen, key, true))
   end
 
   # What a method does itself for an entity that its class names: with a
@@ -217,6 +276,58 @@ defmodule SdmapSpring.Daos do
       [] -> [nil]
       places -> places
     end
+  end
+
+  # What a call does with each of several classes that may be there, surely only if
+  # it does with all.
+  defp at_any(ctx, caller, site, known) do
+    {found, known} = at_site(ctx, caller, site, known)
+
+    case versions(ctx, class_of(caller), site) do
+      [] ->
+        {found, known}
+
+      versions ->
+        {others, known} =
+          Enum.map_reduce(versions, known, &with_version(ctx, caller, site, &1, &2))
+
+        {any([found | others]), known}
+    end
+  end
+
+  defp with_version(ctx, caller, site, classes, known) do
+    ctx = %{ctx | java: %{ctx.java | types: Map.merge(ctx.java.types, classes)}}
+    id = for {_, class} <- classes, do: class.id
+    {found, own} = at_site(ctx, caller, site, Map.get(known, id, %{}))
+    {found, Map.put(known, id, own)}
+  end
+
+  defp any(all) do
+    for {access, ways} <- all |> Enum.concat() |> Enum.group_by(&elem(&1, 0)) do
+      sure? = length(ways) == length(all) and Enum.all?(ways, &elem(&1, 1))
+      made = ways |> Enum.flat_map(&elem(&1, 3)) |> Enum.uniq()
+      {access, sure?, Enum.all?(ways, &elem(&1, 2)), made}
+    end
+  end
+
+  # The classes round a call that only other artifacts have, by each of these.
+  defp versions(%{versions: none}, _class, _site) when none == %{}, do: []
+
+  defp versions(ctx, class, site) do
+    {receivers, _others, _sure?} = receivers(ctx, class, site)
+
+    for(
+      key <- [class, site.owner | receivers],
+      c = ctx.java.types[key],
+      %{key: key} <- Classes.hierarchy(ctx.java, c),
+      not is_map_key(ctx.java.classes, key),
+      version <- Map.get(ctx.versions, key, []),
+      uniq: true,
+      do: version
+    )
+    |> Enum.group_by(& &1.source, &{&1.key, &1})
+    |> Enum.sort()
+    |> Enum.map(fn {_source, classes} -> Map.new(classes) end)
   end
 
   # What a call of the caller reads and writes, by type and table, and
@@ -308,17 +419,46 @@ defmodule SdmapSpring.Daos do
 
   defp open(ctx, owner, sure?) do
     others = concrete(ctx, owner)
-    {[owner | Map.get(ctx.implementers, owner, [])], others, sure? and others != nil}
+
+    implementers =
+      for key <- Map.get(ctx.implementers, owner, []),
+          %{attributes: %{"kind" => kind} = a} <- [ctx.java.types[key]],
+          kind != "interface" and owner in (a["interfaces"] || []),
+          do: key
+
+    {[owner | implementers], others, sure? and others != nil}
   end
 
   # The classes of the objects of a class: itself and those below that may
   # have some, or the class alone; `nil` if they are too many to look at.
-  defp concrete(ctx, class), do: Map.get(ctx.below, class, [class])
+  defp concrete(ctx, class) do
+    with keys when keys != nil <- Map.get(ctx.below, class, []) do
+      case Enum.filter(keys, &below?(ctx.java, &1, class)) do
+        [] -> [class]
+        found -> found
+      end
+    end
+  end
 
-  defp below(java) do
-    Map.new(Classes.concrete(java), fn {type, keys} ->
-      {type, if(length(keys) <= @max_below, do: keys)}
-    end)
+  # Whether a class that may have objects is another or below it here.
+  defp below?(java, key, class) do
+    with %Element{} = type <- java.types[key],
+         true <- concrete?(type) do
+      key == class or Enum.any?(Classes.lineage(java, key), fn {c, _} -> c.key == class end)
+    else
+      _ -> false
+    end
+  end
+
+  defp concrete?(%{attributes: a}),
+    do: a["kind"] not in ["interface", "annotation"] and "abstract" not in (a["access"] || [])
+
+  defp below(classes) do
+    above = above(classes, &List.wrap(&1.attributes["super"]))
+
+    for(c <- classes, concrete?(c), {type, _} <- above[c.key], uniq: true, do: {type, c.key})
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {type, keys} -> {type, if(length(keys) <= @max_below, do: Enum.sort(keys))} end)
   end
 
   # The accesses of the method that a call runs on an object of a class,
@@ -333,7 +473,7 @@ defmodule SdmapSpring.Daos do
   end
 
   defp effects(ctx, method, object, known, left) do
-    key = {method.key, object, left}
+    key = {method.id, object, left}
 
     case known do
       %{^key => effects} ->
@@ -352,10 +492,10 @@ defmodule SdmapSpring.Daos do
 
   # What a method may change of the objects it gets, and the result of the
   # node that all its returns give. Saving an object does not change it.
-  defp passed(_ctx, %{key: key}, known) when is_map_key(known, key), do: {known[key], known}
+  defp passed(_ctx, %{id: id}, known) when is_map_key(known, id), do: {known[id], known}
 
   defp passed(ctx, method, known) do
-    saves = for {_type, at, _call} <- Map.get(ctx.open, method.key, []), at != nil, do: at
+    saves = for {_type, at, _call} <- Map.get(ctx.open, method.id, []), at != nil, do: at
     passed = Unchanged.index(method, ctx.getters, saves)
 
     returned =
@@ -364,7 +504,7 @@ defmodule SdmapSpring.Daos do
           do: Unchanged.origin(n["value"], passed.nodes)
 
     passed = Map.put(passed, :returned, returned)
-    {passed, Map.put(known, method.key, passed)}
+    {passed, Map.put(known, method.id, passed)}
   end
 
   defp by_access(method, found) do
@@ -386,7 +526,7 @@ defmodule SdmapSpring.Daos do
   defp own(ctx, method, object, %{nodes: nodes} = passed) do
     class = class_of(method)
 
-    for {type, at, {_, name, descriptor} = call} <- Map.get(ctx.open, method.key, []),
+    for {type, at, {_, name, descriptor} = call} <- Map.get(ctx.open, method.id, []),
         node = called_at(nodes, at),
         framework = framework(ctx, object, Classes.called_on(node, nodes), name <> descriptor),
         framework != :never do
@@ -427,9 +567,9 @@ defmodule SdmapSpring.Daos do
 
   # The names and descriptors of the methods that classes of the application
   # below a type of Spring Data have code for.
-  defp replaced(java) do
+  defp replaced(java, classes) do
     types =
-      for {_key, class} <- java.classes,
+      for class <- classes,
           class.attributes["kind"] != "interface",
           above = Classes.hierarchy(java, class),
           Enum.any?(above, &repository?/1),
@@ -465,7 +605,7 @@ defmodule SdmapSpring.Daos do
     class = class_of(method)
 
     method
-    |> sites(Map.get(ctx.calls, method.key, []))
+    |> sites(Map.get(ctx.calls, method.id, []))
     |> Enum.filter(&(&1.owner == class or itself?(ctx, class, &1)))
     |> Enum.flat_map_reduce(known, fn site, known ->
       {effects, known} = effects_of(ctx, site, object, known, left - 1)
@@ -511,6 +651,12 @@ defmodule SdmapSpring.Daos do
     do: List.to_tuple(get_in(method.attributes, ["control_flow", "nodes"]) || [])
 
   defp class_of(method), do: method.key |> String.split("#", parts: 2) |> hd()
+
+  defp name_of(method) do
+    [_class, signature] = String.split(method.key, "#", parts: 2)
+    signature |> String.split("(", parts: 2) |> hd()
+  end
+
   defp access_of(method), do: method.attributes["access"] || []
 
   # javac adds it to a class whose method narrows the types of the one it

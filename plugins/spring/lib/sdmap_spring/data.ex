@@ -163,6 +163,21 @@ defmodule SdmapSpring.Data do
           diagnostics: [Diagnostic.t()]
         }
 
+  @typedoc """
+  What an artifact has for `through_daos/6`: the accesses whose entity its code
+  leaves `open`, the `calls` of its methods, the `homes` whose tables it uses, what
+  is `stored` in the tables of each, and the `bases` of its repositories
+  (`SdmapSpring.RepositoryBase`). It goes from process to process, so a method is
+  only its ID.
+  """
+  @type found :: %{
+          open: [tuple()],
+          calls: [tuple()],
+          homes: [String.t()],
+          stored: [map()],
+          bases: [RepositoryBase.t()]
+        }
+
   @doc """
   Finds the database access of the artifact's `classes`. `tables` are the
   datasets the `spring` analyzer creates itself, `links` the links of the
@@ -184,7 +199,7 @@ defmodule SdmapSpring.Data do
           (Element.t() -> {:ok, binary()} | {:error, term()}),
           [Element.t()],
           binary() | nil
-        ) :: result()
+        ) :: {result(), found()}
   def analyze(java, classes, tables, links, injected, read, elements, named_file \\ nil) do
     class_by_id = for e <- elements, e.type == "unit", into: %{}, do: {e.id, e}
 
@@ -197,15 +212,8 @@ defmodule SdmapSpring.Data do
     projection_ctx = projection_context(entity_java, class_by_id, links)
     values = CodeValues.context(java, read, injected)
     bases = RepositoryBase.bases(java, read)
-    entity_keys = entity_keys(class_by_id, links)
-    mapped = MapSet.new(entity_keys)
-    lifecycles = Lifecycle.entities(entity_keys, class_by_id)
-    keys_of = keys_of(class_by_id, links, entity_java)
-
-    own_deletes =
-      for {_, %{attributes: %{"jpa" => %{"own_delete" => true}}} = e} <- class_by_id,
-          into: MapSet.new(),
-          do: e.key
+    mapped = MapSet.new(entity_keys(class_by_id, links))
+    objects = objects(class_by_id, links, entity_java)
 
     homes = SdmapSql.homes(java.artifact, elements)
     graph = SdmapSpring.Neo4j.analyze(java, entity_java, classes, homes, values)
@@ -229,38 +237,24 @@ defmodule SdmapSpring.Data do
     results =
       for {home, ns} <- homes do
         datasets = known |> Tables.contracts("dataset", ns) |> Tables.by_name()
-        table_ids = MapSet.new(Map.values(datasets))
-
-        collections =
-          collection_tables(class_by_id, links, MapSet.union(table_ids, foreign.tables))
-
-        own = entity_tables(class_by_id, links, table_ids)
-        entity_tables = Map.merge(foreign.entities, own)
+        stored = stored_in(class_by_id, links, foreign, datasets)
 
         ctx = %{
           java: java,
-          injected: injected,
           home: home,
           ns: ns,
           datasets: datasets,
           elsewhere: elsewhere,
           operations: Tables.contracts(known, "operation", ns),
-          entities: entity_tables,
           keys: projection_ctx.entities,
-          entity_java: entity_java,
-          collections: collections,
-          collections_of: tables_by_class(collections),
-          with_join_column: with_join_column(links, entity_tables),
           values: values,
           bases: bases,
           named: named,
-          lifecycles: lifecycles,
-          keys_of: keys_of,
-          own_deletes: own_deletes,
           mapped: mapped
         }
 
-        analyze_home(ctx, classes, read)
+        found = ctx |> Map.merge(objects) |> Map.merge(stored) |> analyze_home(classes, read)
+        Map.put(found, :stored, stored)
       end
 
     sources =
@@ -280,7 +274,7 @@ defmodule SdmapSpring.Data do
       |> Enum.uniq()
       |> Enum.sort_by(&{&1.location["element"], &1.code})
 
-    %{
+    result = %{
       elements:
         (Enum.flat_map(results, & &1.elements) ++ graph.elements ++ aggregates.elements)
         |> Enum.uniq_by(& &1.id)
@@ -292,6 +286,131 @@ defmodule SdmapSpring.Data do
       enrichments: graph.enrichments,
       diagnostics: diagnostics
     }
+
+    found = %{
+      open: results |> Enum.flat_map(& &1.open) |> Enum.uniq() |> Enum.map(&by_id/1),
+      calls: Enum.map(hd(results).calls, &by_id/1),
+      homes: Enum.map(homes, fn {home, _} -> home.id end),
+      stored: Enum.map(results, & &1.stored),
+      bases: bases
+    }
+
+    {result, found}
+  end
+
+  @doc """
+  The accesses that the methods of the artifacts make through generic DAOs and
+  services (`SdmapSpring.Daos`), for `join/2`, and the warnings of them, for each of
+  `groups` (`SdmapSpring.Java.together/2`).
+  The generic class, the one that binds the entity and the caller may each be in
+  another artifact, so what is known of all is found once, and a group adds only its
+  own classes. `found` has by source what `analyze/8` found in each artifact, and
+  `elements` those of the map with the tables of the `spring` analyzer.
+  """
+  @spec through_daos(
+          Java.base(),
+          [[Element.t(), ...]],
+          %{String.t() => found()},
+          [Element.t()],
+          [Link.t()],
+          SdmapJavaFlow.Classes.in_fields()
+        ) :: [{[{String.t(), Element.t(), String.t(), map()}], [Diagnostic.t()]}]
+  def through_daos(base, groups, found, elements, links, injected) do
+    if Enum.all?(found, fn {_, one} -> one.open == [] end) do
+      Enum.map(groups, fn _ -> {[], []} end)
+    else
+      methods = for e <- elements, e.type == "function", into: %{}, do: {e.id, e}
+      method = fn one -> put_elem(one, 0, methods[elem(one, 0)]) end
+
+      found =
+        for {source, one} <- found, into: %{} do
+          open = Enum.map(one.open, method)
+          {source, %{one | open: open, calls: Enum.map(one.calls, method)}}
+        end
+
+      class_by_id = for e <- elements, e.type == "unit", into: %{}, do: {e.id, e}
+      java = Java.view(base, Enum.concat(groups))
+      entity_java = with_all_classes(java, class_by_id)
+      all = Map.values(found)
+      {open, calls} = {Enum.flat_map(all, & &1.open), Enum.flat_map(all, & &1.calls)}
+      classes = Map.values(class_by_id)
+      index = Daos.index(java, classes, open, calls, injected, Java.versions(base))
+      objects = objects(class_by_id, links, entity_java)
+      ctx = Map.put(objects, :bases, Enum.flat_map(all, & &1.bases))
+
+      for group <- groups do
+        java = Java.view(base, group)
+        types = Map.merge(entity_java.types, java.types)
+        ctx = Map.merge(ctx, %{java: java, entity_java: %{java | types: types}})
+        group_through_daos(ctx, index, group, found)
+      end
+    end
+  end
+
+  defp by_id(one), do: put_elem(one, 0, elem(one, 0).id)
+
+  defp group_through_daos(%{java: java} = ctx, index, group, found) do
+    repos = for r <- repositories(java, Java.classes(java), %{}), r.store == nil, do: r
+    by_entity = Enum.group_by(repos, & &1.entity)
+
+    # An artifact that several applications bundle has the tables of each.
+    by_homes =
+      for(%{source: source} <- group, one = found[source], do: one)
+      |> Enum.group_by(& &1.homes)
+
+    {ambiguous, access} =
+      for(
+        {_homes, found} <- Enum.sort_by(by_homes, &elem(&1, 0)),
+        stored <- hd(found).stored,
+        ctx = Map.merge(ctx, stored),
+        {open, calls} = {Enum.flat_map(found, & &1.open), Enum.flat_map(found, & &1.calls)},
+        access <-
+          Daos.access(index, java, ctx.entities, &entity_argument(java, &1), open, calls),
+        access = through_dao(ctx, by_entity, access),
+        access <- [access | cascades(ctx, access)],
+        uniq: true,
+        do: ctx |> with_operations(access) |> without_key()
+      )
+      |> Enum.split_with(&match?({_, _, {:several, _}, _}, &1))
+
+    artifacts = Map.new(group, &{&1.source, &1})
+
+    warnings =
+      for {_, method, {:several, {:entity, name}}, _} <- ambiguous,
+          uniq: true,
+          do: ForeignEntities.ambiguous(artifacts[method.source], name)
+
+    {access, warnings}
+  end
+
+  # What the map tells of the entities, wherever they are stored.
+  defp objects(class_by_id, links, entity_java) do
+    own_deletes =
+      for {_, %{attributes: %{"jpa" => %{"own_delete" => true}}} = e} <- class_by_id,
+          into: MapSet.new(),
+          do: e.key
+
+    %{
+      entity_java: entity_java,
+      lifecycles: class_by_id |> entity_keys(links) |> Lifecycle.entities(class_by_id),
+      fields_of: fields_of(class_by_id, links),
+      own_deletes: own_deletes
+    }
+  end
+
+  # The tables of the entities and of their collections, for an application
+  # with some `datasets`.
+  defp stored_in(class_by_id, links, foreign, datasets) do
+    ids = MapSet.new(Map.values(datasets))
+    collections = collection_tables(class_by_id, links, MapSet.union(ids, foreign.tables))
+    entities = Map.merge(foreign.entities, entity_tables(class_by_id, links, ids))
+
+    %{
+      entities: entities,
+      collections: collections,
+      collections_of: tables_by_class(collections),
+      with_join_column: with_join_column(links, entities)
+    }
   end
 
   defp analyze_home(ctx, classes, read) do
@@ -299,25 +418,13 @@ defmodule SdmapSpring.Data do
     ctx = Map.put(ctx, :dynamic, dynamic_methods(all))
     repos = Enum.filter(all, &(&1.store == nil))
     repo_access = Enum.flat_map(repos, &repository_access(ctx, &1))
-    by_entity = Enum.group_by(repos, & &1.entity)
     by_name = Map.new(repos, &{&1.class.key, &1})
     found = Enum.flat_map(classes, &code_access(ctx, &1, by_name, read))
     {queries, found} = Enum.split_with(found, &match?({:query, _, _}, &1))
-    {code_access, unresolved, calls, projections} = split_found(found)
-
-    dao_access =
-      ctx.java
-      |> Daos.access(
-        ctx.entities,
-        unresolved,
-        calls,
-        ctx.injected,
-        &entity_argument(ctx.java, &1)
-      )
-      |> Enum.map(&through_dao(ctx, by_entity, &1))
+    {code_access, open, calls, projections} = split_found(found)
 
     {access, unresolved_sql} =
-      known_in_part(ctx, repo_access ++ code_access ++ assembled(ctx, queries) ++ dao_access)
+      known_in_part(ctx, repo_access ++ code_access ++ assembled(ctx, queries))
 
     access =
       (access ++ Enum.flat_map(access, &cascades(ctx, &1)))
@@ -377,7 +484,9 @@ defmodule SdmapSpring.Data do
       links: links,
       diagnostics:
         repository_warnings(ctx, all) ++ ambiguous ++ Tables.unresolved(unresolved_sql),
-      projections: projections
+      projections: projections,
+      open: open,
+      calls: calls
     }
   end
 
@@ -633,7 +742,7 @@ defmodule SdmapSpring.Data do
   # Repositories with their entity, its tables, and their store if it is
   # not JPA.
   defp repositories(java, classes, entity_tables) do
-    implementers = Daos.implementers(java)
+    implementers = java |> Java.classes() |> Daos.implementers()
 
     for class <- classes,
         class.attributes["kind"] == "interface",
@@ -1112,7 +1221,7 @@ defmodule SdmapSpring.Data do
   defp with_objects(attrs, _ctx, _repo, _method, _name, _events), do: attrs
 
   defp with_details(attrs, ctx, entity, name, parameters, events) do
-    keys = Map.get(ctx.keys_of, entity, %{key: [], new: []})
+    keys = keys_of(ctx, entity)
 
     case details(name, parameters, keys.key, entity) do
       nil ->
@@ -1134,7 +1243,7 @@ defmodule SdmapSpring.Data do
 
     attrs =
       cond do
-        not (data_interface?(owner) or is_map_key(ctx.java.classes, owner)) ->
+        not (data_interface?(owner) or is_map_key(ctx.java.types, owner)) ->
           events = Lifecycle.call_events(owner, name)
 
           attrs
@@ -1207,7 +1316,29 @@ defmodule SdmapSpring.Data do
   # is never null, else its key. An entity that tells it by itself
   # (`Persistable`) has none, nor has one with a super class outside the
   # artifact, which may do so or have a version.
-  defp keys_of(class_by_id, links, java) do
+  defp keys_of(%{fields_of: fields_of, entity_java: java}, entity) do
+    case fields_of do
+      %{^entity => {class, fields}} ->
+        key = named(fields, "key")
+        types = Java.fields(java, class)
+        version = for v <- named(fields, "version"), types[v]["type"] not in @primitives, do: v
+
+        new =
+          cond do
+            Enum.any?(Java.hierarchy(java, class), &tells_itself?(java, &1)) -> []
+            version != [] -> version
+            true -> key
+          end
+
+        %{key: key, new: new}
+
+      _ ->
+        %{key: [], new: []}
+    end
+  end
+
+  # Each entity class with the fields that its table has columns for.
+  defp fields_of(class_by_id, links) do
     for %Link{type: "maps", from: from, attributes: %{"fields" => fields} = a} <- links,
         a["collection"] != true,
         class = class_by_id[from],
@@ -1216,20 +1347,6 @@ defmodule SdmapSpring.Data do
       acc ->
         Map.update(acc, class.key, {class, fields}, fn {_, more} -> {class, more ++ fields} end)
     end
-    |> Map.new(fn {entity, {class, fields}} ->
-      key = named(fields, "key")
-      types = Java.fields(java, class)
-      version = for v <- named(fields, "version"), types[v]["type"] not in @primitives, do: v
-
-      new =
-        cond do
-          Enum.any?(Java.hierarchy(java, class), &tells_itself?(java, &1)) -> []
-          version != [] -> version
-          true -> key
-        end
-
-      {entity, %{key: key, new: new}}
-    end)
   end
 
   defp tells_itself?(java, %{attributes: attributes}) do
@@ -1497,13 +1614,13 @@ defmodule SdmapSpring.Data do
         do: {:projection, {:dynamic, ctx.dynamic[{owner, name}], class}}
   end
 
-  # The calls of a method of classes of the artifact, for `SdmapSpring.Daos`,
+  # The calls of a method of classes of the map, for `SdmapSpring.Daos`,
   # and its calls of Spring Data's own interfaces, whose entity a generic
   # class does not know.
   defp dao_calls(ctx, m, element) do
     calls =
       for {:call, {owner, _, _} = call} <- m.sequence,
-          Map.has_key?(ctx.java.classes, owner),
+          Map.has_key?(ctx.java.types, owner),
           uniq: true,
           do: call
 
@@ -1523,7 +1640,7 @@ defmodule SdmapSpring.Data do
   # application that leaves the entity open (`BaseRepo<E> extends
   # JpaRepository<E, Long>`).
   defp open_base?(java, owner, name) do
-    with %{attributes: %{"kind" => "interface"}} = class <- java.classes[owner],
+    with %{attributes: %{"kind" => "interface"}} = class <- java.types[owner],
          {data, nil} when data != nil <- repository_entity(java, class),
          do: not declares?(java, class, name),
          else: (_ -> false)

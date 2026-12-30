@@ -45,12 +45,13 @@ defmodule SdmapJavaFlow.Unchanged do
   The getters of the application, as class name, `#` and name: methods
   without parameters that only read fields, in the class and in each one
   that has or overrides them below it. One that returns an object of the
-  application is none, as the caller may change that; an enum is a value.
+  application is none, as the caller may change that; an enum is a value. `classes`
+  may have several with one name: a getter is one in all of them.
   """
-  @spec getters(Classes.t()) :: MapSet.t(String.t())
-  def getters(java) do
+  @spec getters(Classes.t(), [Element.t()]) :: MapSet.t(String.t())
+  def getters(java, classes) do
     found =
-      for {_key, class} <- java.types,
+      for class <- classes,
           [_ | _] = methods <- [without_parameters(java, class)],
           %{key: type} <- Classes.hierarchy(java, class),
           {name, reads?} <- methods,

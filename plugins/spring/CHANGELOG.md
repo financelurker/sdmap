@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What a caller stores or loads through a generic DAO or service is found, too, where
+  the generic class, the one that binds the entity and the caller are in different JARs
+  of the map. If several JARs have different classes with the name, each may be the one
+  that runs, so the access is possible.
 - What happens to a Kafka record whose listener throws: `@RetryableTopic` with its
   `@DltHandler`, the topic of a `DeadLetterPublishingRecoverer`, and the code that an
   error handler runs. All of it is only possible.

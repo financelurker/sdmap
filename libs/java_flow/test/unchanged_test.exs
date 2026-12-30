@@ -100,7 +100,7 @@ defmodule SdmapJavaFlow.UnchangedTest do
           %{method | attributes: attributes, parent: parent}
         end
 
-      units |> Classes.index(functions) |> Unchanged.getters() |> Enum.sort()
+      units |> Classes.index(functions) |> Unchanged.getters(units) |> Enum.sort()
     end
 
     @port {"p.Port", %{"kind" => "interface"}}
