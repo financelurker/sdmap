@@ -58,6 +58,28 @@ defmodule SdmapSdk.ParallelTest do
         do: assert_receive({:DOWN, ^monitor, _, _, _})
   end
 
+  test "each worker prepares the data once, if it gets an item" do
+    test = self()
+
+    prepare = fn n ->
+      send(test, {:prepared, self()})
+      n + 1
+    end
+
+    sum = fn map -> [1, 2, 3] |> map.(&(&1 + &2)) |> Enum.to_list() end
+    assert Parallel.with_workers(10, sum, workers: 2, prepare: prepare) == [12, 13, 14]
+    assert_receive {:prepared, one}
+    assert_receive {:prepared, other} when other != one
+    refute_received {:prepared, _}
+
+    assert Parallel.with_workers(10, &Enum.to_list(&1.([], sum)), prepare: prepare) == []
+    refute_received {:prepared, _}
+
+    assert_raise ArgumentError, "no data", fn ->
+      Parallel.with_workers(10, sum, prepare: fn _ -> raise ArgumentError, "no data" end)
+    end
+  end
+
   test "of the items of workers, the first that fails is reported" do
     fail = fn n, _data ->
       Process.sleep(40 - 10 * n)

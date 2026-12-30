@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapSdk.Parallel.async/2` takes whether the work runs beside the calling process or
   only once `await/1` asks for it.
+- `SdmapSdk.Analyzer.map_nested/6` takes a function that prepares, once in each
+  process, what the calls for all items need, as `SdmapSdk.Parallel.with_workers/3`
+  does with its option `prepare`; its option `workers` sets the number of processes.
 - `Ui.diagnostic/3` takes `:library`, the library whose effects are not known.
 - An analyzer that provides `"calls.persists"` may give a `calls` link of another
   analyzer once more with the attribute `persists`.
@@ -231,6 +234,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapSdk.Analyzer.map_nested/5` copies the input once for each scheduler instead of
+  once for each item.
 - An enrichment may add `diagnostics` to an element of any type.
 - `SdmapSdk.ControlFlow.unreached/1` does not search a flow where each node
   has a way from an earlier one. The result stays the same.

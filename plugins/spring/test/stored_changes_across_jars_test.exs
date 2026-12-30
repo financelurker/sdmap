@@ -87,18 +87,53 @@ defmodule SdmapSpring.StoredChangesAcrossJarsTest do
     assert ids == [["a", "b"], ["c"], ["d"]]
   end
 
-  test "more JARs do not repeat what is read of all methods" do
-    calls = fn n ->
-      ids = for i <- 1..n, do: "small#{i}"
-      input = with_jars(callbacks_app(), ids)
-      artifacts = for id <- ids, do: Element.new("artifact", id, "artifact", name: id)
-      input = %{input | elements: artifacts ++ input.elements}
+  # How often the analysis of the callbacks app beside `n` JARs without classes
+  # calls the functions of `modules`.
+  defp calls(modules, n) do
+    ids = for i <- 1..n, do: "small#{i}"
+    input = with_jars(callbacks_app(), ids)
+    artifacts = for id <- ids, do: Element.new("artifact", id, "artifact", name: id)
+    input = %{input | elements: artifacts ++ input.elements}
 
-      SdmapTest.CallCount.total([Transactions, Unsaved, SdmapJavaFlow.Changes], fn ->
-        assert map_size(deferred(input)) == 21
-      end)
+    SdmapTest.CallCount.total(modules, fn -> assert map_size(deferred(input)) == 21 end)
+  end
+
+  test "more JARs do not repeat what is read of all methods" do
+    modules = [Transactions, Unsaved, SdmapJavaFlow.Changes]
+    assert calls(modules, 8) / calls(modules, 4) < 1.1
+  end
+
+  test "more JARs do not repeat the index of all classes" do
+    modules = [SdmapJavaFlow.Types, SdmapJavaFlow.Constraints, SdmapSpring.Recovery]
+    # Each process makes it once: so there are more JARs than processes.
+    n = System.schedulers_online()
+    assert calls(modules, 2 * n) / calls(modules, n) < 1.1
+  end
+
+  test "the index of a JAR prefers its own class to one of the same name" do
+    artifact = &%Element{Element.new("artifact", &1, "artifact", name: &1) | id: &1}
+
+    class = fn source, name, super ->
+      e = Element.new("unit", source, name, name: name, parent: source)
+      %{e | attributes: %{"kind" => "class", "super" => super}}
     end
 
-    assert calls.(8) / calls.(4) < 1.1
+    artifacts = Enum.map(~w(a b c), artifact)
+    elements = [class.("a", "x.A", "x.C"), class.("b", "x.A", nil), class.("c", "x.C", nil)]
+    base = (artifacts ++ elements) |> Java.base(~w(a b c)) |> Java.described()
+
+    seen =
+      for artifact <- artifacts do
+        java = Java.of(base, artifact)
+
+        {java.types["x.A"].source, SdmapJavaFlow.Types.get(java.described, "x.A").supertypes,
+         Enum.map(java.others, & &1.key)}
+      end
+
+    assert seen == [
+             {"a", ["x.A", "x.C"], ["x.C"]},
+             {"b", ["x.A"], ["x.C"]},
+             {"a", ["x.A", "x.C"], ["x.A"]}
+           ]
   end
 end

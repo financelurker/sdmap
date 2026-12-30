@@ -56,20 +56,30 @@ defmodule SdmapSdk.Parallel do
   only once, and get it as a second argument. What the mapped function
   itself holds is copied at each call. Read a stream before the next call.
 
+  Options: `workers` is the number of processes, by default the number of
+  schedulers; `prepare` makes of `data` what the mapped function gets, once in
+  each process that gets an item, for what is costly to make or to copy.
+
       iex> SdmapSdk.Parallel.with_workers(%{by: 2}, fn map ->
       ...>   Enum.sum(map.([1, 2, 3], fn i, data -> i * data.by end))
       ...> end)
       12
   """
-  @spec with_workers(data, ((Enumerable.t(), (term(), data -> term()) -> Enumerable.t()) ->
-                              result)) :: result
-        when data: term(), result: term()
-  def with_workers(data, fun) do
+  @spec with_workers(
+          data,
+          ((Enumerable.t(), (term(), prepared -> term()) -> Enumerable.t()) -> result),
+          workers: pos_integer(),
+          prepare: (data -> prepared)
+        ) :: result
+        when data: term(), prepared: term(), result: term()
+  def with_workers(data, fun, opts \\ []) do
+    prepare = opts[:prepare] || (& &1)
+
     # Linked, so that they end with this process, however it ends.
     workers =
-      for _ <- 1..System.schedulers_online(),
+      for _ <- 1..(opts[:workers] || System.schedulers_online()),
           into: %{},
-          do: :erlang.spawn_opt(fn -> work(data) end, [:link, :monitor])
+          do: :erlang.spawn_opt(fn -> work({:raw, data, prepare}) end, [:link, :monitor])
 
     try do
       fun.(&ask(workers, &1, &2))
@@ -115,11 +125,19 @@ defmodule SdmapSdk.Parallel do
   defp work(data) do
     receive do
       {from, ref, {item, i}, fun} ->
-        send(from, {ref, self(), i, caught(fn -> fun.(item, data) end)})
-    end
+        prepared = prepared(data)
 
-    work(data)
+        result =
+          with {:done, data} <- prepared, do: caught(fn -> fun.(item, data) end)
+
+        send(from, {ref, self(), i, result})
+        work(prepared)
+    end
   end
+
+  # The data, made on the first item; if that fails, each item fails so.
+  defp prepared({:raw, data, prepare}), do: caught(fn -> prepare.(data) end)
+  defp prepared(prepared), do: prepared
 
   defp caught(fun) do
     {:done, fun.()}

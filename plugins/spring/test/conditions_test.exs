@@ -37,7 +37,7 @@ defmodule SdmapSpring.ConditionsTest do
 
   defp java(elements) do
     artifact = Element.new("artifact", "app", "app")
-    Java.index(artifact, [artifact | elements])
+    Java.of(Java.base([artifact | elements]), artifact)
   end
 
   # The app with annotations added to the classes whose key ends with one

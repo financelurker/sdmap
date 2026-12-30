@@ -87,7 +87,7 @@ defmodule SdmapSpring.FragmentsTest do
   end
 
   defp links(elements, beans \\ [bean("a.PetRepository")]) do
-    java = Java.index(artifact(), elements)
+    java = Java.of(Java.base(elements), artifact())
     represents = for b <- beans, do: Link.new("represents", b.id, "class " <> b.key)
 
     for l <- Fragments.links(java, beans, represents, implemented()) do

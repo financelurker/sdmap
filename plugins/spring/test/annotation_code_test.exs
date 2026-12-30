@@ -95,7 +95,7 @@ defmodule SdmapSpring.AnnotationCodeTest do
       })
 
     artifact = %Element{id: "artifact", type: "artifact", key: "a", name: "a", source: "s"}
-    java = Java.index(artifact, List.flatten([artifact, config | elements]))
+    java = Java.of(Java.base(List.flatten([artifact, config | elements])), artifact)
     {java, Java.classes(java)}
   end
 

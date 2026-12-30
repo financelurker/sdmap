@@ -83,7 +83,7 @@ defmodule SdmapSpring.ProjectionsTest do
         )
       ] ++ extra
 
-    java = Java.index(artifact(), elements)
+    java = Java.of(Java.base(elements), artifact())
 
     ctx = %{
       java: java,

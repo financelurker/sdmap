@@ -143,7 +143,7 @@ defmodule SdmapSpring.AnnotationCode do
         for(bean <- beans, {name, sure?} <- bean.names, do: {name, {bean, sure?}})
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
       library: Map.new(library, &{&1.name, &1.type}),
-      types: Types.new(java),
+      types: Java.described_types(java),
       thrown: Recovery.thrown(java, read),
       configured: configured(flow, getters),
       decorators: decorators,

@@ -45,19 +45,19 @@ defmodule SdmapSpring.CodeValues do
   end
 
   @doc """
-  The context for the artifact's code, a reader of class files, the callers of
-  each method, and the beans in the fields (`SdmapSpring.Injection.in_fields/2`).
+  The context for the artifact's code, a reader of class files, and the beans in
+  the fields (`SdmapSpring.Injection.in_fields/2`).
   """
-  @spec context(Java.t(), read(), %{String.t() => [String.t()]}, Classes.in_fields()) ::
-          context()
-  def context(java, read, callers, beans \\ %{}) do
+  @spec context(Java.t(), read(), Classes.in_fields()) :: context()
+  def context(java, read, beans \\ %{}) do
     known? = &(field_text(%{java: java, read: read}, &1) != nil)
 
     %{
       java: java,
       read: read,
-      callers: callers,
-      texts: Texts.context(java, java.by_id, callers, read, known?, beans, &EntityManager.gives/1)
+      callers: java.callers,
+      texts:
+        Texts.context(java, java.by_id, java.callers, read, known?, beans, &EntityManager.gives/1)
     }
   end
 

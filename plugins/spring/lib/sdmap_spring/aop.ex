@@ -302,7 +302,7 @@ defmodule SdmapSpring.Aop do
 
     {transactions, declared} = Enum.split_with(declared, &is_map_key(&1, :transactions))
 
-    types = Types.new(java)
+    types = Java.described_types(java)
     {advices, steps} = Advice.proceeds(java, types, advices ++ declared)
     advices = Enum.map(advices ++ transactions, &Map.put_new(&1, :setup, setup))
     pointcuts = for a <- advices, p <- pointcuts(a.pointcut), do: %{a | pointcut: p}
