@@ -14,6 +14,7 @@ analyzer or output of its own.
 |---|---|
 | `SdmapJavaArchive.Zip` | Lists and reads JAR, WAR and ZIP entries in memory, with limits on entries, sizes and compression ratio; rejects unsafe paths |
 | `SdmapJavaArchive.ClassFile` | Parses class files: classes, fields, methods, annotations, calls, string constants |
+| `SdmapJavaArchive.Applications` | Says which JARs are analyzed as one with the application that bundles them, and moves what an analyzer finds there to the JAR that it comes from |
 | `SdmapJavaArchive.Descriptor` | Decodes field and method descriptors into Java types |
 | `SdmapJavaArchive.ModifiedUtf8` | Decodes the modified UTF-8 of class files |
 | `SdmapJavaArchive.Properties` | Reads `.properties` files and JAR manifests |

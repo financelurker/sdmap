@@ -185,7 +185,18 @@ defmodule SdmapSpring.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapAspectJ.LoadTime
-  alias SdmapJavaArchive.{Addresses, ClassFile, Containers, Descriptor, Others, Properties, Zip}
+
+  alias SdmapJavaArchive.{
+    Addresses,
+    Applications,
+    ClassFile,
+    Containers,
+    Descriptor,
+    Others,
+    Properties,
+    Zip
+  }
+
   alias SdmapJavaFlow.Texts
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options, Parallel}
   alias SdmapSpec.{Contract, PatternPairs}
@@ -222,7 +233,6 @@ defmodule SdmapSpring.Analyzer do
     Libraries,
     Messaging,
     MessagingSetup,
-    Origins,
     Proxied,
     Resources,
     Routes,
@@ -398,9 +408,9 @@ defmodule SdmapSpring.Analyzer do
     base = Java.base(input.elements, ids)
     own = Map.take(artifacts, ids)
     applications = ConfigValues.applications(Map.values(own), input.elements, input.read, limits)
-    together = together(applications, artifacts)
-    parts = Map.new(own, fn {id, artifact} -> {id, [artifact | Map.get(together, id, [])]} end)
-    alone = for {_host, bundled} <- together, a <- bundled, into: MapSet.new(), do: a.source
+    groups = own |> Map.values() |> Applications.groups(applications)
+    parts = Map.new(groups, &{hd(&1).source, &1})
+    alone = for [_host | bundled] <- groups, a <- bundled, into: MapSet.new(), do: a.source
     applications = Map.reject(applications, fn {id, _hosts} -> id in alone end)
     code = &Map.get(parts, &1, [artifacts[&1]])
     hosts = host_switches(applications, &Java.of(base, code.(&1)))
@@ -437,8 +447,7 @@ defmodule SdmapSpring.Analyzer do
 
     {elements, additions} = results |> Enum.flat_map(& &1.elements) |> elements(input.elements)
 
-    {stored_links, unsettled} =
-      stored(results, input, elements, base, Map.values(Map.drop(parts, MapSet.to_list(alone))))
+    {stored_links, unsettled} = stored(results, input, elements, base, groups)
 
     {:ok,
      %Contribution{
@@ -459,21 +468,6 @@ defmodule SdmapSpring.Analyzer do
   end
 
   defp sources_of(parts, source), do: Enum.map(parts[source.id], & &1.source)
-
-  # The JARs that only one application bundles, by the source of that and sorted: they
-  # are analyzed with it as one, so that nothing depends on which class is in which
-  # JAR. A JAR of several applications is analyzed once and on its own, as the work
-  # would grow with their number; so is what an EAR holds, and a JAR in a WAR of one.
-  defp together(applications, artifacts) do
-    for(
-      {source, [{host, _files}]} <- applications,
-      not is_map_key(applications, host),
-      artifacts[host].attributes["layout"] != "ear",
-      do: {host, artifacts[source]}
-    )
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {host, bundled} -> {host, Enum.sort_by(bundled, & &1.source)} end)
-  end
 
   # The accesses of all artifacts, with what depends on the transactions, which
   # reach over the artifacts: so this is done once, not for each of them.
@@ -717,13 +711,28 @@ defmodule SdmapSpring.Analyzer do
         own = Map.merge(own, %{parts: parts, by_source: by_source})
 
         result =
-          java |> build(archive |> Map.merge(own) |> Map.merge(context)) |> Origins.settle(java)
+          java
+          |> build(archive |> Map.merge(own) |> Map.merge(context))
+          |> settle(java, artifacts)
 
         %{result | diagnostics: problems ++ result.diagnostics}
 
       [{:error, d} | _] ->
         %{elements: [], links: [], enrichments: [], diagnostics: [d]}
     end
+  end
+
+  # What stands for the application as a whole (`SdmapSql.homes/2`).
+  @application_wide ["sql", "neo4j", "startup", "spring_event"]
+
+  # The result with its elements in the JARs that they come from.
+  defp settle(result, java, artifacts) do
+    origins = Applications.origins(result, artifacts, java.by_id, @application_wide)
+    linked = fn links -> Enum.map(links, &Applications.link(&1, origins)) end
+
+    result
+    |> Applications.settle(origins, java.by_id)
+    |> Map.update!(:stored, fn stored -> Map.update!(stored, :links, linked) end)
   end
 
   defp open(artifact, input, limits) do

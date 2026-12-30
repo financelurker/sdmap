@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Applications` lets an analyzer look at an application and the JARs that
+  only it bundles as one, and puts each new element into the JAR that it comes from. It was
+  a part of the Spring plugin.
 - `SdmapJavaArchive.Others` reads the classes of any JAR of a map, each JAR opened once.
 - `SdmapJavaArchive.Publishers.passes?/1`: whether an operator of a `Mono` or `Flux` gives an
   element for each that it gets.

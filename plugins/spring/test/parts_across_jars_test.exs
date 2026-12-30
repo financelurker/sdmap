@@ -6,10 +6,10 @@ defmodule SdmapSpring.PartsAcrossJarsTest do
 
   import SdmapSpring.TestHelper
 
-  alias SdmapJavaArchive.Others
+  alias SdmapJavaArchive.{Applications, Others}
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
-  alias SdmapSpring.{Analyzer, Conditions, Java, Origins, Scans, WebAspects, WebParts}
+  alias SdmapSpring.{Analyzer, Conditions, Java, Scans, WebAspects, WebParts}
 
   Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
 
@@ -309,7 +309,7 @@ defmodule SdmapSpring.PartsAcrossJarsTest do
 
     sources = for(i <- 1..n, do: %{source | id: "small#{i}"}) ++ input.sources
     input = %{input | elements: List.flatten(more) ++ input.elements, sources: sources}
-    modules = [WebAspects, WebParts, Others, Scans, Origins, Conditions]
+    modules = [WebAspects, WebParts, Others, Scans, Applications, Conditions]
     SdmapTest.CallCount.total(modules, fn -> assert length(intercepts(input)) > 50 end)
   end
 
@@ -341,7 +341,7 @@ defmodule SdmapSpring.PartsAcrossJarsTest do
     [source | _] = input.sources
     sources = for(i <- 1..n, do: %{source | id: "small#{i}"}) ++ input.sources
     input = %{input | elements: List.flatten(more) ++ elements, sources: sources}
-    modules = [Analyzer, Java, Scans, Origins, Conditions, WebParts, WebAspects]
+    modules = [Analyzer, Java, Scans, Applications, Conditions, WebParts, WebAspects]
 
     SdmapTest.CallCount.total(modules, fn ->
       {:ok, contribution} = Analyzer.analyze(input)
