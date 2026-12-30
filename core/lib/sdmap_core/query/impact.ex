@@ -569,8 +569,9 @@ defmodule SdmapCore.Query.Impact do
   def later(%Link{type: "listens", attributes: %{"phase" => phase}}) when is_binary(phase),
     do: phase
 
-  def later(%Link{type: "listens", attributes: %{"synchronous" => true}}), do: nil
-  def later(%Link{type: "listens"}), do: "asynchronous"
+  def later(%Link{type: "listens"} = link),
+    do: if(SdmapReach.Concurrent.at_once?(link), do: nil, else: "asynchronous")
+
   def later(_link), do: nil
 
   @doc """

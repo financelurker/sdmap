@@ -326,10 +326,6 @@ defmodule SdmapUml.Sequence do
           ]
         }
 
-  # Realization links followed from the calling side, with whether the
-  # message is asynchronous.
-  @uses %{"requests" => false, "publishes" => true}
-
   @doc "The maximum number of messages in one diagram."
   @spec max_messages() :: pos_integer()
   def max_messages, do: @max_messages
@@ -464,7 +460,7 @@ defmodule SdmapUml.Sequence do
 
     used =
       for l <- links,
-          Map.has_key?(@uses, l.type),
+          l.type in ["requests", "publishes"],
           contract = by_id[l.to],
           by_id[l.from] != nil and contract != nil,
           do: {l, contract}
@@ -482,8 +478,7 @@ defmodule SdmapUml.Sequence do
       acc ->
         use =
           contract
-          |> crossing(@uses[l.type], offerers[contract.id])
-          |> besides(Concurrent.goes_on?(l))
+          |> crossing(l, offerers[contract.id])
           |> Map.put(:clients, Map.get(l.attributes, "clients", []))
           |> Map.put(:others, SdmapReach.others(steps[l.from], contract))
           |> Map.merge(choices(l))
@@ -550,15 +545,17 @@ defmodule SdmapUml.Sequence do
     end
   end
 
-  # A request reaches every handler synchronously; a message only those
-  # that listen synchronously, and it is asynchronous if there is none.
-  defp crossing(contract, message?, offerers) do
+  # A request reaches every handler synchronously; a message only those that take
+  # it at once. The method goes on beside a request that it does not wait for; a
+  # message that nobody takes at once is none, it ends with being sent.
+  defp crossing(contract, use, offerers) do
     sync =
-      for {l, m, _} <- offerers, not message? or l.attributes["synchronous"] == true, do: m.id
+      for {l, m, _} <- offerers, use.type == "requests" or Concurrent.at_once?(l), do: m.id
 
     %{
       contract: contract,
-      async: message? and sync == [],
+      async: Concurrent.unanswered?(use, Enum.map(offerers, &elem(&1, 0))),
+      beside: Concurrent.goes_on?(use),
       handlers: for({_, m, _} <- offerers, do: m),
       named:
         for({l, m, _} <- offerers, named = SdmapReach.named(l), into: %{}, do: {m.id, named}),
@@ -566,10 +563,6 @@ defmodule SdmapUml.Sequence do
       possible: for({_, m, true} <- offerers, into: MapSet.new(), do: m.id)
     }
   end
-
-  # Whether the method goes on beside what the use starts: a message that
-  # nobody takes at once is none, it ends with being sent.
-  defp besides(use, beside?), do: Map.merge(use, %{async: use.async or beside?, beside: beside?})
 
   @doc """
   The cross-cutting behaviour of a map, for `mermaid/8`: what intercepts

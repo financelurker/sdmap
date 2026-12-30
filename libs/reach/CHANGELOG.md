@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Concurrent.unanswered?/2` and `Concurrent.at_once?/1` tell whether whoever sends a
+  message waits for those that take it.
 - `CalleesFirst.waves/2` gives groups of nodes that may be worked on at the same time.
 - A chain follows the attribute `uses` of the link of an entry: of a method that it
   lists, only the contracts named (`own/3`, `named/1`, `names?/2`, `uses?/3`,

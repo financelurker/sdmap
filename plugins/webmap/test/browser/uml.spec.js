@@ -3306,6 +3306,23 @@ test.describe("across-shop", () => {
     expect(errors).toEqual([]);
   });
 
+  // Nothing comes back to who sends a message: an open arrow without a
+  // reply. Which of its listeners gets it, and when, is not known.
+  test("sends a message to its listeners without a reply", async ({ page }) => {
+    const errors = await open(page, "across-shop");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    expect(await flyTo(page, await numberOf(page, "Journal", "component"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"onJournal()\"))";
+    await zoomUntil(page, box, box + " text.flow-alt-text", 4);
+    expect((await texts(page, box + " text.flow-alt-text")).join(" | ")).toContain("par one or each of, order not fixed");
+    const sent = page.locator(box + " > g.flow > line.flow-request");
+    expect(await sent.evaluateAll((all) => all.map((e) => e.getAttribute("marker-end")))).toEqual(["url(#m-flow-open)", "url(#m-flow-open)"]);
+    await expect(page.locator(box + " > g.flow > line.flow-reply")).toHaveCount(0);
+    await shot(page, "across-shop", "message");
+    await expectClean(page, "a message to two listeners");
+    expect(errors).toEqual([]);
+  });
+
   // The sequence goes on as the activity does: a request that either stock
   // map may answer is an alt with a ref into each, a message that the ship
   // and a stock map both get a par whose order is not fixed; zoomed in, a

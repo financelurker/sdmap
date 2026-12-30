@@ -152,6 +152,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .flow-hit, #uml-deep .flow-hit { stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; visibility: hidden; }
 #uml:not(.moving) .flow-hit, #uml-deep.hit .flow-hit, #uml:not(.moving) .edge-hit { pointer-events: stroke; }
 #uml .marker-flow { fill: #334155; }
+#uml .marker-flow-open { fill: none; stroke: #334155; stroke-width: 1.5; }
 #uml .flow-ref, #uml-deep .flow-ref { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml .flow-ref-tag, #uml-deep .flow-ref-tag { fill: #f1f5f9; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml text.flow-ref-tag-text, #uml-deep text.flow-ref-tag-text, #uml text.flow-ref-text, #uml-deep text.flow-ref-text, #uml text.flow-head-text, #uml-deep text.flow-head-text { font-weight: 700; }

@@ -1110,9 +1110,28 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     ask = contract.(shop, "operation", "http - GET /items/{}", "GET /items/{id}", items)
     topic = contract.(shop, "channel", "kafka - orders.paid", "orders.paid", paid)
 
+    # Two listeners of the shop itself take what onJournal() publishes.
+    logged = SdmapSpec.Contract.attribute("message", "kafka", nil, "orders.log")
+    log_topic = contract.(shop, "channel", "kafka - orders.log", "orders.log", logged)
+
+    send = flow([call_node("org.springframework.kafka.core.KafkaTemplate#send()", 10)])
+
+    [log | takers] =
+      for class <- ~w(Journal Archive Statistics) do
+        unit = fixture_class(shop_package, class, [])
+        sends = if(class == "Journal", do: %{"control_flow" => send}, else: %{})
+        code = fixture_method(unit, "on#{class}()", "public", sends)
+        {unit, fixture_bean(shop, unit, "service"), code}
+      end
+
     shop_map =
-      {shop_elements ++ [stock, events, item, told, ask, topic],
+      {shop_elements ++
+         [stock, events, item, told, ask, topic, log_topic] ++
+         Enum.flat_map([log | takers], &Tuple.to_list/1),
        shop_links ++
+         for({unit, bean, _} <- [log | takers], do: Link.new("represents", bean.id, unit.id)) ++
+         for({_, _, code} <- takers, do: Link.new("listens", code.id, log_topic.id)) ++
+         [Link.new("publishes", elem(log, 2).id, log_topic.id, %{"lines" => [10]})] ++
          fixture_calls(checkout, [item, told]) ++
          [Link.new("requests", item.id, ask.id), Link.new("publishes", told.id, topic.id)]}
 
