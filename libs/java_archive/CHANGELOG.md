@@ -102,6 +102,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A test for `null` names what the value may be (`when`) where up to 32 branches give it
+  one. It was unknown past 6, as in a method that runs one of many commands.
 - `SdmapJavaArchive.Paths` ends a loop that creates objects when it comes back to where
   it was: it took each round for something new, up to its limit of 50,000 steps, and
   then could miss the ways behind the loop. The controllers of Shopizer are read in 0.7 s

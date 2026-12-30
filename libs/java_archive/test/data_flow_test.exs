@@ -95,6 +95,35 @@ defmodule SdmapJavaArchive.DataFlowTest do
     assert %{30 => %{from: [:unknown]}} = uses([{:int, 7}, :new_array] ++ many ++ [@all])
   end
 
+  test "a test for null knows more ways to a value than a call does" do
+    get = {:invoke, {"T", "get", "()LA;"}, :static}
+    take = {:invoke, {"T", "take", "(LA;)V"}, :static}
+
+    # `switch (…) { case …: a = get(); break; … } if (a == null) …; take(a);`
+    known = fn n ->
+      cases = for i <- 1..n, do: %{pcs: [2 * i, 2 * i + 1], next: [n + 1], caught: []}
+
+      code =
+        for i <- 1..n, {instr, pc} <- [{get, 2 * i}, {{:store, 0}, 2 * i + 1}], do: {pc, instr}
+
+      last = 2 * n + 2
+      ends = [{:load, 0}, {:if, 1, :eq, last + 2}, {:load, 0}, take]
+      code = [{1, {:goto, 2}} | Enum.with_index(ends, &{last + &2, &1})] ++ code
+      code = Map.new(code, fn {pc, instr} -> {pc, {instr, pc + 1}} end)
+      first = %{pcs: [1], next: Enum.to_list(1..n), caught: []}
+      tail = [%{pcs: [last, last + 1], next: [n + 2], caught: []}]
+      tail = tail ++ [%{pcs: [last + 2, last + 3], next: [], caught: []}]
+      uses = DataFlow.uses([first | cases] ++ tail, code, "(LA;)V", true)
+      {uses[last + 1].tests, uses[last + 3].from}
+    end
+
+    all = &[{:one_of, for(i <- 1..&1, do: {:result, 2 * i})}]
+    assert known.(6) == {all.(6), all.(6)}
+    for n <- [7, 32], do: assert(known.(n) == {all.(n), [:unknown]})
+    # Past that: unknown.
+    assert known.(33) == {[:unknown], [:unknown]}
+  end
+
   test "a handler knows what the variables may hold where the code that it guards fails" do
     take = {:invoke, {"T", "take", "(LA;)V"}, :static}
 
