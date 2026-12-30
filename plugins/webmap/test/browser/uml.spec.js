@@ -2750,6 +2750,30 @@ test.describe("similar", () => {
 
 });
 
+test.describe("links of a selected line", () => {
+  test.skip(!maps.includes("behaviours"), "no behaviours map");
+
+  test("run beside the texts of its box", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    await page.fill("#uml-search", "log()");
+    await page.locator("#uml-results li", { hasText: "log()" }).first().click();
+    await settle(page);
+    // The method calls the one below it: out of its line, down, and into the other.
+    await expect(page.locator("#uml line.xref.out")).toHaveCount(3);
+    const crossed = await page.evaluate(() => {
+      const box = document.querySelector("#uml text.selected").closest("g.box");
+      const lines = [...document.querySelectorAll("#uml line.xref")].map((l) => l.getBoundingClientRect());
+      return [...box.querySelectorAll("text")].filter((t) => {
+        const r = t.getBoundingClientRect();
+        return lines.some((l) => l.left < r.right - 1 && l.right > r.left + 1 && l.top < r.bottom - 1 && l.bottom > r.top + 1);
+      }).map((t) => t.textContent);
+    });
+    expect(crossed).toEqual([]);
+    await expectClean(page, "line selected");
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("large", () => {
   test.skip(!maps.includes("large"), "no large map");
 

@@ -6353,7 +6353,7 @@
     var cls = "line " + l[4];
     var member = l[6];
     var y = wy + (l[1] - metrics.font_size) * s, h = metrics.line_height * s;
-    if (has(member) && !positions["e:" + member]) positions["e:" + member] = { x: wx + l[0] * s, y: y, w: l[2] * s, h: h };
+    if (has(member) && !positions["e:" + member]) positions["e:" + member] = { x: wx + l[0] * s, y: y, w: l[2] * s, h: h, lineOf: box.h };
     if (y > view.y + view.h || y + h < view.y) return;
     if (has(member) && selected && selected.member === member) cls += " selected";
     var t = D.label(parent, { x: box.rect[0] + l[0], y: box.rect[1] + l[1], "class": cls, "data-element": has(member) ? member : null }, n);
@@ -6708,8 +6708,7 @@
     return found;
   }
 
-  // From the border of one box to the border of the other, towards the
-  // other's centre, with an arrow at the target.
+  // The relations of the selected box, with an arrow at the target.
   function drawRelations() {
     var from = selected && positions[selected.h];
     if (!from) return;
@@ -6726,10 +6725,28 @@
       var o = rects[r[0]];
       if (!o) return;
       var other = { x: from.x + (o[0] - mine[0]) * s, y: from.y + (o[1] - mine[1]) * s, w: o[2] * s, h: o[3] * s };
-      var src = r[1] ? from : other, dst = r[1] ? other : from;
-      var a = border(src, center(dst)), b = border(dst, center(src));
-      overlayLine(a, b, "xref relation " + (r[1] ? "out" : "in") + (r[3] ? " heuristic" : ""), "url(#m-rel)");
+      var ends = between(r[1] ? from : other, r[1] ? other : from);
+      overlayLine(ends[0], ends[1], "xref relation " + (r[1] ? "out" : "in") + (r[3] ? " heuristic" : ""), "url(#m-rel)");
     });
+  }
+
+  // The ends of a line from the border of one box to that of the other, each
+  // towards the other's centre; from a box inside the other one outwards.
+  function between(a, b) {
+    var from = center(a), to = center(b);
+    if (inside(a, b)) from = { x: 2 * from.x - to.x, y: 2 * from.y - to.y };
+    else if (inside(b, a)) to = { x: 2 * to.x - from.x, y: 2 * to.y - from.y };
+    return [border(a, inside(a, b) ? from : to), border(b, inside(b, a) ? to : from)];
+  }
+
+  // From a line of a box to another one of it, left of the texts between them.
+  function beside(a, b) {
+    var x = a.x - a.h / 4, ay = center(a).y, by = center(b).y;
+    return [{ x: a.x, y: ay }, { x: x, y: ay }, { x: x, y: by }, { x: b.x, y: by }];
+  }
+
+  function inside(a, b) {
+    return a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
   }
 
   function border(rect, toward) {
@@ -6751,7 +6768,9 @@
     e.links.forEach(function (l) {
       var to = positions["e:" + l[1]];
       if (!to) return;
-      overlayLine(center(from), center(to), "xref " + l[0] + (l[3] ? " heuristic" : ""), null);
+      var ends = from.lineOf && from.lineOf === to.lineOf ? beside(from, to) : between(from, to);
+      var cls = "xref " + l[0] + (l[3] ? " heuristic" : "");
+      for (var i = 1; i < ends.length; i++) overlayLine(ends[i - 1], ends[i], cls, null);
     });
   }
 

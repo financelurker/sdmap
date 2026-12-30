@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The lines from a selected element to those it has links with end at the borders of both,
+  and between two lines of one box they run left of the texts. Before, they ran from centre
+  to centre, across the names.
 - A sequence diagram leads on to the method around a lambda that takes a message, such as from
   a queue in memory. It said that there is no provider in the map.
 - No line of an activity runs through a condition, a guard, an effect or an object any more,
