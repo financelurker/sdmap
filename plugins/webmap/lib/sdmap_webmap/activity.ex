@@ -230,7 +230,7 @@ defmodule SdmapWebmap.Activity do
           behaviours: MapSet.t(String.t()),
           roots: MapSet.t(String.t()),
           calls: %{String.t() => list()},
-          links: %{non_neg_integer() => list()}
+          resources: %{non_neg_integer() => [String.t()]}
         }
 
   @typedoc """
@@ -2549,14 +2549,27 @@ defmodule SdmapWebmap.Activity do
       else: follow(next, scope, seen, [names | acc])
   end
 
-  defp resources(ids, env) do
-    for id <- ids,
-        n = env.numbers[id],
-        n != nil,
-        ["out", other, _type, _h] <- Map.get(env.links, n, []),
-        e = env.by_id[env.ids[other]],
-        e.type in @resource_types,
-        do: e.name
+  defp resources(ids, env), do: Enum.flat_map(ids, &Map.get(env.resources, env.numbers[&1], []))
+
+  @doc """
+  The names of the resources that each element refers to, of the elements that
+  refer to any, by number: `links` are the links of each element, by number, and
+  `element` gives the element with a number.
+  """
+  @spec resources_of(%{non_neg_integer() => list()}, (non_neg_integer() -> map())) ::
+          %{non_neg_integer() => [String.t()]}
+  def resources_of(links, element) do
+    for {n, links} <- links,
+        names =
+          for(
+            ["out", other | _] <- links,
+            %{type: type, name: name} = element.(other),
+            type in @resource_types,
+            do: name
+          ),
+        names != [],
+        into: %{},
+        do: {n, names}
   end
 
   # ---- Pipelines ----

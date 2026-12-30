@@ -202,6 +202,9 @@ defmodule SdmapWebmap.Uml do
       |> Enum.map(& &1.id)
 
     numbers = Numbers.of(shown)
+    ids = Map.new(numbers, fn {id, n} -> {n, id} end)
+    # The layout takes several times the memory of what it gives.
+    :erlang.garbage_collect()
 
     step.(2)
 
@@ -217,7 +220,11 @@ defmodule SdmapWebmap.Uml do
       beside(input.shared, fn ->
         places = shown |> Enum.with_index() |> Map.new(fn {id, place} -> {numbers[id], place} end)
         same = SdmapUml.Build.same_operations(full_elements)
-        links(input.links ++ shadowed_links, numbers, places, same)
+        lists = links(input.links ++ shadowed_links, numbers, places, same)
+
+        # Encoded, they take a fraction of the memory in each process with a copy of them.
+        {Map.new(lists, fn {n, list} -> {n, :erlang.term_to_binary(list)} end),
+         Activity.resources_of(lists, &by_id[ids[&1]])}
       end)
 
     beans = beans(full_links, numbers, by_id)
@@ -251,13 +258,17 @@ defmodule SdmapWebmap.Uml do
 
     step.(4)
 
+    {links, resources} = links.()
+
     ctx = %{
       hashes: hashes,
       by_id: by_id,
       numbers: numbers,
-      links: links.(),
+      links: links,
+      resources: resources,
       mermaid: mermaid,
-      ids: Map.new(numbers, fn {id, n} -> {n, id} end),
+      ids: ids,
+      labels: labels(shown, by_id),
       calls: calls,
       calls_on: calls_on,
       leading: leading(calls, calls_on, full_links, numbers, by_id),
@@ -280,6 +291,9 @@ defmodule SdmapWebmap.Uml do
       requests: requests,
       namesakes: env.namesakes
     }
+
+    # Nor is what led to the context needed any more.
+    :erlang.garbage_collect()
 
     {flows, classes, across, effects} =
       Shared.keeping(&flows(boxes, ctx, beans, full_links, input.shared, &1))
@@ -353,7 +367,10 @@ defmodule SdmapWebmap.Uml do
         end
     }
 
-    with_data(data, input.shared, &make_files(file_list(hashes, parts), &1, input.progress))
+    lists = file_list(hashes, parts)
+    # What only led to the files is no longer needed.
+    :erlang.garbage_collect()
+    with_data(data, input.shared, &make_files(lists, &1, input.progress))
   end
 
   # Each file as its path and what `content/2` makes it from, with what only
@@ -685,7 +702,7 @@ defmodule SdmapWebmap.Uml do
       behaviours: behaviours,
       roots: roots(ctx.by_id),
       calls: ctx.calls,
-      links: ctx.links,
+      resources: ctx.resources,
       builders: ctx.builders,
       files: activity_files(boxes, ctx, called),
       classes: Map.merge(class_files(ctx.by_id, full_links), provided_files(ctx)),
@@ -1051,6 +1068,10 @@ defmodule SdmapWebmap.Uml do
        list |> Enum.uniq() |> Enum.sort_by(fn [way, to | rest] -> [way, places[to] | rest] end)}
     end)
   end
+
+  # The links of one element, as they are kept (see `view_files/2`).
+  defp links(nil), do: []
+  defp links(encoded), do: :erlang.binary_to_term(encoded)
 
   # The type of a link, of a dependency also its scope and when it holds, and
   # whether what it stands for happens later, or may run or not.
@@ -2421,7 +2442,8 @@ defmodule SdmapWebmap.Uml do
           region_elements(b) ++ serving(b, ctx)
       end)
 
-    for id <- ids, n = ctx.numbers[id], n != nil, into: %{} do
+    # A contract stands beside each box that has to do with it.
+    for id <- Enum.uniq(ids), n = ctx.numbers[id], n != nil, into: %{} do
       {Integer.to_string(n), element_json(id, n, ctx)}
     end
   end
@@ -2445,7 +2467,7 @@ defmodule SdmapWebmap.Uml do
       "key" => e.key,
       "layers" => e.layers,
       "attributes" => Map.drop(e.attributes, ["diagnostics" | SdmapSpec.internal_attributes()]),
-      "links" => Map.get(ctx.links, n, [])
+      "links" => links(ctx.links[n])
     }
     |> with_calls(
       sequence_calls(e, Map.get(ctx.calls, id, []), ctx),
@@ -2486,7 +2508,7 @@ defmodule SdmapWebmap.Uml do
   # `names` has the elements of the entries and steps: what chains share is
   # written once.
   defp element_flow(id, flow, class, ctx) do
-    ref = fn other -> [ctx.numbers[other], label_of(ctx.by_id[other])] end
+    ref = fn other -> [ctx.numbers[other], ctx.labels[other] || label_of(ctx.by_id[other])] end
     flow = flow || %{produced: [], consumed: [], limit: nil}
 
     {[produced, consumed], {names, steps}} =
@@ -2530,6 +2552,14 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp in_order(known), do: known |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
+
+  # Of the methods, which the files name again and again, each made once.
+  defp labels(ids, by_id) do
+    for id <- ids,
+        %{type: "function"} = e <- [by_id[id]],
+        into: %{},
+        do: {id, :binary.copy(label_of(e))}
+  end
 
   defp label_of(nil), do: "…"
   defp label_of(%SdmapSdk.Element{} = e), do: SdmapUml.Signature.label(e)

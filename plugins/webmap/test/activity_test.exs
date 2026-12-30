@@ -66,7 +66,7 @@ defmodule SdmapWebmap.ActivityTest do
       behaviours: MapSet.new([run.id]),
       roots: MapSet.new(["com.x"]),
       calls: %{helper.id => [[3, 2, 11]]},
-      links: %{4 => [["out", 7, "queries", 0]]}
+      resources: %{4 => ["owners"]}
     }
   end
 
@@ -626,7 +626,7 @@ defmodule SdmapWebmap.ActivityTest do
       | ids: Map.merge(e.ids, Map.new(helpers, fn {i, m} -> {i, m.id} end)),
         by_id: Map.merge(e.by_id, Map.new(helpers, fn {_, m} -> {m.id, m} end)),
         numbers: Map.merge(e.numbers, Map.new(helpers, fn {i, m} -> {m.id, i} end)),
-        links: %{},
+        resources: %{},
         calls: Map.merge(e.calls, Map.new(Enum.zip(ids, called), fn {id, c} -> {id, [c]} end))
     }
   end
@@ -687,12 +687,7 @@ defmodule SdmapWebmap.ActivityTest do
         | ids: Map.merge(e.ids, Map.new(tables, fn {i, t} -> {i, t.id} end)),
           by_id: Map.merge(e.by_id, Map.new(tables, fn {_, t} -> {t.id, t} end)),
           numbers: Map.merge(e.numbers, Map.new(tables, fn {i, t} -> {t.id, i} end)),
-          links:
-            Map.put(
-              e.links,
-              e.numbers[helper],
-              for({i, _} <- tables, do: ["out", i, "reads", nil])
-            )
+          resources: %{e.numbers[helper] => for({_, t} <- tables, do: t.name)}
       }
 
       a = Activity.build(method(straight([call("com.x.Svc#helper()V", 1)])), e, 10)
