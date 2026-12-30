@@ -78,6 +78,23 @@ defmodule SdmapLifecycle.GrowthTest do
     )
   end
 
+  test "the work grows with exceptions where calls give nothing" do
+    calls = {:hidden, [{:call, :one, :a}], [{:call, :other, :a}]}
+    steps = [calls, {:if_null, [:one, :other], [:throw], []}]
+    store = [{:save, :given}]
+
+    grows(
+      fn n ->
+        %{
+          main: [{:find, :a} | steps |> List.duplicate(n) |> Enum.concat()],
+          one: store,
+          other: store
+        }
+      end,
+      [50, 100]
+    )
+  end
+
   test "the work grows with the handlers of exceptions that throw on" do
     step = {:try, [{:set, :a, "PAID"}, {:save, :a}], [:throw]}
     grows(fn n -> %{main: [{:find, :a} | List.duplicate(step, n)]} end, [50, 100])

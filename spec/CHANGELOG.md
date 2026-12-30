@@ -99,6 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or a URL and uses it only on some ways.
 - `stays` of an access in `usage`: where an exception may follow the write, which stays
   then. The reason `rejected` now only stands for a write that an exception always follows.
+  An exception does not count that only comes where the call that writes gives `null`.
 - The reason `dispatch` for an access or change that is only possible: the map
   does not tell which method a dispatched call runs. `calls` now only stands
   for code that runs in or beside a function.

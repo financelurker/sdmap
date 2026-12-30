@@ -2635,7 +2635,9 @@ which a transaction (an aspect with the concern `transaction`) runs, and none
 that catches exceptions and calls something, such as a rollback, before it
 throws on. A listener
 that runs before its sender goes on (`synchronous: true`) has no `stays`, as the
-transaction of the sender may undo what it wrote. `stays`
+transaction of the sender may undo what it wrote. Nor has a write by a call if the
+exception only comes where the result of that call is `null`, unless its code shows
+that it may return `null`. `stays`
 says nothing of an entry that gets to its end: without `runs`, the write is sure
 there.
 

@@ -19,7 +19,19 @@ defmodule SdmapLifecycle.Plan do
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
 
-  @enforce_keys [:id, :class, :nodes, :next, :order, :calls, :rest, :hinders, :handled, :undoes?]
+  @enforce_keys [
+    :id,
+    :class,
+    :nodes,
+    :next,
+    :then,
+    :order,
+    :calls,
+    :rest,
+    :hinders,
+    :handled,
+    :undoes?
+  ]
   defstruct @enforce_keys
 
   @typedoc """
@@ -38,6 +50,7 @@ defmodule SdmapLifecycle.Plan do
           class: String.t(),
           nodes: [{non_neg_integer(), map()}],
           next: %{non_neg_integer() => [map()]},
+          then: %{non_neg_integer() => [non_neg_integer()]},
           order: [non_neg_integer()],
           calls: %{non_neg_integer() => call()},
           rest: [String.t() | tuple()],
@@ -77,17 +90,19 @@ defmodule SdmapLifecycle.Plan do
           uniq: true,
           do: outer
 
+    then = targets(next)
     {order, loop} = in_order(next)
     regions = flow["regions"] || []
     {caught, thrown_on} = Enum.split_with(regions, going_on(regions, nodes, next, id, model))
     lines = Map.new(nodes, fn {i, node} -> {i, node["line"]} end)
-    handling = thrown_on |> Enum.map(& &1["handler"]) |> Origins.leading(targets(next))
+    handling = thrown_on |> Enum.map(& &1["handler"]) |> Origins.leading(then)
 
     %__MODULE__{
       id: id,
       class: function.key |> String.split("#") |> hd(),
       nodes: nodes,
       next: next,
+      then: then,
       order: order,
       calls: Map.new(called, fn {i, _step, call} -> {i, call} end),
       rest: Enum.reject(steps, &(&1 in used)) ++ round,

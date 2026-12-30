@@ -13,9 +13,11 @@ defmodule SdmapLifecycle.Code do
   """
 
   alias SdmapLifecycle.{Loose, Model, Plan, Saving, State, Table, Value}
+  alias SdmapReach.Origins
 
   # The fields and records that a function may touch before it is too much.
   @max_fields 32
+  @none MapSet.new()
 
   @typep access :: {String.t(), [String.t()]}
   @typep place :: {String.t(), non_neg_integer() | nil}
@@ -90,6 +92,7 @@ defmodule SdmapLifecycle.Code do
     nodes = Map.new(plan.nodes)
     accesses = Map.get(model.accesses, plan.id, [])
     ctx = %{plan: plan, nodes: nodes, known: known, loose: loose, model: model, at: at(accesses)}
+    ctx = Map.put(ctx, :empty, empty(ctx))
 
     walk = %{
       into: %{0 => [%State{}]},
@@ -237,12 +240,12 @@ defmodule SdmapLifecycle.Code do
   defp step(node, i, state, walk, ctx) do
     {state, value, walk} = act(node, i, state, walk, ctx)
     {state, value, walk} = accesses(state, value, i, node, walk, ctx)
-    state = named(state, value, node)
+    state = state |> named(value, node) |> wrote(i, ctx)
     walk = %{walk | values: Map.put(walk.values, i, value)}
     {state, walk} = passed(state, node["throws_if"], place(node, ctx), walk, ctx)
 
     for edge <- if(state, do: Map.get(ctx.plan.next, i, []), else: []),
-        now = asked(state, edge["when"], walk, ctx),
+        now = state |> asked(edge["when"], walk, ctx) |> without(ctx.empty[edge] || [], ctx),
         reduce: walk do
       walk -> %{walk | into: Map.update(walk.into, edge["to"], [now], &[now | &1])}
     end
@@ -281,10 +284,60 @@ defmodule SdmapLifecycle.Code do
   defp keep(walk, state, place) do
     more =
       for {key, dataset, saved} <- kept_of(state),
+          stays? = not is_map_key(state.unstored, dataset) and state.wrote[dataset] != @none,
           into: %{},
-          do: {key, {place, not is_map_key(state.unstored, dataset), saved}}
+          do: {key, {place, stays?, saved}}
 
     kept(walk, more)
+  end
+
+  # The calls that wrote to each dataset, as far as an exception may come after.
+  defp wrote(state, _i, ctx) when state == nil or ctx.empty == %{}, do: state
+
+  defp wrote(state, i, ctx) do
+    for dataset <- written(i, ctx), reduce: state do
+      state -> update_in(state.wrote[dataset], &MapSet.put(&1 || @none, i))
+    end
+  end
+
+  defp without(nil, _calls, _ctx), do: nil
+
+  defp without(state, calls, ctx) do
+    for call <- calls, dataset <- written(call, ctx), reduce: state do
+      state -> update_in(state.wrote[dataset], &MapSet.delete(&1 || @none, call))
+    end
+  end
+
+  # By the edge, the calls that did not write there, as their result is null, and their
+  # code does not return null. If one of several may run after another, only the last
+  # gave the result.
+  defp empty(ctx) do
+    for {i, edges} <- ctx.plan.next,
+        %{"when" => %{"tests" => value, "in" => [%{"constant" => "null"}]}} = edge <- edges,
+        calls = for(%{"node" => call} <- value["one_of"] || [value], do: call),
+        wrote = Enum.filter(calls, &(not called(&1, ctx).nothing? and written(&1, ctx) != [])),
+        wrote != [],
+        later = Enum.flat_map(calls, &Map.get(ctx.plan.then, &1, [])),
+        later = Origins.leading(later, ctx.plan.then, %{i => true}),
+        not Enum.any?(calls, &is_map_key(later, &1)),
+        into: %{},
+        do: {edge, wrote}
+  end
+
+  defp written(i, ctx) do
+    own = for a <- Map.get(ctx.at, i, []), does <- a.does, do: {a.dataset, does.kinds}
+
+    for {dataset, kinds} <- Enum.concat(own, called(i, ctx).accesses),
+        kinds != ["read"],
+        uniq: true,
+        do: dataset
+  end
+
+  defp called(i, ctx) do
+    case ctx.plan.calls[i] do
+      {_, step} -> loose(step, ctx)
+      nil -> %Loose{}
+    end
   end
 
   defp kept_of(state) do
