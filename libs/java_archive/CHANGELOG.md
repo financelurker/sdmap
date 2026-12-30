@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaArchive.Constants.only_final/1` no longer keeps comparisons with static
+  fields of the JDK that hold a number, a date or the like, such as `Boolean.TRUE`,
+  `BigDecimal.ZERO` or `Integer.TYPE`.
 - `SdmapJavaArchive.Concurrent.read/3` and `SdmapJavaArchive.Passed.on/2` take the
   parameters that methods pass on, as the new `Passed.passing/1` gives them, so
   that several sources can be read together (`Concurrent.merge/3`, `more/2`,

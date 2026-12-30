@@ -11,11 +11,15 @@ defmodule SdmapJavaArchive.Constants do
 
   alias SdmapSdk.Element
 
+  # Classes of the JDK that are no list of constants.
+  @values ~r/^java\.(lang\.\w+|math\.Big\w+|awt\.Color|util\.Locale|time\.(Duration|Instant|Local\w+|Offset\w+|Period|ZoneOffset))#/
+
   @doc """
   The elements with `when` on the edges of their control flows only where it
   names no static field, or one that is final: by the classes among
   `elements`, in each of them where several have the name. The public static
-  fields of the JDK are.
+  fields of the JDK are, but those of numbers, dates and the like, such as
+  `Boolean.TRUE` or `BigDecimal.ZERO`, are some of many values, not one of a list.
   """
   @spec only_final([Element.t()]) :: [Element.t()]
   def only_final(elements) do
@@ -48,7 +52,7 @@ defmodule SdmapJavaArchive.Constants do
 
   defp checked(edge, _final), do: edge
 
-  defp constant?(%{"static" => "java." <> _}, _final), do: true
+  defp constant?(%{"static" => "java." <> _ = field}, _final), do: not (field =~ @values)
   defp constant?(%{"static" => field}, final), do: Map.get(final, field, false)
   defp constant?(%{"one_of" => values}, final), do: Enum.all?(values, &constant?(&1, final))
   defp constant?(_value, _final), do: true

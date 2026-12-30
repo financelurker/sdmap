@@ -69,5 +69,11 @@ defmodule SdmapJavaArchive.ConstantsTest do
     refute kept?.("x.S#A", [unit.("a", ["final"]), unit.("b", [])])
     refute kept?.("x.S#A", [])
     assert kept?.("java.time.DayOfWeek#MONDAY", [])
+    assert kept?.("java.lang.Thread$State#NEW", [])
+
+    # Some of many values, not one of a list.
+    for value <-
+          ~w(lang.Boolean#TRUE lang.Integer#TYPE math.BigDecimal#ZERO time.LocalDate#MIN util.Locale#ENGLISH),
+        do: refute(kept?.("java." <> value, []))
   end
 end

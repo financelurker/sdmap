@@ -527,6 +527,19 @@ defmodule SdmapLifecycleTest do
     refute change["runs"]
   end
 
+  test "a field of an enum is followed, however it is stored and whether code asks for it or not" do
+    steps = [{:find, :a}, {:set, :a, "PAID"}, {:save, :a}]
+
+    fields = fn kind ->
+      type = Element.new("unit", "app", "x.Status", name: "Status", attributes: %{"kind" => kind})
+      {usage, _} = usage(steps, status: %{"values" => nil}, more: fn _, _ -> {[type], []} end)
+      for f <- usage["fields"] || [], do: f["field"]
+    end
+
+    assert fields.("enum") == ["status"]
+    assert fields.("class") == []
+  end
+
   test "what cannot be followed names the values and why" do
     steps = [{:set, :a, "PAID"}, {:save, :a}]
     looped = [{:find, :a}, {:loop, steps}]
