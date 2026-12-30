@@ -145,9 +145,9 @@ guarded truncated=false
   1 call line=63 method=io.sdmap.flow.Owner#getName()Ljava/lang/String; on=p0 plain_result=true
   2 call from=#1 line=63 method=io.sdmap.flow.Flows#log(Ljava/lang/String;)V on=this this=true
   3 write class=io.sdmap.flow.Flows field=current line=67 of=this value=null
-  4 call arguments="failed" from="failed" line=65 method=io.sdmap.flow.Flows#log(Ljava/lang/String;)V on=_ this=true
-  5 write class=io.sdmap.flow.Flows field=current line=67 value=null
-  6 write class=io.sdmap.flow.Flows field=current line=67 value=null
+  4 call arguments="failed" from="failed" line=65 method=io.sdmap.flow.Flows#log(Ljava/lang/String;)V on=this this=true
+  5 write class=io.sdmap.flow.Flows field=current line=67 of=this value=null
+  6 write class=io.sdmap.flow.Flows field=current line=67 of=this value=null
   7 throw line=68
   8 merge
   9 return line=69

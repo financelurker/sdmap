@@ -75,6 +75,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Of the `@KafkaHandler` or `@RabbitHandler` methods of a class that listens, only one gets
+  a message, so with several each `listens` link has `runs: possible`.
+- What code does in a `catch` with an object from before it runs only on failure, and is
+  no longer shown as sure or left out. What it does behind the `catch` is found as
+  without one.
 - An element that code takes out of a collection with `orphanRemoval` deletes with it
   what its cascades remove, such as the entity that had the collection.
 - A `writes` link that is sure because of one of its accesses no longer says so for the

@@ -112,13 +112,13 @@ defmodule SdmapReach do
 
   @doc """
   Whether a link that offers a contract leaves open if the code receives
-  anything: that of a listener with `heuristic`, or with a `condition`,
-  which the map does not evaluate. For the others, `heuristic` only says how
+  anything: that of a listener with `heuristic` or `runs: possible`, or with
+  a `condition`, which the map does not evaluate. For the others, `heuristic` only says how
   the code was found.
   """
   @spec unsure?(Link.t()) :: boolean()
   def unsure?(%Link{type: "listens", attributes: a}),
-    do: a["heuristic"] == true or is_map_key(a, "condition")
+    do: a["heuristic"] == true or a["runs"] == "possible" or is_map_key(a, "condition")
 
   def unsure?(_link), do: false
 

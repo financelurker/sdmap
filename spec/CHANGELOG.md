@@ -153,6 +153,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A `listens` link may have `runs: possible`, where the framework gives each message to
+  one of several methods.
 - `when` no longer names static fields of the JDK that hold a number, a date or the like,
   such as `Boolean.TRUE`: they are some of many values, not one of a list.
 - `runs: possible` is also set for code that a library gets which is not known to
