@@ -106,7 +106,8 @@ test("the items below a folded item show once it is unfolded or the filter finds
   });
   expect(await texts(page, "li b")).toEqual(["no SQL", "2 libraries"]);
   await page.click("summary");
-  expect(await texts(page, "li b")).toEqual(["no SQL", "2 libraries", "calls a", "calls b"]);
+  // The browser tells the page of it a moment later.
+  await expect(page.locator("li b")).toHaveText(["no SQL", "2 libraries", "calls a", "calls b"]);
   await page.click("summary");
   await page.fill("#uml-filter", "calls b");
   expect(await texts(page, "li b")).toEqual(["2 libraries", "calls a", "calls b"]);
