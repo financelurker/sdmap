@@ -250,6 +250,77 @@ defmodule SdmapCore.Query.FlowTest do
     assert Flow.condition(flow, [3]) == :always
   end
 
+  # 1 if (express) { try { 2 check(); 3 if (paid) 4 save(); } catch (E) { 5 log(); } } 6
+  defp tried do
+    %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        %{"kind" => "decision", "condition" => "express", "line" => 1},
+        call("X#check()V", 2),
+        %{"kind" => "decision", "condition" => "paid", "line" => 3},
+        call("X#save()V", 4),
+        call("X#log()V", 5),
+        %{"kind" => "merge"},
+        %{"kind" => "final"}
+      ],
+      "edges" => [
+        edge(0, 1),
+        edge(1, 2, "true"),
+        edge(1, 6, "false"),
+        edge(2, 3),
+        edge(3, 4, "true"),
+        edge(3, 6, "false"),
+        edge(4, 6),
+        edge(5, 6),
+        edge(6, 7)
+      ],
+      "regions" => [%{"nodes" => [2, 3, 4], "handler" => 5, "exception" => "E"}]
+    }
+  end
+
+  test "a call that an exception before it skips runs unless that is thrown" do
+    flow = Flow.read(tried())
+    assert Flow.condition(flow, [2]) == ["if express"]
+    assert Flow.condition(flow, [4]) == ["if express", "unless E is thrown", "if paid"]
+    assert Flow.condition(flow, [5]) == ["if E is thrown"]
+    assert Flow.condition(flow, [6]) == :always
+
+    assert Flow.dependence(Flow.analyze(tried()), [4]) ==
+             [{1, "true"}, {:unless, 2, ["E"]}, {3, "true"}]
+  end
+
+  test "exceptions with nothing between them are one condition, any one has no name" do
+    regions = [
+      %{"nodes" => [2, 3, 4], "handler" => 5, "exception" => "E"},
+      %{"nodes" => [2, 3, 4], "handler" => 5, "exception" => "F"}
+    ]
+
+    flow = Flow.read(%{tried() | "regions" => regions})
+
+    assert Flow.condition(flow, [4]) ==
+             ["if express", "unless E or F is thrown", "if paid"]
+
+    flow = Flow.read(%{tried() | "regions" => [%{"nodes" => [2], "handler" => 5}]})
+
+    assert Flow.condition(flow, [4]) ==
+             ["if express", "unless an exception is thrown", "if paid"]
+  end
+
+  test "what the handler of the exception does as well runs whether it is thrown or not" do
+    nodes = [%{"kind" => "initial"}, call("X#check()V", 1), call("X#save()V", 2)]
+
+    flow = %{
+      "nodes" => nodes ++ [call("X#save()V", 3), %{"kind" => "final"}],
+      "edges" => [edge(0, 1), edge(1, 2), edge(2, 4), edge(3, 4)],
+      "regions" => [%{"nodes" => [1, 2], "handler" => 3, "exception" => "E"}]
+    }
+
+    read = Flow.read(flow)
+    assert Flow.condition(read, [2]) == ["unless E is thrown"]
+    assert Flow.condition(read, [2, 3]) == :always
+    assert Flow.dependence(Flow.analyze(flow), [2, 3]) == []
+  end
+
   test "a call reached only from an exception handler runs when that exception is thrown" do
     flow = %{
       "nodes" => [

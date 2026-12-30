@@ -229,6 +229,45 @@ defmodule SdmapCliImpactTest do
     assert need == "- orders.status = NEW: «http» POST /orders"
   end
 
+  test "path says which exceptions skip the effects behind the call that may throw them" do
+    # try { check(); audit.save(); orders.save(); } catch (IOException e) { }
+    call = &%{"kind" => "call", "method" => "x.App##{&1}()", "line" => &2}
+    nodes = [%{"kind" => "initial"}, call.("check", 2), call.("audit", 3), call.("save", 4)]
+    edges = for {from, to} <- [{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}], do: {from, to}
+
+    flow = %{
+      "nodes" => nodes ++ [%{"kind" => "merge"}, %{"kind" => "final"}],
+      "edges" => for({from, to} <- edges, do: %{"from" => from, "to" => to}),
+      "regions" => [%{"nodes" => [1, 2, 3], "handler" => 4, "exception" => "java.io.IOException"}]
+    }
+
+    code =
+      Element.new("function", "app", "x.App#pay()",
+        name: "pay()",
+        attributes: %{"control_flow" => flow}
+      )
+
+    [audit, orders] = for t <- ~w(audit orders), do: Element.new("dataset", "app", t, name: t)
+    write = &Link.new("writes", code.id, &1.id, %{"nodes" => [&2], "lines" => [&2 + 1]})
+    links = [write.(audit, 2), write.(orders, 3)]
+
+    {:ok, result} =
+      SdmapCore.Query.path([code, audit, orders], links, "x.App#pay()", "orders", [])
+
+    assert ["path\t" <> _, "  unless java.io.IOException is thrown", way, target, summary] =
+             Impact.path_text(result, & &1.name, 50)
+
+    assert way =~ "writes audit"
+    assert target =~ "← target"
+    assert summary == "# 0 decisions must hold, 0 loops, 1 effect on the way"
+
+    assert [%{"items" => [%{"kind" => "unless"} = unless]}] =
+             Impact.path_json_result(result, 50)["paths"]
+
+    assert unless["exceptions"] == ["java.io.IOException"]
+    assert length(unless["items"]) == 2
+  end
+
   defp query(args, config), do: run(["query" | args] ++ ["--config", config])
 
   # The snapshot id depends on the time of acquire. Escapes of colors are
