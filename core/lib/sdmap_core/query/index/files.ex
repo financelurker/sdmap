@@ -119,9 +119,9 @@ defmodule SdmapCore.Query.Index.Files do
       infos_idx: infos_idx
     ]
 
-    with {:ok, written} <- write_rows(dir, rows, whole),
-         do:
-           Enum.find_value(files, {:ok, written}, fn {name, data} -> failure(dir, name, data) end)
+    # The rows last: they take long, and nothing else is needed then.
+    failed = Enum.find_value(files, fn {name, data} -> failure(dir, name, data) end)
+    failed || write_rows(dir, rows, whole)
   end
 
   defp failure(dir, name, data),
@@ -141,75 +141,111 @@ defmodule SdmapCore.Query.Index.Files do
       end)
       |> Enum.sort()
 
-    {own, shared} = if whole, do: shared(rows, whole), else: {rows, []}
+    # Lets go of what the rows were made from, which is larger than they are, before
+    # the long steps, which leave it where it is.
+    :erlang.garbage_collect()
+    values = Path.join(dir, file_name(:values))
 
-    with {:ok, file} <- :file.open(Path.join(dir, file_name(:values)), [:write, :raw]) do
-      written = write_values(file, own)
+    with {:ok, written, shared} <- write_values(values, rows, whole),
+         table = written |> entries() |> :lists.merge(shared) |> slots(),
+         :ok <- File.write(Path.join(dir, file_name(:hash)), table),
+         do: {:ok, written}
+  end
 
-      with :ok <- :file.close(file),
-           {:ok, entries} <- written,
-           table = entries |> Enum.map(&Tuple.delete_at(&1, 4)) |> :lists.merge(shared) |> slots(),
-           :ok <- File.write(Path.join(dir, file_name(:hash)), table) do
-        {:ok,
-         for {hash, check, offset, size, sha256} <- entries, into: "" do
-           <<hash::32, check::32, offset::64, size::32, sha256::binary>>
-         end}
-      end
+  # Writes the values: what `written/0` says of them, and the entries of those that
+  # the index of the whole map has. A view first writes all of its rows beside
+  # them, so that it need not hold them while it waits for that index.
+  defp write_values(path, rows, nil) do
+    with {:ok, written} <- to_file(path, &append(&1, rows)), do: {:ok, written, []}
+  end
+
+  defp write_values(path, rows, whole) do
+    all = path <> ".all"
+
+    with {:ok, written} <- to_file(all, &append(&1, rows)),
+         true = :erlang.garbage_collect(),
+         {own, shared} = shared(written, whole.(), [], []),
+         {:ok, file} <- :file.open(all, [:read, :raw, :binary]) do
+      copied = to_file(path, &copy(file, own, &1))
+      :ok = :file.close(file)
+      with {:ok, own} <- copied, :ok <- File.rm(all), do: {:ok, own, shared}
     end
   end
 
-  # The rows that the index of the whole map does not have, and the entries
-  # of those that it has. The digests are computed before `whole` is asked,
-  # which waits until that index is written.
-  defp shared(rows, whole) do
-    digests = Enum.map(rows, fn {_hash, _check, row} -> sha256(encode(row)) end)
-    shared(rows, digests, whole.(), [], [])
+  defp to_file(path, write) do
+    with {:ok, file} <- :file.open(path, [:write, :raw]) do
+      result = write.(file)
+      with :ok <- :file.close(file), do: result
+    end
   end
 
+  # Of all rows of a view, as they are written, those that the index of the whole map
+  # does not have, and the entries of the others.
   defp shared(
-         [{hash, check, _} | _] = rows,
-         digests,
-         <<h::32, c::32, _::binary-44, rest::binary>>,
+         <<h::64, _::binary-44, _::binary>> = all,
+         <<w::64, _::binary-44, whole::binary>>,
          own,
          shared
        )
-       when {h, c} < {hash, check},
-       do: shared(rows, digests, rest, own, shared)
+       when w < h,
+       do: shared(all, whole, own, shared)
 
-  defp shared([{hash, check, row} | rows], [sha256 | digests], whole, own, shared) do
+  defp shared(<<row::binary-52, all::binary>>, whole, own, shared) do
+    <<hash::32, check::32, _offset::64, size::32, sha256::binary>> = row
+
     case whole do
-      <<^hash::32, ^check::32, offset::64, size::32, ^sha256::binary-32, _::binary>> ->
-        shared(rows, digests, whole, own, [{hash, check, @in_whole + offset, size} | shared])
+      <<^hash::32, ^check::32, offset::64, ^size::32, ^sha256::binary-32, _::binary>> ->
+        shared(all, whole, own, [{hash, check, @in_whole + offset, size} | shared])
 
       _ ->
-        shared(rows, digests, whole, [{hash, check, row} | own], shared)
+        shared(all, whole, [row | own], shared)
     end
   end
 
-  defp shared([], [], _whole, own, shared), do: {Enum.reverse(own), Enum.reverse(shared)}
+  defp shared(<<>>, _whole, own, shared), do: {Enum.reverse(own), Enum.reverse(shared)}
 
-  # Writes the values and gives per row its hash, check, offset, size and digest.
-  defp write_values(file, rows) do
-    rows
-    |> Enum.chunk_every(1000)
-    |> Enum.reduce_while({:ok, [], 0}, fn rows, {:ok, entries, offset} ->
-      {data, {entries, offset}} = Enum.map_reduce(rows, {entries, offset}, &value/2)
-
-      case :file.write(file, data) do
-        :ok -> {:cont, {:ok, entries, offset}}
-        error -> {:halt, error}
-      end
+  # Copies these rows of the file `from`.
+  defp copy(from, rows, to) do
+    in_parts(rows, to, &:file.pread(from, &1), fn row, offset ->
+      <<found::binary-8, at::64, size::32, sha256::binary>> = row
+      {{{at, size}, <<found::binary, offset::64, size::32, sha256::binary>>}, offset + size}
     end)
-    |> then(&with {:ok, entries, _size} <- &1, do: {:ok, Enum.reverse(entries)})
   end
 
-  defp value({hash, check, row}, {entries, offset}) do
-    data = encode(row)
-    size = byte_size(data)
-    {data, {[{hash, check, offset, size, sha256(data)} | entries], offset + size}}
+  defp append(file, rows) do
+    in_parts(rows, file, &{:ok, &1}, fn {hash, check, row}, offset ->
+      data = encode(row)
+      size = byte_size(data)
+      sha256 = :crypto.hash(:sha256, data)
+      {{data, <<hash::32, check::32, offset::64, size::32, sha256::binary>>}, offset + size}
+    end)
   end
 
-  defp sha256(data), do: :crypto.hash(:sha256, data)
+  # Writes the rows to a file and gives what `written/0` says of them, as one
+  # binary: a list of it is as large as the rows. `entry` gives of a row what `data`
+  # makes its bytes from, and its part of the result.
+  defp in_parts(rows, file, data, entry) do
+    rows
+    |> Stream.chunk_every(1000)
+    |> Enum.reduce_while({:ok, [], 0}, fn rows, {:ok, written, offset} ->
+      {entries, offset} = Enum.map_reduce(rows, offset, entry)
+      {found, entries} = Enum.unzip(entries)
+      result = with {:ok, data} <- data.(found), do: :file.write(file, data)
+      written = [written, IO.iodata_to_binary(entries)]
+
+      # A process with much on its heap lets hundreds of megabytes of binaries
+      # gather before it frees them by itself.
+      :erlang.garbage_collect(self(), type: :minor)
+      if result == :ok, do: {:cont, {:ok, written, offset}}, else: {:halt, result}
+    end)
+    |> then(&with {:ok, written, _size} <- &1, do: {:ok, IO.iodata_to_binary(written)})
+  end
+
+  # What a row in the values is found by, of all written ones.
+  defp entries(written) do
+    for <<hash::32, check::32, offset::64, size::32, _sha256::binary-32 <- written>>,
+      do: {hash, check, offset, size}
+  end
 
   ## Rows in files
 

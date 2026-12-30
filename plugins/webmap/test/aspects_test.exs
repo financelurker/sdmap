@@ -452,7 +452,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       behaviours: MapSet.new(),
       roots: MapSet.new(),
       calls: %{},
-      links: %{},
+      resources: %{},
       files: %{filter.id => "f1"},
       aspects: index,
       dispatch: if(opts[:dispatch], do: SdmapReach.CallTargets.index(targets, elements)),
@@ -765,7 +765,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       behaviours: MapSet.new(),
       roots: MapSet.new(),
       calls: %{},
-      links: %{},
+      resources: %{},
       files: %{},
       aspects: index,
       effects: SdmapWebmap.Facts.effects(links, by_id, %{}, %{}, intercepted: intercepted)

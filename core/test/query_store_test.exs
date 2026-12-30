@@ -84,7 +84,10 @@ defmodule SdmapCore.QueryStoreTest do
         {Path.basename(store), tree(store)}
       end
 
-    assert [same, same] = trees
+    assert [{_store, files} = same, same] = trees
+    # Nor does a view leave the file that it first writes its rows to.
+    assert files |> Enum.map(&(&1 |> elem(0) |> Path.extname())) |> Enum.uniq() |> Enum.sort() ==
+             [".bin", ".idx", ".json"]
 
     # A second build leaves it alone.
     one = Path.join(dir, "one")

@@ -186,7 +186,10 @@ defmodule SdmapCore.Build do
     with :ok <- Plugins.check(plugins, config, [:outputs]),
          {:ok, built} <- map(config, plugins, opts) do
       use_cache = Keyword.get(opts, :cache, true) != false
-      {built, shared} = share_built(built, plugins)
+      # Once checked, only the rest of the document is read: the outputs and the
+      # query index read the elements and links themselves.
+      {built, shared} =
+        share_built(%{built | map: Map.drop(built.map, ["elements", "links"])}, plugins)
 
       {{written, kept, output_diagnostics}, store_diagnostics} =
         outputs_and_store(config, plugins, built, shared, use_cache, opts)
@@ -198,7 +201,7 @@ defmodule SdmapCore.Build do
 
       {:ok,
        %{
-         map: built.map,
+         map: Map.merge(built.map, facts(built.elements, built.links)),
          diagnostics: built.diagnostics ++ output_diagnostics ++ store_diagnostics,
          outputs: written,
          kept: kept
@@ -1209,12 +1212,16 @@ defmodule SdmapCore.Build do
   defp map_document(config, manifest, analysis, elements, links) do
     config
     |> head(manifest)
-    |> Map.merge(%{
-      "analyzers" => Enum.map(analysis.analyzers, &status_json/1),
+    |> Map.put("analyzers", Enum.map(analysis.analyzers, &status_json/1))
+    |> Map.merge(facts(elements, links))
+    |> Map.merge(estimates(config, analysis))
+  end
+
+  defp facts(elements, links) do
+    %{
       "elements" => Enum.map(elements, &Element.to_json/1),
       "links" => Enum.map(links, &Link.to_json/1)
-    })
-    |> Map.merge(estimates(config, analysis))
+    }
   end
 
   # Estimates only where inferencers are listed, so that a map without

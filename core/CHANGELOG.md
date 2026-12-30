@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A build needs less memory while it writes: it no longer keeps the elements and links of
+  the map a second time, and the query index lets go of its rows as it writes them. The
+  files stay the same.
 - A build gives analyzers the function `apart`: it runs a step in a process of its
   own and shares the result between processes without a copy.
 - A build asks the analyzers at the same time whether they apply, not one after another.
