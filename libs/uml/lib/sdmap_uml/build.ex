@@ -888,18 +888,20 @@ defmodule SdmapUml.Build do
 
     reached =
       for {code, runs} <- [{method, place} | ahead],
-          {use, possible?} <- reached(code, method, full),
-          do: {use, possible? or (runs != :always and code != method), code != method}
+          {use, happens} <- reached(code, method, full) do
+        happens = if runs != :always and code != method, do: :possible, else: happens
+        {use, happens, code != method}
+      end
 
-    Enum.map(offered, &{&1, false, false, false})
+    Enum.map(offered, &{&1, false, :always, false})
     |> Enum.concat(
-      for {{user, type, contract}, possible?, ahead?} <- reached,
-          do: {{type, contract}, user != class, possible?, ahead?}
+      for {{user, type, contract}, happens, ahead?} <- reached,
+          do: {{type, contract}, user != class, happens, ahead?}
     )
-    |> Enum.flat_map(fn {{type, contract}, deep?, possible?, ahead?} ->
+    |> Enum.flat_map(fn {{type, contract}, deep?, happens, ahead?} ->
       contract = Map.get(full.same, contract, contract)
       contract = full.by_id[Map.get(full.same_operations, contract, contract)]
-      use = %{use_of(type, contract, deep?) | possible: possible?, ahead: ahead?}
+      use = %{use_of(type, contract, deep?) | happens: happens, ahead: ahead?}
 
       case type == "exposes" && Map.get(full.carries, contract.id, []) do
         [_ | _] = messages -> Enum.map(messages, &message_use(&1, use, full))
@@ -915,21 +917,23 @@ defmodule SdmapUml.Build do
   # behaviour counts only where it alone uses the contract.
   defp together(uses) do
     first = Enum.min_by(uses, &{&1.ahead, &1.deep})
-    %{first | possible: Enum.all?(uses, & &1.possible)}
+    %{first | happens: uses |> Enum.map(& &1.happens) |> Reached.surest()}
   end
 
-  # What `code` reaches where `method` runs, each with whether it is only possible.
+  # What `code` reaches where `method` runs, each with whether it happens.
   defp reached(code, method, full) do
-    {all, possible} =
+    {all, unsure} =
       case full.effects do
         %{entered: %{^method => %{^code => found}}} -> found
-        %{by_method: %{^code => {_direct, all, possible}}} -> {all, possible}
-        _ -> {[], []}
+        %{by_method: %{^code => {_direct, all, unsure}}} -> {all, unsure}
+        _ -> {[], {[], []}}
       end
 
     elsewhere = Map.get(full.effects.elsewhere, full.by_id[method].source, [])
-    possible = MapSet.new(possible)
-    for i <- all, i not in elsewhere, do: {elem(full.effects.all, i), i in possible}
+
+    for {i, happens} <- Reached.with_happens(all, unsure),
+        i not in elsewhere,
+        do: {elem(full.effects.all, i), happens}
   end
 
   # The key of the class of an event (its data structure), if the map

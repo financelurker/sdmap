@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Component diagrams, activities and sequences say "conditional" of an effect that the
+  called code causes on some of its ways only. Before, it looked as if it always happened.
+  The line below a contract shows how sure the effect is and "deeper" even where its
+  technology has a long name.
 - Sequence diagrams show the branches, loops and error paths of the code in frames,
   as `sdmap diagram` does, and a call in each branch that makes it. Before, all calls
   stood in one row, as if each always ran.

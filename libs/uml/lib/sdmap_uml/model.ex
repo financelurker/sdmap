@@ -197,8 +197,8 @@ defmodule SdmapUml.Use do
   `reads`, `requires`, `provides`). `start` marks what starts it; `deep` a
   contract that only a method of another class uses, which the behaviour
   calls directly or through others (what a method of the same class uses,
-  such as a private helper, is the behaviour's own); `possible` one that the
-  behaviour may not reach (`SdmapReach.Effects`), `ahead` one that only what
+  such as a private helper, is the behaviour's own); `happens`
+  whether the behaviour reaches it (`t:SdmapReach.Effects.happens/0`), `ahead` one that only what
   intercepts the behaviour uses, such as a filter or an aspect.
 
   An operation that a behaviour serves (such as a gRPC method) is shown
@@ -220,7 +220,7 @@ defmodule SdmapUml.Use do
     category: "control",
     start: false,
     deep: false,
-    possible: false,
+    happens: :always,
     ahead: false,
     back: false,
     operation: nil,
@@ -236,7 +236,7 @@ defmodule SdmapUml.Use do
           category: String.t(),
           start: boolean(),
           deep: boolean(),
-          possible: boolean(),
+          happens: SdmapReach.Effects.happens(),
           ahead: boolean(),
           back: boolean(),
           operation: SdmapSpec.Id.t() | nil,

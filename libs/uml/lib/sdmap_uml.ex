@@ -54,7 +54,13 @@ defmodule SdmapUml do
           type: :sequence_diagram,
           text: String.t(),
           entry: SdmapSdk.Element.t(),
-          leaves: [%{contract: SdmapSdk.Element.t(), open: boolean(), possible: boolean()}]
+          leaves: [
+            %{
+              contract: SdmapSdk.Element.t(),
+              open: boolean(),
+              happens: SdmapReach.Effects.happens()
+            }
+          ]
         }
 
   @doc """
@@ -148,11 +154,12 @@ defmodule SdmapUml do
   # with whether no code of the map takes it on (`open`), and whether the
   # flow reaches it only possibly; sorted by name and id.
   defp leaves(reached, method, by_id) do
-    {_direct, all, possible} = Map.get(reached.by_method, method, {[], [], []})
-    possible = MapSet.new(possible)
+    {_direct, all, unsure} = Map.get(reached.by_method, method, {[], [], {[], []}})
 
-    for i <- all, id = elem(reached.all, i), c = by_id[id] do
-      %{contract: c, open: id not in reached.taken, possible: MapSet.member?(possible, i)}
+    for {i, happens} <- SdmapReach.Effects.with_happens(all, unsure),
+        id = elem(reached.all, i),
+        c = by_id[id] do
+      %{contract: c, open: id not in reached.taken, happens: happens}
     end
     |> Enum.sort_by(&{&1.contract.name, &1.contract.id})
   end

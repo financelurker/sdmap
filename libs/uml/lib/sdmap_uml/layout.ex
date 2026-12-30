@@ -492,7 +492,8 @@ defmodule SdmapUml.Layout do
         use: %{
           u
           | deep: Enum.all?(list, fn {v, _, _} -> v.deep end),
-            possible: Enum.all?(list, fn {v, _, _} -> v.possible end),
+            happens:
+              list |> Enum.map(fn {v, _, _} -> v.happens end) |> SdmapReach.Effects.surest(),
             ahead: Enum.all?(list, fn {v, _, _} -> v.ahead end),
             start: Enum.any?(list, fn {v, _, _} -> v.start end)
         },

@@ -13,10 +13,11 @@ defmodule SdmapCliEffectsTest do
   alias SdmapSdk.{Element, Link}
 
   # What a method causes reads the same everywhere: `query impact` and the component
-  # diagram name the same contracts and say of the same ones that they are only possible.
+  # diagram name the same contracts and say of the same ones that they are only possible,
+  # or happen on some ways through the code only.
   # The activity and the sequence diagram show nothing else: they leave out what
   # a step has more than a few of, and what framework code causes that stands there as a
-  # text.
+  # text. What a branch of their own shows is no condition of what stands in it.
   # What stands in a branch for one class of object says by the branch that it is.
   @branches %{"effects-app" => ["export_tax", "home_tax"]}
 
@@ -46,22 +47,31 @@ defmodule SdmapCliEffectsTest do
           name = &by_id[&1].name
 
           component =
-            for u <- uses, u.side == :out, not u.back, do: {name.(u.element), u.possible}
+            for u <- uses, u.side == :out, not u.back, do: {name.(u.element), u.happens}
 
           assert {id, once(component)} ==
                    {id, asked |> Enum.map(&Tuple.delete_at(&1, 0)) |> once()}
 
           own =
             for l <- links, l.from == id, SdmapReach.Effects.leaves?(l, by_id) do
-              {dir(l.type), name.(l.to), SdmapReach.runs(l) == :possible}
+              {dir(l.type), name.(l.to), SdmapReach.runs(l)}
             end
 
           for shown <- drawn[by_id[id].key] do
             asked = once(asked)
             shown = once(own ++ shown)
-            # Nothing else, and nothing as sure that is only possible.
+            # Nothing else, nothing as sure that is only possible, and nothing that
+            # always happens as conditional.
             assert {id, Map.keys(shown) -- Map.keys(asked)} == {id, []}
-            sure = for {{_dir, name} = e, false} <- shown, asked[e], do: name
+
+            assert {id, for({e, :always} <- asked, shown[e] == :conditional, do: e)} ==
+                     {id, []}
+
+            sure =
+              for {{_dir, name} = e, happens} when happens != :possible <- shown,
+                  asked[e] == :possible,
+                  do: name
+
             assert {id, sure -- Map.get(@branches, unquote(app), [])} == {id, []}
             {id, map_size(shown), map_size(asked)}
           end
@@ -97,24 +107,38 @@ defmodule SdmapCliEffectsTest do
   # What the map does not know (`gap`) is none.
   defp effects([name, _tech, shape, dir, deep | _])
        when is_binary(name) and is_binary(shape) and dir in ["in", "out"] and is_integer(deep),
-       do: if(shape in ["message", "gap"], do: [], else: [{dir, name, deep >= 2}])
+       do: if(shape in ["message", "gap"], do: [], else: [{dir, name, happens(deep)}])
 
   defp effects(list) when is_list(list), do: Enum.flat_map(list, &effects/1)
   defp effects(_other), do: []
 
+  defp happens(deep) when deep in [0, 1], do: :always
+  defp happens(deep) when deep in [2, 3], do: :possible
+  defp happens(deep) when deep in [4, 5], do: :conditional
+
   defp asked(index, id) do
     {:ok, r} = Query.impact(index, [], id, [])
-    for e <- r.downstream, e.through == nil, do: {dir(e.link.type), e.element.name, e.possible}
+
+    for e <- r.downstream, e.through == nil do
+      happens =
+        cond do
+          e.possible -> :possible
+          e.conditional -> :conditional
+          true -> :always
+        end
+
+      {dir(e.link.type), e.element.name, happens}
+    end
   end
 
   defp dir("reads"), do: "in"
   defp dir(_type), do: "out"
 
-  # Each once: only possible if it is so everywhere.
+  # Each once, as sure as where it is surest.
   defp once(effects) do
     effects
     |> Enum.group_by(&Tuple.delete_at(&1, tuple_size(&1) - 1), &elem(&1, tuple_size(&1) - 1))
-    |> Map.new(fn {effect, possible} -> {effect, Enum.all?(possible)} end)
+    |> Map.new(fn {effect, several} -> {effect, SdmapReach.Effects.surest(several)} end)
   end
 
   defp behaviours(node), do: node.behaviours ++ Enum.flat_map(node.children, &behaviours/1)

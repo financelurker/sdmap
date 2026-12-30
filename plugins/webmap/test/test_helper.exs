@@ -19,11 +19,13 @@ defmodule SdmapWebmap.Facts do
   def effects(links, by_id, implementations \\ %{}, reached \\ %{}, opts \\ []) do
     proceeds = Keyword.get(opts, :proceeds, %{})
     callbacks = SdmapUml.Aspects.callbacks(by_id, links)
-    runs = SdmapUml.Effects.runs(links, by_id, proceeds, callbacks)
+    conditional = by_id |> Map.values() |> SdmapReach.Surely.conditional_links(links)
+    runs = SdmapUml.Effects.runs(links, by_id, proceeds, callbacks, conditional)
 
     follow = %{
       implementations: implementations,
       reached: reached,
+      conditional: conditional,
       intercepted: Keyword.get(opts, :intercepted, fn _from, _to -> nil end)
     }
 

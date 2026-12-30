@@ -14,11 +14,11 @@ defmodule SdmapReach.CallTargets do
   the elements back.
   """
 
-  alias SdmapReach.{Dispatch, Interceptions, Passing, Returns}
+  alias SdmapReach.{Dispatch, Interceptions, Passing, Returns, Surely}
   alias SdmapSdk.{Element, Link}
 
   @enforce_keys [:index, :calls, :methods, :certain, :variants, :passing]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [conditional: %{}]
 
   # `calls` has the number of what each call reaches in `methods`.
   @opaque t :: %__MODULE__{
@@ -27,7 +27,8 @@ defmodule SdmapReach.CallTargets do
             methods: %{non_neg_integer() => [String.t()]},
             certain: %{{String.t(), String.t()} => [String.t()]},
             variants: %{String.t() => [String.t()]},
-            passing: Passing.t()
+            passing: Passing.t(),
+            conditional: Surely.links()
           }
 
   @doc "What the dispatched calls of the whole map with these elements and links run."
@@ -36,6 +37,7 @@ defmodule SdmapReach.CallTargets do
     elements
     |> Dispatch.index_of(links, Map.new(elements, &{&1.id, &1}))
     |> found(elements, links)
+    |> with_conditional(elements, links)
   end
 
   @doc """
@@ -48,6 +50,14 @@ defmodule SdmapReach.CallTargets do
   @spec settled([Element.t()], [Link.t()], %{String.t() => Element.t()}) ::
           {[Element.t()], [Link.t()], t(), Dispatch.t()}
   def settled(elements, links, by_id) do
+    {elements, links, targets, index} = settle(elements, links, by_id)
+    {elements, links, with_conditional(targets, elements, links), index}
+  end
+
+  defp with_conditional(targets, elements, links),
+    do: %{targets | conditional: Surely.conditional_links(elements, links)}
+
+  defp settle(elements, links, by_id) do
     index = Dispatch.index_of(elements, links, by_id)
     targets = found(index, elements, links)
 
@@ -285,6 +295,10 @@ defmodule SdmapReach.CallTargets do
   end
 
   defp class(id, ctx), do: with(%Element{parent: class} <- ctx.by_id[id], do: class)
+
+  @doc "The links that code follows only under a condition (`SdmapReach.Surely.conditional_links/2`)."
+  @spec conditional(t()) :: Surely.links()
+  def conditional(%__MODULE__{conditional: conditional}), do: conditional
 
   @doc "The methods that a call reaches for sure, as `SdmapReach.Dispatch.certain/2` has them."
   @spec certain(t()) :: %{{String.t(), String.t()} => [String.t()]}

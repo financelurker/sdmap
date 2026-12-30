@@ -45,13 +45,16 @@ defmodule SdmapReach.Origins do
     %{found: found, cut: more != []}
   end
 
-  @doc "The nodes `ids` and all that `steps` lead to from them, as the keys of a map."
-  @spec leading([node], %{node => [node]}) :: %{node => true} when node: term()
-  def leading(ids, steps), do: leading(ids, steps, %{})
+  @doc """
+  The nodes `ids` and all that `steps` lead to from them, as the keys of a map, with
+  those `seen` before, which are not followed again.
+  """
+  @spec leading([node], %{node => [node]}, seen) :: seen
+        when node: term(), seen: %{node => true}
+  def leading(ids, steps, seen \\ %{})
+  def leading([], _steps, seen), do: seen
 
-  defp leading([], _steps, seen), do: seen
-
-  defp leading([id | rest], steps, seen) do
+  def leading([id | rest], steps, seen) do
     if is_map_key(seen, id),
       do: leading(rest, steps, seen),
       else: leading(Map.get(steps, id, []) ++ rest, steps, Map.put(seen, id, true))

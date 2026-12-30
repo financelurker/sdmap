@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SdmapReach.Chains`).
 - `SdmapReach.EveryWay.put_operations/3` marks the operations of a sure link that are
   only possible.
+- `SdmapReach.Surely` finds which nodes of a method run whenever it ends normally and
+  which only under a condition, and `CallTargets.conditional/1` has the links that code
+  follows only so. `SdmapReach.Effects` tells of each effect whether it always happens, is
+  conditional or only possible (`with_happens/2`).
 - `SdmapReach.Skipped` finds which exceptions make a method go on past a node
   without running it.
 - `SdmapReach.Saves` gives a function that stores an object once for each way that

@@ -148,7 +148,8 @@ defmodule SdmapUml.SequenceCallbacksTest do
   test "the callbacks of an access run with the method that accesses" do
     {elements, links, save} = shop()
     by_id = Map.new(elements, &{&1.id, &1})
-    runs = SdmapUml.Effects.runs(links, by_id, %{}, Aspects.callbacks(by_id, links))
+    callbacks = Aspects.callbacks(by_id, links)
+    runs = SdmapUml.Effects.runs(links, by_id, %{}, callbacks, %{})
 
     assert [{from, %{type: "writes"}, "check()"}, {from, _, "created()"}, {from, _, "Envers"}] =
              for({m, link, {code, _}} <- runs.callbacks, do: {m, link, by_id[code].name})
@@ -159,6 +160,14 @@ defmodule SdmapUml.SequenceCallbacksTest do
     assert runs.runs_for == Map.new(codes, fn {id, r} -> {id, [{save.id, ["p.Order"], r}]} end)
     assert %{steps: [], sides: sides} = runs
     assert sides == %{}
+
+    # Where the code accesses only under a condition, they run so too.
+    access = Enum.find(links, &(&1.from == save.id and &1.type == "writes"))
+    conditional = %{{"writes", save.id, access.to} => true}
+    runs = SdmapUml.Effects.runs(links, by_id, %{}, callbacks, conditional)
+
+    assert for({_, [{method, _, runs}]} <- runs.runs_for, do: {method, runs}) ==
+             List.duplicate({save.id, :conditional}, 3)
   end
 
   test "which of several steps of a method makes which event is not known" do

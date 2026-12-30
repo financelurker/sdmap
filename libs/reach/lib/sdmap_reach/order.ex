@@ -43,6 +43,28 @@ defmodule SdmapReach.Order do
 
   def calls(_flow), do: %{}
 
+  @doc "The call nodes on each line of `control_flow`, for `uses/2`."
+  @spec lines(map() | nil) :: %{integer() => [non_neg_integer()]}
+  def lines(%{"nodes" => nodes}) when is_list(nodes) do
+    calls = for {%{"kind" => "call", "line" => line}, i} <- Enum.with_index(nodes), do: {line, i}
+    Enum.group_by(calls, &elem(&1, 0), &elem(&1, 1))
+  end
+
+  def lines(_flow), do: %{}
+
+  @doc """
+  The call nodes that a use of a contract stands for, in the order of the
+  code: each of its `nodes` by itself, or else the calls on each of its
+  `lines`.
+  """
+  @spec uses(%{integer() => [non_neg_integer()]}, Link.t()) :: [[non_neg_integer()]]
+  def uses(_lines, %{attributes: %{"nodes" => nodes}}), do: Enum.map(nodes, &[&1])
+
+  def uses(by_line, %{attributes: %{"lines" => lines}}) when is_list(lines),
+    do: Enum.map(lines, &Map.get(by_line, &1, []))
+
+  def uses(_lines, _link), do: []
+
   @doc "As `calls/1`, with the nodes that create an object as calls of its constructor."
   @spec calls_and_creates(map() | nil) :: %{String.t() => [non_neg_integer()]}
   def calls_and_creates(%{"nodes" => nodes} = flow) when is_list(nodes) do

@@ -12,13 +12,13 @@ $ sdmap query impact function:io.sdmap.orders.order.OrderService#place(Ljava/lan
 ## effects
 
 - read «sql» customers
-- publish «kafka» orders.rejected (no listener in the map)
-- read «sql» inventory
-- write «sql» inventory
-- request «http» POST /payments (no provider in the map)
-- write «sql» orders
-- publish «kafka» orders.placed
-  - write «sql» shipments (asynchronous)
+- publish «kafka» orders.rejected (conditional, no listener in the map)
+- read «sql» inventory (conditional)
+- write «sql» inventory (conditional)
+- request «http» POST /payments (conditional, no provider in the map)
+- write «sql» orders (conditional)
+- publish «kafka» orders.placed (conditional)
+  - write «sql» shipments (conditional, asynchronous)
 
 $ sdmap query impact POST /orders
 ## element
@@ -29,14 +29,14 @@ $ sdmap query impact POST /orders
 ## effects
 
 - write «sql» audit_log
-- read «sql» customers
-- publish «kafka» orders.rejected (no listener in the map)
-- read «sql» inventory
-- write «sql» inventory
-- request «http» POST /payments (no provider in the map)
-- write «sql» orders
-- publish «kafka» orders.placed
-  - write «sql» shipments (asynchronous)
+- read «sql» customers (conditional)
+- publish «kafka» orders.rejected (conditional, no listener in the map)
+- read «sql» inventory (conditional)
+- write «sql» inventory (conditional)
+- request «http» POST /payments (conditional, no provider in the map)
+- write «sql» orders (conditional)
+- publish «kafka» orders.placed (conditional)
+  - write «sql» shipments (conditional, asynchronous)
 
 $ sdmap query impact orders.placed --view code
 ## element
@@ -70,7 +70,7 @@ $ sdmap query impact function:io.sdmap.orders.order.OrderService#place(Ljava/lan
 ## effects
 
 - read «sql» customers
-- publish «kafka» orders.rejected (no listener in the map)
+- publish «kafka» orders.rejected (conditional, no listener in the map)
 - … 6 more; raise --limit for more
 
 $ sdmap query impact POST /orders --color always
@@ -82,14 +82,14 @@ $ sdmap query impact POST /orders --color always
 ␛[1;36m## effects␛[0m
 
 - ␛[31mwrite␛[0m «sql» audit_log
-- ␛[34mread␛[0m «sql» customers
-- ␛[35mpublish␛[0m «kafka» orders.rejected (no listener in the map)
-- ␛[34mread␛[0m «sql» inventory
-- ␛[31mwrite␛[0m «sql» inventory
-- ␛[35mrequest␛[0m «http» POST /payments (no provider in the map)
-- ␛[31mwrite␛[0m «sql» orders
-- ␛[35mpublish␛[0m «kafka» orders.placed
-  - ␛[31mwrite␛[0m «sql» shipments (asynchronous)
+- ␛[34mread␛[0m «sql» customers (conditional)
+- ␛[35mpublish␛[0m «kafka» orders.rejected (conditional, no listener in the map)
+- ␛[34mread␛[0m «sql» inventory (conditional)
+- ␛[31mwrite␛[0m «sql» inventory (conditional)
+- ␛[35mrequest␛[0m «http» POST /payments (conditional, no provider in the map)
+- ␛[31mwrite␛[0m «sql» orders (conditional)
+- ␛[35mpublish␛[0m «kafka» orders.placed (conditional)
+  - ␛[31mwrite␛[0m «sql» shipments (conditional, asynchronous)
 
 $ sdmap query impact function:io.sdmap.orders.order.OrderService#place(Ljava/lang/String;)Z --details
 ## element
@@ -114,25 +114,25 @@ $ sdmap query impact function:io.sdmap.orders.order.OrderService#place(Ljava/lan
 - read «sql» customers
   - via "Customers.isActive"
   - id "b3fd9bc1", key "sql io.sdmap:order-app customers"
-- publish «kafka» orders.rejected (no listener in the map)
+- publish «kafka» orders.rejected (conditional, no listener in the map)
   - via "OrderEvents.rejected"
   - id "c6e231bb", key "kafka - orders.rejected"
-- read «sql» inventory
+- read «sql» inventory (conditional)
   - via "Stock.available"
   - id "9418fa92", key "sql io.sdmap:order-app inventory"
-- write «sql» inventory
+- write «sql» inventory (conditional)
   - via "Stock.take"
   - id "9418fa92", key "sql io.sdmap:order-app inventory"
-- request «http» POST /payments (no provider in the map)
+- request «http» POST /payments (conditional, no provider in the map)
   - via "PaymentClient.charge"
   - id "8729eade", key "http payments POST /payments"
-- write «sql» orders
+- write «sql» orders (conditional)
   - via "Orders.save"
   - id "39cfa6d9", key "sql io.sdmap:order-app orders"
-- publish «kafka» orders.placed
+- publish «kafka» orders.placed (conditional)
   - via "OrderEvents.placed"
   - id "cabfbdc7", key "kafka - orders.placed"
-  - write «sql» shipments (asynchronous)
+  - write «sql» shipments (conditional, asynchronous)
     - via "ShippingListener.onPlaced"
     - id "7e316a04", key "sql io.sdmap:order-app shipments"
 

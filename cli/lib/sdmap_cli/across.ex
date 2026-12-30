@@ -142,13 +142,13 @@ defmodule SdmapCli.Across do
   end
 
   # A contract that a flow crosses: where it goes on, if it leaves the map.
-  defp leaf([id, technology, contract, concept, open, possible], name, pairs, dir, diagrams) do
+  defp leaf([id, technology, contract, concept, open, happens], name, pairs, dir, diagrams) do
     label = [
       "«",
       md(technology || "?"),
       "» ",
       md(contract),
-      if(possible, do: " (possible)", else: [])
+      if(happens == "always", do: [], else: [" (", happens, ")"])
     ]
 
     case Map.get(pairs, {name, id}, []) do

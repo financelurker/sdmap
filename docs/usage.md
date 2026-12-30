@@ -316,7 +316,8 @@ it reads and writes, the requests it makes and the messages it sends,
 also in the code it calls and on the other side of a request or message
 that the map's code receives, indented under the request or message they
 lie behind. Both cover the whole map, without the decisions, so they are
-complete and quick. For a class, a data type or a table, `impact` adds
+complete and quick. An effect that only some ways through the code make, such as one in a
+branch or after an early `return`, says `(conditional)`; `path` then names the decisions. For a class, a data type or a table, `impact` adds
 where its data meets a human (`shown to users`): the interactions of the
 user interface that carry it and the screens and fields that present it.
 For a table it also says which entry creates, updates, deletes or reads its
@@ -342,11 +343,11 @@ copy into other queries:
 ## effects
 
 - read «sql» customers
-- publish «kafka» orders.rejected (no listener in the map)
-- request «http» POST /payments (no provider in the map)
-- write «sql» orders
-- publish «kafka» orders.placed
-  - write «sql» shipments
+- publish «kafka» orders.rejected (conditional, no listener in the map)
+- request «http» POST /payments (conditional, no provider in the map)
+- write «sql» orders (conditional)
+- publish «kafka» orders.placed (conditional)
+  - write «sql» shipments (conditional, asynchronous)
 ```
  `chain` from such an
 interaction goes on to the classes it carries.

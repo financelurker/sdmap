@@ -176,8 +176,16 @@ defmodule SdmapCore.Query.Steps do
           link.type in ["calls", "intercepts"] or link.type in @effect_links,
           steps = onward(link, method, index, aspects, home),
           steps != [],
-          do: {link, steps}
+          do: {link, if(Aspects.conditional?(link), do: conditional(steps), else: steps)}
     end)
+  end
+
+  # What runs round a step runs under its condition too.
+  defp conditional(:proceed), do: :proceed
+
+  defp conditional(steps) do
+    for {link, target, possible, inner} <- steps,
+        do: {Aspects.conditional(link), target, possible, conditional(inner)}
   end
 
   # What a method does along one of its links: the step, or for a

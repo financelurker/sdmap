@@ -22,12 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads are only possible. `callbacks/3` has the `access` that they belong to.
 - `entry` and `leaves` of `SdmapUml.sequences/4`: the contracts that the flow of an
   entry requests or sends to, however deep and also through what code of the map
-  takes on, each with whether that code exists (`open`) and whether the flow only
-  may reach it (`possible`).
+  takes on, each with whether that code exists (`open`) and whether the flow
+  reaches it always, on some ways through the code or only possibly (`happens`).
 - `SdmapUml.Effects.reached/5`: what the methods of a map reach outside the
   application, which the component diagrams and the sequences read.
 - `SdmapUml.Interceptors`: what intercepts the methods of a map, by method.
-- `SdmapUml.Use` says whether a behaviour only may use a contract (`possible`) and
+- `SdmapUml.Use` says whether a behaviour always uses a contract (`happens`) and
   whether only code in front of it does (`ahead`).
 - `SdmapUml.Layout.Groups` lays out what the behaviours of a bean use in a frame for
   each set of behaviours that use the same, with one line into it (`groups` of the
@@ -86,6 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A use of a contract and the `leaves` of a sequence have `happens`: `:always`,
+  `:conditional` on some ways through the code only, or `:possible`.
 - `SdmapUml.Effects.facts/4` finds what the outputs of a map read of its code once for all
   of them, and `reached/5` the effects as each output tells them apart, in one pass.
   `SdmapUml.Build.build/3` takes these (`context/2`, `own_uses/3`). `runs/4` takes the

@@ -7,7 +7,7 @@ defmodule SdmapUml.Effects do
   diagrams show it, for `SdmapReach.Effects`.
   """
 
-  alias SdmapReach.CallTargets
+  alias SdmapReach.{CallTargets, Surely}
   alias SdmapReach.Effects, as: Reached
   alias SdmapSdk.Aspect.Index
   alias SdmapUml.{Aspects, Interceptors, Sequence}
@@ -50,8 +50,10 @@ defmodule SdmapUml.Effects do
     interceptors = Interceptors.new(links, by_id, CallTargets.object(targets, by_id))
     proceeds = Sequence.proceeds(elements, links)
 
+    conditional = CallTargets.conditional(targets)
+
     {runs_for, runs} =
-      links |> runs(by_id, proceeds, interceptors.callbacks) |> Map.pop!(:runs_for)
+      links |> runs(by_id, proceeds, interceptors.callbacks, conditional) |> Map.pop!(:runs_for)
 
     %{
       interceptors: interceptors,
@@ -62,6 +64,7 @@ defmodule SdmapUml.Effects do
           implementations: CallTargets.implementations(targets, by_id),
           reached: CallTargets.reached(targets),
           certain: CallTargets.certain(targets),
+          conditional: conditional,
           intercepted:
             &Interceptors.running(interceptors, &2, by_id[&2] && by_id[&2].parent, by_id[&1])
         })
@@ -106,20 +109,22 @@ defmodule SdmapUml.Effects do
   `SdmapUml.Sequence.proceeds/2`), as in `t:SdmapReach.Effects.follow/0`; and
   `runs_for`, which `SdmapReach.Effects.leaving/3` takes: for the code of
   each callback, the methods it runs for, with the entities of their access and
-  whether it runs there.
+  whether it runs there: also not always where the access is one of the
+  `conditional` links (`SdmapReach.Surely.conditional_links/2`).
   """
   @spec runs(
           [SdmapSdk.Link.t()],
           %{String.t() => SdmapSdk.Element.t()},
           Sequence.proceeds(),
-          %{term() => [Aspects.callbacks()]}
+          %{term() => [Aspects.callbacks()]},
+          Surely.links()
         ) :: %{
           callbacks: [{String.t(), SdmapSdk.Link.t(), SdmapReach.Effects.code()}],
           steps: [{String.t(), SdmapSdk.Link.t(), SdmapReach.Effects.code()}],
           sides: %{String.t() => (SdmapSdk.Link.t() -> [:ahead | :behind])},
-          runs_for: %{String.t() => [{String.t(), [String.t()], Index.runs()}]}
+          runs_for: %{String.t() => [{String.t(), [String.t()], Index.runs() | :conditional}]}
         }
-  def runs(links, by_id, proceeds, found) do
+  def runs(links, by_id, proceeds, found, conditional) do
     callbacks =
       for {method, frames} when is_binary(method) <- found,
           %{before: before, after: later, entities: entities, runs: runs} = frame <- frames,
@@ -128,8 +133,10 @@ defmodule SdmapUml.Effects do
           do: {method, entry.link, frame.access, code, entities}
 
     own =
-      for {method, %{from: id}, _access, {id, runs}, entities} <- callbacks,
-          do: {id, {method, entities, runs}}
+      for {method, %{from: id}, access, {id, runs}, entities} <- callbacks do
+        only_if? = runs == :always and Surely.conditional?(conditional, access)
+        {id, {method, entities, if(only_if?, do: :conditional, else: runs)}}
+      end
 
     %{
       callbacks: for({method, _, access, code, _} <- callbacks, do: {method, access, code}),
