@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../libs/spring_config/test/support/bundling.ex", __DIR__)
+
 defmodule SdmapJavaIo.CliTest do
   use ExUnit.Case, async: true
 
@@ -102,4 +104,14 @@ defmodule SdmapJavaIo.CliTest do
   end
 
   defp short(key), do: key |> String.split(".") |> List.last() |> String.split("(") |> hd()
+
+  test "a program in a module belongs to the application that bundles it", %{input: input} do
+    files = %{"application.properties" => "spring.application.name=shop\n"}
+    {:ok, c} = input |> SdmapTest.Bundling.in_applications(%{"shop" => files}) |> Cli.analyze()
+
+    namespaces =
+      for %{type: "operation"} = e <- c.elements, do: e.attributes["contract"]["namespace"]
+
+    assert Enum.uniq(namespaces) == ["shop"]
+  end
 end

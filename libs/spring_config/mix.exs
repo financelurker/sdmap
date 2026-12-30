@@ -19,6 +19,7 @@ defmodule SdmapSpringConfig.MixProject do
       package: package(),
       docs: docs(),
       source_url: @source_url,
+      test_ignore_filters: [~r{^test/support/}],
       dialyzer: [plt_local_path: "priv/plts", plt_core_path: "priv/plts"]
     ]
   end
@@ -30,7 +31,9 @@ defmodule SdmapSpringConfig.MixProject do
   defp deps do
     [
       {:sdmap_spec, sdmap_dep("spec", "~> 0.0.0-dev")},
+      {:sdmap_sdk, sdmap_dep("sdk", "~> 0.0.0-dev")},
       {:sdmap_java_archive, sdmap_dep("libs/java_archive", "~> 0.0.0-dev")},
+      {:sdmap_sql, sdmap_dep("libs/sql", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},

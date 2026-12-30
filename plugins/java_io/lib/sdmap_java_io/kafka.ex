@@ -79,8 +79,8 @@ defmodule SdmapJavaIo.Kafka do
   @impl true
   def reads,
     do:
-      ~w(artifact calls channel:kafka function publishes:amqp publishes:jms publishes:spring_event) ++
-        ~w(reads reads_resource requests unit writes)
+      ~w(artifact calls channel:kafka function library publishes:amqp publishes:jms) ++
+        ~w(publishes:spring_event reads reads_resource requests unit writes)
 
   @doc "Applies if a method calls a client of Kafka."
   @impl true
@@ -109,13 +109,22 @@ defmodule SdmapJavaIo.Kafka do
 
     jars = for source <- input.sources, source.type == "jar", do: source.id
 
-    found =
+    using =
       for artifact <- Enum.sort_by(input.elements, & &1.id),
           artifact.type == "artifact" and artifact.source in jars,
           classes = Analyzer.own_classes(input.elements, artifact),
           using = for({key, class} <- classes, uses?(class), do: {key, class}),
           using != [],
-          do: found(artifact, Enum.sort(using), classes, input, by_id, callers)
+          do: {artifact, Enum.sort(using), classes}
+
+    applications =
+      using |> Enum.map(&elem(&1, 0)) |> Values.applications(input.elements, input.read)
+
+    found =
+      for {artifact, using, classes} <- using do
+        bundling = Map.get(applications, artifact.source, [])
+        found(artifact, using, classes, input, {by_id, callers}, bundling)
+      end
 
     topics = found |> Enum.flat_map(& &1.topics) |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     heard = heard(clients, topics)
@@ -156,7 +165,7 @@ defmodule SdmapJavaIo.Kafka do
 
   # The topics that it sends to (`sent`: the channel and `{method, place}`) and
   # those of its consumers (`topics`: the place of the call and the channel).
-  defp found(artifact, using, classes, input, by_id, callers) do
+  defp found(artifact, using, classes, input, {by_id, callers}, applications) do
     with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
          {:ok, bytes} <- input.read.(artifact.source, "artifact"),
          {:ok, entries, _problems} <- Zip.entries(bytes) do
@@ -184,7 +193,7 @@ defmodule SdmapJavaIo.Kafka do
             {kind, value} <- named(site, method, at),
             do: {kind, {method, at, value}}
 
-      values = Values.read_archive(bytes, entries, prefix)
+      values = Values.read_archive(bytes, entries, prefix, applications)
       told(artifact, Texts.placed(texts, calls, &text(archive, &1, &2)), values)
     else
       _ -> %{sent: [], topics: [], diagnostics: []}

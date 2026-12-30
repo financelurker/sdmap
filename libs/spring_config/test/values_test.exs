@@ -6,6 +6,7 @@ defmodule SdmapSpringConfig.ValuesTest do
   use ExUnitProperties
 
   alias SdmapJavaArchive.Zip
+  alias SdmapSdk.Element
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   doctest SdmapSpringConfig
@@ -170,6 +171,95 @@ defmodule SdmapSpringConfig.ValuesTest do
     limits = Zip.default_limits()
     assert ConfigValues.read_artifact("jar", fn -> {:error, :gone} end, limits) == {:error, :gone}
     assert {:error, _} = ConfigValues.read_artifact("jar", fn -> {:ok, "no archive"} end, limits)
+  end
+
+  describe "a module" do
+    defp element(type, source, attributes, parent \\ nil),
+      do: Element.new(type, source, source, name: source, parent: parent, attributes: attributes)
+
+    defp app(source, layout \\ "spring-boot") do
+      app = element("artifact", source, %{"layout" => layout})
+      [app, element("library", source, %{"sha256" => "1f"}, app.id)]
+    end
+
+    test "is run with the files of the applications that bundle it, each read once" do
+      module = element("artifact", "core", %{"layout" => "jar", "sha256" => "1f"})
+      other = element("artifact", "other", %{"layout" => "jar", "sha256" => "2f"})
+
+      elements =
+        [module, other] ++ app("shop") ++ app("bill") ++ app("broken") ++ app("all", "ear")
+
+      read = fn source, "artifact" ->
+        send(self(), {:read, source})
+        file = {"BOOT-INF/classes/application.properties", "at=" <> source}
+        if source == "broken", do: {:error, :gone}, else: {:ok, archive([file])}
+      end
+
+      applications = ConfigValues.applications([module, other], elements, read)
+
+      assert [{"core", [{"all", []}, {"bill", [bill]}, {"shop", [shop]}]}] =
+               Map.to_list(applications)
+
+      assert {bill.path, bill.content} == {"application.properties", "at=bill"}
+      assert shop.content == "at=shop"
+
+      for source <- ~w(bill broken shop), do: assert_received({:read, ^source})
+
+      refute_received {:read, _}
+    end
+
+    test "uses the application's file instead of its own of the same path" do
+      own =
+        files([
+          {"application.properties", "a=core\nonly=core\n"},
+          {"application-dev.properties", "a=core-dev\n"}
+        ])
+
+      app = {"shop", files([{"application.properties", "a=shop\nb=${a}!\n"}])}
+      config = ConfigValues.bundled(own, [app])
+
+      assert values(config, "a") == [{"default", "shop"}, {"dev", "core-dev"}]
+
+      assert {:ok, [%{value: "shop!"}, %{value: "core-dev!"}]} =
+               ConfigValues.resolve(config, "${b}")
+
+      assert values(config, "only") == []
+      assert ConfigValues.bundled(own, []) == ConfigValues.read(own)
+
+      assert own |> ConfigValues.used([app]) |> Enum.map(& &1.path) == [
+               "application-dev.properties"
+             ]
+
+      assert ConfigValues.used(own, [app, {"bill", []}]) == own
+    end
+
+    test "has the values of each application, each with its own profiles" do
+      shop = [
+        {"application.properties", "a=shop\npassword=x\n"},
+        {"application-dev.properties", "a=shop-dev\n"}
+      ]
+
+      bill = [{"application-dev.properties", "b=2\n"}, {"application.yml", "a: bill\n"}]
+      config = ConfigValues.bundled([], [{"shop", files(shop)}, {"bill", files(bill)}])
+
+      assert values(config, "a") == [
+               {"default", "shop"},
+               {"default", "bill"},
+               {"dev", "shop-dev"}
+             ]
+
+      # No value of the one application reaches the other.
+      assert values(config, "b") == [{"dev", "2"}]
+      assert {:ok, [%{value: "bill-2"}]} = ConfigValues.resolve(config, "${a}-${b}")
+
+      assert config |> ConfigValues.profiles() |> Enum.map(&ConfigValues.profile_name/1) ==
+               ~w(default default dev dev)
+
+      assert [{"password", "default", _, _}] = ConfigValues.secrets(config)
+      # The same configuration twice counts once.
+      same = [{"shop", files(shop)}, {"copy", files(shop)}]
+      assert ConfigValues.bundled([], same) == ConfigValues.read(files(shop))
+    end
   end
 
   test "namespaces/1 gives each namespace of the profiles once, with where it came from" do

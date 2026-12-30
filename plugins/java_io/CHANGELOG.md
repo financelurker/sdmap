@@ -99,6 +99,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Code in a JAR that an application bundles uses the application's configuration files:
+  for the paths of files, the topics and cluster of Kafka, and the name of a program.
 - Options of a command come from its super classes and mixins at any depth.
 - A method that hands a path or an SQL statement on to code that may not use it
   (`if (on) statement.execute(sql);`) has its `reads`, `writes` and

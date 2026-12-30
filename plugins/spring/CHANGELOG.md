@@ -75,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Code in a JAR that an application bundles uses the application's configuration files:
+  its HTTP paths, the topics, clusters and URLs it names, and what it needs from the
+  environment.
 - Of the `@KafkaHandler` or `@RabbitHandler` methods of a class that listens, only one gets
   a message, so with several each `listens` link has `runs: possible`.
 - What code does in a `catch` with an object from before it runs only on failure, and is

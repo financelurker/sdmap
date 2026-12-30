@@ -400,7 +400,7 @@ defmodule SdmapSpring.Grpc do
   `spring.grpc.client.channels.<name>.address`, else the name itself if it
   is an address), with the configuration keys it was resolved from.
   """
-  @spec channel_target(ConfigValues.t(), String.t(), String.t()) ::
+  @spec channel_target(ConfigValues.t(), ConfigValues.profile(), String.t()) ::
           {String.t() | nil, [ConfigValues.source()]}
   def channel_target(values, profile, name) do
     # A name that is an address is the target itself; it is no key either,
@@ -428,7 +428,7 @@ defmodule SdmapSpring.Grpc do
   it was resolved from: the host of the channel's configured target, or of
   its name if that is an address.
   """
-  @spec channel_namespace(ConfigValues.t(), String.t(), String.t()) ::
+  @spec channel_namespace(ConfigValues.t(), ConfigValues.profile(), String.t()) ::
           {String.t() | nil, [ConfigValues.source()]}
   def channel_namespace(values, profile, name) do
     {target, sources} = channel_target(values, profile, name)

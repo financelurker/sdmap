@@ -60,8 +60,8 @@ computed at run time becomes `{}`. A field stands for its `@Value`
 expression (or that of the constructor parameter stored in it), and a
 field or getter of a `@ConfigurationProperties` class for its key, such
 as `${catalog.export-dir}` for `getExportDir()`; their
-placeholders are resolved with the application's configuration, one
-contract per distinct value over the profiles, and stay as written where
+placeholders are resolved with the application's configuration (for a JAR
+that applications bundle, theirs), one contract per distinct value over the profiles, and stay as written where
 they cannot be resolved. A path that a method gets as a parameter is
 followed through the code (`SdmapJavaFlow.Texts`). A path with the prefix
 `file:` is a file, one with `classpath:` a resource in the classpath, and

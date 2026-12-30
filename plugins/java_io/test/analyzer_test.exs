@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../libs/spring_config/test/support/bundling.ex", __DIR__)
+
 defmodule SdmapJavaIo.AnalyzerTest do
   use ExUnit.Case, async: true
 
@@ -269,5 +271,16 @@ defmodule SdmapJavaIo.AnalyzerTest do
 
     assert Analyzer.analyze(%{input | elements: [unbuilt | input.elements]}) ==
              Analyzer.analyze(input)
+  end
+
+  test "a module uses the files that the applications which bundle it configure" do
+    input =
+      SdmapTest.Bundling.in_applications(input(), %{
+        "bill" => %{"application.yml" => "export.dir: /bill/out\n"},
+        "shop" => %{"application.yml" => "export.dir: /shop/out\n"}
+      })
+
+    found = for {"OrderExport#export", "writes", file} <- uses(input, analyze(input)), do: file
+    assert Enum.sort(found) == ["file - /bill/out/", "file - /shop/out/"]
   end
 end

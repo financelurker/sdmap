@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../libs/spring_config/test/support/bundling.ex", __DIR__)
+
 defmodule SdmapGrpcSpring.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -352,5 +354,19 @@ defmodule SdmapGrpcSpring.AnalyzerTest do
     for op <- operations, role <- ["request", "response"] do
       assert {op, role, "data_type"} in carried
     end
+  end
+
+  test "a module uses the names and clients of the application that bundles it" do
+    config = "spring.application.name: shop\ngrpc.client.orders.address: static://orders:9090\n"
+
+    input =
+      SdmapTest.Bundling.in_applications(input(), %{"shop" => %{"application.yml" => config}})
+
+    found =
+      for {method, _type, operation, _} <- uses(input, analyze(input)), do: {method, operation}
+
+    assert {"GreeterService.sayHello", "grpc shop io.sdmap.greeter.v1.Greeter/SayHello"} in found
+    assert {"OrderGateway.place", "grpc orders shop.orders.v1.OrderService/PlaceOrder"} in found
+    refute Enum.any?(found, fn {_, operation} -> operation =~ "greeter-devh" end)
   end
 end

@@ -47,7 +47,8 @@ defmodule SdmapGrpcSpring.Analyzer do
 
   Configuration values come from the artifact's Spring configuration
   files (`application.properties`, `application.yml` and their profile
-  variants), read with `SdmapSpringConfig.Values`; placeholders are
+  variants), or those of the applications that bundle it, read with
+  `SdmapSpringConfig.Values`; placeholders are
   resolved per profile, and each distinct namespace gets its own
   operation, whose `resolved_from` names the keys it came from. Secrets
   never reach the result: values of secret keys are not used.
@@ -161,12 +162,20 @@ defmodule SdmapGrpcSpring.Analyzer do
     artifacts = for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
     by_id = Map.new(input.elements, &{&1.id, &1})
 
-    results =
+    jars =
       for source <- Enum.sort_by(input.sources, & &1.id),
           source.type == "jar",
           artifact = artifacts[source.id],
           artifact != nil,
-          do: analyze_artifact(artifact, input, by_id, limits)
+          do: artifact
+
+    applications = Values.applications(jars, input.elements, input.read, limits)
+
+    results =
+      for artifact <- jars do
+        bundling = Map.get(applications, artifact.source, [])
+        analyze_artifact(artifact, input, by_id, limits, bundling)
+      end
 
     {:ok,
      %Contribution{
@@ -183,7 +192,7 @@ defmodule SdmapGrpcSpring.Analyzer do
 
   @empty %{elements: [], links: [], diagnostics: []}
 
-  defp analyze_artifact(artifact, input, by_id, limits) do
+  defp analyze_artifact(artifact, input, by_id, limits, applications) do
     elements = Enum.filter(input.elements, &(&1.source == artifact.source))
 
     case Uses.find(elements, input.links, by_id) do
@@ -193,7 +202,7 @@ defmodule SdmapGrpcSpring.Analyzer do
       uses ->
         read = fn -> input.read.(artifact.source, "artifact") end
 
-        case Values.read_artifact(artifact.attributes["layout"], read, limits) do
+        case Values.read_artifact(artifact.attributes["layout"], read, limits, applications) do
           {:ok, values} ->
             build(artifact, uses, values, by_id, input.links, interceptors(elements))
 
@@ -447,7 +456,7 @@ defmodule SdmapGrpcSpring.Analyzer do
   from: the host of `grpc.client.<name>.address`, else of
   `grpc.client.GLOBAL.address`, else of the name itself.
   """
-  @spec client_namespace(Values.t(), String.t(), String.t()) ::
+  @spec client_namespace(Values.t(), Values.profile(), String.t()) ::
           {String.t() | nil, [%{String.t() => String.t()}]}
   def client_namespace(values, profile, name) do
     # A name with `:` is no key: it would read as the default of a placeholder.
