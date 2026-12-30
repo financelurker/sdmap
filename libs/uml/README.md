@@ -39,7 +39,8 @@ The tests check the drawing rules of the layout for the sample app and
 for random maps (long and hostile names, wide characters, cycles, many
 boxes): siblings do not overlap, children and text stay inside their box,
 edges start and end at the borders of their boxes and cross no other box,
-labels lie on no box, and all coordinates are integers.
+labels lie on no box, and beside their line, off other lines and labels where
+there is room; all coordinates are integers.
 
 ## License
 

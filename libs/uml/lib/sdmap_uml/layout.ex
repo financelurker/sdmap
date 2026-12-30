@@ -71,12 +71,16 @@ defmodule SdmapUml.Layout do
   when the diagram is zoomed out to show it whole. The interface itself lies outside the frame as a card
   beside its main port.
 
+  Each label lies beside its line, where it covers no box, line or other
+  label (see `SdmapUml.Layout.Labels`). The layers of a diagram keep room
+  for this; in a very dense one, a line may still run through a label.
+
   The roots are placed in rows, with room for their ports. The layout is a
   pure function of the nodes, with integer coordinates only.
   """
 
   alias SdmapUml.{Edge, Member, Node}
-  alias SdmapUml.Layout.{Box, Diagram, Groups, Line, Path, Port, Rows, Shelves, Text}
+  alias SdmapUml.Layout.{Box, Diagram, Groups, Labels, Line, Path, Port, Rows, Shelves, Text}
 
   @scale 4
   @font_size 20
@@ -391,6 +395,8 @@ defmodule SdmapUml.Layout do
         true -> {@margin, @gap}
       end
 
+    lines = Enum.map(edges, &path/1)
+
     arranged =
       Diagram.arrange(
         Enum.map(children, &{&1.id, &1.w, &1.h}),
@@ -400,16 +406,21 @@ defmodule SdmapUml.Layout do
         # Only a diagram of packages becomes a grid: class diagrams keep
         # their relationships drawn.
         grid: Enum.all?(nodes, &(&1.kind == :package)),
-        pack: packed
+        pack: packed,
+        label_widths: for(p <- lines, do: if(p.label, do: p.label.width, else: 0))
       )
+
+    children = place(children, arranged.positions)
 
     {paths, relations} =
       if arranged.grid,
         do: {[], Enum.map(edges, &relation/1)},
         else:
-          {edges
-           |> Enum.zip(arranged.paths)
-           |> Enum.map(fn {%Edge{} = e, p} -> with_event_card(e, path(e, p)) end), []}
+          {[edges, lines, arranged.paths]
+           |> Enum.zip_with(fn [e, p, %{points: points}] ->
+             with_event_card(e, %{p | points: points})
+           end)
+           |> place_labels(children, Enum.map(arranged.paths, &{&1.label_on, nil})), []}
 
     # Labels may reach past the boxes: widen the diagram to hold them.
     labels = for %Path{label: %Line{} = l} <- paths, do: l
@@ -420,8 +431,7 @@ defmodule SdmapUml.Layout do
     diagram_w = right - left + 2 * margin
     diagram_h = arranged.height + 2 * margin
 
-    children =
-      children |> place(arranged.positions) |> Enum.map(&%{&1 | x: &1.x + dx, y: &1.y + margin})
+    children = Enum.map(children, &%{&1 | x: &1.x + dx, y: &1.y + margin})
 
     paths = Enum.map(paths, &shift_path(&1, dx, margin))
     %{w: diagram_w, h: diagram_h, children: children, paths: paths, relations: relations}
@@ -890,6 +900,17 @@ defmodule SdmapUml.Layout do
         k: k
       })
 
+    # A label keeps the place its line gave it, unless it covers something there.
+    paths = edge_paths ++ delegation_paths
+
+    paths =
+      place_labels(
+        paths,
+        children,
+        for(p <- paths, do: {div(length(p.points) - 1, 2), p.label && {p.label.x, p.label.y}}),
+        {@margin, arranged.width - @margin}
+      )
+
     {ports, cards} = with_cards(ports, interfaces, inner)
 
     bottom = ports |> Enum.map(&(&1.cy + &1.r + @pad)) |> Enum.max(fn -> 0 end)
@@ -904,7 +925,7 @@ defmodule SdmapUml.Layout do
       lines: header_lines,
       inner: inner,
       children: children ++ cards,
-      paths: edge_paths ++ delegation_paths,
+      paths: paths,
       relations: Enum.map(relations, &relation/1),
       ports: ports
     }
@@ -2500,23 +2521,13 @@ defmodule SdmapUml.Layout do
   defp label_text(%Edge{labels: []}), do: nil
   defp label_text(%Edge{labels: labels}), do: Enum.join(labels, ", ")
 
-  defp path(%Edge{} = e, %{points: points, label_at: {lx, ly}}) do
-    label_text = label_text(e)
-
+  # The line of an edge with its label, which have no place yet.
+  defp path(%Edge{} = e) do
     label =
-      if label_text do
+      with label_text when label_text != nil <- label_text(e) do
         {text, full} = Text.fit(label_text, @label_columns)
         width = Text.columns(text) * @char_width
-
-        %Line{
-          x: lx - div(width, 2),
-          y: ly + div(@baseline, 2),
-          width: width,
-          text: text,
-          full: full,
-          style: :label,
-          element: nil
-        }
+        %Line{x: 0, y: 0, width: width, text: text, full: full, style: :label}
       end
 
     %Path{
@@ -2524,8 +2535,26 @@ defmodule SdmapUml.Layout do
       to: e.to,
       kind: e.kind,
       heuristic: e.heuristic,
-      points: points,
+      points: [],
       label: label
     }
+  end
+
+  # The labels of lines among `boxes`, where they cover nothing (see
+  # `SdmapUml.Layout.Labels`); `first` gives for each line the segment its label
+  # belongs at and the place to try first, if any.
+  defp place_labels(paths, boxes, first, bounds \\ nil) do
+    lines =
+      Enum.zip_with(paths, first, fn %Path{} = p, {on, at} ->
+        width = p.label && p.label.width
+        %{points: p.points, levels: p.levels, width: width, on: on, at: at}
+      end)
+
+    paths
+    |> Enum.zip(Labels.place(lines, for(b <- boxes, do: {b.x, b.y, b.w, b.h}), bounds))
+    |> Enum.map(fn
+      {%Path{} = p, nil} -> p
+      {%Path{} = p, {x, y}} -> %{p | label: %{p.label | x: x, y: y}}
+    end)
   end
 end

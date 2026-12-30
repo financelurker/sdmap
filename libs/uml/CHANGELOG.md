@@ -173,6 +173,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The labels of lines in structure diagrams lie beside their line and cover
+  no box, other line or other label where there is room. Before, almost every
+  label lay on its own line. The lines run vertically for a bit where they leave and
+  enter a box, so the gaps between layers are higher.
 - Diagrams show a handler of an error only where the error may occur, and without
   "if the call fails" where it always does.
 - Callbacks of an entity that run only when it is created, or only when it is

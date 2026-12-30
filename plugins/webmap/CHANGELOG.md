@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A web map no longer stops at times in Chromium when one jumps to another element. What
   lies far beside the screen is not painted any more: it made the picture that the browser
   moves up to half a million pixels wide.
+- The labels of lines in structure diagrams lie beside their line and cover
+  no box, other line or other label where there is room. Before, almost every
+  label lay on its own line. The lines run vertically for a bit where they leave and
+  enter a box, so the gaps between layers are higher.
 - One sees at every zoom level where the selection is: where it is too small to be drawn,
   the smallest box drawn around it has a dashed blue frame, and the lines of its links
   begin there. A link to an element too small to be drawn ends at the box around that.

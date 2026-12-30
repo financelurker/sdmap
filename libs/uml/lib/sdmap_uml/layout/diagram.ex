@@ -23,9 +23,10 @@ defmodule SdmapUml.Layout.Diagram do
 
   Boxes in a layer share their top; layers are separated by a gap that
   holds the edges' slanted segments and labels. An edge leaves the top of
-  its lower box, crosses each gap diagonally, runs vertically through the
-  layers between (in its reserved slot) and enters the bottom of its upper
-  box, so it never crosses another box. Boxes without edges follow in rows
+  its lower box vertically, crosses each gap diagonally, runs vertically
+  through the layers between (in its reserved slot) and enters the bottom of
+  its upper box vertically, so it never crosses another box. Beside the
+  vertical parts of a gap is room for the labels. Boxes without edges follow in rows
   below: the highest first, so that boxes of about the same height share a
   row, in the width (of a few candidates) that needs the least area.
 
@@ -54,8 +55,12 @@ defmodule SdmapUml.Layout.Diagram do
   @sweeps 4
   @placement_rounds 2
   @dummy_width 20
-  @label_rows 3
   @grid_threshold 40
+  # At both ends of a gap the edges run vertically for so much: room for a label
+  # beside each, off all edges that cross the gap.
+  @leave 52
+  # Beside a line before its label, and after the label.
+  @label_gap 14
 
   @typedoc "A box to place: id, width, height."
   @type box :: {term(), pos_integer(), pos_integer()}
@@ -67,7 +72,7 @@ defmodule SdmapUml.Layout.Diagram do
 
   @type result :: %{
           positions: %{term() => point()},
-          paths: [%{points: [point()], label_at: point()}],
+          paths: [%{points: [point()], label_on: non_neg_integer()}],
           width: non_neg_integer(),
           height: non_neg_integer(),
           grid: boolean()
@@ -95,11 +100,11 @@ defmodule SdmapUml.Layout.Diagram do
         grid(boxes, edges, gap, layer_gap)
 
       true ->
-        layered_and_rows(boxes, edges, gap, layer_gap)
+        layered_and_rows(boxes, edges, gap, layer_gap, Keyword.get(opts, :label_widths, []))
     end
   end
 
-  defp layered_and_rows(boxes, edges, gap, layer_gap) do
+  defp layered_and_rows(boxes, edges, gap, layer_gap, label_widths) do
     sizes = Map.new(boxes, fn {id, w, h} -> {id, {w, h}} end)
     connected = edges |> Enum.flat_map(fn {a, b} -> [a, b] end) |> MapSet.new()
     {linked, loose} = Enum.split_with(boxes, fn {id, _, _} -> MapSet.member?(connected, id) end)
@@ -107,7 +112,8 @@ defmodule SdmapUml.Layout.Diagram do
     layered =
       if linked == [],
         do: %{positions: %{}, paths: [], width: 0, height: 0},
-        else: layered(Enum.map(linked, &elem(&1, 0)), edges, sizes, gap, layer_gap)
+        else:
+          layered(Enum.map(linked, &elem(&1, 0)), edges, sizes, {gap, layer_gap}, label_widths)
 
     top = if linked == [], do: 0, else: layered.height + layer_gap
     {rows, rows_w, rows_h} = packed(loose, layered.width, {2, 1}, gap, layer_gap)
@@ -229,7 +235,7 @@ defmodule SdmapUml.Layout.Diagram do
 
   ## Layers
 
-  defp layered(ids, edges, sizes, gap, layer_gap) do
+  defp layered(ids, edges, sizes, {gap, layer_gap}, label_widths) do
     index = ids |> Enum.with_index() |> Map.new()
     indexed = Enum.with_index(edges)
 
@@ -239,6 +245,7 @@ defmodule SdmapUml.Layout.Diagram do
     max_layer = layer |> Map.values() |> Enum.max()
 
     chains = Map.new(dag, fn {e, lower, upper, _} -> {e, chain(e, lower, upper, layer)} end)
+    sizes = Map.merge(sizes, label_room(chains, label_widths, gap))
     order = order(ids, dag, chains, layer, max_layer)
     {up, down} = neighbours(chains)
     width = fn v -> width(v, sizes) end
@@ -252,7 +259,9 @@ defmodule SdmapUml.Layout.Diagram do
     {tops, _} =
       heights
       |> Enum.with_index()
-      |> Enum.map_reduce(0, fn {h, l}, top -> {{l, top}, top + h + layer_gap} end)
+      |> Enum.map_reduce(0, fn {h, l}, top ->
+        {{l, top}, top + h + layer_gap + 2 * @leave}
+      end)
 
     tops = Map.new(tops)
     bottoms = heights |> Enum.with_index() |> Map.new(fn {h, l} -> {l, tops[l] + h} end)
@@ -272,11 +281,21 @@ defmodule SdmapUml.Layout.Diagram do
       width: width
     }
 
-    paths = dag |> Enum.sort() |> Enum.map(&path(&1, chains, ctx)) |> place_labels()
+    paths = dag |> Enum.sort() |> Enum.map(&path(&1, chains, ctx))
 
     right = order |> Enum.flat_map(& &1) |> Enum.map(&(x[&1] + width.(&1))) |> Enum.max()
 
     %{positions: positions, paths: paths, width: right, height: bottoms[max_layer]}
+  end
+
+  # An edge through several layers has room for its label beside the last box
+  # it passes: the point that stands for it there is as wide as the label asks
+  # for beside its line, less the gap that is there anyway.
+  defp label_room(chains, label_widths, gap) do
+    for {width, e} <- Enum.with_index(label_widths),
+        [_, _, _ | _] = chain <- [chains[e]],
+        into: %{},
+        do: {Enum.at(chain, -2), {max(@dummy_width, 2 * (width + @label_gap - gap)), 0}}
   end
 
   # Depth-first search in box order; an edge to a box on the current path
@@ -401,7 +420,7 @@ defmodule SdmapUml.Layout.Diagram do
   ## Horizontal placement
 
   defp width({:n, id}, sizes), do: elem(sizes[id], 0)
-  defp width({:d, _, _}, _sizes), do: @dummy_width
+  defp width({:d, _, _} = v, sizes), do: elem(Map.get(sizes, v, {@dummy_width, 0}), 0)
 
   defp height({:n, id}, sizes), do: elem(sizes[id], 1)
   defp height({:d, _, _}, _sizes), do: 0
@@ -497,42 +516,20 @@ defmodule SdmapUml.Layout.Diagram do
     middle =
       for {:d, _, l} = d <- chains[e] do
         cx = ctx.x[d] + div(ctx.width.(d), 2)
-        [{cx, ctx.bottoms[l]}, {cx, ctx.tops[l]}]
+        [{cx, ctx.bottoms[l] + @leave}, {cx, ctx.tops[l] - @leave}]
       end
 
     middle = List.flatten(middle)
-    entry = {out, ctx.bottoms[ctx.layer[upper]]}
-    points = Enum.dedup([start] ++ middle ++ [entry, {out, uy + uh}])
+    entry = {out, ctx.bottoms[ctx.layer[upper]] + @leave}
 
-    # The label sits on the segment across the gap below the upper box.
-    %{
-      points: if(reversed, do: Enum.reverse(points), else: points),
-      label_on: {ctx.layer[upper], List.last(middle, start), entry}
-    }
-  end
+    points =
+      Enum.dedup([start, {elem(start, 0), ly - @leave}] ++ middle ++ [entry, {out, uy + uh}])
 
-  # Labels in the same gap go into #{@label_rows} rows, by where their
-  # segments cross the middle of the gap, so that neighbours do not overlap.
-  defp place_labels(paths) do
-    rows =
-      paths
-      |> Enum.with_index()
-      |> Enum.group_by(fn {%{label_on: {layer, _, _}}, _} -> layer end)
-      |> Enum.flat_map(fn {_, group} ->
-        group
-        |> Enum.sort_by(fn {%{label_on: {_, {ax, _}, {bx, _}}}, i} -> {ax + bx, i} end)
-        |> Enum.with_index()
-        |> Enum.map(fn {{_, i}, k} -> {i, rem(k, @label_rows)} end)
-      end)
-      |> Map.new()
+    # The label belongs at the vertical segment before the gap below the upper box.
+    on = max(Enum.find_index(points, &(&1 == entry)) - 2, 0)
 
-    paths
-    |> Enum.with_index()
-    |> Enum.map(fn {%{points: points, label_on: {_, {ax, ay}, {bx, by}}}, i} ->
-      # From the lower end (a) up to the upper end (b) at 1/4, 2/4 or 3/4.
-      t = rows[i] + 1
-      n = @label_rows + 1
-      %{points: points, label_at: {ax + div((bx - ax) * t, n), ay + div((by - ay) * t, n)}}
-    end)
+    if reversed,
+      do: %{points: Enum.reverse(points), label_on: length(points) - 2 - on},
+      else: %{points: points, label_on: on}
   end
 end
