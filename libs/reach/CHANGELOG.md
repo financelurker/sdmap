@@ -107,6 +107,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `others/2` takes the uses of a method that `uses/1` gives once for all methods, so a method
+  with many uses no longer takes the square of their number.
 - `CallTargets.settled/3` leaves out the links that code follows only under a condition;
   `CallTargets.with_conditional/2` adds them.
 - `SdmapReach.Effects.reached_each/4` finds what the methods reach for several lists

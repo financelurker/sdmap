@@ -483,7 +483,7 @@ defmodule SdmapSpring.Analyzer do
     settings = for %{settings: s} <- read, one <- s, into: %{}, do: one
     requested = for %{requested: ids} <- read, id <- ids, into: MapSet.new(), do: id
     injected = for %{injected: i} <- read, one <- i, into: %{}, do: one
-    in_code = Transactions.in_code(input.elements)
+    in_code = Parallel.async(fn -> Transactions.in_code(input.elements) end)
     by_id = Map.new(input.elements, &{&1.id, &1})
     links = Map.new(read, &{&1.source, &1.links})
     daos = Map.new(read, &{&1.source, &1.daos})
@@ -493,31 +493,36 @@ defmodule SdmapSpring.Analyzer do
       |> Enum.filter(&is_map_key(links, hd(&1).source))
       |> Java.together(input.elements)
 
-    # In a process of its own, whose memory is free again for the steps below.
     through =
-      fn ->
+      Parallel.async(fn ->
         all = elements ++ input.elements
         Data.through_daos(base, groups, daos, all, input.links, injected)
-      end
-      |> Parallel.async()
-      |> Parallel.await()
+      end)
 
-    found =
+    in_code = Parallel.await(in_code)
+
+    changed =
       groups
-      |> Enum.zip(through)
-      |> Parallel.stream(fn {group, {through, ambiguous}} ->
+      |> Parallel.stream(fn group ->
         java = %{Java.of(base, group) | by_id: by_id}
         transactions = Transactions.new(java, input.links, settings, in_code, requested, injected)
 
         {unsaved, unsettled} =
           Unsaved.writes(java, Java.classes(java), input.links, transactions, input.elements)
 
-        writes = group |> Enum.flat_map(&Map.get(links, &1.source, [])) |> Data.join(through)
-        all = elements ++ input.elements
-        {writes, unstored} = Transactions.unstored(transactions, writes, input.links, all)
-        {Data.join(writes, unsaved) ++ unstored, ambiguous ++ unsettled}
+        {transactions, unsaved, unsettled}
       end)
       |> Enum.to_list()
+
+    all = elements ++ input.elements
+
+    found =
+      for {group, {through, ambiguous}, {transactions, unsaved, unsettled}} <-
+            Enum.zip([groups, Parallel.await(through), changed]) do
+        writes = group |> Enum.flat_map(&Map.get(links, &1.source, [])) |> Data.join(through)
+        {writes, unstored} = Transactions.unstored(transactions, writes, input.links, all)
+        {Data.join(writes, unsaved) ++ unstored, ambiguous ++ unsettled}
+      end
 
     {Enum.flat_map(found, &elem(&1, 0)), Enum.flat_map(found, &elem(&1, 1))}
   end

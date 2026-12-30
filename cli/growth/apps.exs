@@ -20,7 +20,7 @@ defmodule SdmapCli.Growth.Apps do
   @grpc Path.expand("../../plugins/jar/test/fixtures/grpc-app", __DIR__)
   @api "com.example.orders.api"
 
-  @doc "The shapes with the sizes to compare."
+  @doc "The shapes with the sizes to compare. `:split` ones are in two JARs."
   def shapes do
     [
       web: {40, 80},
@@ -36,11 +36,23 @@ defmodule SdmapCli.Growth.Apps do
       messaging: {50, 100},
       clients: {50, 100},
       security: {50, 100},
-      grpc: {20, 40}
+      grpc: {20, 40},
+      split: {:web, {40, 80}},
+      split: {:queries, {100, 200}},
+      split: {:security, {50, 100}}
     ]
+    |> Enum.map(fn
+      {:split, {shape, sizes}} -> {{:split, shape}, sizes}
+      whole -> whole
+    end)
   end
 
   @doc "Writes and compiles the application of `shape` with size `n` into `dir`."
+  def build({:split, shape}, n, dir) do
+    build(shape, n, dir)
+    split(dir)
+  end
+
   def build(shape, n, dir) do
     files =
       for {class, code} <- frameworks(shape) ++ sources(shape, n) do
@@ -58,23 +70,53 @@ defmodule SdmapCli.Growth.Apps do
     run!("javac", javac)
     run!("jar", ["--create", "--file", Path.join(dir, "app.jar"), "-C", classes, packaged(shape)])
 
-    source = %{"id" => "app", "type" => "jar", "mode" => "refreshed"}
+    config(dir, to_string(shape), ["app"])
+  end
+
+  defp config(dir, name, jars) do
+    sources =
+      for id <- jars do
+        options = %{"path" => id <> ".jar"}
+        %{"id" => id, "type" => "jar", "mode" => "refreshed", "options" => options}
+      end
 
     File.write!(
       Path.join(dir, "sdmap.json"),
       JSON.encode!(%{
         "config_version" => "0.1.0",
-        "name" => to_string(shape),
+        "name" => name,
         "snapshot" => "snapshot",
-        "sources" => [Map.put(source, "options", %{"path" => "app.jar"})],
+        "sources" => sources,
         "outputs" => for(t <- ~w(webmap mermaid json), do: %{"type" => t, "path" => "out/#{t}"})
       })
     )
   end
 
+  # Moves every second class of the application, with those inside it, to a JAR
+  # that the application bundles.
+  defp split(dir) do
+    app = Path.join(dir, "app.jar")
+    {:ok, files} = app |> String.to_charlist() |> :zip.unzip([:memory])
+    outer = &(&1 |> to_string() |> String.replace(~r/(\$.*)?\.class$/, ""))
+    own = for {~c"app/" ++ _ = name, _} <- files, uniq: true, do: outer.(name)
+    moved = own |> Enum.sort() |> Enum.drop(1) |> Enum.take_every(2) |> MapSet.new()
+    {core, rest} = Enum.split_with(files, fn {name, _} -> outer.(name) in moved end)
+    bytes = zip(core)
+    File.write!(Path.join(dir, "core.jar"), bytes)
+    File.write!(app, zip([{~c"lib/core.jar", bytes} | rest]))
+    config(dir, "split", ["app", "core"])
+  end
+
+  defp zip(files) do
+    {:ok, {_name, bytes}} = :zip.create(~c"any.jar", files, [:memory])
+    bytes
+  end
+
   # A call of a repository of the generic service would lead to each
   # repository of the application if Spring Data were in its JAR.
   defp packaged(:generic), do: "app"
+  # The rules of Spring Security would be those of its classes if they were in the JAR.
+  defp packaged(:security), do: "app"
   defp packaged(_shape), do: "."
 
   defp run!(command, args) do

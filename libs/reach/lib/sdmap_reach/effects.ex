@@ -362,22 +362,19 @@ defmodule SdmapReach.Effects do
         Enum.map(owns, fn _own -> %{} end)
 
       homes ->
-        steps =
-          for(l <- links, target = by_id[l.to], do: {l, target})
-          |> Enum.group_by(fn {l, _target} -> l.from end)
-
-        Enum.map(owns, &elsewhere(&1, steps, by_id, homes))
+        uses = SdmapReach.uses(for l <- links, target = by_id[l.to], do: {l, target})
+        Enum.map(owns, &elsewhere(&1, uses, by_id, homes))
     end
   end
 
-  defp elsewhere(own, steps, by_id, homes) do
+  defp elsewhere(own, uses, by_id, homes) do
     {there, here} =
       for {_from, e, l} <- own,
           %Element{source: source} = contract <- [by_id[l.to]],
           source in homes,
           reduce: {%{}, %{}} do
         {there, here} ->
-          others = SdmapReach.others(steps[l.from], contract)
+          others = SdmapReach.others(uses[l.from], contract)
           {Enum.reduce(others, there, &placed(&2, &1, e)), placed(here, source, e)}
       end
 

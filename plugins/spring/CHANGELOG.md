@@ -188,6 +188,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- What a transaction stores is found in about a quarter less time, and with many security
+  filter chains only those are asked whose patterns meet the endpoint.
 - A request to `localhost` or a loopback address names no service any more: its `namespace`
   stays empty, and it meets the endpoint of any service in the map.
 - A large JAR is analyzed faster: the events are read beside the other steps, and the
