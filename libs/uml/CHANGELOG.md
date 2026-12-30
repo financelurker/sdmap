@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Gaps.brief/1` words the gaps of several elements by weight: first what hides one
+  effect, then all libraries with unknown effects in one line, with each place.
+  `Gaps.at_elements/2` gives them so, `Gaps.all/1` each for itself.
 - A sequence diagram shows of a method behind a contract only what the link of the
   method names for it (`calls`, `uses`), as it does for the entry of the diagram.
 - `SdmapUml.Frames.read/2`: the branches, loops and error paths of a method as frames

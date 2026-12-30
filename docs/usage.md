@@ -327,7 +327,9 @@ data that has to be there first, and the entries that store it.
 The answer is Markdown, with technologies as stereotypes (`«sql»`), and
 shows only the sections that have items; `--details` adds to each item
 the methods it comes through, its id and its key, in double quotes, to
-copy into other queries:
+copy into other queries. `notes of the analysis` says what the map does not
+know there; `--notes` lists each call of a library whose effects are not
+known, which otherwise share one line:
 
 ```text
 ## element

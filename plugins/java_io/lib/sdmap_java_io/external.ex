@@ -116,18 +116,31 @@ defmodule SdmapJavaIo.External do
     entries =
       for {class, calls} <- Enum.group_by(calls, & &1.class),
           calls = Enum.sort_by(calls, & &1.line),
-          detail = detail(class, calls),
-          call <- calls,
-          do: Ui.diagnostic("external_call", type(), line: call.line, detail: detail)
+          library = library(class),
+          detail = detail(class, library, calls),
+          call <- calls do
+        Ui.diagnostic("external_call", type(),
+          line: call.line,
+          detail: detail,
+          library: library
+        )
+      end
 
     Ui.diagnostics(entries)
   end
 
-  defp detail(class, calls) do
-    [name | package] = class |> String.split(".") |> Enum.reverse()
-    name = name |> String.split("$") |> List.last()
+  # The package of a class, or the class itself if it is in none.
+  defp library(class) do
+    case class |> String.split(".") |> Enum.drop(-1) do
+      [] -> class
+      package -> Enum.join(package, ".")
+    end
+  end
+
+  defp detail(class, library, calls) do
+    name = class |> String.split([".", "$"]) |> List.last()
     names = calls |> Enum.map(&"`#{name}.#{&1.name}`") |> Enum.uniq() |> Enum.join(", ")
-    of = if package == [], do: "", else: " (#{package |> Enum.reverse() |> Enum.join(".")})"
+    of = if library == class, do: "", else: " (#{library})"
     "calls #{names}#{of}; the effects are not known"
   end
 end

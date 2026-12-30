@@ -2,12 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 defmodule SdmapUml.GapsTest do
-  use ExUnit.Case, async: true
+  # Counts function calls, so nothing else may run.
+  use ExUnit.Case, async: false
 
   import SdmapUml.TestHelper
 
   alias SdmapSdk.Link
   alias SdmapUml.{Gaps, Sequence}
+
+  Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
 
   doctest Gaps
 
@@ -91,5 +94,39 @@ defmodule SdmapUml.GapsTest do
 
     assert ["p1->>p2: find#40;#41;", "Note right of p2: lines 4, 9: the SQL is not known" | _] =
              Enum.drop_while(lines, &(&1 != "p1->>p2: find#40;#41;"))
+  end
+
+  test "the libraries that a class calls are one note, a single call stands for itself" do
+    {elements, links} = app()
+    call = &Map.put(gap(&1, "calls it"), "library", &2)
+
+    told = fn calls ->
+      elements =
+        for e <- elements,
+            do: if(e.name == "find()", do: put_in(e.attributes["diagnostics"], calls), else: e)
+
+      repo = Enum.find(elements, &(&1.type == "unit" and &1.name == "Repo"))
+      Gaps.at_elements(elements, links)[repo.id]
+    end
+
+    assert told.([call.(3, "org.a")]) == ["limit exceeded", "find: line 3: calls it"]
+
+    assert told.([call.(3, "org.b"), call.(5, "org.a"), call.(7, "org.a"), gap(9, "no SQL")]) == [
+             "limit exceeded",
+             "find: line 9: no SQL",
+             {"2 libraries with unknown effects: org.a, org.b (3 calls)",
+              ["find: lines 3, 5, 7: calls it"]}
+           ]
+  end
+
+  test "the work for the notes grows with them" do
+    count = fn n ->
+      calls = for i <- 1..n, do: Map.put(gap(i, "calls #{i}"), "library", "org.a#{rem(i, 50)}")
+      class = element("unit", "p.A", name: "A", attributes: %{"diagnostics" => calls})
+      SdmapTest.CallCount.total(Gaps, fn -> Gaps.at_elements([class], []) end)
+    end
+
+    [once, twice] = Enum.map([1_000, 2_000], count)
+    assert twice < 2.2 * once
   end
 end

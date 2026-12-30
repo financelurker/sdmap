@@ -266,7 +266,8 @@
           "path": {"$ref": "#/$defs/text"},
           "line": {"$ref": "#/$defs/position"},
           "column": {"$ref": "#/$defs/position"},
-          "detail": {"$ref": "#/$defs/text"}
+          "detail": {"$ref": "#/$defs/text"},
+          "library": {"$ref": "#/$defs/text"}
         }
       }
     },

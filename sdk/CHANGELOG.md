@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Ui.diagnostic/3` takes `:library`, the library whose effects are not known.
 - An analyzer that provides `"calls.persists"` may give a `calls` link of another
   analyzer once more with the attribute `persists`.
 - `SdmapSdk.Cli.operation/5` makes the operation of a command.

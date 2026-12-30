@@ -2451,8 +2451,12 @@ defmodule SdmapWebmap.Uml do
     |> with_entries(Map.get(ctx.entries, id, []))
     |> with_similar(Map.get(ctx.similar, id, []), ctx.numbers)
     |> put_if("joins", ctx.joins[id], ctx.joins[id])
-    |> put_if("gaps", ctx.gaps[id], ctx.gaps[id])
+    |> put_if("gaps", ctx.gaps[id], Enum.map(ctx.gaps[id] || [], &gap_json/1))
   end
+
+  # Many places in one line are `[line, places]`.
+  defp gap_json({text, places}), do: [text, places]
+  defp gap_json(text), do: text
 
   # The numbers of the elements that have a file of their data flow
   # (`uml/e/<number>.js`), sorted.

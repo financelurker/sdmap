@@ -106,7 +106,8 @@
     // class for it and for the heading, the `items`, an item as HTML, what
     // more there is to say of it (`more`, HTML, if anything) and as the text
     // that the filter searches, the levels it is grouped by, each a
-    // function that gives an item's group, and the items `below` an item.
+    // function that gives an item's group, and the items `below` an item, with
+    // `fold` only once it is unfolded or the filter searches.
     // With `names` (see naming()), `html` also gets what the item is called
     // among those it stands with, and the filter finds it by its whole name.
     function list(o) {
@@ -194,10 +195,14 @@
 
     // An entry, with what more there is to say of it.
     function entry(o, row, name, path) {
-      var li = document.createElement("li"), html = o.html(row.item, name);
+      var li = document.createElement("li"), html = o.html(row.item, name), inner = o.below ? o.below(row.item) : [];
+      if (o.fold && inner.length && !words.length) {
+        li.appendChild(folded(html, path, function (details) { below(details, o, inner); }));
+        return li;
+      }
       if (o.more && o.brief) li.appendChild(folded(html, path, function (details) { details.insertAdjacentHTML("beforeend", o.more(row.item)); }));
       else li.innerHTML = html + (o.more ? o.more(row.item) : "");
-      if (o.below) below(li, o, o.below(row.item));
+      below(li, o, inner);
       return li;
     }
 

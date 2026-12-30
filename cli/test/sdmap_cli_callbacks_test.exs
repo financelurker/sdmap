@@ -44,6 +44,17 @@ defmodule SdmapCliCallbacksTest do
     %{config: path}
   end
 
+  test "a diagram repeats only what the build reports of the code that it shows", %{config: path} do
+    year = "io.sdmap.cb.OpenStatements#year(I)V"
+    {0, text, err} = run(["diagram", "sequence", year, "--config", path])
+    assert ["warning: " <> warning] = String.split(err, "\n", trim: true)
+    assert warning =~ "#{year} (line 42)" and text =~ "known only in part"
+
+    structure = ["diagram", "structure", "io.sdmap.cb.Order", "--config", path]
+    assert {0, "classDiagram" <> _, ""} = run(structure)
+    assert {2, "", "error: no " <> _} = run(["diagram", "sequence", "nothing", "--config", path])
+  end
+
   defp run(args) do
     parent = self()
 

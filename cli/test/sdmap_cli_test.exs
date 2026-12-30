@@ -843,7 +843,9 @@ defmodule SdmapCliTest do
       ])
 
     File.write!(config, JSON.encode!(Map.put(plain, "inferencers", [%{"type" => "similarity"}])))
-    {0, _, _} = run(["run", "--config", config])
+    {0, _, warnings} = run(["run", "--config", config])
+    for code <- ~w(sql url entity), do: assert(warnings =~ "[unresolved_#{code}]")
+    assert warnings =~ "[unsupported_data_store]"
     args = ["--config", config]
 
     assert {0, out, ""} = run(["query", "similar", "PurchaseOrder" | args])
@@ -884,17 +886,10 @@ defmodule SdmapCliTest do
              JSON.decode!(json)["results"]
 
     # Compare all: the order, then its table (proven), then the estimates.
-    # The diagram repeats the build's warnings: the shop app has one HTTP
-    # request whose URL has no constant part, a MongoDB repository, a
-    # repository whose entity maps to no table and a query of an entity that a
-    # subclass names.
-    assert {0, table, err} = run(["diagram", "structure", "PurchaseOrder", "--similar" | args])
-    warnings = String.split(err, "\n", trim: true)
-    assert length(warnings) == 4
-    assert Enum.any?(warnings, &(&1 =~ "OrderRepositoryBase#archiveAll" and &1 =~ "_sql]"))
-    assert Enum.any?(warnings, &(&1 =~ "OrderHistory#forward" and &1 =~ "[unresolved_url]"))
-    assert Enum.any?(warnings, &(&1 =~ "ReviewRepository" and &1 =~ "[unsupported_data_store]"))
-    assert Enum.any?(warnings, &(&1 =~ "NoteRepository" and &1 =~ "[unresolved_entity]"))
+    # The build warns of an HTTP request whose URL has no constant part, a MongoDB
+    # repository, a repository whose entity maps to no table and a query of an
+    # entity that a subclass names. None of it is a matter of this diagram.
+    assert {0, table, ""} = run(["diagram", "structure", "PurchaseOrder", "--similar" | args])
 
     assert [
              "| PurchaseOrder (unit) | orders (dataset, proven: maps) | " <>
