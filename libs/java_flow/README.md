@@ -46,6 +46,9 @@ method that the object gets into.
 method, still the one that the method got, or whether a node before or
 after it may change it.
 
+`SdmapJavaFlow.Queues` finds the queues over which threads hand objects to
+each other: which methods put something in, and which work with what is taken.
+
 `SdmapJavaFlow.Changes` finds where methods change the fields of objects
 that a given kind of call returned, such as entities that JPA loaded: in the
 method itself and in each one that it hands the object to.

@@ -311,7 +311,7 @@ defmodule SdmapCore.Query.Ways do
         do: %{
           entry: l.to,
           method: l.from,
-          calls: if(is_map(l.attributes["calls"]), do: l.attributes["calls"])
+          calls: SdmapReach.named(l)
         }
   end
 

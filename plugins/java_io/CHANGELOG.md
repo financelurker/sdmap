@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Analyzer `java_queue`: queues of `java.util.concurrent` over which threads hand objects
+  to each other are channels, so that an entry leads on to what the other thread does.
 - Analyzer `java_external` (`SdmapJavaIo.External`): names at each method the
   calls of libraries whose effects are not known, such as `AmazonS3.deleteObject`, as
   `external_call` in its `diagnostics`.

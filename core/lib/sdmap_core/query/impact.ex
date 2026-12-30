@@ -489,15 +489,13 @@ defmodule SdmapCore.Query.Impact do
   defp out(n, home, access) do
     method = element(n, access.index)
 
-    case home do
-      {nil, calls} when not is_map_key(calls, method.id) ->
-        Ways.steps(access.index, n)
-
-      _ ->
-        Enum.flat_map(access.outgoing.(method, home), fn
-          :proceed -> [:proceed]
-          {_link, steps} -> Ways.numbered(steps, access.index)
-        end)
+    if match?({nil, _named}, home) and not SdmapReach.names?(elem(home, 1), method.id) do
+      Ways.steps(access.index, n)
+    else
+      Enum.flat_map(access.outgoing.(method, home), fn
+        :proceed -> [:proceed]
+        {_link, steps} -> Ways.numbered(steps, access.index)
+      end)
     end
   end
 

@@ -723,6 +723,36 @@ defmodule SdmapCore.QueryTest do
            ]
   end
 
+  test "a method that names what it uses for an entry uses nothing else for it" do
+    {elements, links, owner} = beans()
+
+    orders = Enum.find(elements, &(&1.key == "kafka ns orders"))
+
+    entry = Enum.find(elements, &(&1.key == "http ns POST /orders"))
+    publisher = Enum.find(links, &(&1.type == "publishes" and &1.to == orders.id)).from
+
+    effects = fn attributes ->
+      links =
+        for l <- links,
+            do:
+              if(l.type == "exposes" and l.to == entry.id,
+                do: %{l | attributes: attributes},
+                else: l
+              )
+
+      index = Index.new(elements, links)
+      {:ok, impact} = Query.impact(index, [], entry.id, abstract: owner)
+      {:ok, _, page} = Query.chain(index, [], entry.id, abstract: owner)
+
+      {Enum.any?(impact.downstream, &(&1.element.id == orders.id)),
+       Enum.any?(page.items, &(&1.shown.id == orders.id))}
+    end
+
+    assert effects.(%{}) == {true, true}
+    assert effects.(%{"uses" => %{publisher => []}}) == {false, false}
+    assert effects.(%{"uses" => %{publisher => [orders.id]}}) == {true, true}
+  end
+
   defp by_key(elements, prefix),
     do: Enum.find(elements, &String.starts_with?(&1.key, "shop." <> prefix))
 

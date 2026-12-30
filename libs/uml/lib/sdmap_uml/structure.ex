@@ -289,7 +289,7 @@ defmodule SdmapUml.Structure do
       seen: MapSet.new([root.id]),
       edges: [],
       omitted: MapSet.new(),
-      queue: :queue.from_list([part])
+      todo: :queue.from_list([part])
     }
 
     state = drain(state, resolve)
@@ -303,13 +303,13 @@ defmodule SdmapUml.Structure do
   end
 
   defp drain(state, resolve) do
-    case :queue.out(state.queue) do
+    case :queue.out(state.todo) do
       {:empty, _} ->
         state
 
-      {{:value, {box, targets}}, queue} ->
+      {{:value, {box, targets}}, todo} ->
         targets
-        |> Enum.reduce(%{state | queue: queue}, &follow(&1, box.id, &2, resolve))
+        |> Enum.reduce(%{state | todo: todo}, &follow(&1, box.id, &2, resolve))
         |> drain(resolve)
     end
   end
@@ -346,7 +346,7 @@ defmodule SdmapUml.Structure do
            state
            | nodes: [box | state.nodes],
              seen: MapSet.put(state.seen, element.id),
-             queue: :queue.in(part, state.queue)
+             todo: :queue.in(part, state.todo)
          }, true}
     end
   end

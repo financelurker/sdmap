@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The analyzer `java_queue`: queries and diagrams lead on from the code that puts an object into
+  a queue of `java.util.concurrent` to the thread that takes it out.
 - The CLI bundles the analyzer `java_external`: every output names the calls of
   libraries whose effects are not known, such as a cloud storage or a payment provider.
 - `query impact`, `path` and `chain` and the sequence diagrams say `possible` and "in a

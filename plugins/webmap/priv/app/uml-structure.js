@@ -1317,11 +1317,11 @@
     classes.forEach(function (n) { refs[n].forEach(function (t) { from[t].push(n); }); });
     used.forEach(function (u, i) { u[2].forEach(function (t) { by[t].push(i); }); });
     return function (n) {
-      var queue = [n], seen = {}, hit = {}, at = [];
+      var todo = [n], seen = {}, hit = {}, at = [];
       seen[n] = true;
-      for (var i = 0; i < queue.length; i++) {
-        by[queue[i]].forEach(function (u) { if (!hit[u]) { hit[u] = true; at.push(u); } });
-        from[queue[i]].forEach(function (f) { if (!seen[f]) { seen[f] = true; queue.push(f); } });
+      for (var i = 0; i < todo.length; i++) {
+        by[todo[i]].forEach(function (u) { if (!hit[u]) { hit[u] = true; at.push(u); } });
+        from[todo[i]].forEach(function (f) { if (!seen[f]) { seen[f] = true; todo.push(f); } });
       }
       return at.sort(function (a, b) { return a - b; }).map(function (u) { return used[u]; });
     };

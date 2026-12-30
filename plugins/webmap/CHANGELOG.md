@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behaviours causes stands in a frame of its own, "Effects of code in front".
 - Component, activity and sequence diagrams say "possible" of an effect that may not
   happen, the same ones as `sdmap query impact`.
+- The data flow of an element leaves out what a thread does before it waits for the
+  first message, as `sdmap query impact` does.
 - A table that joins others (`+2 joins`) in an activity diagram shows its data model.
 - Sequence and activity diagrams say `order not known among 2` of code that
   intercepts a call where nothing tells which runs first, and `one of 3` of the

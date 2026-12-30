@@ -161,23 +161,35 @@ defmodule SdmapLifecycle.Model do
 
   defp all(model, id), do: Map.get(model.steps, id, [])
 
+  @doc "The functions of which the link of an entry says what they do for it."
+  @spec named(SdmapReach.named()) :: [String.t()]
+  def named(named) do
+    ids = for {of, _ids} <- named, do: if(is_tuple(of), do: elem(of, 1), else: of)
+    Enum.uniq(ids)
+  end
+
   @doc """
-  The steps of functions with only what they call for one entry: `calls` of
-  its link has the ids of the called functions by that of the caller. The step
-  of a dispatched call has these ids in place of its number. Functions that call
-  the same as always are left out.
+  The steps of functions with only what they call for one entry: `named`
+  (`SdmapReach.named/1`) has the ids of the called functions by that of the
+  caller. The step of a dispatched call has these ids in place of its number.
+  Functions that do the same as always are left out.
   """
-  @spec narrowed(t(), map(), %{String.t() => [String.t()]}) ::
-          %{(String.t() | tuple()) => list()}
-  def narrowed(model, dispatched, calls) do
-    for {id, ids} <- calls,
-        {steps, own} =
-          Enum.map_reduce(all(model, id), %{}, &serving(&1, dispatched[&1], ids, &2, model)),
-        own != %{},
+  @spec narrowed(t(), map(), SdmapReach.named()) :: %{(String.t() | tuple()) => list()}
+  def narrowed(model, dispatched, named) do
+    for id <- named(named),
+        all = all(model, id),
+        kept = Enum.filter(all, &(not is_binary(&1) or &1 in Map.get(named, id, [&1]))),
+        {steps, own} = narrowed(kept, dispatched, named[id], model),
+        own != %{} or kept != all or is_map_key(named, {:uses, id}),
         reduce: %{} do
       narrowed -> narrowed |> Map.merge(own) |> Map.put(id, steps)
     end
   end
+
+  defp narrowed(steps, _dispatched, nil, _model), do: {steps, %{}}
+
+  defp narrowed(steps, dispatched, ids, model),
+    do: Enum.map_reduce(steps, %{}, &serving(&1, dispatched[&1], ids, &2, model))
 
   defp serving(step, nil, _ids, acc, _model), do: {step, acc}
 
@@ -195,9 +207,17 @@ defmodule SdmapLifecycle.Model do
     end
   end
 
-  @doc "The model with other steps for some functions."
-  @spec with_steps(t(), %{(String.t() | tuple()) => list()}) :: t()
-  def with_steps(model, steps), do: %{model | steps: Map.merge(model.steps, steps)}
+  @doc "The model for an entry that names `named`, with the steps of `narrowed/3`."
+  @spec for_entry(t(), %{(String.t() | tuple()) => list()}, SdmapReach.named()) :: t()
+  def for_entry(model, steps, named) do
+    accesses =
+      for {{:uses, id}, _} <- named, into: model.accesses do
+        {id,
+         Enum.filter(Map.get(model.accesses, id, []), &SdmapReach.uses?(named, id, &1.dataset))}
+      end
+
+    %{model | steps: Map.merge(model.steps, steps), accesses: accesses}
+  end
 
   @doc """
   The model for a function in the transaction of a caller that only reads, if

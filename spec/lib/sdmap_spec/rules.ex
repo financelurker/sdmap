@@ -404,9 +404,14 @@ defmodule SdmapSpec.Rules do
        when type in ["requests", "publishes"],
        do: [{"lines", lines}]
 
-  defp sorted_lists(%{"type" => type, "attributes" => %{"calls" => calls}})
-       when type in ["exposes", "listens", "handles"] and is_map(calls),
-       do: for({id, list} <- Enum.sort(calls), id?(id), do: {"calls/#{id}", list})
+  defp sorted_lists(%{"type" => type, "attributes" => attributes})
+       when type in ["exposes", "listens", "handles"] do
+    for name <- ["calls", "uses"],
+        %{} = of <- [attributes[name]],
+        {id, list} <- Enum.sort(of),
+        id?(id),
+        do: {"#{name}/#{id}", list}
+  end
 
   defp sorted_lists(_link), do: []
 
@@ -417,13 +422,14 @@ defmodule SdmapSpec.Rules do
 
   defp beans(_link), do: []
 
-  # The calls of an entry link are keyed by the ids of methods.
+  # What an entry link names is keyed by the ids of methods.
   defp calls_errors(links_of) do
-    for {%{"attributes" => %{"calls" => calls}}, index} <-
+    for {%{"attributes" => attributes}, index} <-
           links_of(links_of, ["exposes", "listens", "handles"]),
-        is_map(calls),
-        not Enum.all?(Map.keys(calls), &id?/1),
-        do: {"/links/#{index}/attributes/calls", "must have ids as keys"}
+        name <- ["calls", "uses"],
+        %{} = of <- [attributes[name]],
+        not Enum.all?(Map.keys(of), &id?/1),
+        do: {"/links/#{index}/attributes/#{name}", "must have ids as keys"}
   end
 
   defp id?(key), do: String.match?(key, ~r/^[0-9a-f]{64}$/)

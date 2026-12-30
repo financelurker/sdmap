@@ -51,7 +51,7 @@
   var diagramCount = 0;
   var loading = {};
   var loadingCount = 0;
-  var queue = [];
+  var toLoad = [];
   var failed = {};
   var frame = 0;
   // What a selection shows, kept while it is selected even if the diagram
@@ -464,7 +464,7 @@
     stats: function () {
       // redraw: a redraw is still due, after the last move (idleTimer)
       // or for what has arrived (pending).
-      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length + Object.keys(structureLoading).length + Object.keys(flowLoading).length, foreign: foreignLoading, queued: queue.length, flying: flying, redraw: idleTimer !== null || pending, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
+      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length + Object.keys(structureLoading).length + Object.keys(flowLoading).length, foreign: foreignLoading, queued: toLoad.length, flying: flying, redraw: idleTimer !== null || pending, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
     },
     flyTo: function (path, member, done) { flyTo(path, member, done); },
     // The path of the room the camera is in (see enterRoom), or null.
@@ -868,7 +868,7 @@
     dirty = false;
     // Loads that nothing waits for are wanted again only if this frame
     // still needs them.
-    queue = queue.filter(function (h) { return waiting[h]; });
+    toLoad = toLoad.filter(function (h) { return waiting[h]; });
     gen++;
     redrawing = true;
     made = [viewport, deep];
@@ -6140,7 +6140,7 @@
   // Loads an inner diagram that is about to be drawn, while there is room.
   function prefetch(h) {
     if (diagrams[h]) { diagrams[h].used = frame; return; }
-    if (diagramCount + loadingCount + queue.length + wanted.length < MAX_DIAGRAMS * PREFETCH_SHARE) wanted.push(h);
+    if (diagramCount + loadingCount + toLoad.length + wanted.length < MAX_DIAGRAMS * PREFETCH_SHARE) wanted.push(h);
   }
 
   // Whether an edge (with its label) lies in view and is longer than a
@@ -6356,7 +6356,7 @@
 
   function load(h) {
     if (diagrams[h] || loading[h] || failed[h]) return;
-    if (loadingCount >= MAX_LOADING) { if (queue.indexOf(h) < 0) queue.push(h); return; }
+    if (loadingCount >= MAX_LOADING) { if (toLoad.indexOf(h) < 0) toLoad.push(h); return; }
     // Make room first. If every loaded diagram is drawn now, only a load
     // that a flight waits for goes ahead; the others are asked for again
     // by a later frame.
@@ -6374,7 +6374,7 @@
   function done(h) {
     if (loading[h]) { delete loading[h]; loadingCount--; }
     dirty = true;
-    while (queue.length && loadingCount < MAX_LOADING) load(queue.shift());
+    while (toLoad.length && loadingCount < MAX_LOADING) load(toLoad.shift());
     refresh();
     var waiters = waiting[h] || [];
     delete waiting[h];

@@ -27,6 +27,7 @@ defmodule SdmapReach do
   alias SdmapSpec.Contract
 
   @offer_links ~w(exposes listens handles offers)
+  @use_links ~w(publishes reads reads_resource requests writes)
 
   @typedoc """
   How the map is read: `same` gives the contracts of a contract id,
@@ -213,11 +214,17 @@ defmodule SdmapReach do
   Where a chain is: the application, as the source of its contracts; `nil`
   where that is not known or makes no difference (`homes/2`). In code
   behind an entry whose link names the calls that serve it (attribute
-  `calls`), with these. In a method that is called in a transaction which
+  `calls`) or the contracts used for it (`uses`), with these. In a method that is called in a transaction which
   only reads (`unstored?/1`), `{:reading, home}`.
   """
   @type home ::
-          application() | {application(), %{String.t() => [String.t()]}} | {:reading, home()}
+          application() | {application(), named()} | {:reading, home()}
+
+  @typedoc """
+  What the link of an entry names: by method the methods that it calls for the
+  entry, and as `{:uses, method}` the contracts that it uses for it.
+  """
+  @type named :: %{(String.t() | {:uses, String.t()}) => [String.t()]}
 
   @typedoc "The source of an application's contracts, or nil."
   @type application :: String.t() | nil
@@ -286,21 +293,55 @@ defmodule SdmapReach do
   @doc """
   The application a chain is in at the code that `link` leads to from a
   contract: that of the contract the code offers (`home/2`; `element`
-  gives an element by its id), with the `calls` of the link. Code that
+  gives an element by its id), with what the link names (`named/1`). Code that
   intercepts there runs in the application the chain is in (`home`).
   """
   @spec behind(Link.t(), home(), (String.t() -> Element.t() | nil), [String.t()]) :: home()
   def behind(%Link{type: "intercepts"}, home, _element, _homes), do: application(home)
 
-  def behind(%Link{to: to, attributes: a}, _home, element, homes) do
+  def behind(%Link{to: to} = link, _home, element, homes) do
     application = if homes != [], do: home(element.(to), homes)
-    if is_map(a["calls"]), do: {application, a["calls"]}, else: application
+    named = named(link)
+    if named, do: {application, named}, else: application
+  end
+
+  @doc """
+  What the link of an entry names (its attributes `calls` and `uses`), or
+  `nil`.
+  """
+  @spec named(Link.t()) :: named() | nil
+  def named(%Link{attributes: attributes}) do
+    case attributes do
+      %{"uses" => uses} ->
+        Enum.into(uses, attributes["calls"] || %{}, fn {id, to} -> {{:uses, id}, to} end)
+
+      %{"calls" => calls} when is_map(calls) ->
+        calls
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc "Whether an entry that names `named` says what the method calls or uses."
+  @spec names?(named(), String.t()) :: boolean()
+  def names?(named, method),
+    do: is_map_key(named, method) or is_map_key(named, {:uses, method})
+
+  @doc "Whether code uses `contract` for an entry that names `named`."
+  @spec uses?(named(), String.t(), String.t()) :: boolean()
+  def uses?(named, method, contract) do
+    case named do
+      %{{:uses, ^method} => contracts} -> contract in contracts
+      _ -> true
+    end
   end
 
   @doc """
   The `steps` of code that a chain in the application `home` follows
   (rule 9): of steps of one link type to the contract of several
-  applications, only the one to the contract of `home`, if there is one.
+  applications, only the one to the contract of `home`, if there is one, and
+  of a method whose entry names what it `uses`, only these contracts.
   `step` gives the link and the target of a step. Steps that are links have
   `persists` where the chain is in a transaction that may lose what they write
   (`losable?/2`).
@@ -318,7 +359,12 @@ defmodule SdmapReach do
     end
   end
 
-  def own(steps, {application, _calls}, step), do: own(steps, application, step)
+  def own(steps, {application, named}, step) do
+    for s <- own(steps, application, step),
+        {link, _target} = step.(s),
+        link.type not in @use_links or uses?(named, link.from, link.to),
+        do: s
+  end
 
   def own(steps, home, step) do
     keyed = for s <- steps, {link, target} = step.(s), do: {s, copy(link, target), target}

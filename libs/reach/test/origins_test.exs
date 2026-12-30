@@ -95,6 +95,18 @@ defmodule SdmapReach.OriginsTest do
            }
   end
 
+  test "an entry leads to a contract only where it names that a method uses it" do
+    steps = %{"run" => ["pack"]}
+    uses = for t <- ["begun", "packed"], do: Link.new("writes", "run", t)
+
+    named = %{{:uses, "run"} => ["packed"]}
+    chains = Chains.of_calls(steps, [entry("waiting", "run", named), entry("start", "run")], uses)
+
+    entries = &for(f <- Origins.find(chains, Chains.at(chains, "run", &1), 50).found, do: f.entry)
+    assert entries.("begun") == ["start"]
+    assert entries.("packed") == ["waiting", "start"]
+  end
+
   test "each of many entries that name their calls gets to them" do
     n = 80
     ids = Enum.map(1..n, &String.pad_leading("#{&1}", 2, "0"))

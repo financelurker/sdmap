@@ -225,6 +225,21 @@ defmodule SdmapJavaArchive.Holders do
 
   defp added(_name, _types, _class), do: []
 
+  @doc """
+  Whether the call takes objects out of a queue: each of them is then gone
+  for others that take.
+
+      iex> SdmapJavaArchive.Holders.taken?("java.util.Queue#poll()Ljava/lang/Object;")
+      true
+      iex> SdmapJavaArchive.Holders.taken?("java.util.Queue#peek()Ljava/lang/Object;")
+      false
+  """
+  @spec taken?(String.t()) :: boolean()
+  def taken?(key),
+    do:
+      key =~
+        ~r/^java\.util\.(concurrent\.)?\w*(Queue|Deque)#(((take|poll|remove)(First|Last)?|pop)\(\)|poll(First|Last)?\(J|drainTo\()/
+
   defp class(key), do: key |> String.split("#", parts: 2) |> hd()
   defp name(key), do: key |> String.split(["#", "("]) |> Enum.at(1)
 

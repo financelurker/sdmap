@@ -37,7 +37,9 @@ defmodule SdmapReach.Entries do
   @doc """
   The links, those of the entries with the attribute `calls` where a method
   behind the entry calls less there than it does otherwise. A link that has
-  `calls` keeps it. `targets` is what the calls of the whole map run.
+  `calls` keeps it, but for one with `uses`: what it names is all that the
+  method calls for the entry, which is narrowed further here. `targets` is what
+  the calls of the whole map run.
 
   With them the entries that run too much code to follow each object there:
   they have no `calls`, and show whatever their methods may call.
@@ -67,7 +69,8 @@ defmodule SdmapReach.Entries do
   For readers that show a method and not an entry: the `calls` of the
   entries of each method that runs for them alone, by its id. Of a method
   behind several entries, what any of them calls. A method that code calls
-  too, or with an entry without `calls`, is left out.
+  too, or with an entry without `calls`, is left out, and so is one with an
+  entry that names what it `uses`: it runs before it, too.
   """
   @spec by_method([Link.t()], %{String.t() => Element.t()}, %{String.t() => [Element.t()]}) ::
           %{String.t() => %{String.t() => [String.t()]}}
@@ -77,7 +80,7 @@ defmodule SdmapReach.Entries do
           is_map_key(by_id, l.from),
           is_map(l.attributes["calls"]) or entry?(l, by_id),
           reduce: %{} do
-        acc -> Map.update(acc, l.from, [l.attributes["calls"]], &[l.attributes["calls"] | &1])
+        acc -> Map.update(acc, l.from, [served(l)], &[served(l) | &1])
       end
 
     serving = Map.filter(serving, fn {_method, lists} -> Enum.all?(lists, &is_map/1) end)
@@ -93,6 +96,9 @@ defmodule SdmapReach.Entries do
     |> Map.drop(called)
     |> Map.new(fn {id, lists} -> {id, Enum.reduce(lists, &either/2)} end)
   end
+
+  defp served(%{attributes: %{"uses" => _}}), do: nil
+  defp served(link), do: link.attributes["calls"]
 
   @doc """
   The calls behind each method of `by_method/3`: of the graph `calls` (the
@@ -134,7 +140,7 @@ defmodule SdmapReach.Entries do
   # A contract with the address of the method itself, for callers in other
   # artifacts, is no entry of its own: it may get any object.
   defp entry?(%{type: type, attributes: a} = link, by_id) do
-    type in @entries and not is_map_key(a, "calls") and
+    type in @entries and (not is_map_key(a, "calls") or is_map_key(a, "uses")) and
       (is_map_key(a, "beans") or address(by_id[link.to]) != by_id[link.from].key)
   end
 
@@ -294,14 +300,14 @@ defmodule SdmapReach.Entries do
       known: known,
       seen: %{},
       visits: 0,
-      queue: []
+      todo: []
     }
 
     state =
       state |> given({:this, start.id}, if(this == [], do: :any, else: this)) |> visit(start.id)
 
     case run(state, ctx) do
-      %{queue: []} = state ->
+      %{todo: []} = state ->
         {link, known} = with_calls(link, state, ctx)
         {link, {known, cut}}
 
@@ -321,6 +327,20 @@ defmodule SdmapReach.Entries do
         here = called(links, &here(&1, state, ctx))
         {if(here == usual, do: lists, else: Map.put(lists, id, here)), state}
       end)
+
+    lists =
+      for {id, named} <- link.attributes["calls"] || %{}, into: lists do
+        links =
+          for l <- Map.get(ctx.calls, id, []),
+              Enum.any?([l.to | usual(l, ctx)], &(&1 in named)),
+              do: l
+
+        {id,
+         called(
+           links,
+           if(is_map_key(state.seen, id), do: &here(&1, state, ctx), else: &usual(&1, ctx))
+         )}
+      end
 
     link =
       if lists == %{},
@@ -370,9 +390,9 @@ defmodule SdmapReach.Entries do
     nodes(index.by_id[id]) == [] and not match?([%{id: ^id} | _], index.implementations[id])
   end
 
-  defp run(%{visits: n} = state, _ctx) when n > @max_visits, do: %{state | queue: :too_many}
+  defp run(%{visits: n} = state, _ctx) when n > @max_visits, do: %{state | todo: :too_many}
 
-  defp run(%{queue: []} = state, ctx) do
+  defp run(%{todo: []} = state, ctx) do
     case for({id, calls} <- state.blank, call <- calls, do: {id, call}) do
       [] ->
         state
@@ -380,14 +400,14 @@ defmodule SdmapReach.Entries do
       calls ->
         again = for {id, _} <- calls, uniq: true, do: id
         opened = Map.new(calls, &{&1, true})
-        run(%{state | blank: %{}, opened: Map.merge(state.opened, opened), queue: again}, ctx)
+        run(%{state | blank: %{}, opened: Map.merge(state.opened, opened), todo: again}, ctx)
     end
   end
 
-  defp run(%{queue: [id | queue]} = state, ctx) do
+  defp run(%{todo: [id | todo]} = state, ctx) do
     # Calls that stay blank are found again.
     blank = Map.delete(state.blank, id)
-    state = %{state | queue: queue, visits: state.visits + 1, blank: blank}
+    state = %{state | todo: todo, visits: state.visits + 1, blank: blank}
     m = ctx.index.by_id[id]
 
     flow = ctx.flows[id]
@@ -427,7 +447,7 @@ defmodule SdmapReach.Entries do
   end
 
   defp visit(state, id),
-    do: %{state | seen: Map.put(state.seen, id, true), queue: [id | state.queue]}
+    do: %{state | seen: Map.put(state.seen, id, true), todo: [id | state.todo]}
 
   # ---- The nodes of a method ----
 
@@ -695,12 +715,12 @@ defmodule SdmapReach.Entries do
         state
 
       new ->
-        again = for {id, _} <- Map.get(state.asks, place, %{}), id not in state.queue, do: id
+        again = for {id, _} <- Map.get(state.asks, place, %{}), id not in state.todo, do: id
 
         %{
           state
           | values: Map.put(state.values, place, new),
-            queue: Enum.sort(again) ++ state.queue
+            todo: Enum.sort(again) ++ state.todo
         }
     end
   end

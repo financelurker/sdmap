@@ -228,6 +228,44 @@ defmodule SdmapUml.SequenceTest do
     refute d.text =~ "One"
   end
 
+  test "a method that takes a message shows only what its link names" do
+    function = &Element.new("function", "s", "p.#{&1}()V", name: "#{&1}()")
+    [place, run, prepare, pack] = Enum.map(~w(A#place B#run B#prepare B#pack), function)
+    channel = Element.new("channel", "s", "queue s q", name: "q")
+
+    [begun, packed] =
+      for n <- ~w(begun packed), do: Element.new("channel", "s", "queue s #{n}", name: n)
+
+    entry = Element.new("operation", "s", "http s GET /a", name: "GET /a")
+
+    links = fn attributes ->
+      [
+        Link.new("exposes", place.id, entry.id),
+        Link.new("publishes", place.id, channel.id),
+        Link.new("listens", run.id, channel.id, attributes),
+        Link.new("calls", run.id, prepare.id, %{"order" => 0}),
+        Link.new("calls", run.id, pack.id, %{"order" => 1}),
+        Link.new("publishes", run.id, begun.id),
+        Link.new("publishes", run.id, packed.id)
+      ]
+    end
+
+    texts = fn attributes ->
+      elements = [place, run, prepare, pack, channel, begun, packed, entry]
+      sequences = SdmapUml.sequences(elements, links.(attributes), 5)
+      assert length(sequences) == 2
+      Enum.map(sequences, & &1.text)
+    end
+
+    for text <- texts.(%{}), name <- ~w(prepare pack# begun packed), do: assert(text =~ name)
+
+    # The same for the diagram of the queue itself.
+    for text <- texts.(%{"calls" => %{run.id => [pack.id]}, "uses" => %{run.id => [packed.id]}}) do
+      for name <- ~w(pack# packed), do: assert(text =~ name)
+      for name <- ~w(prepare begun), do: refute(text =~ name)
+    end
+  end
+
   test "a dispatched call with one implementation is an alt of one; without dispatch a call" do
     {elements, links} = dispatching()
     one = Enum.find(elements, &(&1.key == "p.One#run()"))

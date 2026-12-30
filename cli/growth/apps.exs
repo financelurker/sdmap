@@ -298,6 +298,20 @@ defmodule SdmapCli.Growth.Apps do
             {"app.S#{i}",
              "#{@service} public class S#{i} { @#{@spring}.scheduling.annotation.Async " <>
                "public void run(int x) { System.out.println(x); } }"},
+            {"app.Q#{i}",
+             ~s"""
+             import java.util.concurrent.*;
+             #{@service} public class Q#{i} implements Runnable {
+               final BlockingQueue<Integer> queue = new LinkedBlockingQueue<>();
+               final S#{i} service;
+               public Q#{i}(S#{i} s) { service = s; new Thread(this).start(); }
+               public void put(int x) { queue.add(x); }
+               public void run() {
+                 service.run(0);
+                 try { while (true) service.run(queue.take()); } catch (InterruptedException e) { }
+               }
+             }
+             """},
             {"app.C#{i}",
              "#{@configuration} public class C#{i} { #{@bean} public java.util.Random r#{i}() " <>
                "{ return new java.util.Random(); } }"}

@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Technology `queue`: queues in memory over which the threads of a program hand objects
+  to each other, as `channel`.
+- `uses` of an `exposes`, `listens` or `handles` link names the contracts that methods
+  use for this entry, as `calls` names the methods that they call. The attribute is
+  optional; it leaves out what a thread does before it waits for messages.
 - `external_call` is described as a code of `diagnostics`: a call of a library whose
   effects are not known.
 - `errors` of a `function` says which errors that handlers of errors name may

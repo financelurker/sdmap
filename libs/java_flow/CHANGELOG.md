@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Queues` finds the queues over which threads hand objects to each other.
 - `SdmapJavaFlow.Texts.context/7` takes what a call of a library gives, so that
   the text of a statement is followed to the call that executes it, through
   other methods, fields, branches, lambdas and method references

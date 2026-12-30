@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What an entry does to data leaves out what its link does not name (`calls`, `uses`),
+  such as what a thread does before it waits for messages.
 - `usage/4` says of a call that saves an object whether it only creates or only
   updates its record (`saves`), also in code that no entry leads to.
 - A change of a value or an access that code makes in a transaction that only reads
