@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Others` reads the classes of any JAR of a map, each JAR opened once.
 - `SdmapJavaArchive.Publishers.passes?/1`: whether an operator of a `Mono` or `Flux` gives an
   element for each that it gets.
 - `SdmapJavaArchive.Requests` reads the URL and the method of requests that builders put

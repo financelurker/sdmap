@@ -53,7 +53,7 @@ defmodule SdmapSpring.HandledErrors do
   defp handler(links, class, lineage, java) do
     matching =
       for l <- links,
-          method = java.by_id[l.from],
+          method = java.all[l.from],
           near = Enum.find_index(lineage, &(&1 in Index.handled(l))),
           near != nil,
           do: {place(l, method, class), near, method, l}

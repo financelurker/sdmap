@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Texts such as a path, a URL, a statement or a topic that a caller in another JAR of the map gives are found.
 - `java_queue` finds the sinks of Reactor (technology `reactor`): what `tryEmitNext` leads to.
 - Analyzer `java_http`: the requests of the JDK's own clients (`HttpClient.send` and
   `sendAsync`, `URL.openStream`, `HttpURLConnection`), linked to the service that answers them.

@@ -70,6 +70,7 @@ defmodule SdmapSpring.Java do
     constraints: nil,
     described: nil,
     callers: %{},
+    all: %{},
     recoveries: %{},
     conditional: MapSet.new()
   ]
@@ -98,6 +99,8 @@ defmodule SdmapSpring.Java do
     `SdmapSpring.Aspects` and `SdmapSpring.WebAspects`
   * `described`: what `SdmapJavaFlow.Types` tells of its types
     (`described/1`), or `nil`
+  * `all`: the elements of the whole map by id, for what follows callers
+    into other artifacts
   * `callers`: the ids of the methods that call each method, by its id
   * `recoveries`: the `@Recover` methods of its types, by class
   * `conditional`: the names of the classes that are beans only under a
@@ -118,6 +121,7 @@ defmodule SdmapSpring.Java do
           switches: %{atom() => SdmapSpring.Aspects.reach() | nil},
           constraints: Constraints.t() | nil,
           described: Types.t() | nil,
+          all: %{SdmapSpec.Id.t() => Element.t()},
           callers: %{SdmapSpec.Id.t() => [SdmapSpec.Id.t()]},
           recoveries: SdmapSpring.Recovery.index(),
           conditional: MapSet.t(String.t())

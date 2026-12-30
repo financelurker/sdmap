@@ -31,7 +31,7 @@ defmodule SdmapJavaIo.Kafka do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.ClassFile
+  alias SdmapJavaArchive.{ClassFile, Others}
   alias SdmapJavaFlow.{CallPlaces, Queues, Texts}
   alias SdmapJavaIo.Analyzer
   alias SdmapSdk.{Analyzer.Contribution, ControlFlow, Diagnostic, Element, Link}
@@ -96,7 +96,10 @@ defmodule SdmapJavaIo.Kafka do
   end
 
   @impl true
-  def analyze(input) do
+  def analyze(input),
+    do: Others.with_reader(input.elements, input.read, &analyze(input, &1))
+
+  defp analyze(input, others) do
     by_id = Map.new(input.elements, &{&1.id, &1})
 
     clients =
@@ -115,7 +118,7 @@ defmodule SdmapJavaIo.Kafka do
     found =
       for {artifact, using, classes} <- using do
         bundling = Map.get(applications, artifact.source, [])
-        found(artifact, using, classes, input, {by_id, callers}, bundling)
+        found(artifact, using, classes, {input, others}, {by_id, callers}, bundling)
       end
 
     topics = found |> Enum.flat_map(& &1.topics) |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -154,8 +157,8 @@ defmodule SdmapJavaIo.Kafka do
 
   # The topics that it sends to (`sent`: the channel and `{method, place}`) and
   # those of its consumers (`topics`: the place of the call and the channel).
-  defp found(artifact, using, classes, input, {by_id, callers}, applications) do
-    case Analyzer.archive(artifact, classes, by_id, input.read) do
+  defp found(artifact, using, classes, {input, others}, {by_id, callers}, applications) do
+    case Analyzer.archive(artifact, classes, by_id, input.read, others) do
       {:ok, archive} ->
         texts = Analyzer.texts(archive, callers, &(Analyzer.field_text(archive, &1) != nil))
         archive = Map.put(archive, :texts, texts)

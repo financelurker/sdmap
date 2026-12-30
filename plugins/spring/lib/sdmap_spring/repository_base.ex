@@ -22,7 +22,7 @@ defmodule SdmapSpring.RepositoryBase do
   applies them to the tables of each repository's entity.
 
   Only an annotation of the artifact's own classes counts, with a base
-  class that the artifact holds.
+  class that the map holds.
   """
 
   alias SdmapJavaArchive.ClassFile
@@ -66,7 +66,7 @@ defmodule SdmapSpring.RepositoryBase do
     for class <- Java.classes(java),
         a <- Java.find(java, Java.annotations(class), @enable),
         %{"class" => name} <- Java.values(a, "repositoryBaseClass"),
-        base = java.classes[name],
+        base = java.types[name],
         base != nil,
         do: %{packages: packages(a, class), methods: methods(base, read)}
   end

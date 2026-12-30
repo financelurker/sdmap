@@ -25,10 +25,12 @@ defmodule SdmapSpring.ForeignEntitiesTest do
   defp maps(class, table), do: Link.new("maps", class.id, table.id, %{"fields" => []})
 
   # The two modules: `core` has the entity, `web` its repository and the
-  # code that uses it; with more elements and links.
+  # code that uses it; with more elements and links, and without the repository in
+  # `core`.
   defp analyze(elements, links, order \\ & &1) do
     input = modules()
-    elements = order.(input.elements ++ elements)
+    known = Enum.reject(input.elements, &(&1.key =~ ~r/web\.Cleanup|core\.Members/))
+    elements = order.(known ++ elements)
 
     {:ok, c} =
       Analyzer.analyze(%{input | elements: elements, links: order.(input.links ++ links)})

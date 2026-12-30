@@ -3,7 +3,8 @@
 
 defmodule SdmapSpring.WebAspects do
   @moduledoc """
-  What Spring Web puts round the HTTP endpoints of an artifact, as
+  What Spring Web puts round the HTTP endpoints of an artifact, also from other JARs
+  of its application (`SdmapSpring.WebParts`), as
   cross-cutting behaviour (see the specification's "Cross-cutting
   behaviour"): an `intercepts` link from the method that runs to each
   place where it runs, with `mechanism: pipeline`.
@@ -167,12 +168,14 @@ defmodule SdmapSpring.WebAspects do
   The `intercepts` links and warnings of the filters, interceptors and
   advice of the artifact's `classes`, round the `served` endpoints;
   `read` gives a class's bytes, `war_filters` are the filters of
-  `web.xml` (see `SdmapSpring.War`).
+  `web.xml` (see `SdmapSpring.War`), and `others` the classes that other artifacts
+  of the application have for these endpoints (`SdmapSpring.WebParts`).
   """
-  @spec analyze(Java.t(), [Element.t()], reader(), [served()], [SdmapSpring.War.filter()]) ::
-          result()
-  def analyze(java, classes, read, served, war_filters) do
-    ctx = %{java: java, classes: classes, read: read, served: served}
+  @spec analyze(Java.t(), [Element.t()], [Element.t()], reader(), [served()], [
+          SdmapSpring.War.filter()
+        ]) :: result()
+  def analyze(java, classes, others, read, served, war_filters) do
+    ctx = %{java: java, own: classes, classes: classes ++ others, read: read, served: served}
 
     {servlet, servlet_warnings} =
       if reactive?(java), do: {[], []}, else: servlet_links(ctx, war_filters)
@@ -186,8 +189,12 @@ defmodule SdmapSpring.WebAspects do
       |> Enum.uniq_by(&Link.sort_key/1)
       |> Enum.sort_by(&Link.sort_key/1)
 
+    # What is wrong with a class of another artifact is said there.
+    elsewhere = MapSet.new(others, & &1.id)
+
     diagnostics =
       (servlet_warnings ++ reactive_warnings ++ validation_warnings)
+      |> Enum.reject(&(&1.location["element"] in elsewhere))
       |> Enum.uniq()
       |> Enum.sort_by(&{&1.location["element"], &1.message})
 
@@ -478,7 +485,8 @@ defmodule SdmapSpring.WebAspects do
         {:ok,
          %{
            class: filter,
-           conditional: Conditions.of_bean(java, class, method) != [],
+           conditional:
+             class.key in java.conditional or Conditions.of_bean(java, class, method) != [],
            patterns: patterns,
            order: int_argument(sites, "setOrder"),
            enabled: int_argument(sites, "setEnabled") != 0
@@ -763,7 +771,7 @@ defmodule SdmapSpring.WebAspects do
 
   defp advice_links(ctx, first) do
     java = ctx.java
-    controllers = Enum.filter(ctx.classes, &Web.controller?(java, &1))
+    controllers = Enum.filter(ctx.own, &Web.controller?(java, &1))
     bound = bound_handlers(ctx)
 
     advised =
@@ -1218,6 +1226,33 @@ defmodule SdmapSpring.WebAspects do
 
   defp scans_components?(java, classes),
     do: Enum.any?(classes, &Java.has?(java, Java.annotations(&1), @component_scan))
+
+  @doc """
+  Whether `analyze/6` or `SdmapSpring.Arguments` may need a class to tell what runs
+  round endpoints: as something that runs there, or as what registers or makes it.
+  """
+  @spec part?(Java.t(), Element.t()) :: boolean()
+  def part?(java, class) do
+    advice(java, class) != nil or runs?(java, class) or
+      scans_components?(java, [class]) or "application" in Beans.stereotypes(java, class) or
+      Enum.any?(Java.methods(java, class), &makes_part?(java, &1))
+  end
+
+  defp runs?(java, class) do
+    Enum.any?(supertypes(java, class), fn type ->
+      type in [@configurer, @web_filter, Arguments.converter() | @filters] or
+        String.starts_with?(type, @spring_filters)
+    end)
+  end
+
+  defp makes_part?(java, method) do
+    Beans.bean_method?(java, method) and
+      (registration_method?(java, method) or
+         case java.types[method.attributes["returns"]] do
+           nil -> false
+           class -> runs?(java, class)
+         end)
+  end
 
   @doc """
   Whether a class is a bean by its own annotations or Spring XML, or is

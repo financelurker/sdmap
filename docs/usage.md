@@ -420,7 +420,8 @@ code is in the map once and uses the events and tables of each
 application. `chain`, `impact` and `path` follow it in the application
 the chain is in: from an endpoint of one application they show that
 application's listeners and tables, not those of the others. From a
-method of the JAR itself they show every application.
+method of the JAR itself they show every application. A filter or an advice that not
+each of them has only may run (`possible`) for the endpoints of the JAR.
 
 Each call reads the map from the cache, which takes seconds for a large
 map. For many questions in a row, start the server once, from any folder:

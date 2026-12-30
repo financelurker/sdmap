@@ -28,7 +28,7 @@ defmodule SdmapJavaIo.Http do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{Addresses, ClassFile, Requests}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Others, Requests}
   alias SdmapJavaFlow.{CallPlaces, Texts}
   alias SdmapJavaIo.Analyzer
   alias SdmapReach.EveryWay
@@ -83,7 +83,10 @@ defmodule SdmapJavaIo.Http do
   end
 
   @impl true
-  def analyze(input) do
+  def analyze(input),
+    do: Others.with_reader(input.elements, input.read, &analyze(input, &1))
+
+  defp analyze(input, others) do
     by_id = Map.new(input.elements, &{&1.id, &1})
 
     callers =
@@ -96,7 +99,7 @@ defmodule SdmapJavaIo.Http do
 
     results =
       for {artifact, using, classes} <- using,
-          {:ok, archive} <- [Analyzer.archive(artifact, classes, by_id, input.read)] do
+          {:ok, archive} <- [Analyzer.archive(artifact, classes, by_id, input.read, others)] do
         bundling = Map.get(applications, artifact.source, [])
         values = Values.read_archive(archive.bytes, archive.files, archive.prefix, bundling)
         archive |> found(using, callers, values) |> contribution(artifact, by_id)

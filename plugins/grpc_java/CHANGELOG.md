@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The target of a channel that a caller in another JAR of the map gives is found.
 - Requests through an asynchronous or a future stub have `synchronous: false`.
 - The `builder` of a message, beside its `class`.
 - `short_name` and `shown_in` on operations, `shown_in` on messages and

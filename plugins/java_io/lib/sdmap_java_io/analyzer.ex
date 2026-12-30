@@ -64,7 +64,7 @@ defmodule SdmapJavaIo.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Others, Zip}
   alias SdmapJavaFlow.{CallPlaces, Classes, Texts}
   alias SdmapJavaIo.Apis
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
@@ -122,7 +122,10 @@ defmodule SdmapJavaIo.Analyzer do
   end
 
   @impl true
-  def analyze(input) do
+  def analyze(input),
+    do: Others.with_reader(input.elements, input.read, &analyze(input, &1))
+
+  defp analyze(input, others) do
     by_id = Map.new(input.elements, &{&1.id, &1})
 
     callers =
@@ -140,7 +143,7 @@ defmodule SdmapJavaIo.Analyzer do
     results =
       for artifact <- artifacts do
         bundling = Map.get(applications, artifact.source, [])
-        analyze_artifact(artifact, input, by_id, callers, bundling)
+        analyze_artifact(artifact, input, others, {by_id, callers}, bundling)
       end
 
     {:ok, merge(results)}
@@ -181,12 +184,12 @@ defmodule SdmapJavaIo.Analyzer do
 
   ## One artifact
 
-  defp analyze_artifact(artifact, input, by_id, callers, applications) do
+  defp analyze_artifact(artifact, input, others, {by_id, callers}, applications) do
     loc = %{"source" => artifact.source, "item" => "artifact"}
 
     classes = own_classes(input.elements, artifact)
 
-    case archive(artifact, classes, by_id, input.read) do
+    case archive(artifact, classes, by_id, input.read, others) do
       {:ok, archive} ->
         archive =
           Map.merge(archive, %{
@@ -213,12 +216,19 @@ defmodule SdmapJavaIo.Analyzer do
 
   @doc """
   The JAR of an artifact as `texts/4` takes it, with its own `classes` and also with
-  all `files` in it; `nil` for one without classes.
+  all `files` in it; `nil` for one without classes. `others` reads the classes of
+  other JARs (`SdmapJavaArchive.Others`).
   """
-  @spec archive(Element.t(), map(), map(), (String.t(), String.t() ->
-                                              {:ok, binary()} | {:error, term()})) ::
+  @spec archive(
+          Element.t(),
+          map(),
+          map(),
+          (String.t(), String.t() ->
+             {:ok, binary()} | {:error, term()}),
+          Others.reader()
+        ) ::
           {:ok, map()} | {:error, term()} | nil
-  def archive(artifact, classes, by_id, read) do
+  def archive(artifact, classes, by_id, read, others) do
     with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
          {:ok, bytes} <- read.(artifact.source, "artifact"),
          {:ok, files, _problems} <- Zip.entries(bytes) do
@@ -229,7 +239,9 @@ defmodule SdmapJavaIo.Analyzer do
          entries: Map.new(files, &{&1.name, &1}),
          prefix: prefix,
          by_id: by_id,
-         classes: classes
+         classes: classes,
+         source: artifact.source,
+         others: others
        }}
     end
   end
@@ -249,12 +261,13 @@ defmodule SdmapJavaIo.Analyzer do
         ) :: Texts.context()
   def texts(archive, callers, known?, gives \\ fn _call -> nil end) do
     classes = Map.values(archive.classes)
+    read = Others.beside(archive.others, archive.source, &class_bytes(archive, &1.key))
     methods = Enum.flat_map(classes, &Map.values(&1.methods))
 
     classes
     |> Enum.map(& &1.class)
     |> Classes.index(methods)
-    |> Texts.context(archive.by_id, callers, &class_bytes(archive, &1.key), known?, %{}, gives)
+    |> Texts.context(archive.by_id, callers, read, known?, %{}, gives)
   end
 
   defp empty, do: %{elements: [], links: [], diagnostics: []}

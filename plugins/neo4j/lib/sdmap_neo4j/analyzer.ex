@@ -30,7 +30,7 @@ defmodule SdmapNeo4j.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapCypher.{Contracts, Model}
-  alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Others, Zip}
   alias SdmapJavaFlow.{CallPlaces, Classes, Texts}
   alias SdmapNeo4j.{Driver, Ogm}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
@@ -88,12 +88,16 @@ defmodule SdmapNeo4j.Analyzer do
   end
 
   @impl true
-  def analyze(input) do
+  def analyze(input),
+    do: Others.with_reader(input.elements, input.read, &analyze(input, &1))
+
+  defp analyze(input, others) do
     by_id = Map.new(input.elements, &{&1.id, &1})
     calls = Enum.filter(input.links, &(&1.type == "calls"))
     units = input.elements |> Enum.filter(&(&1.type == "unit")) |> Enum.sort_by(& &1.id)
 
     index = %{
+      others: others,
       by_id: by_id,
       units: units,
       callers: Enum.group_by(calls, & &1.to, & &1.from)
@@ -144,7 +148,7 @@ defmodule SdmapNeo4j.Analyzer do
           entries: Map.new(entries, &{&1.name, &1})
         })
 
-      code = Map.put(code, :texts, texts(code, input.elements, own))
+      code = Map.put(code, :texts, texts(code, input.elements, artifact, own))
 
       found =
         methods |> Enum.group_by(& &1.parent) |> Enum.sort() |> Enum.flat_map(&uses(code, &1))
@@ -180,13 +184,14 @@ defmodule SdmapNeo4j.Analyzer do
   end
 
   # What follows the queries through the methods of the artifact.
-  defp texts(code, elements, own) do
+  defp texts(code, elements, artifact, own) do
     functions = for %{type: "function"} = m <- elements, do: m
+    read = Others.beside(code.others, artifact.source, &class_bytes(code, &1))
 
     own
     |> Map.values()
     |> Classes.index(functions)
-    |> Texts.context(code.by_id, code.callers, &class_bytes(code, &1))
+    |> Texts.context(code.by_id, code.callers, read)
   end
 
   defp mappings(model, entities, own) do
