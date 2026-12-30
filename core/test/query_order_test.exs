@@ -128,14 +128,14 @@ defmodule SdmapCore.QueryOrderTest do
              # The listener that runs while the sender waits comes first.
              "writes d behind E",
              "writes late behind E (after_commit)",
-             # The listener writes it first, the method itself nearer.
+             # The listener writes it first, the method itself nearer, which is named first.
              "writes shared",
              "publishes K",
              "writes e behind K (asynchronous)"
            ]
 
     assert Enum.find(r.downstream, &(&1.element.name == "shared")).via |> Enum.map(& &1.name) ==
-             ["on", "place"]
+             ["place", "on"]
 
     # Behind E, the listener writes `shared` too, before `d`.
     assert [%{through: %{name: "E"}, possible: false, before: 6} = again] = r.repeated
@@ -452,7 +452,8 @@ defmodule SdmapCore.QueryOrderTest do
         for {effect, ways} <- Enum.group_by(all, &elem(&1, 0)) do
           {_, _, nearest} = Enum.min_by(ways, &elem(&1, 2).depth)
           place = Enum.find_index(all, &match?({^effect, _, ^nearest}, &1))
-          via = ways |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+          # The methods in the order of the code, those nearer first.
+          via = ways |> Enum.sort_by(&elem(&1, 2).depth) |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
           near = &(&1.depth == nearest.depth and &1.sure)
           sure = Enum.any?(ways, &near.(elem(&1, 2)))
           {place, {effect, via, nearest.behind, nearest.later, not sure}}
