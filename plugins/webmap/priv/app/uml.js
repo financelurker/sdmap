@@ -5191,7 +5191,7 @@
   // its top and bottom). In a group there are no rows.
   function placeGuards(lay, nodes, row, leaves) {
     if (!lay.edges.some(function (e) { return e.guard; })) return;
-    var p = metrics.padding, lh = metrics.line_height, boxes = {}, clear = {}, placed = {};
+    var p = metrics.padding, lh = metrics.line_height, boxes = {}, clear = {}, placed = {}, lower = [];
     // Columns as wide as the widest guard: what is near a guard is in the
     // one or two that it stands in. Few nodes need no more than one.
     var wide = Object.keys(lay.nodes).length + lay.objects.length < 50 ? Infinity : guardWidth({ length: ACTIVITY_GUARD_COLS });
@@ -5209,7 +5209,7 @@
       for (var i = 1; i < e.pts.length; i++) {
         var a = e.pts[i - 1], b = e.pts[i], lines = Math.min(GUARD_LINES, (b[1] - a[1]) / lh);
         for (var l = 1; l < lines; l++) for (var s = 0; s < 2; s++) {
-          var c = [a[0] + (s ? -p : p), a[1] + (l + GUARD_BELOW) * lh, s ? "end" : undefined];
+          var c = [a[0] + (s ? -p : p), a[1] + (l + GUARD_BELOW) * lh, s ? "end" : undefined, true];
           if (free(c)) return c;
         }
       }
@@ -5218,34 +5218,47 @@
     lay.edges.forEach(function (e) {
       if (!e.guard) return;
       var w = guardWidth(e.guard), end = e.pts[e.pts.length - 1], at = [];
-      if (e.label) at.push([e.label[0], e.label[1], e.anchor]);
-      if (e.label && row) at.push([e.label[0], row(e.from)[1] + GUARD_BELOW * lh, e.anchor]);
+      if (e.label) at.push([e.label[0], e.label[1], e.anchor, true]);
+      if (e.label && row) at.push([e.label[0], row(e.from)[1] + GUARD_BELOW * lh, e.anchor, true]);
       [p, -p].forEach(function (dx) {
         var side = dx < 0 ? "end" : undefined;
         if (!row || !leaves(e.to)) {
           at.push([end[0] + dx, end[1] - p, side]);
           if (row) at.push([end[0] + dx, row(e.to)[0] - p, side]);
         }
-        for (var i = e.pts.length > 3 ? 2 : 0; i >= 0; i -= 2) at.push([e.pts[i][0] + dx, e.pts[i][1] + GUARD_BELOW * lh, side]);
+        for (var i = e.pts.length > 3 ? 2 : 0; i >= 0; i -= 2) at.push([e.pts[i][0] + dx, e.pts[i][1] + GUARD_BELOW * lh, side, true]);
       });
       var from = function (c) { return c[2] ? c[0] - w : c[0]; };
       var free = function (c) {
         var x = from(c), y = Math.round(c[1] / lh), text = [[x, c[1] - 0.8 * lh], [x + w, c[1] + 0.2 * lh]];
         return (!row || leaves(0) || x >= lay.frame[0] && x + w <= lay.frame[0] + lay.frame[2]) && between(text) && columns(x, w).every(function (k) {
           return (clear[k] || (clear[k] = clearOf(boxes[k] || [])))(text) && [y - 1, y, y + 1].every(function (l) {
-            return (placed[k + ":" + l] || []).every(function (o) { return o[0] >= x + w || o[0] + o[1] <= x || Math.abs(o[2] - c[1]) >= 0.8 * lh; });
+            return (placed[k + ":" + l] || []).every(function (o) { return o === mine || o[0] >= x + w || o[0] + o[1] <= x || Math.abs(o[2] - c[1]) >= 0.8 * lh; });
           });
         });
       };
       var c = at.find(free) || further(e, free) || at[0];
       if (!c) return;
-      columns(from(c), w).forEach(function (k) {
-        var key = k + ":" + Math.round(c[1] / lh);
-        (placed[key] || (placed[key] = [])).push([from(c), w, c[1]]);
-      });
+      var mine = [from(c), w, c[1]];
+      var put = function () {
+        columns(mine[0], w).forEach(function (k) {
+          var key = k + ":" + Math.round(mine[2] / lh);
+          (placed[key] || (placed[key] = [])).push(mine);
+        });
+      };
+      put();
       e.label = c.slice(0, 2);
       e.anchor = c[2];
+      // Below what it starts at, it gets some space if there is some: text is
+      // higher in some browsers.
+      if (c[3]) lower.push(function () {
+        var l = [c[0], c[1] + 0.2 * lh, c[2]];
+        if (!free(l)) return;
+        mine[2] = e.label[1] = l[1];
+        put();
+      });
     });
+    lower.forEach(function (down) { down(); });
   }
 
   // The width of a guard as it is drawn.
