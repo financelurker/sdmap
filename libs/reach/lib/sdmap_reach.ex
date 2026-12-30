@@ -139,14 +139,15 @@ defmodule SdmapReach do
   @doc """
   Whether what a `writes` link writes, or what the method that a `calls` link
   leads to writes itself to a relational table (`losable?/2`), may not be
-  stored, as the code runs in a transaction that only reads (`persists`).
+  stored, as the code runs in a transaction that only reads or that it may roll
+  back (`persists`).
   """
   @spec unstored?(Link.t()) :: boolean()
   def unstored?(%Link{attributes: attributes}), do: attributes["persists"] == "possible"
 
   @doc """
-  Whether a transaction that only reads may lose what a link writes to its
-  target: rows of a relational table, not a file or a message.
+  Whether a transaction that only reads or is rolled back may lose what a link
+  writes to its target: rows of a relational table, not a file or a message.
   """
   @spec losable?(Link.t(), Element.t() | nil) :: boolean()
   def losable?(%Link{type: "writes"}, %Element{attributes: %{"contract" => contract}}),
@@ -170,7 +171,7 @@ defmodule SdmapReach do
   @doc "What outputs say beside a link: why it may not store its data (`unstored?/1`), or `deferred/1`."
   @spec stored(Link.t()) :: String.t() | nil
   def stored(%Link{type: "writes", attributes: %{"persists" => "possible"}}),
-    do: "in a transaction that only reads"
+    do: "in a transaction that only reads or may be rolled back"
 
   def stored(%Link{} = link), do: deferred(link)
 
@@ -215,7 +216,7 @@ defmodule SdmapReach do
   where that is not known or makes no difference (`homes/2`). In code
   behind an entry whose link names the calls that serve it (attribute
   `calls`) or the contracts used for it (`uses`), with these. In a method that is called in a transaction which
-  only reads (`unstored?/1`), `{:reading, home}`.
+  may lose its data (`unstored?/1`), `{:reading, home}`.
   """
   @type home ::
           application() | {application(), named()} | {:reading, home()}

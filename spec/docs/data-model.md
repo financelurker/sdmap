@@ -1657,8 +1657,9 @@ transaction is rolled back. The places of the link are those that change the
 object. Without the attribute, the map does not tell when the framework writes.
 
 A `writes` link to a relational table (`sql`) has `persists: possible` if the
-method makes the write in a transaction that only reads: the write runs, but it
-may not be stored. On a `calls` link it says the same of the links of the called
+method makes the write in a transaction that only reads, or that the code may roll
+back without an exception (`setRollbackOnly()`): the write runs, but it may not be
+stored. On a `calls` link it says the same of the links of the called
 method itself to such tables, for this call only. It holds neither for other
 data that the method writes, such as a file, nor for what it calls in turn, nor
 behind a contract. The `spring` analyzer sets it:
@@ -2621,10 +2622,10 @@ entry gets to its end. Where one thing is the cause, `reason` names it, and
 | `loop` | the function has a loop that reads, writes or changes stored data |
 | `object` | the map does not tell which object or record the code means |
 | `outside` | code outside the map gets the object, and may change it |
-| `read_only` | the code writes in a transaction that only reads (`persists`, see [Links](#links)), so what it writes may not be stored |
 | `recursion` | the function calls itself, by itself or through others |
 | `rejected` | the entry writes and then may end with an exception; without a transaction, what it wrote stays |
 | `size` | the function is too large to follow, or touches too much |
+| `transaction` | the code writes in a transaction that only reads or that the code may roll back (`persists`, see [Links](#links)), so what it writes may not be stored |
 | `unsaved` | the code sets the value on the object, and nothing in the map saves it |
 
 `runs_after` lists the records that the entry needs before it can get to its

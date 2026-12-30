@@ -79,7 +79,7 @@ defmodule SdmapReachTest do
     assert [^write] = SdmapReach.own([write], home, &{&1, file})
     assert [own] = SdmapReach.own([write], home, &{&1, table})
     assert SdmapReach.runs(own) == :possible
-    assert SdmapReach.stored(own) == "in a transaction that only reads"
+    assert SdmapReach.stored(own) == "in a transaction that only reads or may be rolled back"
 
     assert [^write] = SdmapReach.own([write], SdmapReach.called(call, home), &{&1, table})
     assert SdmapReach.stored(write) == nil

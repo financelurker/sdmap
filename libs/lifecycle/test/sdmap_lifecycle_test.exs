@@ -318,11 +318,11 @@ defmodule SdmapLifecycleTest do
       {usage, _} = usage(@pay, reading(ids(["save"])))
       assert access(["read"]) in usage["accesses"]
 
-      assert [%{"operations" => ["update"], "runs" => "possible", "reason" => "read_only"}] =
+      assert [%{"operations" => ["update"], "runs" => "possible", "reason" => "transaction"}] =
                usage["accesses"] -- [access(["read"])]
 
       assert [%{"changes" => [change]}] = usage["fields"]
-      assert %{"runs" => "possible", "reason" => "read_only", "to" => paid} = change
+      assert %{"runs" => "possible", "reason" => "transaction", "to" => paid} = change
       assert paid == status("PAID")
     end
 

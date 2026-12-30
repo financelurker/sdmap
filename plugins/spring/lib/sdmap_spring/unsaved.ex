@@ -29,7 +29,8 @@ defmodule SdmapSpring.Unsaved do
   written. A method runs in one if it is transactional and its proxy is
   passed, or if its callers run in one. If only some do, if the
   method detaches entities (`detach`, `clear`, `evict`), or if it always ends
-  with an exception (a rollback), the write has `runs: possible`.
+  with an exception (a rollback), or if the code may roll the transaction back
+  itself (`setRollbackOnly`), the write has `runs: possible`.
 
   In an HTTP request, Spring Boot keeps the loaded entities until its end
   (`spring.jpa.open-in-view`, on by default). So the next transaction that
@@ -381,7 +382,7 @@ defmodule SdmapSpring.Unsaved do
 
   defp runs(states, change, later?) do
     cond do
-      :writes not in states -> if later?, do: :possible, else: :never
+      :writes not in states and :undone not in states -> if later?, do: :possible, else: :never
       states == [:writes] and change.sure and stores?(change.method) -> :always
       true -> :possible
     end

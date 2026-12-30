@@ -49,7 +49,7 @@ defmodule SdmapLifecycle.Saving do
 
         now =
           if now != nil and not access.stored?,
-            do: State.unstored(now, access.dataset, {"read_only", elem(why, 1)}),
+            do: State.unstored(now, access.dataset, {"transaction", elem(why, 1)}),
             else: now
 
         {now, if(returned == :unknown, do: last, else: returned)}

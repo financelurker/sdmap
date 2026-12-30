@@ -217,15 +217,15 @@ $ sdmap query impact io.sdmap.cb.ReadingService#save(Lio/sdmap/cb/Order;)V
 
 ## effects
 
-- write «sql» order_lines (possible, in a transaction that only reads)
-- write «sql» orders (possible, in a transaction that only reads)
+- write «sql» order_lines (possible, in a transaction that only reads or may be rolled back)
+- write «sql» orders (possible, in a transaction that only reads or may be rolled back)
 - write «sql» order_log (possible)
 - write «sql» REVINFO (possible)
 - write «sql» orders_AUD (possible)
 
 $ sdmap query chain io.sdmap.cb.ReadingService#save(Lio/sdmap/cb/Order;)V
-writes  dataset  sql io.sdmap:callbacks-app order_lines  order_lines  7aafc0f01bd9  if it is stored                             in a transaction that only reads  (ends the chain)
-writes  dataset  sql io.sdmap:callbacks-app orders       orders       d63b6e62ca4f  if it is stored                             in a transaction that only reads  (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app order_lines  order_lines  7aafc0f01bd9  if it is stored                             in a transaction that only reads or may be rolled back  (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app orders       orders       d63b6e62ca4f  if it is stored                             in a transaction that only reads or may be rolled back  (ends the chain)
 writes  dataset  sql io.sdmap:callbacks-app order_log    order_log    5205ab814f63  (condition unknown)                         (ends the chain)
 writes  dataset  sql io.sdmap:callbacks-app revinfo      REVINFO      78dbe1010829  (condition unknown)                         (ends the chain)
 writes  dataset  sql io.sdmap:callbacks-app orders_aud   orders_AUD   301fc902a30c  if intercepting or called code lets it run  (ends the chain)
@@ -237,13 +237,13 @@ calls           function   io.sdmap.cb.OrderKeeper#keep(Lio/sdmap/cb/Order;)V  k
   intercepts    component  aspect spring transaction                        Transactions          8bdfee477154  (invocation, around)           (shown above)
   calls         function   io.sdmap.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Object;  save(Object)          eccbbaae40b3
     intercepts  function   io.sdmap.cb.OrderLine#priced()V                  priced()              94f7452bcca5  (invocation, before)           (possible)
-    writes      dataset    sql io.sdmap:callbacks-app order_lines           order_lines           7aafc0f01bd9  (possible)                     (in a transaction that only reads)  (ends the chain)
+    writes      dataset    sql io.sdmap:callbacks-app order_lines           order_lines           7aafc0f01bd9  (possible)                     (in a transaction that only reads or may be rolled back)  (ends the chain)
     intercepts  component  aspect spring_data audit                         Spring Data auditing  d8932c2eed8d  (invocation, before)           (possible)
     intercepts  function   io.sdmap.cb.OrderListener#check(Lio/sdmap/cb/Order;)V  check(Order)          12c5c5d57286  (invocation, before)           (possible)
     intercepts  function   io.sdmap.cb.OrderListener#mixed(Lio/sdmap/cb/Order;)V  mixed(Order)          b3f0ff619f45  (invocation, around)           (possible)
     intercepts  function   io.sdmap.cb.Stamped#touch()V                     touch()               1f9b4a7bac43  (invocation, before)           (possible)
     intercepts  function   io.sdmap.cb.Order#number()V                      number()              cebcbb625943  (invocation, before)           (possible)
-    writes      dataset    sql io.sdmap:callbacks-app orders                orders                d63b6e62ca4f  (possible)                     (in a transaction that only reads)  (ends the chain)
+    writes      dataset    sql io.sdmap:callbacks-app orders                orders                d63b6e62ca4f  (possible)                     (in a transaction that only reads or may be rolled back)  (ends the chain)
     intercepts  function   io.sdmap.cb.AuditTrail#stamp(Ljava/lang/Object;)V  stamp(Object)         3997dc0c48cc  (invocation, after_returning)  (possible)
     intercepts  function   io.sdmap.cb.OrderListener#created(Lio/sdmap/cb/Order;)V  created(Order)        1bb652d08583  (invocation, after_returning)  (possible)
       calls     function   io.sdmap.cb.Order#getStatus()Ljava/lang/String;  getStatus()           63eb8c50e18a
@@ -277,8 +277,8 @@ sequenceDiagram
   participant p6 as orders_AUD #40;sql#41;
   p0->>p1: persist#40;order: Order#41;
   opt if it is stored
-    p1->>p2: write #40;in a transaction that only reads#41;
-    p1->>p3: write #40;in a transaction that only reads#41;
+    p1->>p2: write #40;in a transaction that only reads or may be rolled back#41;
+    p1->>p3: write #40;in a transaction that only reads or may be rolled back#41;
   end
   opt condition unknown
     p1->>p4: write
@@ -296,16 +296,16 @@ $ sdmap query impact io.sdmap.cb.ReadingService#export(Lio/sdmap/cb/Order;)V
 
 ## effects
 
-- write «sql» order_lines (possible, in a transaction that only reads)
-- write «sql» orders (possible, in a transaction that only reads)
+- write «sql» order_lines (possible, in a transaction that only reads or may be rolled back)
+- write «sql» orders (possible, in a transaction that only reads or may be rolled back)
 - write «sql» order_log (possible)
 - write «sql» REVINFO (possible)
 - write «sql» orders_AUD (possible)
 - write «file» /var/export/orders.csv
 
 $ sdmap query chain io.sdmap.cb.ReadingService#export(Lio/sdmap/cb/Order;)V
-writes  dataset  sql io.sdmap:callbacks-app order_lines  order_lines             7aafc0f01bd9  if it is stored                             in a transaction that only reads  (ends the chain)
-writes  dataset  sql io.sdmap:callbacks-app orders       orders                  d63b6e62ca4f  if it is stored                             in a transaction that only reads  (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app order_lines  order_lines             7aafc0f01bd9  if it is stored                             in a transaction that only reads or may be rolled back  (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app orders       orders                  d63b6e62ca4f  if it is stored                             in a transaction that only reads or may be rolled back  (ends the chain)
 writes  dataset  sql io.sdmap:callbacks-app order_log    order_log               5205ab814f63  (condition unknown)                         (ends the chain)
 writes  dataset  sql io.sdmap:callbacks-app revinfo      REVINFO                 78dbe1010829  (condition unknown)                         (ends the chain)
 writes  dataset  sql io.sdmap:callbacks-app orders_aud   orders_AUD              301fc902a30c  if intercepting or called code lets it run  (ends the chain)
@@ -323,8 +323,8 @@ sequenceDiagram
   participant p7 as /var/export/orders.csv #40;file#41;
   p0->>p1: export#40;order: Order#41;
   opt if it is stored
-    p1->>p2: write #40;in a transaction that only reads#41;
-    p1->>p3: write #40;in a transaction that only reads#41;
+    p1->>p2: write #40;in a transaction that only reads or may be rolled back#41;
+    p1->>p3: write #40;in a transaction that only reads or may be rolled back#41;
   end
   opt condition unknown
     p1->>p4: write

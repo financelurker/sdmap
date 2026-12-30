@@ -33,7 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the methods it calls.
 - `writes` and `calls` links have `persists: possible` where a relational table is
   written in a transaction that only reads, such as `save` in a method with
-  `@Transactional(readOnly = true)`.
+  `@Transactional(readOnly = true)`, or in one that the code may roll back without an
+  exception (`setRollbackOnly()`). A change of a stored object is a possible write there.
 - A change of a stored object outside of a transaction is a possible write where the
   method then calls what begins one that writes, such as `tickets.save(ticket)`:
   Spring Boot keeps what an HTTP request loaded until its end, unless
