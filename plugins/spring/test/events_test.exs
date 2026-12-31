@@ -62,6 +62,10 @@ defmodule SdmapSpring.EventsTest do
                "Outside.Placed",
                "Outside.Special",
                "Outside.Unnamed",
+               "Stops.Pulled",
+               "Stops.Raised",
+               "Stops.Returned",
+               "Stops.Told",
                channel(@stored),
                channel(@o <> "OrderCancelled"),
                channel(@o <> "OrderEvent"),
@@ -248,6 +252,27 @@ defmodule SdmapSpring.EventsTest do
     # A list that is a parameter without a caller in the map.
     warnings = for d <- c.diagnostics, d.code == :unresolved_event_type, do: d.message
     assert Enum.any?(warnings, &(&1 =~ "OrderService#forwardAll(Ljava/util/List;)V"))
+  end
+
+  test "finds events that go over a stop before they are published" do
+    {c, n} = analyze()
+    stops = "io.sdmap.events.stop.Stops"
+
+    found =
+      for {from, to, a} <- links(c, n, "publishes"),
+          String.starts_with?(from, stops),
+          into: %{} do
+        {from |> String.split(["#", "("]) |> Enum.at(1), {to, a["heuristic"]}}
+      end
+
+    # Out of the list of an aggregate, by a method that gets the publisher, in a record
+    # that a method returns, and through an interface of the application.
+    assert found == %{
+             "pull" => {"Stops.Pulled", true},
+             "tell" => {"Stops.Told", nil},
+             "results" => {"Stops.Returned", true},
+             "raise" => {"Stops.Raised", true}
+           }
   end
 
   test "finds listeners with when they run" do

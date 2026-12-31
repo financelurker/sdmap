@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Objects are followed over more stops: a method reference that the method itself or a method
+  that gets it calls, or that is returned as an interface of the source; the elements of a
+  collection that a method of the map returns to `forEach`, or that a constructor stores.
 - `SdmapJavaFlow` follows an object through a collection that the method fills and through what
   the call that gets a lambda hands it, and `returned/3` through a field, a filled list and
   `supplyAsync`. The result of a dispatched call is sure if no other method below may run.

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Events are found where they go over a stop: `order.pullEvents().forEach(events::publishEvent)`,
+  `order.done(events::publishEvent)`, events in a record that a service returns, and an own
+  interface behind which a `@Bean` method puts `publisher::publishEvent`. They were missing.
 - Events that Spring Modulith sends to Kafka or RabbitMQ (`@Externalized` or an
   `EventExternalizationConfiguration` with constant targets): the chain goes on from the event to
   the topic and its listeners, after the commit and in a thread of its own. For RabbitMQ a

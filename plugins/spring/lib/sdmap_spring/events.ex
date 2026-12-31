@@ -73,9 +73,11 @@ defmodule SdmapSpring.Events do
       it publishes what it passes, at the line of its call. A method
       reference to a publishing method (`events::publishEvent`) publishes
       what it is handed: the elements of what `forEach` or `ifPresent` is
-      called on with it, or, where the method stores it in a field of
-      its class, as a heuristic what the calls on that field pass
-      (`SdmapJavaFlow.handed/3`). An event
+      called on with it, what the method or one that gets it calls it with
+      (`order.done(events::publishEvent)`), or, where the method stores it in a
+      field of its class or returns it as an interface of the application
+      (`@Bean Events events(…) { return publisher::publishEvent; }`), as a heuristic
+      what the calls on that field or interface pass (`SdmapJavaFlow.handed/3`). An event
       taken out of a collection in a field has, as a heuristic, the
       classes of what the class puts into the field, and an event read
       from a field the classes of the map that the methods of the class
