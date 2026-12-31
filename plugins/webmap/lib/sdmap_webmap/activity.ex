@@ -635,7 +635,16 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  defp later(%SdmapSdk.Link{} = link), do: Concurrent.later(link)
+  # When the listener runs, and under which condition.
+  defp later(%SdmapSdk.Link{} = link) do
+    beside = if Concurrent.later(link) == "asynchronous", do: ["asynchronous"], else: []
+
+    case beside ++ SdmapReach.Words.received(link) do
+      [] -> nil
+      words -> Enum.join(words, ", ")
+    end
+  end
+
   defp later(_contract), do: nil
 
   defp received?({_name, _tech, _shape, _dir, _data, id}, behind),
@@ -1250,7 +1259,8 @@ defmodule SdmapWebmap.Activity do
               Map.put(activity, "effects", list_json({direct, direct, unsure}, env, false))
           end
 
-        activity = with_aspects(activity, method, env, places)
+        activity =
+          activity |> with_aspects(method, env, places) |> with_sent(method, placement, env)
 
         case env |> Map.get(:offered, %{}) |> Map.get(method.id, []) do
           [] ->
@@ -1267,7 +1277,7 @@ defmodule SdmapWebmap.Activity do
   end
 
   # The cross-cutting behaviour (see `SdmapWebmap.Activity.Aspects`) as `aspects`.
-  defp with_aspects(activity, method, env, {requests, objects, at_steps}) do
+  defp with_aspects(activity, method, env, {requests, objects, at_steps, accesses}) do
     case Map.get(env, :aspects) do
       %{methods: m, contracts: c} = index
       when map_size(m) > 0 or map_size(c) > 0 or map_size(index.leaving) > 0 or
@@ -1279,13 +1289,40 @@ defmodule SdmapWebmap.Activity do
 
         activity
         |> marked(calls)
-        |> with_steps(calls, requests, Map.put(env, :caller, method))
+        |> with_steps(calls, requests, accesses, Map.put(env, :caller, method))
         |> with_place({own, also}, env)
 
       _ ->
         activity
     end
   end
+
+  # What the framework sends once the method is over: steps behind the whole activity.
+  defp with_sent(activity, _method, %{returned: r, ended: []}, _env) when r == %{}, do: activity
+
+  defp with_sent(activity, method, %{returned: returned, ended: ended}, env) do
+    nodes = activity["nodes"]
+    flow = SdmapReach.Flow.read(method.attributes["control_flow"])
+
+    steps =
+      for link <- Enum.uniq(ended ++ Enum.concat(Map.values(returned))),
+          {_nodes, condition} = SdmapReach.Flow.use(flow, link, method),
+          request <- requests(request(nil, [link], env)) do
+        json = shape_json(request, [], [], env)
+        if condition == :always, do: json, else: json ++ [SdmapReach.Flow.text(condition)]
+      end
+
+    aspects = Map.get(activity, "aspects", %{"own" => [nil], "nodes" => []})
+    behind = Enum.to_list(length(nodes)..(length(nodes) + length(steps) - 1)//1)
+
+    %{activity | "nodes" => nodes ++ steps}
+    |> Map.put("aspects", %{aspects | "own" => aspects["own"] ++ behind})
+  end
+
+  defp requests({:dispatch, _line, _label, branches}),
+    do: Enum.map(branches, fn {_class, request, _object} -> request end)
+
+  defp requests(request), do: [request]
 
   # What stands round the whole activity.
   defp with_place(activity, {[:place], nil}, _env), do: activity
@@ -1311,9 +1348,9 @@ defmodule SdmapWebmap.Activity do
 
   # What runs at the calls: a step for each, behind the nodes of the activity.
   # The call then keeps what the method itself does.
-  defp with_steps(activity, [], _requests, _env), do: activity
+  defp with_steps(activity, [], _requests, _accesses, _env), do: activity
 
-  defp with_steps(activity, calls, requests, env) do
+  defp with_steps(activity, calls, requests, accesses, env) do
     nodes = activity["nodes"]
     kinds = nodes |> Enum.map(&hd/1) |> List.to_tuple()
 
@@ -1330,8 +1367,8 @@ defmodule SdmapWebmap.Activity do
       for {node, i} <- Enum.with_index(nodes) do
         case texts[i] do
           nil -> node
-          {nil, runs} -> alone(node, runs, env)
-          {text, runs} -> alone(node, runs, env) ++ [text]
+          {nil, runs} -> alone(node, runs, accesses[i], env)
+          {text, runs} -> alone(node, runs, accesses[i], env) ++ [text]
         end
       end
 
@@ -1354,10 +1391,10 @@ defmodule SdmapWebmap.Activity do
 
   defp text_at(_kind, also, json, acc), do: {json, acc, also}
 
-  defp alone(node, {nil, _runs}, _env), do: node
+  defp alone(node, {nil, _runs}, _access, _env), do: node
 
-  defp alone(node, {callee, runs}, env) do
-    effects = callee |> called_effects(env) |> at(runs)
+  defp alone(node, {callee, runs}, access, env) do
+    effects = callee |> called_effects(env) |> both(access || @none) |> at(runs)
     List.update_at(node, 6, &List.replace_at(&1, 1, action_effects_json(effects, env)))
   end
 
@@ -1376,7 +1413,13 @@ defmodule SdmapWebmap.Activity do
   @spec row_effects(term(), SdmapSdk.Aspect.Index.runs(), map()) :: list()
   def row_effects(key, runs, env) do
     effects = if is_binary(key), do: called_effects(key, env), else: found(key, env)
-    {parts, unsure, joins} = effects |> at(runs) |> in_order(env)
+    effects |> at(runs) |> beside(env)
+  end
+
+  @doc "`effects`, such as of `accesses/2`, beside a row as `row_effects/3` gives them."
+  @spec beside(tuple(), map()) :: list()
+  def beside(effects, env) do
+    {parts, unsure, joins} = in_order(effects, env)
     first = Enum.map(parts, fn {set, deep} -> {Places.first(set, @max_effects), deep} end)
 
     first =
@@ -1541,13 +1584,19 @@ defmodule SdmapWebmap.Activity do
 
   defp activity(raw_nodes, flow, attributes, env, own, placement) do
     at_steps = at_steps(env)
+    accesses = accesses(placement, env)
 
     classified =
       raw_nodes
       |> Enum.with_index()
       |> Map.new(fn {n, i} ->
         env = if is_map_key(at_steps, i), do: Map.put(env, :framed, true), else: env
-        {i, n |> place_node(i, placement, env, own) |> framed_step(n, env)}
+
+        {i,
+         n
+         |> place_node(i, placement, env, own)
+         |> framed_step(n, env)
+         |> accessing(n, accesses[i], env)}
       end)
       |> mechanics(attributes)
       |> returned_values(raw_nodes, attributes)
@@ -1574,11 +1623,13 @@ defmodule SdmapWebmap.Activity do
 
     {nodes, edges} = own_ends(nodes, edges)
     {nodes, edges, flow} = behind(nodes, edges, flow, placement.behind, env)
+    several = dispatched(nodes, accesses)
     {nodes, edges, flow, objects} = branch(nodes, edges, flow)
+    accesses = at_branches(accesses, several, edges)
     graph = %{nodes: nodes, edges: edges, ins: ins, outs: %{}, attached: %{}}
     original = graph
     graph = graph |> detach() |> Parallel.draw(flow, asynchronous(raw_nodes, placement, env))
-    graph = Enum.reduce(at_steps, graph, fn {i, _step}, graph -> apart(graph, i) end)
+    graph = Enum.reduce(Map.keys(at_steps) ++ Map.keys(accesses), graph, &apart(&2, &1))
     {graph, rep} = joined(graph, Map.get(flow, "regions", []))
     kept = graph.nodes |> Map.keys() |> Enum.sort()
     index = kept |> Enum.with_index() |> Map.new()
@@ -1613,7 +1664,19 @@ defmodule SdmapWebmap.Activity do
           end)
       end
 
-    {activity, helpers(kept, graph), {requests, objects, at_steps}}
+    accesses = accesses |> Map.take(kept) |> Map.new(fn {i, effects} -> {index[i], effects} end)
+    {activity, helpers(kept, graph), {requests, objects, at_steps, accesses}}
+  end
+
+  defp dispatched(nodes, accesses),
+    do: for({i, {:dispatch, _, _, _}} <- nodes, is_map_key(accesses, i), do: i)
+
+  # What a dispatched call reads and writes is at each of its branches.
+  defp at_branches(accesses, [], _edges), do: accesses
+
+  defp at_branches(accesses, several, edges) do
+    {split, others} = Map.split(accesses, several)
+    for {i, t, _guard} <- edges, is_map_key(split, i), into: others, do: {t, split[i]}
   end
 
   defp at_steps(%{aspects: %{} = index, caller: caller}), do: Aspects.at_steps(index, caller.id)
@@ -1657,6 +1720,70 @@ defmodule SdmapWebmap.Activity do
 
   def step_label(_node, _env), do: nil
 
+  @doc """
+  The data that the method `env.caller` itself reads and writes, by the node that does
+  it (see `SdmapUml.Requests`), as effects; under `nil` what no node is known for.
+  """
+  @spec accesses(SdmapUml.Requests.placement(), map()) :: %{
+          (non_neg_integer() | nil) => tuple()
+        }
+  def accesses(%{accesses: links}, _env) when links == %{}, do: %{}
+
+  def accesses(%{accesses: links}, env) do
+    {direct, _all, {possible, _conditional}} = leaving(env.caller, env)
+
+    known =
+      direct
+      |> Places.to_list()
+      |> Enum.group_by(fn i ->
+        case elem(env.effects.all, i) do
+          {:joined, {_name, _tech, _shape, dir, _data, id}, _roots} -> {dir, id}
+          {_name, _tech, _shape, dir, _data, id} -> {dir, id}
+        end
+      end)
+
+    for {node, links} <- links,
+        places = Enum.flat_map(links, &Map.get(known, {direction(&1), &1.to}, [])),
+        places != [],
+        into: %{} do
+      places = places |> Enum.uniq() |> Places.new()
+      {node, {places, places, {Places.intersection(places, possible), []}}}
+    end
+  end
+
+  @doc "`effects`, such as of `accesses/2`, in code that only possibly runs."
+  @spec possibly(tuple()) :: tuple()
+  def possibly(effects), do: at(effects, :possible)
+
+  defp direction(%{type: "reads"}), do: "in"
+  defp direction(_link), do: "out"
+
+  # A step at which the method itself reads or writes data has that as its effect.
+  defp accessing(node, _n, nil, _env), do: node
+
+  defp accessing({:fold, line, names, reaches, steps, prepared}, _n, effects, _env)
+       when steps != [] do
+    {last, others} = List.pop_at(steps, -1)
+    steps = others ++ [put_elem(last, 2, both(elem(last, 2), effects))]
+    {:fold, line, names, reaches, steps, prepared}
+  end
+
+  defp accessing({:lambda, line, helper, own, ends}, _n, effects, _env),
+    do: {:lambda, line, helper, both(own, effects), ends}
+
+  defp accessing(node, _n, effects, _env) when elem(node, 0) in [:action, :request],
+    do: put_elem(node, 4, both(elem(node, 4), effects))
+
+  # Whichever of several methods runs, it does that.
+  defp accessing({:dispatch, line, label, branches}, n, effects, env) do
+    branches =
+      for {guard, node, runs} <- branches, do: {guard, accessing(node, n, effects, env), runs}
+
+    {:dispatch, line, label, branches}
+  end
+
+  defp accessing(_node, n, effects, env), do: fold(line(n), step_label(n, env), [], nil, effects)
+
   # The calls that a framework runs beside the method, and those that make a
   # request whose answer the method does not wait for.
   defp asynchronous(nodes, placement, env) do
@@ -1682,7 +1809,7 @@ defmodule SdmapWebmap.Activity do
   # `SdmapUml.Requests`).
   defp placement(method, env) do
     case Map.get(env, :requests) do
-      nil -> %{calls: %{}, behind: %{}, joined: %{}, unplaced: []}
+      nil -> SdmapUml.Requests.nothing()
       index -> SdmapUml.Requests.place(method, index)
     end
   end
@@ -1812,8 +1939,8 @@ defmodule SdmapWebmap.Activity do
     mark =
       if Enum.all?(links, &SdmapReach.unsure?/1), do: SdmapUml.Aspects.mark(:possible), else: ""
 
-    request = fn {h, possible} ->
-      mark = if possible and mark == "", do: SdmapUml.Aspects.mark(:possible), else: mark
+    request = fn {h, possible, received} ->
+      mark = handler_mark(possible or mark != "", received)
 
       {:request, line, contract <> " → " <> handler_label(h, env) <> mark, env.numbers[h.id],
        effects}
@@ -1833,9 +1960,15 @@ defmodule SdmapWebmap.Activity do
 
       handlers ->
         {:dispatch, line, contract <> mark,
-         for({h, _} = handler <- handlers, do: {class_label(h, env), request.(handler), nil})}
+         for({h, _, _} = handler <- handlers, do: {class_label(h, env), request.(handler), nil})}
     end
   end
+
+  # When a handler gets the message, if not just as it is sent.
+  defp handler_mark(false, []), do: ""
+
+  defp handler_mark(possible, received),
+    do: SdmapUml.Aspects.mark(if(possible, do: :possible, else: :always), received)
 
   # The effects of a link to a contract.
   defp asked(%{to: to} = link, env) do
@@ -3876,6 +4009,16 @@ defmodule SdmapWebmap.Activity do
       outs,
       [ref(helper, env), action_effects_json(effects, env) | end_json(ends)]
     ]
+
+  # A call into a library that reads or writes data does nothing else.
+  defp calling_json(
+         {:apart, {:fold, line, [label], [], [{label, nil, effects, nil}], []}},
+         ins,
+         outs,
+         env
+       )
+       when effects != @none,
+       do: ["action", line, label, nil, ins, outs, [nil, action_effects_json(effects, env)]]
 
   defp calling_json({:apart, step}, ins, outs, env), do: calling_json(step, ins, outs, env)
 

@@ -158,7 +158,7 @@ defmodule SdmapUml.RequestsTest do
     link = Link.new("publishes", m.id, event.id, %{"lines" => [9], "nodes" => [1]})
     pkg = element("namespace", "app")
     placement = Requests.place(m, Requests.index([event, publish, m, pkg], [link]))
-    assert placement == %{calls: %{}, behind: %{1 => [link]}, joined: %{}, unplaced: []}
+    assert placement == %{Requests.nothing() | behind: %{1 => [link]}}
   end
 
   test "by nodes: a request stands behind the call that runs a function, once" do
@@ -175,7 +175,7 @@ defmodule SdmapUml.RequestsTest do
     for nodes <- [[0], [1], [0, 1]] do
       link = Link.new("publishes", m.id, event.id, %{"nodes" => nodes})
       placement = Requests.place(m, Requests.index([event, m], [link]))
-      assert placement == %{calls: %{}, behind: %{1 => [link]}, joined: %{}, unplaced: []}
+      assert placement == %{Requests.nothing() | behind: %{1 => [link]}}
     end
   end
 
@@ -214,8 +214,49 @@ defmodule SdmapUml.RequestsTest do
     ]
 
     index = Requests.index([client, joined, handler, other, m], links)
-    assert Requests.handlers([request], index) == [{handler, false}, {other, true}]
+    assert Requests.handlers([request], index) == [{handler, false, []}, {other, true, []}]
     assert Requests.handlers([request], Requests.index([client, m], [request])) == []
+  end
+
+  test "what the framework sends once a method is over is at no call of it" do
+    event = operation("spring-events", "app", "app.Shipped")
+
+    m =
+      method("app.Pay#pay()V", [
+        call("org.lib.Ids#next()V", 9),
+        %{"kind" => "return", "line" => 9}
+      ])
+
+    sent = &Link.new("publishes", m.id, event.id, Map.put(&1, "phase", "after_returning"))
+
+    [some, all] = links = [sent.(%{"lines" => [9]}), sent.(%{})]
+
+    failed =
+      Link.new("publishes", m.id, event.id, %{"phase" => "after_throwing", "runs" => "possible"})
+
+    assert Requests.place(m, Requests.index([event, m], [failed | links])) ==
+             %{Requests.nothing() | returned: %{1 => [some]}, ended: [failed, all]}
+  end
+
+  test "what the method itself reads and writes is at its call, but not at a copy that never runs" do
+    [orders, prices] = for name <- ~w(orders prices), do: element("dataset", "sql #{name}")
+    update = "org.lib.Jdbc#update()V"
+    nodes = [%{"kind" => "initial"}, call(update, 3), call(update, 4), call(update, 4)]
+    m = method("app.Pay#pay()V", nodes)
+
+    flow =
+      Map.put(
+        m.attributes["control_flow"],
+        "edges",
+        for({a, b} <- [{0, 1}, {1, 2}], do: %{"from" => a, "to" => b})
+      )
+
+    m = put_in(m.attributes["control_flow"], flow)
+
+    writes = Link.new("writes", m.id, orders.id, %{"nodes" => [2, 3]})
+    reads = Link.new("reads", m.id, prices.id, %{"lines" => [3]})
+    index = Requests.index([orders, prices, m], [writes, reads])
+    assert Requests.place(m, index).accesses == %{1 => [reads], 2 => [writes]}
   end
 
   property "the placement does not depend on the order of elements and links" do

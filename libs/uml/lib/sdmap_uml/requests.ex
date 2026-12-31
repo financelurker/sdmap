@@ -29,17 +29,27 @@ defmodule SdmapUml.Requests do
     4. Without any of these, the link stays unplaced: the diagram shows it on
        the method as a whole, as before.
 
+  What the framework sends once the method is over (`SdmapReach.Order.after_method/1`)
+  is no call of the method: it stands at the `return` that it goes with, or
+  behind the whole method.
+
+  A `reads` or `writes` link of the method itself stands at the call that does it,
+  as `SdmapReach.Order.uses/2` places it.
+
   The result depends only on the map, not on the order of its elements
   and links.
   """
 
-  alias SdmapSdk.{Element, Link}
+  alias SdmapReach.{Order, Words}
+  alias SdmapSdk.{ControlFlow, Element, Link}
 
   @placed ~w(requests publishes)
+  @accesses ~w(reads writes)
 
   @typedoc "What placing reads from the map (see `index/2`)."
   @type t :: %{
           links: %{String.t() => [Link.t()]},
+          accesses: %{String.t() => [Link.t()]},
           by_id: %{String.t() => Element.t()},
           by_key: %{String.t() => Element.t()},
           builders: SdmapUml.Prepare.builders(),
@@ -51,13 +61,18 @@ defmodule SdmapUml.Requests do
   The placement of a method's links: for each `call` node (by its index
   in the control flow) the links it makes, sorted; those that stand
   behind a step that does more than that; the nodes of a fluent
-  chain that join the call before them, each with that call's index; and
-  the links that no call makes.
+  chain that join the call before them, each with that call's index; what the
+  framework sends at a `return` and what it sends behind the whole method; the data
+  that the method itself reads and writes, by the node that does it (`nil`: no one
+  knows which); and the links that no call makes.
   """
   @type placement :: %{
           calls: %{non_neg_integer() => [Link.t()]},
           behind: %{non_neg_integer() => [Link.t()]},
           joined: %{non_neg_integer() => non_neg_integer()},
+          returned: %{non_neg_integer() => [Link.t()]},
+          ended: [Link.t()],
+          accesses: %{(non_neg_integer() | nil) => [Link.t()]},
           unplaced: [Link.t()]
         }
 
@@ -67,11 +82,8 @@ defmodule SdmapUml.Requests do
     sorted = Enum.sort_by(elements, & &1.id)
 
     %{
-      links:
-        links
-        |> Enum.filter(&(&1.type in @placed))
-        |> Enum.group_by(& &1.from)
-        |> Map.new(fn {id, ls} -> {id, Enum.sort_by(ls, &{&1.type, &1.to})} end),
+      links: by_method(links, @placed),
+      accesses: by_method(links, @accesses),
       by_id: Map.new(sorted, &{&1.id, &1}),
       by_key: for(e <- sorted, e.type in ["unit", "function"], into: %{}, do: {e.key, e}),
       builders: SdmapUml.Prepare.builders(elements),
@@ -80,15 +92,43 @@ defmodule SdmapUml.Requests do
     }
   end
 
-  @doc "Places the `requests` and `publishes` links of `method` at its calls."
+  defp by_method(links, types) do
+    links
+    |> Enum.filter(&(&1.type in types))
+    |> Enum.group_by(& &1.from)
+    |> Map.new(fn {id, ls} -> {id, in_order(ls)} end)
+  end
+
+  defp in_order(links), do: Enum.sort_by(links, &{&1.type, &1.to})
+
+  @doc "Where no link of a method is placed."
+  @spec nothing() :: placement()
+  def nothing do
+    %{
+      calls: %{},
+      behind: %{},
+      joined: %{},
+      returned: %{},
+      ended: [],
+      accesses: %{},
+      unplaced: []
+    }
+  end
+
+  @doc "Places the links of `method` to contracts and data at its calls."
   @spec place(Element.t(), t()) :: placement()
   def place(%Element{} = method, index) do
     links = Map.get(index.links, method.id, [])
+    accesses = Map.get(index.accesses, method.id, [])
     nodes = get_in(method.attributes, ["control_flow", "nodes"])
 
-    if links == [] or not is_list(nodes) do
-      %{calls: %{}, behind: %{}, joined: %{}, unplaced: links}
+    if (links == [] and accesses == []) or not is_list(nodes) do
+      %{nothing() | unplaced: links}
     else
+      {after_method, links} = Enum.split_with(links, &Order.after_method/1)
+      lines = Order.lines(method.attributes["control_flow"])
+      {ended, returned} = after_method |> at_uses(lines) |> Map.pop(nil, [])
+
       calls =
         for {%{"kind" => "call", "method" => key} = n, i} <- Enum.with_index(nodes),
             is_binary(key) and n["lambda"] != true,
@@ -110,30 +150,59 @@ defmodule SdmapUml.Requests do
       %{
         calls:
           Map.new(result, fn {i, ls} ->
-            {i, ls |> Enum.uniq() |> Enum.sort_by(&{&1.type, &1.to})}
+            {i, ls |> Enum.uniq() |> in_order()}
           end),
         behind: behind,
         joined: joined,
+        returned: returned,
+        ended: ended,
+        accesses: accesses |> at_uses(lines) |> reached(method.attributes["control_flow"]),
         unplaced: Enum.reject(links, &MapSet.member?(done, &1))
       }
     end
   end
 
+  # At which node each link is: the last call of a line, `nil` without any.
+  defp at_uses(links, lines) do
+    for l <- links,
+        node <- with([] <- Order.uses(lines, l), do: [[nil]]) |> Enum.map(&List.last/1),
+        uniq: true do
+      {node, l}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  # A copy of a step where the code never gets to (such as a `finally` behind a call that
+  # always throws) says nothing beside the others.
+  defp reached(accesses, _flow) when accesses == %{}, do: %{}
+
+  defp reached(accesses, flow) do
+    {dead, live} = Map.split(accesses, MapSet.to_list(ControlFlow.unreached(flow)))
+    there = for {_node, links} <- live, l <- links, into: MapSet.new(), do: l
+
+    for {node, links} <- dead,
+        [_ | _] = links <- [Enum.reject(links, &(&1 in there))],
+        into: live do
+      {node, links}
+    end
+  end
+
   @doc """
   The code that handles what `links` lead to (see `SdmapReach.offerers/2`),
-  each once, with whether it is only possible, sorted by that, then key
+  each once, with whether it is only possible and when it gets that
+  (`SdmapReach.Words.received/1`), sorted by whether it is only possible, then key
   and id.
   """
-  @spec handlers([Link.t()], t()) :: [{Element.t(), boolean()}]
+  @spec handlers([Link.t()], t()) :: [{Element.t(), boolean(), [String.t()]}]
   def handlers(links, index) do
     for l <- links,
         contract = index.by_id[l.to],
         contract != nil,
-        {_offer, code, possible} <- SdmapReach.offerers(contract, index.reach) do
-      {code, possible}
+        {offer, code, possible} <- SdmapReach.offerers(contract, index.reach) do
+      {code, possible, Words.received(offer)}
     end
-    |> Enum.sort_by(fn {code, possible} -> {possible, code.key, code.id} end)
-    |> Enum.uniq_by(fn {code, _} -> code.id end)
+    |> Enum.sort_by(fn {code, possible, _} -> {possible, code.key, code.id} end)
+    |> Enum.uniq_by(fn {code, _, _} -> code.id end)
   end
 
   @doc """
@@ -169,7 +238,7 @@ defmodule SdmapUml.Requests do
   defp by_nodes(_calls, [], _method, _index), do: {%{}, %{}}
 
   defp by_nodes(calls, links, method, index) do
-    runs = SdmapReach.Order.runs(method.attributes["control_flow"])
+    runs = Order.runs(method.attributes["control_flow"])
     running = MapSet.new(Map.values(runs))
     keys = Map.new(calls, fn {i, key, _line, _standard} -> {i, key} end)
 

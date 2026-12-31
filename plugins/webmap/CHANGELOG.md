@@ -12,8 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A sequence diagram shows what a method itself reads and writes, as a step of its own at
+  its place in the code. An activity shows it at the step that does it, no longer only at
+  the frame of the whole method.
+- What the framework sends once a method is over (an event that a listener returns, a
+  record for a dead letter topic) stands behind the other steps of a sequence and behind
+  the activity, with "if it fails" if only then. It was nowhere among the steps.
+- A step to a listener says when it runs, such as `(after commit)` or `(if #order.paid)`.
+  The list of what lies behind a contract names the condition too.
+
 ### Fixed
 
+- A message to a listener in the class that sends it is an arrow back to its own lifeline,
+  with its text. The arrow had no length and no text.
 - The data flow of a table no longer lists entries that use a generic service with the
   repository of another table.
 - A web map no longer stops at times in Chromium when one jumps to another element. What

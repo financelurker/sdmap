@@ -3228,15 +3228,17 @@ test.describe("shop data model", () => {
     const errors = await open(page, "shop");
     expect(await flyTo(page, await numberOf(page, "withOrders()"))).toBe(true);
     const badges = "#uml text.struct-badge";
-    for (let i = 0; i < 10 && (await page.locator(badges).count()) === 0; i++) await zoomIn(page, 1.3);
-    expect((await texts(page, badges)).sort()).toEqual(["◇ 1 table, 2 classes", "◇ 1 table, 2 classes", "◇ 2 tables, 1 class"]);
+    // The method reads both at one call, so each is at its frame and at that call.
+    for (let i = 0; i < 10 && (await page.locator(badges, { hasText: "2 tables" }).count()) < 2; i++) await zoomIn(page, 1.1);
+    expect((await texts(page, badges)).sort()).toEqual(
+      ["◇ 1 table, 2 classes", "◇ 1 table, 2 classes", "◇ 2 tables, 1 class", "◇ 2 tables, 1 class"]);
     // The text stays in the body of the shape.
     const inside = await page.locator(badges).evaluateAll((ts) => ts.map((t) => {
       const r = t.getBoundingClientRect(), y = (r.top + r.bottom) / 2;
       return [...document.querySelectorAll("#uml rect.struct-body")].map((b) => b.getBoundingClientRect())
         .some((b) => b.top < y && y < b.bottom && b.left <= r.left && r.right <= b.right);
     }));
-    expect(inside).toEqual([true, true, true]);
+    expect(inside).toEqual([true, true, true, true]);
     expect(errors).toEqual([]);
   });
 
@@ -3385,6 +3387,28 @@ test.describe("across-shop", () => {
     await expectClean(page, "a message to two listeners");
     expect(errors).toEqual([]);
   });
+
+  // What a method does itself and what the framework sends behind it are steps of its
+  // sequence and of its activity.
+  for (const mode of ["sequence", "activity"]) {
+    test("shows what a method writes, and what is sent if it fails, in the " + mode, async ({ page }) => {
+      const errors = await open(page, "across-shop");
+      await page.selectOption("#uml-flow-mode", mode);
+      expect(await flyTo(page, await numberOf(page, "Archive", "component"))).toBe(true);
+      const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"onArchive()\"))";
+      const step = mode === "sequence" ? " text.flow-prepare-text" : " text.act-text";
+      await zoomUntil(page, box, box + step, 4);
+      const all = async () => (await texts(page, box + " text")).join(" ").replace(/\. /g, ".");
+      for (let i = 0; i < 6 && !(await all()).includes("archive"); i++) await zoomIn(page, 2);
+      const said = await all();
+      for (const t of ["JdbcTemplate.update()", "archive", "if it fails", "across-ship: Dispatch.handle()", "across-stock-b: StoreApi.handle()"]) {
+        expect(said).toContain(t);
+      }
+      await shot(page, "across-shop", "own-" + mode);
+      await expectClean(page, "what a method writes and what follows it, " + mode);
+      expect(errors).toEqual([]);
+    });
+  }
 
   // The sequence goes on as the activity does: a request that either stock
   // map may answer is an alt with a ref into each, a message that the ship

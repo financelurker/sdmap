@@ -1160,12 +1160,16 @@ defmodule SdmapWebmap.Uml do
   # ["request", technology and contract with the messages it sends (and
   # "(possible)" for links that are only possible), the messages it
   # receives, [the shown methods that handle it, each as a call], and
-  # where one of them may not get it, which (`true`), unless the message
-  # says so, else `nil`; the numbers of its contracts if it has no handler;
+  # where one of them may not get it, unless the message says so, or gets it later or
+  # under a condition, the mark of each that says so, else `nil`; the numbers of its contracts if it has no handler;
   # whether it sends a message; and whether nothing comes back (see
   # `request_tail/5`)]. A
   # getter or setter of a class that no component represents (such as a
   # message) stays on the caller's lifeline.
+  #
+  # What the method itself reads or writes is ["access", what the step does, its
+  # effects] at the step that does it, with `true` behind them if the call before it is
+  # that step, such as of a service that works on the repository which the method gives it.
   #
   # Where a method goes on to what it intercepts (its step `proceed`), it
   # has ["proceed", [the first of the methods that run there, each as a
@@ -1192,6 +1196,7 @@ defmodule SdmapWebmap.Uml do
 
     env = %{
       ordered: ordered,
+      possible: possible_code(links, by_id),
       by_id: by_id,
       by_key:
         for(e <- Map.values(by_id), e.type in ["function", "unit"], into: %{}, do: {e.key, e}),
@@ -1213,9 +1218,11 @@ defmodule SdmapWebmap.Uml do
         for({c, b} <- beans, match?(%{type: "component"}, by_id[ids[b]]), into: %{}, do: {c, b})
     }
 
-    # A method that goes on, or with steps that something intercepts, may call
-    # no other method of the map.
-    froms = Enum.flat_map([ordered, requests.links, proceeds, at_steps], &Map.keys/1)
+    # A method that goes on, reads or writes data itself, or with steps that something
+    # intercepts, may call no other method of the map.
+    froms =
+      [ordered, requests.links, requests.accesses, proceeds, at_steps]
+      |> Enum.flat_map(&Map.keys/1)
 
     made =
       froms
@@ -1239,6 +1246,21 @@ defmodule SdmapWebmap.Uml do
 
     {Map.merge(plain, provided), on}
   end
+
+  # The generated methods, such as the body of a lambda, that a method only possibly
+  # runs, with that method.
+  defp possible_code(links, by_id) do
+    for %{type: "calls"} = l <- links,
+        SdmapReach.runs(l) == :possible,
+        synthetic?(by_id[l.to]),
+        into: MapSet.new(),
+        do: {l.from, l.to}
+  end
+
+  defp synthetic?(%{attributes: attributes}),
+    do: "synthetic" in Map.get(attributes, "access", [])
+
+  defp synthetic?(nil), do: false
 
   # The packages of the application, for the names it hides.
   defp roots(by_id) do
@@ -1278,10 +1300,13 @@ defmodule SdmapWebmap.Uml do
     flow = method.attributes["control_flow"] || %{}
     nodes = flow["nodes"] || []
 
+    placement = SdmapUml.Requests.place(method, env.requests)
+
     at = %{
       method: method,
       seen: seen,
-      placement: SdmapUml.Requests.place(method, env.requests),
+      placement: placement,
+      accesses: Activity.accesses(placement, %{env | caller: method}),
       proceeds: Order.proceeds(method.attributes),
       steps: Activity.Aspects.at_steps(env.aspects, id),
       concurrent: Concurrent.read(flow),
@@ -1292,7 +1317,8 @@ defmodule SdmapWebmap.Uml do
     steps =
       for {node, i} <- Enum.with_index(nodes),
           [key] <- [[if(node["kind"] in ["call", "create"], do: node["method"])]],
-          key != nil or is_map_key(at.steps, i) or is_map_key(at.placement.behind, i),
+          key != nil or is_map_key(at.steps, i) or is_map_key(at.placement.behind, i) or
+            is_map_key(at.placement.returned, i),
           do: step_calls(node, key, i, at, env)
 
     (steps ++ unplaced(id, Order.calls_and_creates(flow), env, seen))
@@ -1301,6 +1327,18 @@ defmodule SdmapWebmap.Uml do
     |> Enum.map(&elem(&1, 1))
     |> Concurrent.arrange(at.concurrent)
     |> in_frames(method)
+    |> Enum.concat(at_end(at, nodes))
+  end
+
+  # What the method does somewhere, and what the framework sends once it is over.
+  defp at_end(_at, []), do: []
+
+  defp at_end(%{placement: %{ended: ended}, accesses: accesses}, _nodes) do
+    {failed, sent} = Enum.split_with(ended, &(Order.after_method(&1) == "after_throwing"))
+
+    access(accesses[nil], nil, false) ++
+      request(sent) ++
+      if(failed == [], do: [], else: [{:frame, "opt", [{"if it fails", request(failed)}]}])
   end
 
   # A step for `Concurrent.arrange/2` with the calls at the node `i`, and
@@ -1308,7 +1346,8 @@ defmodule SdmapWebmap.Uml do
   defp step_calls(node, key, i, %{method: %{id: id} = method, seen: seen} = at, env) do
     calls = placed_calls(key, i, {{id, {node, i}}, seen}, at.placement, env)
     handed = Enum.flat_map(node["handed"] || [], &call_of(env.by_key[&1], {id, nil}, seen, env))
-    calls = at_step(at.steps[i], node, calls ++ handed) ++ proceed(i == at.proceeds, id)
+    access = access(at.accesses[i], node, calls != [])
+    calls = at_step(at.steps[i], node, calls ++ access ++ handed) ++ proceed(i == at.proceeds, id)
 
     starts? =
       Concurrent.starts?(at.concurrent, key) or async?(env.by_key[key], method, env) or
@@ -1411,7 +1450,9 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp placed_calls(key, i, caller, placement, env),
-    do: placed_call(key, i, caller, placement, env) ++ behind(placement.behind[i])
+    do:
+      placed_call(key, i, caller, placement, env) ++
+        request(placement.behind[i]) ++ request(placement.returned[i])
 
   defp placed_call(nil, _i, _caller, _placement, _env), do: []
   defp placed_call(_key, i, _caller, %{joined: joined}, _env) when is_map_key(joined, i), do: []
@@ -1434,8 +1475,12 @@ defmodule SdmapWebmap.Uml do
   defp unanswered?(%{calls: calls, behind: behind}, i),
     do: Enum.any?((calls[i] || []) ++ (behind[i] || []), &Concurrent.goes_on?/1)
 
-  defp behind(nil), do: []
-  defp behind(links), do: [{:request, links}]
+  defp request(links) when links in [nil, []], do: []
+  defp request(links), do: [{:request, links}]
+
+  # What the method itself reads or writes at `node`, by what it `calls?` there or alone.
+  defp access(nil, _node, _calls?), do: []
+  defp access(effects, node, calls?), do: [{:access, node, effects, calls?}]
 
   # The calls of a step with what intercepts it.
   defp at_step(step, _node, calls) when step in [nil, {[], []}], do: calls
@@ -1546,6 +1591,12 @@ defmodule SdmapWebmap.Uml do
   defp call_json({:prepare, prepared}, _env, _beans),
     do: [["prepare", SdmapUml.Prepare.label(prepared)]]
 
+  defp call_json({:access, node, effects, calls?}, env, _beans) do
+    text = (node && Activity.step_label(node, env)) || "data access"
+    effects = effects |> Activity.beside(env) |> with_structures(env)
+    [["access", text, effects] ++ if(calls?, do: [true], else: [])]
+  end
+
   defp call_json({:request, links}, env, beans) do
     unsure? = Enum.all?(links, &SdmapReach.unsure?/1)
     contracts = for l <- links, c = env.by_id[l.to], c != nil, uniq: true, do: c
@@ -1554,13 +1605,13 @@ defmodule SdmapWebmap.Uml do
     received = Enum.flat_map(contracts, &(get_in(env.messages, [&1.id, :out]) || []))
 
     handlers =
-      for {h, possible} <- SdmapUml.Requests.handlers(links, env.requests),
+      for {h, possible, received} <- SdmapUml.Requests.handlers(links, env.requests),
           id = shown(h.id, env),
           c <- call_json(id, env, beans),
           uniq: true,
-          do: {c, possible}
+          do: {c, received_mark(possible and not unsure?, received)}
 
-    possible = Enum.map(handlers, &elem(&1, 1))
+    marks = Enum.map(handlers, &elem(&1, 1))
     handlers = Enum.map(handlers, &elem(&1, 0))
 
     [
@@ -1573,7 +1624,7 @@ defmodule SdmapWebmap.Uml do
       ] ++
         request_tail(
           handlers,
-          if(true in possible and not unsure?, do: possible),
+          if(Enum.any?(marks, &(&1 != "")), do: marks),
           contracts,
           Enum.all?(links, &one_way?(&1, env)),
           env.numbers
@@ -1592,6 +1643,11 @@ defmodule SdmapWebmap.Uml do
     class = class_number(env.by_id[to], env.numbers) || env.numbers[to]
     [with_bean([env.numbers[to], class], class, beans)]
   end
+
+  defp received_mark(false, []), do: ""
+
+  defp received_mark(possible, received),
+    do: SdmapUml.Aspects.mark(if(possible, do: :possible, else: :always), received)
 
   # The method that the page shows for one: for a lambda, the method around it.
   defp shown(id, env) do
@@ -1697,8 +1753,11 @@ defmodule SdmapWebmap.Uml do
   end
 
   # The effects beside a row, with their structures by number.
-  defp row_effects(key, runs, env) do
-    for effect <- Activity.row_effects(key, runs, env) do
+  defp row_effects(key, runs, env),
+    do: key |> Activity.row_effects(runs, env) |> with_structures(env)
+
+  defp with_structures(effects, env) do
+    for effect <- effects do
       case effect do
         [_, _, _, _, _, {:structure, key} | _] ->
           List.replace_at(effect, 5, env.structures[key])
@@ -1794,8 +1853,9 @@ defmodule SdmapWebmap.Uml do
   # `site` is the id of the calling method and the node of its control flow
   # that makes the call with its index, or nil.
   defp visible_call({id, node}, to, target, env, seen) do
-    if "synthetic" in Map.get(target.attributes, "access", []) do
-      method_calls(to, env, [to | seen])
+    if synthetic?(target) do
+      calls = method_calls(to, env, [to | seen])
+      if MapSet.member?(env.possible, {id, to}), do: Enum.map(calls, &possibly/1), else: calls
     else
       case Map.get(env.dispatches, {id, to}) do
         :unused -> unused_call(to, target, env.by_id[id])
@@ -1803,6 +1863,21 @@ defmodule SdmapWebmap.Uml do
       end
     end
   end
+
+  # What a step does in code that only possibly runs is only possible.
+  defp possibly({:access, node, effects, calls?}),
+    do: {:access, node, Activity.possibly(effects), calls?}
+
+  defp possibly({:request, links}),
+    do: {:request, Enum.map(links, &put_in(&1.attributes["runs"], "possible"))}
+
+  defp possibly({:frame, name, parts}),
+    do: {:frame, name, for({text, calls} <- parts, do: {text, Enum.map(calls, &possibly/1)})}
+
+  defp possibly({:at_step, step, node, calls}),
+    do: {:at_step, step, node, Enum.map(calls, &possibly/1)}
+
+  defp possibly(call), do: call
 
   # A helper of the same class that does nothing has no step.
   defp unused_call(_to, %{parent: class}, %{parent: class}), do: []

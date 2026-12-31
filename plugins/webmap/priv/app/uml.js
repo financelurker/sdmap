@@ -324,6 +324,8 @@
         if (to.length === 1) {
           nd.cross = to[0];
           nd[2] = text + " → " + crossLabel(to[0]);
+        } else if (behindAll(a, i)) {
+          eachBehind(a, i, text, to);
         } else if (messageNode(nd)) {
           fanOut(a, i, text, to);
         } else {
@@ -336,6 +338,21 @@
   // Whether an action sends a message rather than calling an operation.
   function messageNode(nd) {
     return ((nd[6] && nd[6][1]) || []).some(function (e) { return Array.isArray(e) && !(e[4] & 1) && e[2] === "channel"; });
+  }
+
+  // Whether node i is what the framework sends behind the whole activity.
+  function behindAll(a, i) { return !!a.aspects && (a.aspects.own || []).indexOf(i) >= 0; }
+
+  // Such a node, sent to several, becomes a step for each.
+  function eachBehind(a, i, text, to) {
+    var nd = a.nodes[i], own = a.aspects.own;
+    var steps = to.map(function (c, k) {
+      var step = k ? nd.slice() : nd;
+      step[2] = text + " → " + crossLabel(c);
+      step.cross = c;
+      return k ? a.nodes.push(step) - 1 : i;
+    });
+    a.aspects.own = own.slice(0, own.indexOf(i)).concat(steps, own.slice(own.indexOf(i) + 1));
   }
 
   // Node i, a request to several handlers, becomes a decision with a call
@@ -1258,6 +1275,8 @@
   // Columns of a lifeline's name at most, and of a lifeline at least.
   var FLOW_NAME_COLS = 24;
   var FLOW_MIN_COLS = 12;
+  // A lane in which the method itself does something has room for the name of a class.
+  var FLOW_STEP_COLS = 18;
   // Columns at least of the lanes from the flow's own to the last, together,
   // where something intercepts a call.
   var FLOW_REF_COLS = 48;
@@ -1408,8 +1427,10 @@
       else walk(list, method, run);
     }
     function walk(list, method, run) {
-      for (var i = 0; i < list.length && !more; i++) {
+      for (var i = 0, since, next; i < list.length && !more; i++) {
         var c = list[i];
+        since = next;
+        next = steps.length;
         // A dispatched call: an alt fragment, a row that names the called
         // method (and says so if the map has no method it may reach),
         // then a ref per method it may reach, on the lane of its bean (or
@@ -1473,13 +1494,21 @@
         if (c[0] === "note") { push({ kind: "note", to: own, text: c[1] }); continue; }
         // Calls that only prepare a message: one step on the caller's lane.
         if (c[0] === "prepare") { push({ kind: "prepare", to: own, text: c[1] }); continue; }
+        // What the method itself reads or writes: a step on its lane, or beside the
+        // call before it that does it, if that has a step.
+        if (c[0] === "access") {
+          var does = c[3] && steps.slice(since).reverse().find(function (st) { return st.kind === "ref"; });
+          if (does) does.effects = bothEffects(c[2], does.effects);
+          else push({ kind: "prepare", to: own, text: c[1], effects: c[2] });
+          continue;
+        }
         // A request (see SdmapWebmap.Uml): a message to the lane of its
         // handler, a ref to the handler's flow and the reply back, if any
         // comes; with several handlers, an alt fragment with a ref for each,
         // or a par of a message that several may take; with none in the
         // map, a note that says so.
         if (c[0] === "request") {
-          var hs = c[3], may = function (k) { return c[4] && c[4][k] ? " (possible)" : ""; };
+          var hs = c[3], may = function (k) { return c[4] && c[4][k] || ""; };
           if (!hs.length) {
             var to = crossOf(here, c[5] || []);
             if (to) crossSteps(c[1], c[2], to, c[6], null, c[7]);
@@ -1712,6 +1741,13 @@
   // How many characters of a name fit in a lifeline's head.
   function headCols(lw) { return Math.floor((lw - 4 * metrics.padding) / metrics.char_width); }
 
+  // How many characters of a step of the method itself fit in its lane.
+  function stepCols(lw) { return Math.floor((lw - 2 * metrics.padding) / metrics.char_width) - 2; }
+
+  function stepWidth(lines) {
+    return (lines.reduce(function (n, l) { return Math.max(n, l.length); }, 0) + 2) * metrics.char_width + 2 * metrics.padding;
+  }
+
   // Sizes of a flow, in units of the layout's text: lane width, rows,
   // sections and the whole. Made once for a flow.
   function flowSize(m) {
@@ -1725,6 +1761,7 @@
     m.lanes.forEach(function (l) { cols = Math.max(cols, Math.min(FLOW_NAME_COLS, m.names[l].length + 2)); });
     // Room for the names of what intercepts the calls.
     if (m.steps.some(function (st) { return st.aspect || st.also; })) cols = Math.max(cols, Math.ceil(FLOW_REF_COLS / m.lanes.length));
+    if (m.steps.some(function (st) { return st.kind === "prepare"; })) cols = Math.max(cols, FLOW_STEP_COLS);
     var lw = cols * cw + 2 * p;
     var sections = Math.max(1, Math.ceil(m.steps.length / FLOW_SECTION));
     var title = sections > 1 ? lh : 0;
@@ -1739,6 +1776,7 @@
     var refLines = 1, effectW = 0;
     m.steps.forEach(function (st) {
       if (st.kind === "ref") refLines = Math.max(refLines, wrap(refLabel(st, m.lanes[0], m.names), refCols(laneW, st.outer ? 0 : lw)).length);
+      if (st.kind === "prepare") refLines = Math.max(refLines, wrap(st.text, stepCols(lw)).length);
     });
     var row = (refLines + 1) * lh;
     var marks = m.steps.map(function (st) {
@@ -1869,22 +1907,32 @@
           // A request goes to its handler's lane; its reply comes back
           // dashed. An open arrow says that nothing comes back.
           var reply = st.kind === "reply", req = pickOf(here, st.method || owner, st.method ? "jump" : null);
-          var x1 = reply ? xb : xa, x2 = reply ? xa : xb;
-          D.poly("line", g, [x1, y, x2, y], { "class": "flow-hit" }).__pick = req;
-          D.poly("line", g, [x1, y, x2 + (reply ? 2 : -2), y], { "class": (reply ? "flow-reply" : "flow-request") + mark(req), "marker-end": st.open ? "url(#m-flow-open)" : "url(#m-flow)" }).__pick = req;
-          if (showText && st.text) D.text({ x: (xa + xb) / 2, y: y - p / 2, "class": "line " + (reply ? "flow-text" : "flow-request-text"), "text-anchor": "middle" }, g,
-            st.text, Math.floor((Math.abs(xb - xa) - 2 * p) / cw)).__pick = req;
+          var x1 = reply ? xb : xa, x2 = reply ? xa : xb, over = Math.floor((Math.abs(xb - xa) - 2 * p) / cw), mid = (xa + xb) / 2;
+          var pts = [x1, y, x2 + (reply ? 2 : -2), y];
+          if (xa === xb) {
+            // To the lane it comes from: out and back, with the text across the lanes.
+            pts = [x1, y, x1 + z.lw / 4, y, x1 + z.lw / 4, y + lh * 0.7, x1 + 2, y + lh * 0.7];
+            over = Math.floor((z.laneW - 2 * p) / cw);
+            var tw = Math.min(over, (st.text || "").length) * cw / 2 + p;
+            mid = Math.min(xb, ox + z.laneW - tw);
+          }
+          var kind = xa === xb ? "path" : "line";
+          if (xa === xb) pts = [pts];
+          D.poly(kind, g, pts, { "class": "flow-hit" }).__pick = req;
+          D.poly(kind, g, pts, { "class": (reply ? "flow-reply" : "flow-request") + mark(req), "marker-end": st.open ? "url(#m-flow-open)" : "url(#m-flow)" }).__pick = req;
+          if (showText && st.text) D.text({ x: mid, y: y - p / 2, "class": "line " + (reply ? "flow-text" : "flow-request-text"), "text-anchor": "middle" }, g,
+            st.text, over).__pick = req;
         } else if (st.kind === "note") {
           var ncols = Math.min(st.text.length + 2, Math.floor((z.laneW - z.lw - 2 * p) / cw));
           var nw = ncols * cw + 2 * p;
           if (st.text) D.rect(g, xb - z.lw / 2 + p, y - lh / 2, nw, lh, { rx: p, "class": "flow-note" });
           if (showText && st.text) D.text({ x: xb - z.lw / 2 + 2 * p, y: y + f / 2 - 3, "class": "line flow-note-text" }, g, st.text, ncols);
         } else if (st.kind === "prepare") {
-          var pcols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
-          var pw = pcols * cw + 2 * p;
-          D.rect(g, xb - pw / 2, y - lh / 2, pw, lh, { rx: p, "class": "flow-prepare" });
-          if (showText) D.text({ x: xb, y: y + f / 2 - 3, "class": "line flow-prepare-text", "text-anchor": "middle" }, g,
-            st.text, pcols);
+          var plines = wrap(st.text, stepCols(z.lw)), ph = plines.length * lh, pw = stepWidth(plines);
+          D.rect(g, xb - pw / 2, y - ph / 2, pw, ph, { rx: p, "class": "flow-prepare" });
+          if (showText) plines.forEach(function (l, q) {
+            D.text({ x: xb, y: y - ph / 2 + (q + 0.5) * lh + f / 2 - 3, "class": "line flow-prepare-text", "text-anchor": "middle" }, g, l, l.length);
+          });
         } else if (st.kind === "get" || st.kind === "set") {
           var cols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
           var w = cols * cw + 2 * p;
@@ -1911,6 +1959,11 @@
   function rowEffects(st, marks, g, ox, y, z, showText, unit, key) {
     var lh = metrics.line_height, f = metrics.font_size, p = metrics.padding;
     var x = ox + z.effectX, edge = ox + z.laneW - p / 2, half = marks.h / 2 - p;
+    if (st.kind === "prepare") {
+      var lines = wrap(st.text, stepCols(z.lw));
+      edge = ox + 1.5 * z.lw + stepWidth(lines) / 2;
+      half = lines.length * lh / 2;
+    }
     marks.effects.forEach(function (t) {
       var o = { x: x, y: y - marks.high / 2 + t.y, w: t.w, h: t.h, text: t.text, input: false }, e = t.text.effect;
       if (!e) {
@@ -2753,6 +2806,14 @@
   // (deep & 2) says so. At most
   // EFFECTS_PER_SIDE on each side, then "+ n more".
   var EFFECTS_PER_SIDE = 4;
+
+  // Two lists of effects (see effectSides) as one, each effect once.
+  function bothEffects(a, b) {
+    var all = a.concat(b || []).filter(Array.isArray), seen = {}, size = 0;
+    [a, b || []].forEach(function (l) { l.forEach(function (e) { if (!Array.isArray(e)) size = Math.max(size, e); }); });
+    all = all.filter(function (e) { var k = [e[0], e[1], e[2], e[3], e[6]].join("\n"); return !seen[k] && (seen[k] = true); });
+    return size > all.length ? all.concat([size]) : all;
+  }
 
   // The effects of a node (as JSON, see effectSides).
   function effectsOf(nd) {
@@ -5110,8 +5171,8 @@
         D.text({ x: r.list ? x - w / 2 + 2 * p : x, y: y - (rows.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + (nd[8] && !r.cls ? " act-aspect-text" + aspectClass(nd[8]) : r.cls), "text-anchor": r.list ? "start" : "middle" }, g, r.text, ACTIVITY_COLS).__pick = pick;
       });
     }
-    // A call behaviour action has the rake.
-    if (kind === "action") {
+    // A call behaviour action has the rake, if there is something to call.
+    if (kind === "action" && (has(nd[3]) || has(nd[6] && nd[6][0]) || nd.cross)) {
       var rx = x + w / 2 - p, ry = y + h / 2 - p;
       D.curve(g, "M" + (rx - 6) + "," + ry + "v-4h8v4M" + (rx - 2) + "," + (ry - 4) + "v-4", [rx - 6, ry - 8, 8, 8], { "class": "act-rake" + (nd[8] ? aspectClass(nd[8]) : "") }).__pick = pick;
     }
@@ -7341,7 +7402,7 @@
       });
     }
     var by = function (t) { return typeof t.by === "string" ? t.by : searchIndex ? entryText(t.by) : ""; };
-    var when = function (t) { return t.later ? t.later.replace(/_/g, " ") : ""; };
+    var when = function (t) { return t.later || ""; };
     return (items.length ? lists.list({
       title: "Behind contracts", items: items,
       groups: [function (t) { return t.of; }, by],
