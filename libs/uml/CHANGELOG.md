@@ -91,6 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Placing the label of a line stops looking at a place once it cannot be better than
   the best so far, and so takes fewer steps where little room is left. The places are the same.
+- `SdmapUml.Effects.own/1` is now `SdmapReach.Effects.numbered/1`, and
+  `SdmapUml.Effects.reached/5` gives sets of effects as `t:SdmapReach.Places.t/0`.
 - Diagrams say "(possible)" of a link that the analyzer is not sure of, no longer
   "(heuristic)".
 - A use of a contract and the `leaves` of a sequence have `happens`: `:always`,

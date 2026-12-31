@@ -38,7 +38,17 @@ defmodule SdmapReach.Errors do
   intercepts the method may end the call before, or catch the error.
   """
 
-  alias SdmapReach.{CallTargets, Dispatch, Effects, Escapes, Interceptions, Origins, Returns}
+  alias SdmapReach.{
+    CallTargets,
+    Dispatch,
+    Effects,
+    Escapes,
+    Interceptions,
+    Origins,
+    Places,
+    Returns
+  }
+
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapSdk.Aspect.Index
 
@@ -152,22 +162,17 @@ defmodule SdmapReach.Errors do
       callbacks: alongside(links, by_id)
     }
 
-    %{by_method: all, entered: entered} =
-      Effects.reached(Enum.sort(own ++ handed ++ outside), links, by_id, follow)
+    %{own: own, all: named} = Effects.numbered(own ++ handed ++ outside)
+    %{by_method: all, entered: entered} = Effects.reached(own, links, by_id, follow)
 
     escapes = escapes(created, handed, elements, links, follow, by_id)
     out? = &(match?({:outside, _}, &1) or &2 in Map.fetch!(escapes, &1))
 
     reached = fn id ->
-      errors =
-        case {entered, all} do
-          {%{^id => %{^id => {errors, _possible}}}, _} -> errors
-          {%{^id => _}, _} -> []
-          {_, %{^id => {_direct, errors, _possible}}} -> errors
-          _ -> []
-        end
-
-      Enum.filter(errors, &out?.(&1, id))
+      for place <- id |> led_to(entered, all) |> Places.to_list(),
+          error = elem(named, place),
+          out?.(error, id),
+          do: error
     end
 
     anywhere =
@@ -178,6 +183,16 @@ defmodule SdmapReach.Errors do
           do: error
 
     {reached, anywhere}
+  end
+
+  # What a method may lead to; for entries alone, what it does for them.
+  defp led_to(id, entered, all) do
+    case {entered, all} do
+      {%{^id => %{^id => {errors, _unsure}}}, _} -> errors
+      {%{^id => _}, _} -> []
+      {_, %{^id => {_direct, errors, _unsure}}} -> errors
+      _ -> []
+    end
   end
 
   # The methods that each error of the map may come out of.

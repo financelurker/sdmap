@@ -3,6 +3,7 @@
 
 defmodule SdmapWebmap.Activity.AspectsTest do
   use ExUnit.Case, async: true
+  import SdmapWebmap.Facts, only: [places: 1]
 
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapUml.Interceptors
@@ -340,8 +341,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     effects = SdmapWebmap.Facts.effects(links, by_id)
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["order_log", "orders"]
-    assert effects.by_method[c.run.id] == {[1], [0, 1], {[], []}}
-    assert effects.by_method[bulk.id] == {[1], [1], {[], []}}
+    assert effects.by_method[c.run.id] == places({[1], [0, 1], {[], []}})
+    assert effects.by_method[bulk.id] == places({[1], [1], {[], []}})
   end
 
   test "a call has the effects of what it runs: of what intercepts it, and of the method", c do
@@ -373,16 +374,16 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
     # log is effect 0, orders effect 1.
     found = effects.([])
-    assert found.by_method[c.run.id] == {[1], [1], {[], []}}
+    assert found.by_method[c.run.id] == places({[1], [1], {[], []}})
 
     assert found.by_method[{c.run.id, for(e <- [c.run, c.operation], do: {e.id, :always})}] ==
-             {[1], [0, 1], {[], []}}
+             places({[1], [0, 1], {[], []}})
 
-    assert found.by_method[c.filter.id] == {[], [0, 1], {[], []}}
+    assert found.by_method[c.filter.id] == places({[], [0, 1], {[], []}})
     # A call within the class does not pass the proxy.
-    assert found.by_method[c.helper.id] == {[], [1], {[], []}}
+    assert found.by_method[c.helper.id] == places({[], [1], {[], []}})
 
-    assert effects.(proceeds: "never").by_method[c.filter.id] == {[], [0], {[], []}}
+    assert effects.(proceeds: "never").by_method[c.filter.id] == places({[], [0], {[], []}})
   end
 
   # `filter` runs round `run`: it writes to log on lines 3 and 9, reads
@@ -642,7 +643,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["orders", "orders_aud", "revinfo"]
     # Its own write and the audit of orders, then REVINFO through Envers.
-    assert effects.by_method[c.run.id] == {[0, 1], [0, 1, 2], {[], []}}
+    assert effects.by_method[c.run.id] == places({[0, 1], [0, 1, 2], {[], []}})
   end
 
   test "an effect says whether the code has it on every way, what runs with it too", c do
@@ -694,8 +695,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     effects = SdmapWebmap.Facts.effects(links, by_id)
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["log", "orders", "orders_aud"]
-    assert effects.by_method[run.id] == {[1, 2], [0, 1, 2], {[], [1, 2]}}
-    assert effects.by_method[c.filter.id] == {[], [0, 1, 2], {[], [1, 2]}}
+    assert effects.by_method[run.id] == places({[1, 2], [0, 1, 2], {[], [1, 2]}})
+    assert effects.by_method[c.filter.id] == places({[], [0, 1, 2], {[], [1, 2]}})
 
     env = %{
       by_id: by_id,
@@ -794,7 +795,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
            }
 
     # The advice is what the method does, too.
-    assert effects == {[], [0, 1], {[], []}}
+    assert effects == places({[], [0, 1], {[], []}})
   end
 
   test "without what intercepts them, the steps are joined as before", c do

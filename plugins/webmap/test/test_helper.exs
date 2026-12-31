@@ -16,6 +16,12 @@ defmodule SdmapWebmap.Facts do
   def aspects(links, by_id, object \\ fn _from, _to -> nil end),
     do: links |> SdmapUml.Interceptors.new(by_id, object) |> Activity.Aspects.index(links, by_id)
 
+  @doc "Lists of places as sets, wherever they stand in `term`."
+  def places(term) when is_tuple(term),
+    do: term |> Tuple.to_list() |> Enum.map(&places/1) |> List.to_tuple()
+
+  def places(list), do: SdmapReach.Places.new(list)
+
   def effects(links, by_id, implementations \\ %{}, reached \\ %{}, opts \\ []) do
     proceeds = Keyword.get(opts, :proceeds, %{})
     callbacks = SdmapUml.Aspects.callbacks(by_id, links)

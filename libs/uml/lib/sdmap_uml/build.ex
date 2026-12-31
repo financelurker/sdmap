@@ -116,6 +116,7 @@ defmodule SdmapUml.Build do
 
   alias SdmapReach.CallTargets
   alias SdmapReach.Effects, as: Reached
+  alias SdmapReach.Places
   alias SdmapSdk.ClassName
   alias SdmapUml.{Aspects, Edge, Effects, Interceptors, Member, Names, Node}
 
@@ -719,7 +720,7 @@ defmodule SdmapUml.Build do
       is_map_key(by_id, from) and is_map_key(by_id, to) and not api?(by_id[to]),
       do: {from, {by_id[from].parent, l.type, to}, l}
     )
-    |> Effects.own()
+    |> Reached.numbered()
   end
 
   # The messages each operation carries, as `data_type` elements of the
@@ -934,8 +935,7 @@ defmodule SdmapUml.Build do
 
     elsewhere = Map.get(full.effects.elsewhere, full.by_id[method].source, [])
 
-    for {i, happens} <- Reached.with_happens(all, unsure),
-        i not in elsewhere,
+    for {i, happens} <- all |> Places.difference(elsewhere) |> Reached.with_happens(unsure),
         do: {elem(full.effects.all, i), happens}
   end
 

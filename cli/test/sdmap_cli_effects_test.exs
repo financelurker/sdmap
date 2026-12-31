@@ -88,14 +88,15 @@ defmodule SdmapCliEffectsTest do
     index = Query.Index.new(elements, Query.Dispatched.mark(links, targets))
     facts = SdmapUml.Effects.facts(elements, links, by_id, targets)
     own = for {method, link} <- facts.leaving, do: {method, {link.type, link.to}, link}
-    [shared] = SdmapUml.Effects.reached(facts, links, by_id, [SdmapUml.Effects.own(own)])
+    [shared] = SdmapUml.Effects.reached(facts, links, by_id, [SdmapReach.Effects.numbered(own)])
     chains = SdmapWebmap.Lineage.flows(elements, links, targets)
 
     for name <- ["Orders", "Tags"] do
       id = fn type, key -> Enum.find(elements, &(&1.type == type and &1.key == key)).id end
       {go, table} = {id.("function", "x.#{name}Api#go()V"), id.("dataset", name)}
       {_, all, _} = shared.by_method[go]
-      assert Enum.map(all, &elem(shared.all, &1)) == [{"writes", table}]
+      places = SdmapReach.Places.to_list(all)
+      assert Enum.map(places, &elem(shared.all, &1)) == [{"writes", table}]
       assert asked(index, go) == [{"out", name, :always}]
 
       get = id.("operation", "GET /#{name}")

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Places`: sets of places in a list, in blocks with a bit for each place.
+- `SdmapReach.Effects.numbered/1` gives effects that are any terms their places.
 - `SdmapReach.Results` follows what methods return to their callers, to tell whether the code
   in a stream or a publisher runs. `SdmapReach.unused?/1` names the calls that do nothing,
   which no chain follows.
@@ -111,6 +113,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapReach.Effects` takes effects as places and gives sets of them as
+  `t:SdmapReach.Places.t/0` instead of sorted lists, which take less time and memory.
 - `SdmapReach.Errors` leaves out an error that a `catch` on the way stops
   (`SdmapReach.Escapes`), one that needs a library where a method leads to none, and those of
   constructors and lambdas. Before, each error that some code below a method created

@@ -8,7 +8,17 @@ defmodule SdmapReach.RepresentedTest do
   # repositories of Spring Data. Counts the calls of functions.
   use ExUnit.Case, async: false
 
-  alias SdmapReach.{CallTargets, Chains, Dispatch, Effects, Entries, Interceptions, Origins}
+  alias SdmapReach.{
+    CallTargets,
+    Chains,
+    Dispatch,
+    Effects,
+    Entries,
+    Interceptions,
+    Origins,
+    Places
+  }
+
   alias SdmapSdk.{Element, Link}
   alias SdmapTest.CallCount
 
@@ -189,6 +199,9 @@ defmodule SdmapReach.RepresentedTest do
       for {method, table} <- [{save.id, "orders"}, {"audit", "log"}],
           do: {method, table, Link.new("writes", method, table)}
 
+    # The log is effect 0, the orders effect 1.
+    %{own: own, all: {"log", "orders"}} = Effects.numbered(own)
+
     found =
       Effects.reached(own, links, index.by_id, %{
         implementations: Dispatch.implementations(elements, links),
@@ -198,8 +211,9 @@ defmodule SdmapReach.RepresentedTest do
         end
       })
 
-    assert found.by_method[update.id] == {[], ["log"], {["log"], []}}
-    assert found.by_method[save.id] == {["orders"], ["orders"], {[], []}}
+    [log, orders] = for place <- [0, 1], do: Places.new([place])
+    assert found.by_method[update.id] == {[], log, {log, []}}
+    assert found.by_method[save.id] == {orders, orders, {[], []}}
   end
 
   test "an entry that runs too much code to follow it is given back" do
