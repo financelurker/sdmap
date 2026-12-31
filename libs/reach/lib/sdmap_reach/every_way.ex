@@ -85,6 +85,20 @@ defmodule SdmapReach.EveryWay do
   end
 
   @doc """
+  The attributes of a link that possibly does what it says, also with the texts that a
+  caller gives (`given` of its `choices`).
+  """
+  @spec possible(map()) :: map()
+  def possible(attributes) do
+    attributes = Map.put(attributes, "runs", "possible")
+
+    if is_map_key(attributes, "choices"),
+      do:
+        Map.update!(attributes, "choices", fn all -> Enum.map(all, &Map.delete(&1, "given")) end),
+      else: attributes
+  end
+
+  @doc """
   The attributes `joined` of a link that stands for the `found` ones, as in
   `put_runs/3`, with `runs: possible` for each of its `operations` that they may
   leave out: the link surely happens, but this one is only possible there, or not

@@ -117,7 +117,7 @@ defmodule SdmapWebmap.Activity.Aspects do
           do: {{source, key}, {id, called_at(nodes, a["control_flow"]["nodes"])}}
 
     by_code =
-      for {method, entries} <- methods,
+      for {method, entries} when is_map_key(by_id, method) <- methods,
           %{link: %{from: code}} <- entries,
           reduce: %{},
           do: (acc -> Map.update(acc, code, [method], &[method | &1]))

@@ -83,6 +83,8 @@ defmodule SdmapUml do
           SdmapReach.CallTargets.t() | nil
         ) :: [sequence()]
   def sequences(elements, links, depth, targets \\ nil) when is_integer(depth) and depth > 0 do
+    targets = targets || SdmapReach.CallTargets.find(elements, links)
+    {targets, elements, links, _of} = SdmapReach.CallTargets.apart(targets, elements, links)
     by_id = Map.new(elements, &{&1.id, &1})
     calls = SdmapUml.Sequence.calls(links)
     crossings = SdmapUml.Sequence.crossings(elements, links)
@@ -119,8 +121,6 @@ defmodule SdmapUml do
   # one of several that answers a request only possibly. With the
   # contracts that code of the map takes on (`taken`).
   defp reached(elements, links, by_id, crossings, targets) do
-    targets = targets || SdmapReach.CallTargets.find(elements, links)
-
     facts = SdmapUml.Effects.facts(elements, links, by_id, targets)
 
     own =

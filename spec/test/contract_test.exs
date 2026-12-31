@@ -609,6 +609,11 @@ defmodule SdmapSpec.ContractTest do
       assert SdmapSpec.validate(:map, chosen.([made.([2])])) == :ok
       assert {:error, _} = SdmapSpec.validate(:map, chosen.([%{"node" => 1, "of" => 2}]))
 
+      given = %{"tests" => %{"parameter" => 0}, "in" => [%{"constant" => "1"}]}
+      told = &chosen.([Map.put(choice.(1, [0]), "given", &1)])
+      assert SdmapSpec.validate(:map, told.(given)) == :ok
+      assert {:error, _} = SdmapSpec.validate(:map, told.(Map.delete(given, "tests")))
+
       for {bad, message} <- [
             {[choice.(2, [0]), choice.(1, [0])], "must be sorted"},
             {[%{"node" => 3}], "must name nodes of the link"},

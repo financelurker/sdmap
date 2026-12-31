@@ -16,15 +16,16 @@ defmodule SdmapJavaFlow.Choices do
   @typedoc """
   A value at a place: its method and the place of the call there, the texts it
   gives (`own`), whether it has one of them each time (`one?`), the values that
-  each call further up passes for it (`groups`), by their keys, and the nodes of
-  the calls that make the texts there (`made_at`).
+  each call further up passes for it (`groups`), by their keys, and what tells
+  each text (`told_by`): the node of the call that makes it there, or the
+  constant that a caller gives for it.
   """
   @type value :: %{
           required(:place) => {SdmapSdk.Element.t(), Link.place()},
           required(:own) => [text],
           required(:one?) => boolean(),
           required(:groups) => [[key]],
-          required(:made_at) => %{text => non_neg_integer() | nil},
+          required(:told_by) => %{text => non_neg_integer() | map() | nil},
           optional(atom()) => term()
         }
   @typep key :: term()
@@ -93,9 +94,9 @@ defmodule SdmapJavaFlow.Choices do
       said
       |> Enum.map(&MapSet.difference(&1, always))
       |> Enum.with_index()
-      |> Enum.zip(Enum.flat_map(values, &makers/1))
+      |> Enum.zip(tellers(values))
       |> Enum.group_by(fn {{way, _}, _} -> way end, fn
-        {{_, number}, [node]} when node != nil -> {number, node}
+        {{_, number}, [by]} when by != nil -> {number, by}
         {{_, number}, _} -> number
       end)
 
@@ -107,9 +108,15 @@ defmodule SdmapJavaFlow.Choices do
       for {fact, numbers} <- some, do: {fact, choice.(numbers)}
   end
 
-  # For each text that a value counts as, the calls that make it, `nil` for unknown ones.
-  defp makers(%{one?: true} = value), do: Enum.map(value.own, &[value.made_at[&1]])
-  defp makers(value), do: [value.made_at |> Map.values() |> Enum.uniq()]
+  # For each text that a value counts as, what tells it, `nil` for unknown ones. A constant of
+  # a caller does not tell which of several values the call takes.
+  defp tellers([value]), do: told(value)
+
+  defp tellers(values),
+    do: for(value <- values, by <- told(value), do: Enum.reject(by, &is_map/1))
+
+  defp told(%{one?: true} = value), do: Enum.map(value.own, &[value.told_by[&1]])
+  defp told(value), do: [value.told_by |> Map.values() |> Enum.uniq()]
 
   defp digest(texts) do
     :sha256

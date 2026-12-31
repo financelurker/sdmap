@@ -759,6 +759,12 @@ defmodule SdmapCli.Growth.Apps do
                try { add(c); #{Enum.map_join(1..5, " ", fn _ -> "if (paid) add(c);" end)} c.commit(); }
                catch (SQLException e) { c.rollback(); throw e; }
              }
+             void drop(Connection c) throws SQLException { end(c, true); }
+             void keep(Connection c) throws SQLException { end(c, false); }
+             void end(Connection c, boolean drop) throws SQLException {
+               if (drop) Db.update(c, "delete from t#{i}"); else add(c);
+               #{if i > 1, do: "new Dao#{other(i)}().end(c, drop);"}
+             }
            }
            """}
         end

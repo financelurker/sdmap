@@ -397,6 +397,89 @@ defmodule SdmapWebmap.UmlTest do
     refute Enum.join(texts.(base.elements)) =~ ~s("gaps")
   end
 
+  test "an activity has at a call what the called method does for the constants it gets" do
+    base = input()
+    [b, c] = for name <- ~w(B C), do: Enum.find(base.elements, &(&1.key == "com.x." <> name))
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+
+    [removed, saved] =
+      for name <- ~w(removed saved) do
+        Element.new("dataset", "s", "sql s " <> name,
+          name: name,
+          parent: artifact.id,
+          attributes: %{"contract" => %{"technology" => "sql"}}
+        )
+      end
+
+    method = fn class, name, flow ->
+      Element.new("function", "s", "#{class.key}##{name}",
+        name: name,
+        parent: class.id,
+        attributes: %{"control_flow" => flow}
+      )
+    end
+
+    [remove, save] = for name <- ["remove()", "save()"], do: method.(c, name, in_a_row([]))
+    given = &%{"tests" => %{"parameter" => 0}, &1 => [%{"constant" => "0"}]}
+    call = &%{"kind" => "call", "method" => &1.key, "from" => [&2]}
+
+    # finish(b) { if (b) remove(); else save(); } drop() { finish(true); } ask(b) { finish(b); }
+    finish =
+      method.(b, "finish()", %{
+        "nodes" => [
+          %{"kind" => "initial"},
+          %{"kind" => "decision", "condition" => "b"},
+          call.(remove, nil),
+          call.(save, nil),
+          %{"kind" => "final"}
+        ],
+        "edges" => [
+          %{"from" => 0, "to" => 1},
+          %{"from" => 1, "to" => 2, "guard" => "true", "given" => given.("not_in")},
+          %{"from" => 1, "to" => 3, "guard" => "false", "given" => given.("in")},
+          %{"from" => 2, "to" => 4},
+          %{"from" => 3, "to" => 4}
+        ]
+      })
+
+    for {value, tables} <- [
+          {%{"constant" => "1"}, ["removed"]},
+          {%{"parameter" => 0}, ["removed", "saved"]}
+        ] do
+      a = Enum.find(base.elements, &(&1.key == "com.x.A"))
+      caller = method.(a, "caller()", in_a_row([%{"kind" => "initial"}, call.(finish, value)]))
+
+      links = [
+        Link.new("calls", caller.id, finish.id),
+        Link.new("calls", finish.id, remove.id),
+        Link.new("calls", finish.id, save.id),
+        Link.new("writes", remove.id, removed.id),
+        Link.new("writes", save.id, saved.id)
+      ]
+
+      elements = [caller, finish, remove, save, removed, saved | base.elements]
+
+      files =
+        files(%{
+          base
+          | elements: Enum.sort_by(elements, & &1.id),
+            links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
+        })
+
+      steps =
+        for {"uml/c/" <> _, content} <- files,
+            {"flows", [_, activities | _]} = call(content),
+            {_, %{"nodes" => nodes}} <- activities,
+            ["internal" | _] = step <- nodes,
+            text = inspect(step, limit: :infinity),
+            text =~ "B.finish()",
+            do: text
+
+      assert [step] = steps
+      assert for(t <- ~w(removed saved), step =~ t, do: t) == tables
+    end
+  end
+
   test "gives the page the Maven module of an artifact" do
     base = input()
     maven = %{"pom" => "app/pom.xml", "packaging" => "jar", "built" => true, "profiles" => []}

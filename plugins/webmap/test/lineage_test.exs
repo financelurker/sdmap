@@ -81,6 +81,62 @@ defmodule SdmapWebmap.LineageTest do
     for i <- items, do: {i.link, names[i.entry], for({id, _possible} <- i.chain, do: names[id])}
   end
 
+  test "an entry leads to what the constants that it gives decide" do
+    # drop() { finish(true); } keep() { finish(false); } finish(b) { if (b) remove(); else save(); }
+    [removed, saved] = for name <- ~w(removed saved), do: contract("dataset", name, "sql")
+    [post, delete] = for name <- ~w(POST DELETE), do: contract("operation", name, "http")
+    [remove, save] = for name <- ~w(remove save), do: method(name)
+
+    flow = fn nodes, edges ->
+      %{"nodes" => [%{"kind" => "initial"} | nodes] ++ [%{"kind" => "final"}], "edges" => edges}
+    end
+
+    given = &%{"tests" => %{"parameter" => 0}, &1 => [%{"constant" => "0"}]}
+    call = fn key, more -> Map.merge(%{"kind" => "call", "method" => key}, more) end
+
+    branches =
+      flow.([%{"kind" => "decision"}, call.("remove", %{}), call.("save", %{})], [
+        %{"from" => 0, "to" => 1},
+        %{"from" => 1, "to" => 2, "guard" => "true", "given" => given.("not_in")},
+        %{"from" => 1, "to" => 3, "guard" => "false", "given" => given.("in")},
+        %{"from" => 2, "to" => 4},
+        %{"from" => 3, "to" => 4}
+      ])
+
+    with_flow = &%{method(&1) | attributes: %{"control_flow" => &2}}
+    finish = with_flow.("finish", branches)
+
+    [drop, keep] =
+      for {name, value} <- [{"drop", "1"}, {"keep", "0"}] do
+        calls = [call.("finish", %{"from" => [%{"constant" => value}]})]
+        with_flow.(name, flow.(calls, for(i <- 1..2, do: %{"from" => i - 1, "to" => i})))
+      end
+
+    links = [
+      Link.new("exposes", drop.id, delete.id),
+      Link.new("exposes", keep.id, post.id),
+      Link.new("calls", drop.id, finish.id),
+      Link.new("calls", keep.id, finish.id),
+      Link.new("calls", finish.id, remove.id),
+      Link.new("calls", finish.id, save.id),
+      Link.new("writes", remove.id, removed.id),
+      Link.new("writes", save.id, saved.id)
+    ]
+
+    elements = [post, delete, removed, saved, remove, save, finish, drop, keep]
+    flows = flows(elements, links)
+
+    for {table, entry, caller, called} <- [
+          {removed, delete, drop, remove},
+          {saved, post, keep, save}
+        ] do
+      assert [item] = flows[table.id].produced
+      assert {item.entry, item.method} == {entry.id, called.id}
+      # The way names the methods, not what they do for a call.
+      assert Enum.map(item.chain, &elem(&1, 0)) -- [caller.id, finish.id, called.id] == []
+    end
+  end
+
   test "an entry whose link names its calls reaches only through them" do
     [build, clean] = Enum.map(["sdmap build", "sdmap clean"], &contract("operation", &1, "cli"))
     owners = contract("dataset", "owners", "sql")

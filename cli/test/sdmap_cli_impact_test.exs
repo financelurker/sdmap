@@ -7,6 +7,7 @@ defmodule SdmapCliImpactTest do
   import ExUnit.CaptureIO
 
   alias SdmapCli.Query.Impact
+  alias SdmapCore.Query.Dispatched
   alias SdmapSdk.{Element, Link}
 
   # An order flow: POST /orders and the Kafka topic cart.checked-out start
@@ -125,6 +126,45 @@ defmodule SdmapCliImpactTest do
     end
   end
 
+  test "a call does what the constants decide that it gives, in every output", context do
+    dir = Path.join(Path.dirname(context.config), "given")
+    File.mkdir_p!(dir)
+    jar = "../../plugins/jar/test/fixtures/jdbc-app/jdbc-app.jar"
+    File.cp!(Path.expand(jar, __DIR__), Path.join(dir, "app.jar"))
+    config = context.config |> File.read!() |> JSON.decode!()
+    config = %{config | "outputs" => [%{"type" => "webmap", "path" => "map"}]}
+    path = Path.join(dir, "sdmap.json")
+    File.write!(path, JSON.encode!(config))
+    {0, _, _} = run(["acquire", "--config", path])
+    {0, _, _} = run(["build", "--config", path])
+
+    only_sql = " (known only from SQL)"
+    [invoice, archive, account] = for t <- ~w(invoice archive.invoice account), do: t <> only_sql
+
+    for {method, effects} <- [
+          {"keep(J)V", ["write " <> invoice]},
+          {"drop(J)V", ["write " <> archive]},
+          # The caller of `ask` decides.
+          {"ask(JZ)V", ["write #{archive} (conditional)", "write #{invoice} (conditional)"]},
+          {"month()V",
+           ["read " <> invoice, "write " <> archive, "read purchase", "write " <> invoice]},
+          {"post(J)V", ["write " <> invoice, "write " <> account]}
+        ] do
+      entry = "io.sdmap.purchases.Closing#" <> method
+      {0, stdout, _} = run(["query", "impact", "function:" <> entry, "--config", path])
+      [_, found] = String.split(stdout, "## effects\n")
+      found = found |> String.replace("«sql» ", "") |> String.split("\n", trim: true)
+      assert found == Enum.map(effects, &("- " <> &1)), method
+
+      {0, sequence, _} = run(["diagram", "sequence", entry, "--config", path])
+      branches? = method == "ask(JZ)V"
+      assert sequence =~ "alt" == branches?, sequence
+
+      {0, chain, _} = run(["query", "chain", "function:" <> entry, "--config", path])
+      assert chain =~ "archive.invoice" == Enum.any?(effects, &(&1 =~ archive)), chain
+    end
+  end
+
   test "a call with one of two texts does what one of them says", context do
     dir = Path.join(Path.dirname(context.config), "choices")
     File.mkdir_p!(dir)
@@ -177,6 +217,7 @@ defmodule SdmapCliImpactTest do
       {0, _, _} = run(["acquire", "--config", path])
       {0, _, _} = run(["build", "--config", path])
       {:ok, _, built} = SdmapCore.build_map(path, SdmapCli.plugins(), cache: :only)
+      links = Dispatched.mark(built.links, built.call_targets)
 
       shown =
         for file <- Path.wildcard(Path.join(dir, "map/uml/e/*.js")),
@@ -187,8 +228,7 @@ defmodule SdmapCliImpactTest do
               flow["names"] |> Enum.at(entry) |> List.last()
             end
 
-          {:ok, impact} =
-            SdmapCore.Query.impact(built.elements, built.links, "dataset:" <> key, [])
+          {:ok, impact} = SdmapCore.Query.impact(built.elements, links, "dataset:" <> key, [])
 
           assert Enum.sort(Enum.uniq(entries)) ==
                    Enum.sort(for t <- impact.upstream.items, do: t.entry.name)

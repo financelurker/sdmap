@@ -14,11 +14,11 @@ defmodule SdmapReach.CallTargets do
   the elements back.
   """
 
-  alias SdmapReach.{Dispatch, Interceptions, Passing, Results, Returns, Surely}
+  alias SdmapReach.{Dispatch, Given, Interceptions, Passing, Results, Returns, Surely}
   alias SdmapSdk.{Element, Link}
 
   @enforce_keys [:index, :calls, :methods, :certain, :variants, :passing]
-  defstruct @enforce_keys ++ [conditional: %{}]
+  defstruct @enforce_keys ++ [conditional: %{}, given: %{variants: %{}, calls: %{}}]
 
   # `calls` has the number of what each call reaches in `methods`.
   @opaque t :: %__MODULE__{
@@ -28,17 +28,70 @@ defmodule SdmapReach.CallTargets do
             certain: %{{String.t(), String.t()} => [String.t()]},
             variants: %{String.t() => [String.t()]},
             passing: Passing.t(),
-            conditional: Surely.links()
+            conditional: Surely.links(),
+            given: Given.t()
           }
 
   @doc "What the dispatched calls of the whole map with these elements and links run."
   @spec find([Element.t()], [Link.t()]) :: t()
   def find(elements, links) do
-    elements
-    |> Dispatch.index_of(links, Map.new(elements, &{&1.id, &1}))
+    index = Dispatch.index_of(elements, links, Map.new(elements, &{&1.id, &1}))
+
+    index
     |> found(elements, links)
     |> with_conditional(Surely.conditional_links(elements, links))
+    |> with_given(Given.find(index, links))
   end
+
+  @doc "`targets` with what methods do for the constants of a call (`SdmapReach.Given.find/2`)."
+  @spec with_given(t(), Given.t()) :: t()
+  def with_given(targets, given), do: %{targets | given: given}
+
+  @doc """
+  The targets, elements and links with what methods do for the constants of a call apart
+  (`SdmapReach.Given.apart/3`), for a reader that follows calls, and by the id of each such
+  function that of the method it stands for.
+  """
+  @spec apart(t(), [Element.t()], [Link.t()]) ::
+          {t(), [Element.t()], [Link.t()], %{String.t() => String.t()}}
+  def apart(%__MODULE__{given: given} = targets, elements, links) do
+    {elements, all, of, own} = Given.apart(given, elements, links)
+
+    if of == %{} do
+      {targets, elements, all, of}
+    else
+      itself = &Map.get(of, &1, &1)
+
+      calls =
+        for %{type: "calls"} = l <- all, itself.(l.from) != l.from or itself.(l.to) != l.to, do: l
+
+      asked = for l <- calls, do: {{l.from, l.to}, {itself.(l.from), itself.(l.to)}}
+      with_variants = &for({call, own} <- asked, found = &1[own], into: &1, do: {call, found})
+
+      conditional =
+        for l <- all,
+            not is_map_key(of, l.from),
+            is_map_key(of, l.to),
+            Surely.conditional?(targets.conditional, %{l | to: of[l.to]}),
+            do: l
+
+      targets = %{
+        targets
+        | calls: with_variants.(targets.calls),
+          certain: with_variants.(targets.certain),
+          passing: with_variants.(targets.passing),
+          conditional:
+            targets.conditional |> Map.merge(own) |> Map.merge(Surely.links(conditional)),
+          given: %{variants: %{}, calls: %{}}
+      }
+
+      {targets, elements, all, of}
+    end
+  end
+
+  @doc "What methods do for the constants of a call (`SdmapReach.Given`)."
+  @spec given(t()) :: Given.t()
+  def given(%__MODULE__{given: given}), do: given
 
   @doc "`targets` with the links that `SdmapReach.Surely.conditional_links/2` found."
   @spec with_conditional(t(), Surely.links()) :: t()

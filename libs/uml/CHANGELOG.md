@@ -95,6 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sequence diagrams and the uses of components leave out what a method does not do for the
+  constants that a call gives it, and show each such call with its own steps in their order.
 - A line that runs straight on through several points counts as one when its label is
   placed, so the label lies at the middle of all of it and fewer places are looked at.
   On a long line the places near its ends are looked at too.

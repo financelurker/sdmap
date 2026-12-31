@@ -632,9 +632,11 @@ defmodule SdmapUml.Build do
   defp full_context({elements, links, targets}) do
     context = context(elements, links)
     targets = targets || CallTargets.find(elements, links)
-    facts = Effects.facts(elements, links, context.by_id, targets)
-    own = own_uses(facts.leaving, links, context.by_id)
-    [uses] = Effects.reached(facts, links, context.by_id, [own])
+    {targets, elements, links, _of} = CallTargets.apart(targets, elements, links)
+    by_id = Map.new(elements, &{&1.id, &1})
+    facts = Effects.facts(elements, links, by_id, targets)
+    own = own_uses(facts.leaving, links, by_id)
+    [uses] = Effects.reached(facts, links, by_id, [own])
     full_context({context, Map.put(uses, :interceptors, facts.interceptors)})
   end
 

@@ -26,6 +26,7 @@ defmodule SdmapSpring.Cascades do
   those of `SdmapSpring.Lifecycle.entities/2`.
   """
 
+  alias SdmapReach.EveryWay
   alias SdmapSpring.{Java, Lifecycle}
 
   @changes ~w(persist update remove)
@@ -49,7 +50,7 @@ defmodule SdmapSpring.Cascades do
     reached = reach(start, java, lifecycles)
 
     base =
-      attrs |> Map.take(["choices", "heuristic", "lines", "nodes"]) |> Map.put("runs", "possible")
+      attrs |> Map.take(["choices", "heuristic", "lines", "nodes"]) |> EveryWay.possible()
 
     cascaded =
       for {entity, events} <- reached, table <- Map.get(tables, entity, []) do

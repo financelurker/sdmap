@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of a method happen so, as a third part of `t:Effects.unsure/0`.
 - `Order.all_places/1`: every place of each method that a control flow names.
   `Words.arrives/1` and `Words.later/1` say in words when something happens.
+- `SdmapReach.Given`: what a method does for the constants that a call gives it, and
+  `CallTargets.apart/3`, which puts that into the elements and links that a reader follows.
+- `EveryWay.possible/1` marks what a link stands for as only possible, and `Surely.places/3`
+  gives the nodes of the links of a method.
 - `SdmapReach.Flow`, from `sdmap_core`: when the steps of a method run, in words.
   `Flow.use/3` says at which nodes a method uses a contract and when, also of what the
   framework does once the method is over (`Order.after_method/1`), which `Order` places

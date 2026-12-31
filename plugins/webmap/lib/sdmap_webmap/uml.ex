@@ -527,21 +527,41 @@ defmodule SdmapWebmap.Uml do
 
   # What the calls of the map run, what intercepts them, what each method reads and
   # writes, and what the diagrams of components show of that (`uses`).
-  defp code(by_id, {_elements, links, targets}) do
-    elements = Map.values(by_id)
-    facts = SdmapUml.Effects.facts(elements, links, by_id, targets)
+  defp code(by_id, {_elements, all, targets}) do
+    {apart, elements, links, of} = CallTargets.apart(targets, Map.values(by_id), all)
+    shown = by_id
+    by_id = if of == %{}, do: by_id, else: Map.new(elements, &{&1.id, &1})
+    facts = SdmapUml.Effects.facts(elements, links, by_id, apart)
     outside = Activity.outside(facts.leaving, links, by_id)
     used = SdmapUml.Build.own_uses(facts.leaving, links, by_id)
     [effects, uses] = SdmapUml.Effects.reached(facts, links, by_id, [outside, used])
 
     %{
-      dispatch: CallTargets.index(targets, elements),
-      variants: CallTargets.variants(targets, by_id),
-      aspects: Activity.Aspects.index(facts.interceptors, links, by_id),
+      dispatch: CallTargets.index(targets, Map.values(shown)),
+      variants: CallTargets.variants(targets, shown),
+      aspects: Activity.Aspects.index(facts.interceptors, all, shown),
       proceeds: facts.proceeds,
-      effects: Activity.effects(outside, effects, links, by_id),
+      effects:
+        outside
+        |> Activity.effects(effects, with_given(all, links, of), by_id)
+        |> Map.put(:given, given(links, of)),
       uses: uses
     }
+  end
+
+  # The links of the map with those of what methods do for the constants of a call, `of` which
+  # methods they are (`CallTargets.apart/3`).
+  defp with_given(all, _links, of) when of == %{}, do: all
+
+  defp with_given(all, links, of),
+    do: all ++ for(l <- links, is_map_key(of, l.from) or is_map_key(of, l.to), do: l)
+
+  # What a method runs of another for the constants that it gives, if they are always the same.
+  defp given(links, of) do
+    for(%{type: "calls"} = l when is_map_key(of, l.to) <- links, do: {{l.from, of[l.to]}, l.to})
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.filter(&match?({_, [_]}, &1))
+    |> Map.new(fn {call, [id]} -> {call, id} end)
   end
 
   # What structures read, but for the numbers of the elements shown.

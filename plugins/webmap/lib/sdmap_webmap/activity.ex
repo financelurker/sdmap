@@ -273,13 +273,15 @@ defmodule SdmapWebmap.Activity do
   `entered` holds, for each method that runs for entries alone whose links
   name what they call, what each method behind it reaches for them, and what of
   that does not always happen. `unsure` has the calls that may not run
-  (`SdmapReach.runs/1`), `unused` those that do nothing (`SdmapReach.unused?/1`), and `reading` those in a transaction that only reads
+  (`SdmapReach.runs/1`), `unused` those that do nothing (`SdmapReach.unused?/1`), `given` what they run
+  for the constants that they give (`SdmapReach.CallTargets.apart/3`), and `reading` those in a transaction that only reads
   of what writes (`SdmapReach.unstored?/1`), by the calling and the called method;
   `reading` with the lambda that makes the call.
   `elsewhere` is, for each application that shares code with others, the
   effects that a chain in it does not have (see `effects/4`).
   """
   @type effects :: %{
+          optional(:given) => %{{String.t(), String.t()} => String.t()},
           all: tuple(),
           by_method: %{SdmapReach.Effects.key() => {places(), places(), {places(), places()}}},
           by_contract: %{String.t() => places()},
@@ -1045,14 +1047,22 @@ defmodule SdmapWebmap.Activity do
 
   # The key of a method's effects where the method whose activity is built
   # calls it (see `effects/4`).
-  defp called_id(%{id: id, parent: class}, %{aspects: %{} = index, caller: caller}) do
-    case caller.id != id && SdmapUml.Interceptors.running(index, id, class, caller) do
+  defp called_id(%{id: called, parent: class}, %{aspects: %{} = index, caller: caller} = env) do
+    id = for_caller(called, env)
+
+    case caller.id != called && SdmapUml.Interceptors.running(index, id, class, caller) do
       [_ | _] = running -> {id, running}
       _ -> id
     end
   end
 
-  defp called_id(%{id: id}, _env), do: id
+  defp called_id(%{id: id}, env), do: for_caller(id, env)
+
+  # What the method whose activity is built runs of another for the constants that it gives.
+  defp for_caller(id, %{effects: %{given: given}, caller: %{id: caller}}) when caller != id,
+    do: Map.get(given, {caller, id}, id)
+
+  defp for_caller(id, _env), do: id
 
   # In the activity of a method that runs for entries alone, what a call
   # reaches for them.
@@ -1404,7 +1414,8 @@ defmodule SdmapWebmap.Activity do
   end
 
   # The effects of a method itself, without those of the callbacks at its calls.
-  defp called_effects(id, env) do
+  defp called_effects(called, env) do
+    id = for_caller(called, env)
     {direct, all, unsure} = found(id, env)
     all = if Aspects.calls_back?(env.aspects, id), do: direct, else: all
     {direct, all, unsure}

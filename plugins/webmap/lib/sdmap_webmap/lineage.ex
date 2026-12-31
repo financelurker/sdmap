@@ -89,6 +89,7 @@ defmodule SdmapWebmap.Lineage do
   """
   @spec flows([Element.t()], [Link.t()], CallTargets.t()) :: %{String.t() => flow()}
   def flows(elements, links, targets) do
+    {targets, elements, links, of} = CallTargets.apart(targets, elements, links)
     by_id = Map.new(elements, &{&1.id, &1})
 
     direct =
@@ -126,7 +127,7 @@ defmodule SdmapWebmap.Lineage do
 
     uses
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {id, list} -> {id, flow(list, origins, served, by_id)} end)
+    |> Map.new(fn {id, list} -> {id, flow(list, origins, served, by_id, of)} end)
   end
 
   # How a `reads` link reaches its table.
@@ -142,11 +143,13 @@ defmodule SdmapWebmap.Lineage do
 
   defp simple_name(class), do: class |> String.split(".") |> List.last()
 
-  defp flow(list, origins, served, by_id) do
+  defp flow(list, origins, served, by_id, of) do
     items =
       for {produce, type, method, at, access} <- list |> Enum.uniq() |> Enum.sort(),
           %{entry: entry, chain: chain} <- found(type, method, at, origins, served),
           do: {produce, %{link: type, method: method, entry: entry, chain: chain, access: access}}
+
+    items = of_methods(items, of)
 
     {items, more} = Enum.split(items, @most)
     cut? = more != [] or Enum.any?(list, &match?(%{cut: true}, origins[elem(&1, 3)]))
@@ -156,6 +159,34 @@ defmodule SdmapWebmap.Lineage do
       &(sides |> Map.get(&1, []) |> Enum.sort_by(fn i -> sort_key(i, by_id) end) |> Enum.dedup())
 
     %{produced: side.(true), consumed: side.(false), limit: if(cut?, do: @most)}
+  end
+
+  # The items with the methods in place of what they do for the constants of a call (`of`, see
+  # `SdmapReach.CallTargets.apart/3`): no entry leads to one only if none leads to any of these.
+  defp of_methods(items, of) when of == %{}, do: items
+
+  defp of_methods(items, of) do
+    itself = &Map.get(of, &1, &1)
+
+    items =
+      for {produce, item} <- items do
+        chain = for {id, possible} <- item.chain, do: {itself.(id), possible}
+        {produce, %{item | method: itself.(item.method), chain: chain}}
+      end
+
+    set_off =
+      for {produce, %{entry: entry} = item} when entry != nil <- items,
+          into: MapSet.new(),
+          do: {produce, item.link, item.method}
+
+    several = of |> Map.values() |> MapSet.new()
+
+    items
+    |> Enum.reject(fn {produce, item} ->
+      item.entry == nil and item.method in several and
+        {produce, item.link, item.method} in set_off
+    end)
+    |> Enum.uniq()
   end
 
   defp found(type, method, {_, contract} = at, _origins, served) when type in @offers,

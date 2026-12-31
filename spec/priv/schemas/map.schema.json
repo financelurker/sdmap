@@ -556,7 +556,8 @@
               "from": {"$ref": "#/$defs/flow_index"},
               "to": {"$ref": "#/$defs/flow_index"},
               "guard": {"$ref": "#/$defs/text"},
-              "when": {"$ref": "#/$defs/flow_test"}
+              "when": {"$ref": "#/$defs/flow_test"},
+              "given": {"$ref": "#/$defs/flow_test"}
             }
           }
         },
@@ -1063,7 +1064,8 @@
                               "type": "array",
                               "minItems": 1,
                               "items": {"$ref": "#/$defs/flow_index"}
-                            }
+                            },
+                            "given": {"$ref": "#/$defs/flow_test"}
                           },
                           "additionalProperties": false
                         }

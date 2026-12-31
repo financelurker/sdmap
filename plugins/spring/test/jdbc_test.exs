@@ -227,9 +227,11 @@ defmodule SdmapSpring.JdbcTest do
 
     refute Enum.any?(invoices(c, elements), fn {_, _, table} -> table =~ "account" end)
 
-    assert [%{message: message}] = Enum.filter(c.diagnostics, &(&1.code == :ambiguous_table))
-    assert message =~ "Invoices#find()"
-    assert message =~ "several schemas have a table account; the access is left out"
+    messages = for %{code: :ambiguous_table} = d <- c.diagnostics, do: d.message
+    left_out = "several schemas have a table account; the access is left out"
+    assert [save, find] = Enum.sort(messages)
+    assert save =~ "Closing$Posting#save(J)V: " <> left_out
+    assert find =~ "Invoices#find()Ljava/util/List;: " <> left_out
 
     # One of them is the table.
     elements = jdbc_app_elements() ++ [table("a.account")]

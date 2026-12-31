@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- What entries do to data counts for the constants that their code gives: an entry that calls
+  `finish(id, false)` no longer has what `finish` does for `true`.
 - More than 5 lines of `accesses` or `values of <field>` that differ only in the entry are one line with
   the entries below it (`group`). `Report.brief/2` keeps the first 3 of them and says how
   to list the others.

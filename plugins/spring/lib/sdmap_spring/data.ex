@@ -564,7 +564,7 @@ defmodule SdmapSpring.Data do
       access
       |> Enum.flat_map(fn
         {type, method, {:partial, name, native?}, attrs} ->
-          attrs = Map.put(attrs, "runs", "possible")
+          attrs = EveryWay.possible(attrs)
           line = List.first(attrs["lines"] || [])
 
           [{:unresolved_sql, method, {:partial, name}, line}] ++
@@ -1105,7 +1105,7 @@ defmodule SdmapSpring.Data do
   # the entities it loads.
   defp cascades(ctx, {_type, method, _table, %{"bulk_delete" => entity} = attrs}) do
     attrs =
-      attrs |> Map.take(["choices", "heuristic", "lines", "nodes"]) |> Map.put("runs", "possible")
+      attrs |> Map.take(["choices", "heuristic", "lines", "nodes"]) |> EveryWay.possible()
 
     for concrete <- Map.get(ctx.lifecycles, entity, []),
         table <- Map.get(ctx.collections_of, concrete, []),
@@ -1366,7 +1366,7 @@ defmodule SdmapSpring.Data do
   # the table only when the code uses more of it than its key.
   defp on_use(attrs, name, true)
        when name in ~w(getReferenceById getById getOne getReference load),
-       do: Map.put(attrs, "runs", "possible")
+       do: EveryWay.possible(attrs)
 
   defp on_use(attrs, _name, _inherited?), do: attrs
 
@@ -2043,7 +2043,7 @@ defmodule SdmapSpring.Data do
     found ++
       for({_, access, _} <- Enum.concat(sure), do: access) ++
       for {_, {type, method, table, attrs}, _} <- Enum.concat(possible),
-          do: {type, method, table, Map.put(attrs, "runs", "possible")}
+          do: {type, method, table, EveryWay.possible(attrs)}
   end
 
   defp passes?(element, nodes), do: EveryWay.passes?(element.attributes["control_flow"], nodes)

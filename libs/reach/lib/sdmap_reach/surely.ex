@@ -118,13 +118,25 @@ defmodule SdmapReach.Surely do
         links = at[id],
         links != nil,
         branches?(flow),
-        calls = Order.calls_and_creates(flow),
-        lines = Order.lines(flow),
-        lists = for(l <- links, [_ | _] = at <- [nodes(l, keys, calls, lines)], do: {key(l), at}),
+        lists = for({l, [_ | _] = at} <- at_nodes(flow, links, keys), do: {key(l), at}),
         lists != [],
         key <- conditional(read(flow), lists),
         into: %{},
         do: {key, true}
+  end
+
+  @doc """
+  The nodes of a method at which its code follows each of these `links`, none where the map
+  does not know the place. `keys` has the keys of the methods by their ids.
+  """
+  @spec places(Element.t(), [Link.t()], %{String.t() => String.t()}) :: %{Link.t() => [node_id()]}
+  def places(method, links, keys),
+    do: method.attributes["control_flow"] |> at_nodes(links, keys) |> Map.new()
+
+  defp at_nodes(flow, links, keys) do
+    calls = Order.calls_and_creates(flow)
+    lines = Order.lines(flow)
+    for l <- links, do: {l, nodes(l, keys, calls, lines)}
   end
 
   # False only for code in one row, all of which always runs: most methods, which need

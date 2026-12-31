@@ -70,6 +70,10 @@ defmodule SdmapCore.Query.Index do
         (see `SdmapReach.Saves.apart/2`), and `{:saving, boolean}`: whether
         there are any. The steps of chains go to these, all other rows
         only have the function itself,
+      * `{{:followed, id}, links}`: the links out of a method that calls what another
+        does for the constants that it gives, or that is one (see
+        `SdmapReach.Given.apart/3`), and `{{:shown, id}, element}`: such a caller as
+        the map has it, `e` has it with these calls,
       * `{{:intercepted, id}, links}`: the `intercepts` links to the
         element, sorted as `in`, and `{{:represented, id}, ids}`: the
         `from` of its `represents` links, in that order; only these of all
@@ -197,6 +201,7 @@ defmodule SdmapCore.Query.Index do
       chain(all, apart, by_id, conditional),
       reach_rows(reaches, certain, for({{:shadow, id}, s} <- extra, into: %{}, do: {id, s})),
       for({{from, to}, object} <- objects, do: {{:object, from, to}, object}),
+      given_rows(elements, links),
       {:containers, SdmapSdk.Containers.all(elements)},
       {:homes, SdmapReach.homes(known, &by_id[&1])},
       {:entries, entries},
@@ -222,6 +227,32 @@ defmodule SdmapCore.Query.Index do
       end
 
     {rows, ids, search(by_key)}
+  end
+
+  # The methods whose calls lead to what another does for the constants that they give, as the
+  # map has them, and the links that code follows from each such method.
+  defp given_rows(elements, links) do
+    case Dispatched.given_apart(elements, links) do
+      {_all, _links, given} when given == %{} ->
+        []
+
+      {all, links, given} ->
+        {links, _reaches} = Dispatched.split(links)
+
+        followed =
+          for %{type: "calls"} = l when is_map_key(given, l.to) <- links,
+              into: MapSet.new(Map.keys(given)),
+              do: l.from
+
+        [
+          for({e, own} when e != own <- Enum.zip(elements, all), do: {{:shown, e.id}, e}),
+          links
+          |> Enum.filter(&(&1.from in followed))
+          |> known(Map.new(all, &{&1.id, &1}))
+          |> Enum.group_by(& &1.from)
+          |> then(&groups(:followed, &1))
+        ]
+    end
   end
 
   # What a run reports about a class concerns each of its methods.
@@ -581,6 +612,17 @@ defmodule SdmapCore.Query.Index do
     do: lookup(index, {:brief, id}, nil) || lookup(index, {:e, id}, nil)
 
   def element(index, id), do: lookup(index, {:e, id}, nil)
+
+  @doc "The element as the map has it: `element/2` gives the code of a method as chains follow it."
+  @spec shown(t(), String.t()) :: Element.t() | nil
+  def shown(index, id), do: lookup(index, {:shown, id}, nil) || element(index, id)
+
+  @doc """
+  The links out of a method that the code follows, also of what it does for the constants of a
+  call (`SdmapReach.Given`), in the order of `links/3`.
+  """
+  @spec followed(t(), String.t()) :: [Link.t()]
+  def followed(index, id), do: lookup(index, {:followed, id}, nil) || links(index, :out, id)
 
   @doc "The ids of the components that represent an element."
   @spec representing(t(), String.t() | nil) :: [String.t()]

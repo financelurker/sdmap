@@ -16,6 +16,7 @@ defmodule SdmapSpring.Fetches do
   (`associations` of the attribute `jpa`).
   """
 
+  alias SdmapReach.EveryWay
   alias SdmapSpring.{Cascades, Java, Lifecycle}
 
   @doc """
@@ -46,7 +47,7 @@ defmodule SdmapSpring.Fetches do
       {"reads", method, table,
        attrs
        |> Map.take(["choices", "heuristic", "lines", "nodes", "runs"])
-       |> then(&if(by_key?, do: &1, else: Map.put(&1, "runs", "possible")))
+       |> then(&if(by_key?, do: &1, else: EveryWay.possible(&1)))
        |> Map.merge(extra)
        |> Map.put("via", via)}
     end
