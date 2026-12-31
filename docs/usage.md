@@ -284,6 +284,8 @@ After a change, the web map is made again only where the change affects it: the 
 also holds the parts of the last one and what each was made from. Of several
 applications in one map, only those whose JAR has changed (with the JARs that only
 they bundle) are analyzed again class by class; the cache holds what the others gave.
+The same holds for what Spring does in them, unless the map also has a JAR that is
+neither a complete application nor in one of them: it may run with each of them.
 `--no-cache` analyzes again in any case.
 
 The cache holds the whole map, unfiltered, so treat it like the snapshot: it

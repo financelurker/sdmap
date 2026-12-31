@@ -65,5 +65,8 @@ decide. It reads them from the class files, since the map keeps no long
 constants. It also tells whether a method that hands a text on surely gets
 to the call that takes it.
 
+`SdmapJavaFlow.Together` tells which JARs of a map may run in one JVM: an
+application with what it bundles, and all if one belongs to no application.
+
 `SdmapJavaFlow.EnumConstants` tells what the constants of an enum are created with,
 and so what their fields hold.

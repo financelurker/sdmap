@@ -159,6 +159,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- What one application sets up no longer counts for another one in the same map: listeners of
+  one ran asynchronously because another gives its `applicationEventMulticaster` an executor.
 - A listener of a phase that surely comes is no longer only possible: `after_rollback` where the
   publisher always throws. One of a phase that never comes no longer counts as a listener of the
   event, and the warning `unheard_event` names it.
@@ -285,6 +287,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- After a change to one of several applications in a map, only that one, with the JARs that
+  may run with it, is analyzed again. What the others gave comes from the cache.
 - The listeners of an event are looked up by its class instead of comparing every event with
   every listener.
 - An `@ExceptionHandler` for an exception of Spring MVC counts only for methods that take what
