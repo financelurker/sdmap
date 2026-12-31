@@ -83,6 +83,8 @@
   var idleTimer = null;
 
   var svg, viewport, overlay, panel, lists, status;
+  // The fill of the box that stands for the selection (see drawHolder).
+  var holder = null;
   // The layer of activities drawn inside nodes (see "Zooming into calls"):
   // its own SVG over the map, in screen units.
   var deepSvg, deep;
@@ -6787,7 +6789,10 @@
     if (!p) return;
     // A little outside of the box's own frame.
     var o = 4 / cam.k, x = p.x - o, y = p.y - o, x2 = p.x + p.w + o, y2 = p.y + p.h + o;
-    D.rect(overlay, x, y, x2 - x, y2 - y, { "class": "holds-selection" });
+    // Its fill is the last part of the map's own layer: where it was cut to
+    // the drawn area in the overlay, the compositor of Chromium at times
+    // never came to an end, and the page showed no further frame.
+    holder = D.rect(viewport, x, y, x2 - x, y2 - y, { "class": "holds-selection" });
     var at = [{ x: x, y: y }, { x: x2, y: y }, { x: x2, y: y2 }, { x: x, y: y2 }];
     at.forEach(function (c, i) { overlayLine(c, at[(i + 1) % 4], "holds-selection", null, 4); });
   }
@@ -6796,6 +6801,8 @@
   // to one place are one line.
   function drawSelection() {
     while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
+    if (holder) holder.remove();
+    holder = null;
     drawRelations();
     if (!selected || selected.map) return;
     drawHolder();
