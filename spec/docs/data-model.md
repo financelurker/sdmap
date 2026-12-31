@@ -1633,7 +1633,17 @@ only gives to other code, such as a lambda or a method reference, if that runs
 it only for a value or an element and the method does not show that there is
 one: `orders.forEach(λ)`, `given.ifPresent(λ)`. It also sets it where a library
 gets the code and the analyzer does not know that the library runs it in any case,
-such as a retry policy or a chain of a `Mono` that the method does not start.
+such as a retry policy.
+
+What a method returns may hold code that runs only if something uses it, such as a
+stream or a `Mono`: `Mono<Order> store() { return Mono.fromCallable(λ); }`. SDMap then
+asks the callers of the method, and those of each that hands the result on. The link to
+the code has no `runs` if every caller that uses the result lets it run the code, and
+`runs: possible` if one may not, or if nothing in the map calls the method. A framework
+that uses what a method returns, as Spring does for the `Mono` of a request handler, is
+such a caller. A `calls` link has `unused: true` if the caller leaves alone what the
+method returns, and the method does nothing but in such code: `store();` alone stores
+nothing. A chain does not go on behind that call.
 
 An analyzer sets it on one of the other links if it stands for such code, or
 for calls of code that makes the access (reads or writes the data, sends the
@@ -1859,10 +1869,10 @@ later. The code of a `Thread` that the method never starts, of a
 `FutureTask` that it never runs, in a queue that it never reads, or behind a
 `CompletableFuture` that nothing completes has no link. Code that runs only
 after a failure (`exceptionally(…)`, a `RejectedExecutionHandler`) is
-possible, and so is code that the method shows not to run: for the missing
-value of an `Optional` that has one, for a key that it never puts into a
-map, of a task that it cancels or hands to an executor after its
-`shutdown()`, or in an object of which it only asks the size.
+possible, and so is that of a task that the method cancels or hands to an executor
+after its `shutdown()`, or in an object of which it only asks the size. Code for the
+missing value of an `Optional` that has one, for an element of an empty collection, or in
+a stream or a `Mono` that nothing ever reads has no link either.
 
 Some code runs a lambda later than the call that gets it: `map` of a
 stream runs nothing before a call such as `toList` reads the stream. If the

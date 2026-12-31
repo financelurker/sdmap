@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `outcome: "error"` on a `call` or `return` of a `control_flow`: there, the handler of
   a request answers with an error.
+- `unused: true` of a `calls` link says that the caller leaves alone what the method
+  returns, and that this does nothing then, such as a `Mono` that nobody subscribes to. It
+  is optional.
 - Technology `reactor`: sinks of Project Reactor in memory, through which code hands elements
   to the functions of a `Flux` or `Mono`.
 - `SdmapSpec.Contract.http_namespace/1`: the service that the host of a URL names. `localhost`

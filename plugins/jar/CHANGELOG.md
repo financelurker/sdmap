@@ -178,6 +178,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Lambdas of streams, of `Optional` and of the publishers of Reactor surely run where the
+  code shows it, also across methods, instead of only possibly. Those that never run, such as in
+  a stream that nothing reads, have no link.
 - The elements tell the core what each `throw` throws and which exceptions of the JDK the code
   creates, so that a handler of errors counts only where its exception may occur. The map
   does not have these attributes.

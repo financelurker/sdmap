@@ -969,6 +969,7 @@
                   "handed": {"const": true},
                   "heuristic": {"const": true},
                   "runs": {"const": "possible"},
+                  "unused": {"const": true},
                   "saves": {"enum": ["create", "update"]}
                 }
               }

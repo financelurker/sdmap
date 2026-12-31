@@ -42,6 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaArchive.Conditional` asks two questions for `Optional`, collections, streams and
+  the publishers of Reactor alike: is there an element (`Held`), and does something fetch it
+  (`Fetched`)? It also tells which lambdas never run.
 - `SdmapJavaArchive.Endings` keeps what each `throw` throws (`thrown`) in a control flow.
 - `SdmapJavaArchive.Outside` no longer names opening a `URLConnection`: it is known which
   request the connection sends.

@@ -381,6 +381,10 @@ defmodule SdmapJavaArchive.DataFlow do
     {s |> push(a) |> push(b), u}
   end
 
+  # The result of a call that the code leaves alone.
+  defp step(:pop, _pc, %{stack: [{:result, at} | _]} = s, u) when is_map_key(u, at),
+    do: {elem(pop(s), 1), Map.update!(u, at, &Map.put(&1, :dropped, true))}
+
   defp step(:pop, _pc, s, u), do: {elem(pop(s), 1), u}
 
   defp step(:new_array, _pc, s, u), do: {s |> pop() |> elem(1) |> push({:array, []}), u}

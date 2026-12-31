@@ -1559,6 +1559,7 @@ defmodule SdmapJar.Analyzer do
 
     flow
     |> Map.drop(["replaced", "static_writes", "statics", "tested"])
+    |> Map.update!("nodes", fn nodes -> Enum.map(nodes, &Map.delete(&1, "dropped")) end)
     |> then(&if platform == %{}, do: &1, else: Map.put(&1, "platform", platform))
   end
 

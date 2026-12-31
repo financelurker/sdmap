@@ -131,6 +131,14 @@ defmodule SdmapReach do
   def runs(%Link{} = link), do: if(unsure?(link), do: :possible, else: :always)
 
   @doc """
+  Whether the caller leaves alone what a method returns that does nothing outside the
+  application unless that is used (`unused`, see `SdmapReach.Results`). A chain does not
+  follow such a call.
+  """
+  @spec unused?(Link.t()) :: boolean()
+  def unused?(%Link{attributes: attributes}), do: attributes["unused"] == true
+
+  @doc """
   Whether what a `writes` link writes, or what the method that a `calls` link
   leads to writes itself to a relational table (`losable?/2`), may not be
   stored, as the code runs in a transaction that only reads or that it may roll
@@ -210,10 +218,11 @@ defmodule SdmapReach do
   where that is not known or makes no difference (`homes/2`). In code
   behind an entry whose link names the calls that serve it (attribute
   `calls`) or the contracts used for it (`uses`), with these. In a method that is called in a transaction which
-  may lose its data (`unstored?/1`), `{:reading, home}`.
+  may lose its data (`unstored?/1`), `{:reading, home}`, and in one that does nothing
+  as its caller leaves alone what it returns (`unused?/1`), `{:unused, home}`.
   """
   @type home ::
-          application() | {application(), named()} | {:reading, home()}
+          application() | {application(), named()} | {:reading | :unused, home()}
 
   @typedoc """
   What the link of an entry names: by method the methods that it calls for the
@@ -226,16 +235,21 @@ defmodule SdmapReach do
 
   @doc "The application of a chain, without the calls that serve its entry."
   @spec application(home()) :: application()
-  def application({:reading, home}), do: application(home)
+  def application({kind, home}) when kind in [:reading, :unused], do: application(home)
   def application({application, _calls}), do: application
   def application(application), do: application
 
   @doc "Where a chain is in the method that a link of a method in `home` leads to."
   @spec called(Link.t(), home()) :: home()
-  def called(link, {:reading, home}), do: called(link, home)
+  def called(link, {kind, home}) when kind in [:reading, :unused], do: called(link, home)
 
-  def called(%Link{type: "calls"} = link, home),
-    do: if(unstored?(link), do: {:reading, home}, else: home)
+  def called(%Link{type: "calls"} = link, home) do
+    cond do
+      unused?(link) -> {:unused, home}
+      unstored?(link) -> {:reading, home}
+      true -> home
+    end
+  end
 
   def called(_link, home), do: home
 
@@ -339,10 +353,11 @@ defmodule SdmapReach do
   of a method whose entry names what it `uses`, only these contracts.
   `step` gives the link and the target of a step. Steps that are links have
   `persists` where the chain is in a transaction that may lose what they write
-  (`losable?/2`).
+  (`losable?/2`). Where it is in code whose result is `unused?/1`, it follows none.
   """
   @spec own([step], home(), (step -> {Link.t(), Element.t() | nil})) :: [step] when step: var
   def own(steps, nil, _step), do: steps
+  def own(_steps, {:unused, _home}, _step), do: []
 
   def own(steps, {:reading, home}, step) do
     for s <- own(steps, home, step) do

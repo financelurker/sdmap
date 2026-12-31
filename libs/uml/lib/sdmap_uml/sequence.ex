@@ -289,9 +289,10 @@ defmodule SdmapUml.Sequence do
   called id}` to the methods with code that the call may reach, for each
   `calls` link marked `dispatch: true` to an extension point (an
   abstract method, or one that other methods override); empty for an
-  abstract method that nothing in the map implements.
+  abstract method that nothing in the map implements. `:unused` for a call that a chain
+  does not follow (`SdmapReach.unused?/1`).
   """
-  @type dispatches :: %{{String.t(), String.t()} => [SdmapSdk.Element.t()]}
+  @type dispatches :: %{{String.t(), String.t()} => [SdmapSdk.Element.t()] | :unused}
 
   @typedoc """
   The contracts each method uses: a map from a method's id to the
@@ -374,11 +375,15 @@ defmodule SdmapUml.Sequence do
           dispatches()
         ) :: dispatches()
   def dispatches(links, by_id, implementations, reached) do
+    unused =
+      for l <- links, SdmapReach.unused?(l), into: %{}, do: {{l.from, l.to}, :unused}
+
     for l <- links,
         l.type == "calls" and Map.get(l.attributes, "dispatch") == true,
+        not SdmapReach.unused?(l),
         methods = reached[{l.from, l.to}] || dispatch_targets(l.to, implementations, by_id),
         methods != nil,
-        into: %{},
+        into: unused,
         do: {{l.from, l.to}, methods}
   end
 
@@ -1260,6 +1265,10 @@ defmodule SdmapUml.Sequence do
       # level of depth.
       {[], _called} when is_map_key(crossings, to) ->
         call(to, depth + 1, path, by_id, graph, acc, count)
+
+      # Its result is left alone, so it does nothing more.
+      {:unused, _called} ->
+        call(to, 1, path, by_id, graph, acc, count)
 
       {methods, %SdmapSdk.Element{} = called} when is_list(methods) and count < @max_messages ->
         {node, count} = dispatched(methods, called, depth, path, by_id, graph, count + 1)

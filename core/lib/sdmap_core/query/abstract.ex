@@ -594,8 +594,9 @@ defmodule SdmapCore.Query.Abstract do
 
   defp called(link, access), do: %{access | home: SdmapReach.called(link, access.home)}
 
-  # In a transaction that only reads, what a method writes is another use.
-  defp at({:reading, _home}, n), do: {:reading, n}
+  # In a transaction that only reads, what a method writes is another use, and one whose
+  # result nobody uses does nothing.
+  defp at({kind, _home}, n) when kind in [:reading, :unused], do: {kind, n}
   defp at(_home, n), do: n
 
   # What a step of one of several methods adds to a condition, and to a path.

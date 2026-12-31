@@ -1758,12 +1758,21 @@ defmodule SdmapWebmap.Uml do
     if "synthetic" in Map.get(target.attributes, "access", []) do
       method_calls(to, env, [to | seen])
     else
-      methods = Map.get(env.dispatches, {id, to})
-
-      case dispatched(node, target, env.by_id[id], is_list(methods), env) do
-        :plain -> plain_call(to, target, methods, env)
-        call -> [call]
+      case Map.get(env.dispatches, {id, to}) do
+        :unused -> unused_call(to, target, env.by_id[id])
+        methods -> followed_call({id, node}, to, target, methods, env)
       end
+    end
+  end
+
+  # A helper of the same class that does nothing has no step.
+  defp unused_call(_to, %{parent: class}, %{parent: class}), do: []
+  defp unused_call(to, _target, _caller), do: [to]
+
+  defp followed_call({id, node}, to, target, methods, env) do
+    case dispatched(node, target, env.by_id[id], is_list(methods), env) do
+      :plain -> plain_call(to, target, methods, env)
+      call -> [call]
     end
   end
 

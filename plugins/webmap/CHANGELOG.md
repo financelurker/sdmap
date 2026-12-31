@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no box, other line or other label where there is room. Before, almost every
   label lay on its own line. The lines run vertically for a bit where they leave and
   enter a box, so the gaps between layers are higher.
+- A call whose result nobody uses has no effects beside it if it does nothing then.
 - One sees at every zoom level where the selection is: where it is too small to be drawn,
   the smallest box drawn around it has a dashed blue frame, and the lines of its links
   begin there. A link to an element too small to be drawn ends at the box around that.

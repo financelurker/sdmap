@@ -3,52 +3,120 @@
 
 defmodule SdmapJavaArchive.Conditional do
   @moduledoc """
-  Which lambdas and method references of a method may not run, although the
-  method gives them to code that runs them: `orders.forEach(λ)` runs none for
-  an empty list, `given.ifPresent(λ)` none without a value (see
-  `SdmapJavaArchive.Later.only_on/2`).
+  Which lambdas and method references of a method surely run, which may not, and which
+  never do, although the method gives them to code that runs them.
 
-  They surely run if the method shows that there is a value or an element:
-  `Optional.of(order).ifPresent(λ)`, `List.of(first).stream().map(…).forEach(λ)`.
-  What a loop, a parameter or a function brings (`Optional.of(order).map(…)` may
-  be empty), and the elements of an array, are not known. A stream may leave out
-  the steps before its end (`count()`), so only what ends it surely runs. A lambda
-  that the method also uses in another way counts as run.
+  Two questions decide it for `Optional`, collections, streams and the publishers of
+  Reactor alike:
 
-  A lambda that a library outside the JDK gets may not run, unless it is known
-  that it does (`SdmapJavaArchive.Callbacks`, `SdmapJavaArchive.Publishers`).
-  What a method of the source does with one is not asked here: `inside?` tells
-  which nodes call one.
+    * **Is there an element?** `Optional.of(order).ifPresent(λ)` has one,
+      `Optional.empty()` none (`SdmapJavaArchive.Held`).
+    * **Does something fetch it?** `stream.map(λ)` runs nothing before `toList()`, and
+      `Mono.fromRunnable(λ)` nothing before `block()` (`SdmapJavaArchive.Fetched`).
+
+  Where the method does not show it, such as for the rows of a database, for a parameter,
+  or behind a `filter`, the lambda may run or not. One that a method gives back in a stream
+  or a publisher runs only where the caller uses that (`{:used, …}`).
+
+  A lambda that the method also uses in another way counts as run. One that a library outside
+  the JDK gets may not run, unless it is known that it does
+  (`SdmapJavaArchive.Callbacks`). What a method of the source does with one is not asked
+  here: `inside?` tells which nodes call one.
   """
 
-  alias SdmapJavaArchive.{Callbacks, Later, Publishers}
+  alias SdmapJavaArchive.{Callbacks, Fetched, Held, Later, Publishers, Streams}
 
   # What gives an object that calls the lambda when something else uses it.
   @holding ~r/^java\.util\.Comparator#|^java\.util\.stream\.Collectors#/
-  @filled ~r/^java\.util\.((List|Set|Map|Optional|stream\.Stream)#of|Collections#singleton\w*)\((?!\)|\[)/
-  # What hands on as many elements, or some if there are any.
-  @passes ~w(asDoubleStream asLongStream boxed distinct entrySet keySet map
-             mapToDouble mapToInt mapToLong mapToObj parallel parallelStream peek sequential sorted
-             stream toList unordered values)
-  @ends ~r/^java\.util\.(?!stream\.)|#(forEach|(any|all|none)Match|reduce|collect)/
 
   @typedoc "Whether a node calls a method of the source."
   @type inside :: (map() -> boolean())
 
-  @doc "The numbers of the nodes that make such a lambda, of the `nodes` of a control flow."
+  @typedoc """
+  Whether a lambda runs. `{:used, how}`: only if the caller of the method uses what that
+  returns, and then surely if it starts it (`:first`) or fetches it whole (`:all`), or only
+  possibly (`nil`).
+  """
+  @type runs :: Fetched.runs() | {:used, :first | :all | nil}
+
+  @typedoc """
+  How far something is fetched where the caller of the method leaves alone what that returns,
+  where it starts it, and where it fetches it whole.
+  """
+  @type by_use :: {Fetched.fetched(), Fetched.fetched(), Fetched.fetched()}
+
+  @doc """
+  Whether each lambda of the `nodes` of a control flow runs, by the number of its node, and
+  how far each stream and publisher is fetched that a call or a lambda gives (`results`).
+  `returned` says what methods and lambdas return.
+  """
+  @spec read([map()], inside(), Held.returned()) :: %{
+          lambdas: %{non_neg_integer() => runs()},
+          results: %{non_neg_integer() => by_use()}
+        }
+  def read(nodes, inside?, returned \\ fn _node -> nil end) do
+    lambda? = Enum.any?(nodes, &(&1["lambda"] == true))
+    lazy? = Enum.any?(nodes, &(is_binary(&1["method"]) and Fetched.lazy?(&1["method"])))
+
+    if lambda? or lazy?,
+      do: nodes |> Fetched.new(Held.read(nodes, returned)) |> decided(inside?),
+      else: %{lambdas: %{}, results: %{}}
+  end
+
+  defp decided(ctx, inside?) do
+    ctx = Map.put(ctx, :inside?, inside?)
+    [first | _] = all = for returned <- by_use(ctx), do: of(ctx, returned)
+
+    {none, start, whole} =
+      if match?([_], all), do: {first, first, first}, else: List.to_tuple(all)
+
+    %{
+      lambdas:
+        Map.new(none.lambdas, fn {i, runs} ->
+          {i, together(runs, start.lambdas[i], whole.lambdas[i])}
+        end),
+      results:
+        Map.new(none.results, fn {i, fetched} ->
+          {i, {fetched, start.results[i], whole.results[i]}}
+        end)
+    }
+  end
+
+  # What the caller may do with the result, where that makes a difference.
+  defp by_use(ctx) do
+    lazy =
+      for {%{"kind" => "call", "method" => key}, i} when is_binary(key) <- ctx.nodes,
+          Fetched.lazy?(key),
+          into: MapSet.new(),
+          do: i
+
+    returns? =
+      Enum.any?(ctx.nodes, fn {node, _i} ->
+        node["kind"] == "return" and Enum.any?(Held.places(node["value"]), &(&1 in lazy))
+      end)
+
+    if returns?, do: [:none, :first, :all], else: [nil]
+  end
+
+  defp together(runs, runs, runs), do: runs
+  defp together(:never, :sure, _whole), do: {:used, :first}
+  defp together(:never, _start, :sure), do: {:used, :all}
+  defp together(:never, _start, _whole), do: {:used, nil}
+  defp together(:sure, _start, _whole), do: :sure
+  defp together(_none, _start, _whole), do: :possible
+
+  @doc "The numbers of the nodes that make a lambda which may not run."
   @spec lambdas([map()], inside()) :: MapSet.t(non_neg_integer())
   def lambdas(nodes, inside?) do
-    if Enum.any?(nodes, &(&1["lambda"] == true)), do: read(nodes, inside?), else: MapSet.new()
+    for {i, runs} <- read(nodes, inside?).lambdas, runs != :sure, into: MapSet.new(), do: i
   end
 
   @doc """
-  The keys of the methods that only such lambdas name, or ones that the
+  The keys of the methods that only lambdas name which may not run (`lambdas`), or that the
   method just keeps (`kept`).
   """
-  @spec methods([map()], inside()) :: MapSet.t(String.t())
-  def methods(nodes, inside?) do
-    lambdas = lambdas(nodes, inside?)
-
+  @spec methods([map()], MapSet.t(non_neg_integer())) :: MapSet.t(String.t())
+  def methods(nodes, lambdas) do
     {maybe, sure} =
       for({%{"method" => key} = node, i} <- Enum.with_index(nodes), do: {key, node["kept"], i})
       |> Enum.split_with(fn {_key, kept, i} -> kept == true or i in lambdas end)
@@ -56,103 +124,133 @@ defmodule SdmapJavaArchive.Conditional do
     MapSet.difference(MapSet.new(maybe, &elem(&1, 0)), MapSet.new(sure, &elem(&1, 0)))
   end
 
-  defp read(nodes, inside?) do
-    indexed = Enum.with_index(nodes)
-
-    known =
-      for {node, i} <- indexed, reduce: MapSet.new() do
-        known -> if filled?(node, known), do: MapSet.put(known, i), else: known
-      end
-
-    uses = for {node, i} <- indexed, use <- uses(node, i), do: use
-    uses = Enum.group_by(uses, &elem(&1, 0), &elem(&1, 1))
-    ctx = %{known: known, inside?: inside?, states: states(indexed)}
+  defp of(ctx, returned) do
+    ctx = Map.put(ctx, :fetched, Fetched.read(ctx, returned))
 
     # What uses a value comes after it.
-    sure =
-      for {node, i} <- Enum.reverse(indexed), node["kind"] == "call", reduce: %{} do
-        sure -> Map.put(sure, i, uses[i] == nil or Enum.any?(uses[i], &runs?(&1, ctx, sure)))
+    calls =
+      for {%{"kind" => "call"}, i} <- ctx.nodes, reduce: %{} do
+        calls -> Map.put(calls, i, runs(ctx.uses[i], i, calls, ctx))
       end
 
-    for {%{"lambda" => true}, i} <- indexed, sure[i] == false, into: MapSet.new(), do: i
-  end
+    lambdas = for {%{"lambda" => true} = node, i} <- ctx.nodes, do: {node, i}
 
-  # How far each `Mono` and `Flux` of the method surely gets.
-  defp states(indexed) do
-    made = for {%{"method" => "reactor." <> _} = node, i} <- indexed, do: {node, i}
-    by_node = Map.new(made, fn {node, i} -> {i, node} end)
-
-    for {%{"method" => key} = node, i} <- Enum.reverse(made), reduce: %{} do
-      states ->
-        on = used(node["on"])
-        empty? = Enum.any?(on, &Publishers.empty?(by_node[&1]))
-        given = for value <- List.wrap(node["from"]), n <- used(value), do: {n, :argument}
-
-        for {n, at} <- Enum.map(on, &{&1, :on}) ++ given, reduce: states do
-          states -> further(states, n, Publishers.state(key, at, states[i], empty?))
+    %{
+      lambdas: Map.new(lambdas, fn {_node, i} -> {i, calls[i]} end),
+      results:
+        for({%{"method" => key}, i} <- lambdas, Fetched.lazy?(key), into: ctx.fetched) do
+          {i, for(use <- ctx.uses[i] || [], do: inside(use, i, ctx)) |> result()}
         end
+    }
+  end
+
+  defp result([]), do: nil
+  defp result(several), do: Fetched.most(several)
+
+  # How far a call fetches what the lambda `i` that it gets returns.
+  defp inside({%{"method" => key, "from" => [%{"node" => i} | _]}, at, true}, i, ctx) do
+    cond do
+      Publishers.publisher?(key) -> Publishers.inside(key, ctx.fetched[at])
+      Streams.stream?(key) -> Streams.inside(key, ctx.fetched[at])
+      true -> nil
     end
   end
 
-  defp further(states, _n, nil), do: states
-  defp further(states, n, :completed), do: Map.put(states, n, :completed)
-  defp further(states, n, :started), do: Map.put_new(states, n, :started)
+  defp inside(_use, _i, _ctx), do: nil
 
-  # The nodes that a node uses, each with the call and the argument that it
-  # is there, or `nil` for any other use.
-  defp uses(%{"kind" => kind, "method" => key} = node, i)
+  defp runs(nil, _i, _calls, _ctx), do: :sure
+
+  defp runs(uses, i, calls, ctx) do
+    several = for use <- uses, runs <- run(use, i, calls, ctx), do: runs
+
+    cond do
+      :sure in several -> :sure
+      Enum.all?(several, &(&1 == :never)) -> :never
+      true -> :possible
+    end
+  end
+
+  # Whether a node that uses node `i` runs it: a call, for each argument that it is.
+  defp run({%{"kind" => kind, "method" => key} = node, at, _itself?}, i, calls, ctx)
        when kind in ["call", "create"] and is_binary(key) do
-    given =
-      for {value, n} <- Enum.with_index(List.wrap(node["from"])), used <- used(value) do
-        {used, if(value == %{"node" => used} and node["lambda"] != true, do: {node, i, n})}
-      end
+    value = %{"node" => i}
+    at_arguments = for {^value, n} <- Enum.with_index(List.wrap(node["from"])), do: n
 
-    for(used <- used([node["on"], node["value"]]), do: {used, nil}) ++ given
+    if node["lambda"] == true or at_arguments == [] or i in Held.places([node["on"]]),
+      do: [:sure],
+      else: for(n <- at_arguments, do: given(node, at, n, calls, ctx))
   end
 
-  defp uses(node, _i),
-    do: for(used <- used([node["on"], node["value"], node["from"]]), do: {used, nil})
+  defp run(_use, _i, _calls, _ctx), do: [:sure]
 
-  defp used(values) when is_list(values), do: Enum.flat_map(values, &used/1)
-  defp used(%{"node" => i}), do: [i]
-  defp used(%{"one_of" => values}), do: used(values)
-  defp used(%{"computed" => values}), do: used(values)
-  defp used(_value), do: []
+  defp given(%{"method" => "java." <> _ = key} = node, at, n, calls, ctx),
+    do: jdk(Later.only_on(key, n), node, at, n, calls, ctx)
 
-  defp runs?(nil, _ctx, _sure), do: true
+  defp given(%{"method" => key} = node, at, n, _calls, ctx) do
+    on = Fetched.on(node)
 
-  defp runs?({%{"method" => "java." <> _} = node, i, n}, %{known: known}, sure),
-    do: jdk_runs?(node, i, n, known, sure)
+    cond do
+      Publishers.publisher?(key) ->
+        Publishers.runs(key, n, ctx.fetched[at], {ctx.held[on], on in ctx.safe})
 
-  defp runs?({%{"method" => key} = node, i, n}, ctx, _sure) do
-    if Publishers.publisher?(key),
-      do: Publishers.runs?(key, ctx.states[i], filled_in?(node["on"], ctx.known)),
-      else: ctx.inside?.(node) or Callbacks.runs?(key, n)
-  end
+      ctx.inside?.(node) or Callbacks.runs?(key, n) ->
+        :sure
 
-  defp jdk_runs?(%{"method" => key} = node, i, n, known, sure) do
-    case Later.only_on(key, n) do
-      :present -> filled_in?(node["on"], known)
-      :absent -> (node["on"] || hd(node["from"])) == %{"constant" => "null"}
-      :elements -> key =~ @ends and filled_in?(node["on"], known)
-      on when on in [:key, :several, :logged, :error, :rejected] -> false
-      _ -> not (key =~ @holding) or Map.get(sure, i, true)
+      true ->
+        :possible
     end
   end
 
-  # Whether a node surely gives a value, or a collection or a stream with elements.
-  defp filled?(%{"method" => "java.util." <> _ = key} = node, known) do
-    key =~ @filled or
-      (name(key) in @passes and not (key =~ "Optional#map(") and filled_in?(node["on"], known))
+  defp jdk(on, _node, _at, _n, _calls, _ctx) when on in [:logged, :error, :rejected],
+    do: :possible
+
+  defp jdk(on, %{"method" => key}, at, _n, calls, ctx) when on in [nil, :result] do
+    cond do
+      Streams.stream?(key) -> if Streams.reads?(key, ctx.fetched[at]), do: :sure, else: :possible
+      key =~ @holding -> Map.get(calls, at, :sure)
+      true -> :sure
+    end
   end
 
-  defp filled?(%{"method" => "reactor." <> _} = node, known),
-    do: Publishers.filled?(node, filled_in?(node["on"], known))
+  defp jdk(on, %{"method" => key} = node, at, n, _calls, ctx) do
+    held = Held.of(node["on"] || hd(node["from"]), ctx.held)
+    fetched = ctx.fetched[at]
 
-  defp filled?(_node, _known), do: false
+    cond do
+      Streams.operator?(key) and fetched == :none -> :never
+      # A collector, which something else reads a stream with.
+      key =~ @holding -> :possible
+      Streams.stream?(key) and not Streams.reads?(key, fetched) -> :possible
+      true -> for_held(on, held, node, n)
+    end
+  end
 
-  defp name(key), do: key |> String.split(["#", "("]) |> Enum.at(1)
+  defp for_held(:absent, held, node, _n) do
+    cond do
+      held == :none or node["from"] |> hd() == %{"constant" => "null"} -> :sure
+      held == nil or is_tuple(held) -> :possible
+      held == :value and key_of(node) =~ "Optional" -> :possible
+      true -> :never
+    end
+  end
 
-  defp filled_in?(%{"node" => i}, known), do: MapSet.member?(known, i)
-  defp filled_in?(_value, _known), do: false
+  defp for_held(:key, held, node, _n),
+    do: if(held == :none and key_of(node) == "computeIfAbsent", do: :sure, else: :possible)
+
+  # What combines two results of a stream does so only if it is read in parallel.
+  defp for_held(:several, held, node, n) do
+    case held do
+      _ when n == 2 -> :possible
+      :several -> :sure
+      held when held in [:none, :one] -> if(node["on"], do: :never, else: :possible)
+      _ -> :possible
+    end
+  end
+
+  defp for_held(_present, :none, _node, _n), do: :never
+  # What makes a stream itself, such as `generate`.
+  defp for_held(:elements, _held, %{"on" => nil}, _n), do: :possible
+  defp for_held(_present, held, _node, _n), do: if(Held.filled?(held), do: :sure, else: :possible)
+
+  defp key_of(%{"method" => key}), do: Held.name(key)
 end

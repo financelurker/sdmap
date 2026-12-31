@@ -14,7 +14,7 @@ defmodule SdmapReach.CallTargets do
   the elements back.
   """
 
-  alias SdmapReach.{Dispatch, Interceptions, Passing, Returns, Surely}
+  alias SdmapReach.{Dispatch, Interceptions, Passing, Results, Returns, Surely}
   alias SdmapSdk.{Element, Link}
 
   @enforce_keys [:index, :calls, :methods, :certain, :variants, :passing]
@@ -46,7 +46,8 @@ defmodule SdmapReach.CallTargets do
 
   @doc """
   The elements and links as aspects change where callers go on
-  (`SdmapReach.Returns.settle/4`), what their calls run, and the index of
+  (`SdmapReach.Returns.settle/4`) and as callers use what methods return
+  (`SdmapReach.Results.settle/4`), what their calls run, and the index of
   both (`index/2`), for the steps that follow. `by_id` has the elements.
 
   Where the change leaves alone what the calls run, that is found once. The
@@ -58,6 +59,7 @@ defmodule SdmapReach.CallTargets do
   def settled(elements, links, by_id) do
     index = Dispatch.index_of(elements, links, by_id)
     targets = found(index, elements, links)
+    links = Results.settle(elements, links, targets, by_id)
 
     case Returns.settle(elements, links, targets, by_id) do
       nil ->
@@ -178,7 +180,9 @@ defmodule SdmapReach.CallTargets do
     known = Map.new(behind ++ for({_id, at, codes} <- within, do: {at, codes}))
 
     {steps, {known, _classes}} =
-      for %Link{type: "calls"} = l <- links, reduce: {steps, {known, %{}}} do
+      for %Link{type: "calls"} = l <- links,
+          not SdmapReach.unused?(l),
+          reduce: {steps, {known, %{}}} do
         {steps, keys} ->
           {own, keys} = call(l, keys, ctx)
           {Map.update(steps, l.from, own, &(own ++ &1)), keys}
