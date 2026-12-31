@@ -383,18 +383,7 @@ defmodule SdmapUml.Layout do
         do: Enum.zip_with(children, nodes, &without_empty_compartment/2),
         else: children
 
-    # Beans with contracts beside them may get ports of their own (see
-    # `with_feeds/2`): two of them face each other in a gap, and the
-    # margin holds one beside the border.
-    ported = not packed and Enum.any?(children, &(&1.regions != nil))
-
-    {margin, gap} =
-      cond do
-        packed -> {@packed_margin, @packed_gap}
-        ported -> {@margin + @inner_port_room, max(@gap, 2 * @inner_port_room)}
-        true -> {@margin, @gap}
-      end
-
+    {margin, gap} = spacing(children, packed)
     lines = Enum.map(edges, &path/1)
 
     arranged =
@@ -407,7 +396,7 @@ defmodule SdmapUml.Layout do
         # their relationships drawn.
         grid: Enum.all?(nodes, &(&1.kind == :package)),
         pack: packed,
-        label_widths: for(p <- lines, do: if(p.label, do: p.label.width, else: 0))
+        label_widths: Enum.map(lines, &label_width/1)
       )
 
     children = place(children, arranged.positions)
@@ -436,6 +425,21 @@ defmodule SdmapUml.Layout do
     paths = Enum.map(paths, &shift_path(&1, dx, margin))
     %{w: diagram_w, h: diagram_h, children: children, paths: paths, relations: relations}
   end
+
+  # The margin of a diagram of `children` and the gap between them.
+  defp spacing(_children, true), do: {@packed_margin, @packed_gap}
+
+  defp spacing(children, false) do
+    # Beans with contracts beside them may get ports of their own (see
+    # `with_feeds/2`): two of them face each other in a gap, and the
+    # margin holds one beside the border.
+    if Enum.any?(children, &(&1.regions != nil)),
+      do: {@margin + @inner_port_room, max(@gap, 2 * @inner_port_room)},
+      else: {@margin, @gap}
+  end
+
+  defp label_width(%Path{label: nil}), do: 0
+  defp label_width(%Path{label: label}), do: label.width
 
   ## Regions
 
