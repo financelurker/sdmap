@@ -15,6 +15,7 @@ defmodule SdmapCore.MapCache do
       cache/
         .gitignore        ignores everything, so that the cache is not committed
         map-<key>.bin     only the latest one is kept
+        part-<key>.bin    what analyzers keep between builds (`SdmapCore.KeptParts`)
 
   A cache file starts with a header, one line of canonical JSON with the
   cache format, the key and the SHA-256 of the rest; the rest is the entry
@@ -348,7 +349,9 @@ defmodule SdmapCore.MapCache do
     end
   end
 
-  defp ignore_file(dir) do
+  @doc "Makes Git ignore the cache in `dir`."
+  @spec ignore_file(Path.t()) :: :ok | {:error, File.posix()}
+  def ignore_file(dir) do
     path = Path.join(dir, ".gitignore")
     if File.exists?(path), do: :ok, else: File.write(path, "*\n")
   end

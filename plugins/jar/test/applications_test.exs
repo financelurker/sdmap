@@ -83,6 +83,34 @@ defmodule SdmapJar.ApplicationsTest do
     end
   end
 
+  test "only the application that has changed is analyzed again" do
+    {:ok, kept} = Agent.start_link(fn -> %{} end)
+
+    # Keeps each result as the cache does, in the external term format.
+    keep = fn key, make ->
+      key = :erlang.term_to_binary(key, [:deterministic])
+
+      bytes =
+        Agent.get(kept, & &1[key]) ||
+          tap(
+            :erlang.term_to_binary(make.()),
+            &Agent.update(kept, fn k -> Map.put(k, key, &1) end)
+          )
+
+      :erlang.binary_to_term(bytes, [:safe])
+    end
+
+    events = application(files("events-app/events-app.jar"), [])
+    copies = files("copies/copies.jar")
+    one = [{"events", events}, {"copies", application(copies, [])}]
+    two = [{"events", events}, {"copies", application(tl(Enum.sort(copies)), [])}]
+
+    for {sources, results} <- [{one, 2}, {one, 2}, {two, 3}] do
+      assert Analyzer.analyze(%{inputs(sources) | keep: keep}) == {:ok, analyze(sources)}
+      assert Agent.get(kept, &map_size/1) == results
+    end
+  end
+
   test "a problem in a bundled JAR is one of its source" do
     core = [{"p/Broken.class", "no class"} | files("modules/modules-core.jar")]
     core = zip(core)

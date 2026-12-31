@@ -174,7 +174,9 @@ defmodule SdmapCore.OutputCache do
     write(cache_dir, state_path(cache_dir, pointer), content)
   end
 
-  defp write(cache_dir, path, content) do
+  @doc "Writes the file at `path` in the cache at once; a failure leaves nothing behind."
+  @spec write(Path.t(), Path.t(), iodata()) :: :ok
+  def write(cache_dir, path, content) do
     tmp = path <> ".#{System.unique_integer([:positive])}.tmp"
 
     with :ok <- File.mkdir_p(cache_dir),

@@ -25,7 +25,8 @@ the same ids.
 Analyzers, dialects and outputs are pure functions of their input: no
 file system, network, clock or environment, and byte-identical results for equal input.
 An analyzer may report how far it has got through `progress` in its input,
-for a progress bar; its result must not depend on that call.
+for a progress bar; its result must not depend on that call. It may keep what a step returned
+for the next build with `keep`.
 See the module documentation of `SdmapSdk` for details and versioning.
 
 ## License

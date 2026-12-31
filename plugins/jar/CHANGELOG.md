@@ -193,6 +193,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- After a change to one of several applications in a map, only the classes of that one are
+  analyzed again; what the others give comes from the cache.
 - Large artifacts take less time: more steps work on the classes on several cores. The
   result is the same.
 - Lambdas of streams, of `Optional` and of the publishers of Reactor surely run where the

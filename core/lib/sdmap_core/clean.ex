@@ -11,7 +11,7 @@ defmodule SdmapCore.Clean do
 
     * an output directory only if it has SDMap's marker file (see
       `SdmapCore.Writer`); a directory without it is reported and kept,
-    * from the cache directory only the cache's own files (`map-*.bin`,
+    * from the cache directory only the cache's own files (`map-*.bin`, `part-*.bin`,
       `map-*.json` of earlier versions, the output entries `output-*.json`,
       the view names `views.txt`, the query index `index-*/`, its `.gitignore` and temporary files); the directory goes if it is
       empty then,
@@ -27,7 +27,7 @@ defmodule SdmapCore.Clean do
   then cannot be rebuilt as they were: the next acquire reads them anew.
   """
 
-  alias SdmapCore.{Config, OutputCache, QueryStore, ViewNames}
+  alias SdmapCore.{Config, KeptParts, OutputCache, QueryStore, ViewNames}
   alias SdmapSdk.Diagnostic
 
   @marker ".sdmap-output"
@@ -89,7 +89,7 @@ defmodule SdmapCore.Clean do
   defp cache(dir) do
     remove_own(dir, fn name ->
       Regex.match?(@cache_file, name) or OutputCache.entry_file?(name) or
-        ViewNames.own_file?(name) or QueryStore.own_file?(name) or
+        ViewNames.own_file?(name) or QueryStore.own_file?(name) or KeptParts.own_file?(name) or
         (name == ".gitignore" and File.read(Path.join(dir, name)) == {:ok, "*\n"})
     end)
   end

@@ -226,7 +226,7 @@ defmodule SdmapJar.Analyzer do
       opts = with_input(opts, input)
 
       with %{artifact: _} = jar <- open(source, input.read, limits, opts),
-           do: build([jar], opts)
+           do: kept([jar], input, opts)
     end)
   end
 
@@ -240,7 +240,7 @@ defmodule SdmapJar.Analyzer do
 
     groups = groups(jars)
     opts = Keyword.put(opts, :across, match?([_, _ | _], groups))
-    build = fn jars, input -> build(jars, with_input(opts, input)) end
+    build = fn jars, input -> kept(jars, input, with_input(opts, input)) end
 
     failed ++
       SdmapSdk.Analyzer.map_nested(input, groups, "applications", &hd(&1).source.id, build)
@@ -488,6 +488,13 @@ defmodule SdmapJar.Analyzer do
     })
   end
 
+  # What `build/2` gives, from an earlier build if nothing it depends on has changed.
+  defp kept([%{limits: limits} | _] = jars, input, opts) do
+    sources = for jar <- jars, do: {jar.source.id, jar.item}
+    key = {sources, limits, opts[:control_flow], opts[:across] == true}
+    input.keep.(key, fn -> build(jars, opts) end)
+  end
+
   # The elements and links of the `jars`, an application and those that it bundles.
   defp build([application | _] = jars, opts) do
     libraries = jars |> Enum.map(&length(&1.libraries)) |> Enum.sum()
@@ -622,7 +629,7 @@ defmodule SdmapJar.Analyzer do
       classes: slim,
       open: open,
       kept: kept,
-      concurrent: concurrent,
+      concurrent: Concurrent.kept(concurrent),
       uses: Across.uses(classes)
     }
   end
