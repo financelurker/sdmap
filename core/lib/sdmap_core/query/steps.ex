@@ -13,6 +13,7 @@ defmodule SdmapCore.Query.Steps do
   alias SdmapSdk.{Element, Link}
 
   @effect_links ~w(requests publishes writes reads)
+  @chosen "sdmap.chosen"
 
   @doc """
   How `SdmapReach` reads the index.
@@ -63,35 +64,75 @@ defmodule SdmapCore.Query.Steps do
   def own(links, home, index), do: Reach.own(links, home, &{&1, Index.element(index, &1.to)})
 
   @doc """
-  Where a link leads a chain in `home`: of a method that the entry of the
-  chain names, only to what serves this entry.
+  Where a link leads a chain in `home` (`followed/3`).
   """
   @spec served(Link.t(), Index.t(), SdmapReach.home()) :: [Aspects.step()]
-  def served(link, index, {:reading, home}), do: served(link, index, home)
-
-  def served(%Link{from: from} = link, index, {_, calls} = home) when is_map_key(calls, from),
-    do: link |> followed(index) |> Reach.serving(home, &counts?(&1, index))
-
-  def served(link, index, _home), do: followed(link, index)
-
-  # Where a link leads: to its element, and for a call marked
-  # `dispatch: true` to the methods it may reach instead (see
-  # `SdmapReach.Dispatch.followed/4`): those overriding the called method,
-  # directly or further down, and of those that count only the ones that
-  # the places of the call reach, where the index knows them.
-  defp followed(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, index) do
-    reached = Index.reaches(index, link.from, link.to)
-    below = fn -> Index.memo(index, {:below, link.to}, fn -> below(link.to, index) end) end
-    counts? = &counts?(Index.element(index, &1), index)
-
-    link
-    |> Dispatch.followed(reached, below, counts?)
-    |> Enum.flat_map(&List.wrap(Index.element(index, &1)))
-    |> Enum.sort_by(&{&1.id != link.to, &1.key, &1.id})
-    |> Enum.map(&{link, &1, Dispatch.one_of?(&1.id, link, reached)})
+  def served(link, index, home) do
+    followed(link, home, %{
+      element: &Index.element(index, &1),
+      reached: fn -> Index.reaches(index, link.from, link.to) end,
+      below: fn -> Index.memo(index, {:below, link.to}, fn -> below(link.to, index) end) end,
+      counts?: &counts?(&1, index)
+    })
   end
 
-  defp followed(link, index), do: [{link, Index.element(index, link.to), false}]
+  @doc """
+  Where a link leads a chain in `home`: to its element, and for a call marked
+  `dispatch: true` to the methods it may reach instead (see
+  `SdmapReach.Dispatch.followed/4`): those overriding the called method,
+  directly or further down (`below`), and of those that count only the ones that
+  the places of the call reach (`reached`), where the reader knows them. Of a method
+  that the entry of the chain names, it leads only to what serves this entry.
+  The links to those of which a caller has chosen one say so (`chosen?/1`).
+  """
+  @spec followed(Link.t(), SdmapReach.home(), %{
+          element: (String.t() -> Element.t() | nil),
+          reached: (-> [String.t()] | nil),
+          below: (-> [String.t()]),
+          counts?: (Element.t() | nil -> boolean())
+        }) :: [Aspects.step()]
+  def followed(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, home, read) do
+    reached = read.reached.()
+
+    steps =
+      link
+      |> Dispatch.followed(reached, read.below, &read.counts?.(read.element.(&1)))
+      |> Enum.flat_map(&List.wrap(read.element.(&1)))
+      |> Enum.sort_by(&{&1.id != link.to, &1.key, &1.id})
+      |> Enum.map(&{link, &1, Dispatch.one_of?(&1.id, link, reached)})
+      |> Reach.serving(home, read.counts?)
+
+    if match?([_, _ | _], reached),
+      do: marked(steps, link, MapSet.new(reached)),
+      else: steps
+  end
+
+  def followed(link, home, read),
+    do: Reach.serving([{link, read.element.(link.to), false}], home, read.counts?)
+
+  defp marked(steps, link, reached) do
+    methods = for {_link, method, _dispatch} <- steps, method.id in reached, do: method
+
+    case Dispatch.chosen(methods, link.to) do
+      [] ->
+        steps
+
+      chosen ->
+        marked = %{link | attributes: Map.put(link.attributes, @chosen, true)}
+        links = Map.from_keys(chosen, marked)
+
+        for {link, method, dispatch} <- steps,
+            do: {Map.get(links, method.id, link), method, dispatch}
+    end
+  end
+
+  @doc """
+  Whether a step leads to one of several methods of which each caller has chosen one
+  (`SdmapReach.Dispatch.chosen/2`): a chain goes on from it only if it starts at the
+  method that makes the call.
+  """
+  @spec chosen?(Link.t()) :: boolean()
+  def chosen?(link), do: is_map_key(link.attributes, @chosen)
 
   # Whether a method is one that a dispatched call may run (`SdmapReach.Dispatch.counts?/3`).
   defp counts?(method, index) do

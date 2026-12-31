@@ -2413,6 +2413,11 @@ A chain of interactions is followed like this:
    links backwards, transitively: any of them may run instead. A reader
    may leave out the methods with code that the map shows the call cannot
    reach (see [Narrowing a dispatched call](#narrowing-a-dispatched-call)).
+   If `objects` or `methods` lead to several methods without code, such as
+   the `save` of each repository that a generic service may hold, each
+   caller of that code has chosen one of them, and the access stands at
+   the caller. A reader then goes on from none of them, unless the chain
+   starts at the method that makes the call.
    The links out of a method are followed in the order of its code (see
    [The order within a method](#the-order-within-a-method)).
 2. At a realization link with role `out`, go to its contract.

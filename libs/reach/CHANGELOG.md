@@ -132,6 +132,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Where a generic service may call the method of several repositories, a caller has chosen
+  one, and what that does stands at the caller. `SdmapReach.Dispatch.chosen/2` says so for
+  every reader: before, `SdmapReach.Effects` alone followed this rule, and
+  `SdmapReach.Chains` led from each table back to the entries of all others.
+- `SdmapReach.Effects` counts code that runs round the method of one of these repositories.
 - Finding the objects of a value takes time in line with the code, also where many
   variables follow, each made of the one before in several branches. Before, each more
   took up to 25 times as long.

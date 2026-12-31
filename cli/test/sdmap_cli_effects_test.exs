@@ -81,6 +81,77 @@ defmodule SdmapCliEffectsTest do
     end
   end
 
+  test "every output leaves what a generic service does to the caller that has chosen the repository" do
+    {elements, links} = generic()
+    by_id = Map.new(elements, &{&1.id, &1})
+    targets = SdmapReach.CallTargets.find(elements, links)
+    index = Query.Index.new(elements, Query.Dispatched.mark(links, targets))
+    facts = SdmapUml.Effects.facts(elements, links, by_id, targets)
+    own = for {method, link} <- facts.leaving, do: {method, {link.type, link.to}, link}
+    [shared] = SdmapUml.Effects.reached(facts, links, by_id, [SdmapUml.Effects.own(own)])
+    chains = SdmapWebmap.Lineage.flows(elements, links, targets)
+
+    for name <- ["Orders", "Tags"] do
+      id = fn type, key -> Enum.find(elements, &(&1.type == type and &1.key == key)).id end
+      {go, table} = {id.("function", "x.#{name}Api#go()V"), id.("dataset", name)}
+      {_, all, _} = shared.by_method[go]
+      assert Enum.map(all, &elem(shared.all, &1)) == [{"writes", table}]
+      assert asked(index, go) == [{"out", name, :always}]
+
+      get = id.("operation", "GET /#{name}")
+      assert for(i <- chains[table].produced, uniq: true, do: i.entry) -- [nil] == [get]
+      {:ok, %{upstream: %{items: items}}} = Query.impact(index, [], table, [])
+      assert for(i <- items, do: i.entry.id) == [get]
+    end
+  end
+
+  # The controllers of two resources call Base.save(), which saves with any repository;
+  # the map knows from their types what each writes.
+  defp generic do
+    unit = &Element.new("unit", "s", &1, name: &1, attributes: &2)
+    flow = &%{"control_flow" => %{"nodes" => [%{"kind" => "initial"} | &1], "edges" => &2}}
+    call = &%{"kind" => "call", "method" => &1.key, "dispatch" => &2}
+    given = %{"inherited" => ["x.Repo"]}
+
+    method = fn unit, name, attributes ->
+      Element.new("function", "s", "#{unit.key}##{name}()V",
+        name: name,
+        parent: unit.id,
+        attributes: attributes
+      )
+    end
+
+    [repo, base] = [unit.("x.Repo", %{"kind" => "interface"}), unit.("x.Base", %{})]
+    save = method.(repo, "save", given)
+    all = method.(base, "save", flow.([call.(save, true)], [%{"from" => 0, "to" => 1}]))
+
+    parts =
+      for name <- ["Orders", "Tags"] do
+        orders = unit.("x.#{name}", %{"kind" => "interface", "interfaces" => ["x.Repo"]})
+        api = unit.("x.#{name}Api", %{})
+        bean = Element.new("component", "s", orders.key, name: orders.key)
+        own = method.(orders, "save", given)
+        go = method.(api, "go", flow.([call.(all, false)], [%{"from" => 0, "to" => 1}]))
+        get = Element.new("operation", "s", "GET /#{name}", name: name)
+        table = Element.new("dataset", "s", name, name: name)
+
+        {[orders, api, bean, own, go, get, table],
+         [
+           Link.new("represents", bean.id, orders.id),
+           Link.new("implements", own.id, save.id),
+           Link.new("writes", own.id, table.id),
+           Link.new("calls", go.id, all.id),
+           Link.new("writes", go.id, table.id),
+           Link.new("exposes", go.id, get.id)
+         ]}
+      end
+
+    {elements, links} = Enum.unzip(parts)
+    links = [Link.new("calls", all.id, save.id, %{"dispatch" => true}) | Enum.concat(links)]
+    elements = Enum.sort_by([repo, base, save, all | Enum.concat(elements)], & &1.id)
+    {elements, Enum.sort_by(links, &Link.sort_key/1)}
+  end
+
   # The effects that the drawings of each method show, by its key.
   defp drawn(elements, links) do
     app = %SdmapSdk.Output.Input{name: "App", elements: elements, links: links, sources: []}

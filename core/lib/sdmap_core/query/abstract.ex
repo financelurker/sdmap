@@ -61,7 +61,7 @@ defmodule SdmapCore.Query.Abstract do
   map.
   """
 
-  alias SdmapCore.Query.{Aspects, Flow, Latest, Needs}
+  alias SdmapCore.Query.{Aspects, Flow, Latest, Needs, Steps}
   alias SdmapReach.Concurrent
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{Element, Link}
@@ -701,7 +701,14 @@ defmodule SdmapCore.Query.Abstract do
 
   defp read_on(method, ats, prefix, access, {visited, known}) do
     {code, known} = read(method, access, known)
-    walk = &walk_step(&1, &2, {method, ats, code, prefix}, access)
+
+    # The chain does not start here: another method calls this one.
+    walk = fn {link, _target, _place} = step, state ->
+      if Steps.chosen?(link),
+        do: state,
+        else: walk_step(step, state, {method, ats, code, prefix}, access)
+    end
+
     {uses, visited} = Enum.reduce(code.steps, {[], {visited, known}}, &in_place(&1, &2, walk))
 
     uses =

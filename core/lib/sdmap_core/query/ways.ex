@@ -22,6 +22,7 @@ defmodule SdmapCore.Query.Ways do
               type not in @types,
               do: type
   @offer_links ~w(exposes listens handles)
+  @chosen 253
   @proceed 254
   @stop 255
 
@@ -29,11 +30,13 @@ defmodule SdmapCore.Query.Ways do
   A step of code: the number of its target, whether it happens,
   for a contract its `t:use/0`, else the link (or, as numbers, `:reading` if
   that is `SdmapReach.unstored?/1` and nil if not), and what the target
-  goes on to where it intercepts it (`t:SdmapCore.Query.Aspects.tree/0`).
+  goes on to where it intercepts it (`t:SdmapCore.Query.Aspects.tree/0`). It is
+  `:chosen` where `SdmapCore.Query.Steps.chosen?/1` says so.
   """
   @type step ::
           {non_neg_integer(), Effects.happens(), use() | SdmapSdk.Link.t() | :reading | nil,
            [step()] | :proceed}
+          | {:chosen, step()}
 
   @typedoc """
   How code uses a contract: the type of the link, the link (or its number, see
@@ -111,6 +114,7 @@ defmodule SdmapCore.Query.Ways do
         else: {[], {links, count}}
 
     {tail, links} = Enum.map_reduce(tail, links, &step(&1, &2, at))
+    head = if Steps.chosen?(link), do: [@chosen, head], else: head
     {[head, own, tail | if(nested == 1, do: [<<@stop>>], else: [])], links}
   end
 
@@ -134,7 +138,7 @@ defmodule SdmapCore.Query.Ways do
   defp kept(data, telling) do
     {step, rest} = decoded(data)
 
-    case step do
+    case plain(step) do
       {n, _happens, use, []} when not is_tuple(use) and not is_map_key(telling, n) ->
         kept(rest, telling)
 
@@ -142,6 +146,9 @@ defmodule SdmapCore.Query.Ways do
         [binary_part(data, 0, byte_size(data) - byte_size(rest)) | kept(rest, telling)]
     end
   end
+
+  defp plain({:chosen, step}), do: step
+  defp plain(step), do: step
 
   defp bit(true), do: 1
   defp bit(false), do: 0
@@ -176,6 +183,11 @@ defmodule SdmapCore.Query.Ways do
     {{n, happens, use, if(inside == 1, do: :proceed, else: inner)}, rest}
   end
 
+  defp decoded(<<@chosen, rest::binary>>) do
+    {step, rest} = decoded(rest)
+    {{:chosen, step}, rest}
+  end
+
   defp happens(true, _only_if), do: :possible
   defp happens(false, true), do: :conditional
   defp happens(false, false), do: :always
@@ -197,9 +209,11 @@ defmodule SdmapCore.Query.Ways do
       n = Index.number(index, target.id)
       happens = happens(possible, Aspects.conditional?(link))
 
-      if contract?(target),
-        do: {n, happens, {link.type, link, Steps.open?(link, index)}, inner},
-        else: {n, happens, link, inner}
+      cond do
+        contract?(target) -> {n, happens, {link.type, link, Steps.open?(link, index)}, inner}
+        Steps.chosen?(link) -> {:chosen, {n, happens, link, inner}}
+        true -> {n, happens, link, inner}
+      end
     end
   end
 
@@ -251,6 +265,8 @@ defmodule SdmapCore.Query.Ways do
     of = Enum.map(steps, &target/1)
     if nil in of, do: nil, else: Enum.concat(of)
   end
+
+  defp target({:chosen, step}), do: target(step)
 
   defp target({n, _happens, use, inner}) when not is_tuple(use),
     do: with(of when of != nil <- targets(inner), do: [n | of])
@@ -385,7 +401,7 @@ defmodule SdmapCore.Query.Ways do
   # Whether a node only stands for what a call of a method may run, and is no
   # step of its own. These have the first numbers behind those of the elements.
   defp between?({:in, _home, node}), do: between?(node)
-  defp between?({:contract, _id}), do: false
+  defp between?({tag, _id}) when tag in [:contract, :only, :start], do: false
   defp between?(node), do: is_tuple(node)
 
   defp keys(numbers) do
@@ -400,6 +416,10 @@ defmodule SdmapCore.Query.Ways do
   defp own(chains, numbers) do
     for({node, n} <- numbers, is_tuple(node), own = place(node, n), own != nil, do: own)
     |> Enum.concat(for {method, _homes} <- chains.within, do: {method, {:node, numbers[method]}})
+    |> Enum.concat(
+      for {{tag, id}, _n} <- numbers, tag in [:only, :start], do: {id, {:node, numbers[id]}}
+    )
+    |> Enum.uniq()
     |> Enum.sort()
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {method, own} ->
@@ -414,7 +434,9 @@ defmodule SdmapCore.Query.Ways do
   defp place({:use, method, contract}, n), do: {method, {:use, contract, n}}
   defp place({:in, _home, id}, n) when is_binary(id), do: {id, {:node, n}}
   defp place({:in, _home, {:outer, id, _gate}}, n), do: {id, {:round, n}}
+  defp place({:in, _home, {:start, id}}, n), do: {id, {:node, n}}
   defp place({:outer, id, _gate}, n), do: {id, {:round, n}}
+  defp place({tag, id}, n) when tag in [:only, :start], do: {id, {:node, n}}
   defp place(_node, _n), do: nil
 
   # The methods that receive an entry: those that offer it themselves (also as

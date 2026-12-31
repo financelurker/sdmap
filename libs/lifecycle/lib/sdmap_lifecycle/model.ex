@@ -131,7 +131,7 @@ defmodule SdmapLifecycle.Model do
         )
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
         |> Map.new(fn {from, of} -> {from, Map.new(of)} end),
-      steps: steps |> Parallel.await() |> Map.new(&said_at_caller(&1, by_id, accesses)),
+      steps: steps |> Parallel.await() |> said_at_callers(by_id, accesses),
       index: Index.new(by_id, intercepting),
       certain: CallTargets.certain(targets),
       passing: CallTargets.passing(targets),
@@ -195,6 +195,13 @@ defmodule SdmapLifecycle.Model do
     %{model | answering: MapSet.difference(MapSet.new(entries), called)}
   end
 
+  defp said_at_callers(steps, by_id, accesses) do
+    for {key, _to} = step <- steps,
+        not match?({:start, _id}, key),
+        into: %{},
+        do: said_at_caller(step, by_id, accesses)
+  end
+
   # What a call of a method shared by several interfaces does through one of
   # them (the `save` of all repositories) stands at the caller, with the
   # object. `:said` takes the place of that interface's method: it does not
@@ -202,7 +209,14 @@ defmodule SdmapLifecycle.Model do
   defp said_at_caller({key, steps}, by_id, accesses)
        when is_tuple(key) and is_binary(elem(key, 0)) do
     said? = &(&1 != elem(key, 0) and said?(&1, by_id, accesses))
-    {key, steps |> Enum.map(&if(said?.(&1), do: :said, else: &1)) |> Enum.uniq()}
+
+    {key,
+     steps
+     |> Enum.map(fn
+       {:only, id} -> if said?.(id), do: :said, else: id
+       step -> if said?.(step), do: :said, else: step
+     end)
+     |> Enum.uniq()}
   end
 
   defp said_at_caller(step, _by_id, _accesses), do: step

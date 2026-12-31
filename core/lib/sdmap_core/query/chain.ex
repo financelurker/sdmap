@@ -13,7 +13,7 @@ defmodule SdmapCore.Query.Chain do
   behind the step, marked `resumed`, with the rest.
   """
 
-  alias SdmapCore.Query.Aspects
+  alias SdmapCore.Query.{Aspects, Steps}
   alias SdmapSdk.{Element, Link}
 
   @typedoc """
@@ -32,7 +32,7 @@ defmodule SdmapCore.Query.Chain do
   @spec steps(Element.t(), SdmapReach.home(), access(), pos_integer()) ::
           [SdmapCore.Query.step()]
   def steps(start, home, access, max) do
-    at = %{element: start, home: home, depth: 1, max: max, access: access}
+    at = %{element: start, home: home, depth: 1, max: max, access: access, start: true}
     {steps, rest, expanded} = expand(at, MapSet.new([{home, start.id}]))
     {behind, _expanded} = resume(rest, expanded)
     steps ++ behind
@@ -94,8 +94,8 @@ defmodule SdmapCore.Query.Chain do
   defp step({link, target, dispatch, _inner}, at, expanded) do
     ends = SdmapSpec.Contract.concept(target.type) != nil and at.access.ends?.(target)
     home = at.access.behind.(at.element, link, target, at.home)
-    never = Aspects.runs(link) == :never
-    seen = not never and MapSet.member?(expanded, {home, target.id})
+    goes_on? = Aspects.runs(link) != :never and (at.start or not Steps.chosen?(link))
+    seen = goes_on? and MapSet.member?(expanded, {home, target.id})
 
     step = %{
       depth: at.depth,
@@ -108,10 +108,11 @@ defmodule SdmapCore.Query.Chain do
       resumed: false
     }
 
-    if seen or ends or never do
+    if seen or ends or not goes_on? do
       {step, [], nil, expanded}
     else
       below = %{at | element: target, home: home, depth: at.depth + 1}
+      below = %{below | start: SdmapSpec.Contract.concept(at.element.type) != nil}
       {steps, rest, expanded} = expand(below, MapSet.put(expanded, {home, target.id}))
       {step, steps, rest, expanded}
     end

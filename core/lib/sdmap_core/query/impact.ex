@@ -330,8 +330,19 @@ defmodule SdmapCore.Query.Impact do
   # effect for every contract it is made right behind: there the search
   # looks once more (`again`, `extra` visits) at what it has visited
   # behind another contract (`behind`: the elements by contract).
+  # `start` says that the search comes to an element from no method that calls it.
   defp search(starts, access, kinds, wanted) do
-    level = %{through: nil, depth: 0, later: nil, again: false, home: nil, named: nil, at: []}
+    level = %{
+      through: nil,
+      depth: 0,
+      later: nil,
+      again: false,
+      start: true,
+      home: nil,
+      named: nil,
+      at: []
+    }
+
     home = fn _link, n -> %{level | home: access.home.(element(n, access.index))} end
     stack = stacked(starts, [], kinds, nil, home)
     state = %{seen: %{}, effects: %{}, visits: 0, cut: false, wanted: wanted}
@@ -500,11 +511,25 @@ defmodule SdmapCore.Query.Impact do
   end
 
   defp steps(:node, n, inner, level, access, kinds) do
-    at = fn link, _target -> %{level | home: called(link, level.home)} end
+    steps = out(n, level, access)
 
-    n
-    |> out(level, access)
-    |> Enum.flat_map(&if(&1 == :proceed, do: inner, else: stacked([&1], inner, kinds, n, at)))
+    {steps, level} =
+      if level.start, do: {chosen(steps), %{level | start: false}}, else: {steps, level}
+
+    at = fn link, _target -> %{level | home: called(link, level.home)} end
+    Enum.flat_map(steps, &if(&1 == :proceed, do: inner, else: stacked([&1], inner, kinds, n, at)))
+  end
+
+  # The steps where a chain starts, at which no caller has chosen what a call
+  # runs (`Steps.chosen?/1`); from anywhere else, it does not go on there.
+  defp chosen(:proceed), do: :proceed
+
+  defp chosen(steps) do
+    Enum.map(steps, fn
+      :proceed -> :proceed
+      {:chosen, {n, happens, use, inner}} -> {n, happens, use, chosen(inner)}
+      {n, happens, use, inner} -> {n, happens, use, chosen(inner)}
+    end)
   end
 
   # The number of a link stands for a use of a contract.
@@ -536,7 +561,7 @@ defmodule SdmapCore.Query.Impact do
 
   # What intercepts the receiver runs when that does.
   defp received_at(link, _target, receives, level, access) do
-    level = %{level | later: level.through && (later(receives) || level.later)}
+    level = %{level | later: level.through && (later(receives) || level.later), start: true}
 
     case access.behind.(link, level.home) do
       {application, named} -> %{level | home: {application, {link.from, link.to}}, named: named}
@@ -549,15 +574,19 @@ defmodule SdmapCore.Query.Impact do
   # `inner`: what stands for `:proceed`; `by` is the method that makes them,
   # and `at` gives the level of a step.
   defp stacked(steps, inner, kinds, by, at) do
-    Enum.flat_map(steps, fn {target, happens, use, inside} ->
-      inside = if inside == :proceed, do: inner, else: stacked(inside, [], kinds, by, at)
+    Enum.flat_map(steps, fn
+      {:chosen, _step} ->
+        []
 
-      cond do
-        happens not in kinds -> inside
-        is_tuple(use) and by != nil -> [{:effect, use, target, by, at.(elem(use, 1), target)}]
-        is_tuple(use) -> [{:contract, target, inside, at.(elem(use, 1), target)}]
-        true -> [{:node, target, inside, at.(use, target)}]
-      end
+      {target, happens, use, inside} ->
+        inside = if inside == :proceed, do: inner, else: stacked(inside, [], kinds, by, at)
+
+        cond do
+          happens not in kinds -> inside
+          is_tuple(use) and by != nil -> [{:effect, use, target, by, at.(elem(use, 1), target)}]
+          is_tuple(use) -> [{:contract, target, inside, at.(elem(use, 1), target)}]
+          true -> [{:node, target, inside, at.(use, target)}]
+        end
     end)
   end
 
@@ -591,7 +620,17 @@ defmodule SdmapCore.Query.Impact do
         for to <- tos, id <- [to.id | Index.saving(index, to.id)], into: MapSet.new(), do: id
 
       ctx = %{targets: targets, away: away, index: index}
-      ctx = Map.merge(ctx, %{memo: %{}, analyses: %{}, expansions: 0, size: 0, all: false})
+
+      ctx =
+        Map.merge(ctx, %{
+          memo: %{},
+          choosing: %{},
+          analyses: %{},
+          expansions: 0,
+          size: 0,
+          all: false
+        })
+
       paths(from, access_once(index), depth, ctx)
     end
   end
@@ -681,7 +720,7 @@ defmodule SdmapCore.Query.Impact do
     home = access.home.(start)
 
     if contract?(start) do
-      {items, ctx} = handlers(start, home, access, depth, [start.id], ctx)
+      {items, ctx} = handlers(start, home, access, depth, [{:contract, start.id}], ctx)
 
       {paths, _ctx} =
         items
@@ -767,7 +806,7 @@ defmodule SdmapCore.Query.Impact do
 
   # The items of a method alone are found once for each place in the tree.
   defp method_items(method, [], home, access, left, stack, ctx) do
-    key = {method.id, left, home, ctx.all}
+    key = spot(method, left, home, stack, ctx)
 
     case ctx.memo do
       %{^key => {_items, size}} when ctx.size + size > @max_size ->
@@ -779,12 +818,19 @@ defmodule SdmapCore.Query.Impact do
       _ ->
         before = ctx.size
         {items, ctx} = bounded(method, [], home, access, left, stack, ctx)
+        # Only now is it known whether the method has `choosing` calls.
+        key = spot(method, left, home, stack, ctx)
         {items, %{ctx | memo: Map.put(ctx.memo, key, {items, ctx.size - before})}}
     end
   end
 
   defp method_items(method, inner, home, access, left, stack, ctx),
     do: bounded(method, inner, home, access, left, stack, ctx)
+
+  # Where a method stands in the tree, for those with `choosing` calls also
+  # whether the path starts there.
+  defp spot(%{id: id}, left, home, stack, ctx),
+    do: {id, left, home, is_map_key(ctx.choosing, id) and start?(stack), ctx.all}
 
   defp bounded(_method, inner, _home, _access, _left, _stack, %{size: size} = ctx)
        when size > @max_size,
@@ -889,7 +935,14 @@ defmodule SdmapCore.Query.Impact do
     hit_self = target?(target, ctx)
     # What the code intercepts runs as surely as outside of it.
     inside = Enum.map(inside, &Map.put(&1, :inside, true))
-    {items, ctx} = items_now(target, link, inside, here, ctx)
+
+    chosen? = Steps.chosen?(link)
+    ctx = if chosen?, do: put_in(ctx.choosing[link.from], true), else: ctx
+
+    {items, ctx} =
+      if chosen? and not start?(here.stack),
+        do: {inside, ctx},
+        else: items_now(target, link, inside, here, ctx)
 
     if items == [] and not hit_self do
       {[], ctx}
@@ -907,6 +960,10 @@ defmodule SdmapCore.Query.Impact do
       {[item], grow(ctx, 1)}
     end
   end
+
+  # Whether the path comes to the method on top of the `stack` from no method that calls it.
+  defp start?([_method]), do: true
+  defp start?([_method, below | _]), do: is_tuple(below)
 
   # Only what may lead to the target is built at once: of the rest, a path
   # shows what comes before the target (`settle/2`).
@@ -934,11 +991,11 @@ defmodule SdmapCore.Query.Impact do
   end
 
   defp effect(link, here, contract, possible, ctx) do
-    stack = [contract.id | here.stack]
+    stack = [{:contract, contract.id} | here.stack]
 
     {receivers, ctx} =
       cond do
-        link.type not in @receiving or here.left <= 1 or contract.id in here.stack ->
+        link.type not in @receiving or here.left <= 1 or hd(stack) in here.stack ->
           {[], ctx}
 
         ctx.all or leads?(contract, here, ctx) ->

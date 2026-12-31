@@ -152,6 +152,10 @@ defmodule SdmapReach.CallTargets do
       `SdmapReach.Dispatch.followed/4`). Calls that may run the same
       methods share the key, so the steps do not grow with callers times
       implementations;
+    * `{:only, id}`, for the method `id` that a call may run and that leads on to
+      nothing there, as its caller has chosen it (`SdmapReach.Dispatch.chosen/2`),
+      and `{:start, id}`, for the method `id` with such a call where a chain starts,
+      to all that the call may run;
     * `{:outer, id, gate}`, for the method `id` where it is called so that
       the code behind this gate runs (`t:SdmapReach.Interceptions.gate/0`), to
       that code;
@@ -188,7 +192,29 @@ defmodule SdmapReach.CallTargets do
           {Map.update(steps, l.from, own, &(own ++ &1)), keys}
       end
 
-    steps |> Map.merge(known) |> Map.new(fn {id, to} -> {id, Enum.uniq(to)} end)
+    starts = starts(steps, known)
+
+    steps
+    |> Map.merge(known)
+    |> Map.new(fn {id, to} -> {id, Enum.uniq(to)} end)
+    |> Map.merge(starts)
+  end
+
+  # Where a chain starts at a method, no caller has chosen what its calls run.
+  defp starts(steps, known) do
+    only =
+      for {key, to} <- known,
+          ids = for({:only, id} <- to, do: id),
+          ids != [],
+          into: %{},
+          do: {key, ids}
+
+    for {id, to} <- steps,
+        only != %{},
+        ids = Enum.flat_map(to, &Map.get(only, &1, [])),
+        ids != [],
+        into: %{},
+        do: {{:start, id}, Enum.uniq(ids)}
   end
 
   # The steps along a call; `known` has what the keys lead to, `classes`
@@ -253,7 +279,10 @@ defmodule SdmapReach.CallTargets do
         &counts?(ctx.targets, ctx.by_id[&1])
       )
 
-    methods ++ for id <- methods, gate <- gates(id, ctx), do: {:outer, id, gate}
+    reached = Map.get(ctx.targets.methods, number, [])
+    chosen = reached |> Enum.map(&ctx.by_id[&1]) |> Dispatch.chosen(link.to)
+    round = for id <- methods, gate <- gates(id, ctx), do: {:outer, id, gate}
+    (methods -- chosen) ++ Enum.map(chosen, &{:only, &1}) ++ round
   end
 
   @doc "Whether a method counts as one that a dispatched call may run, see `SdmapReach.Dispatch.counts?/3`."

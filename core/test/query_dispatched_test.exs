@@ -645,6 +645,73 @@ defmodule SdmapCore.QueryDispatchedTest do
     Index.delete(index)
   end
 
+  test "what one of several repositories does stands at the caller that has chosen it" do
+    # No entry names what its calls run: what `go` of each service writes is on `go`.
+    {elements, links} = repositories()
+    named = &Enum.find(elements, fn e -> e.key == &1 end)
+
+    own =
+      for name <- ["Orders", "Tags"],
+          do: Link.new("writes", named.("r.#{name}Service#go()V").id, named.("sql - #{name}").id)
+
+    # Code round the method of one repository runs if that is the one.
+    audit = method(class("r.Audit"), "audit()V", code())
+    log = contract("dataset", "sql", "log")
+
+    round = [
+      Link.new("writes", audit.id, log.id),
+      SdmapSdk.Aspect.intercepts(audit.id, named.("r.Tags#save()V").id,
+        phase: "before",
+        mechanism: "proxy"
+      )
+    ]
+
+    elements = Enum.sort_by([audit, log | elements], & &1.id)
+    links = Enum.sort_by(links ++ own ++ round, &Link.sort_key/1)
+    marked = mark(elements, links)
+    index = Index.new(elements, marked)
+
+    for data <- [{index, []}, {elements, marked}], name <- ["Orders", "Tags"] do
+      {first, second} = data
+      get = "GET /" <> name
+      {:ok, %{downstream: effects}} = Query.impact(first, second, get, [])
+
+      assert effects |> Enum.map(&{&1.element.name, &1.possible}) |> Enum.sort() ==
+               [{name, false}, {"log", true}]
+
+      {:ok, %{upstream: %{items: items}}} = Query.impact(first, second, "sql - " <> name, [])
+      assert for(i <- items, do: i.entry.name) == [get]
+      {:ok, %{upstream: %{items: items}}} = Query.impact(first, second, "sql - log", [])
+      assert for(i <- items, do: i.entry.name) == ["GET /Orders", "GET /Tags"]
+
+      {:ok, _, page} = Query.chain(first, second, get, [])
+      reached = for %{element: %{type: "dataset", name: n}} <- page.items, uniq: true, do: n
+      assert Enum.sort(reached) == [name, "log"]
+      assert {name, :always, []} in conditions({elements, marked}, get)
+      refute Enum.any?(conditions({elements, marked}, get), &(elem(&1, 0) not in [name, "log"]))
+
+      # A path to the method of any repository is there, and none goes on from it.
+      for other <- ["Orders", "Tags"] do
+        {:ok, %{paths: paths}} = Query.path(first, second, get, "r.#{other}#save()V", [])
+        assert [_ | _] = paths
+
+        {:ok, %{upstream: %{items: items}}} =
+          Query.impact(first, second, "r.#{other}#save()V", [])
+
+        assert get in for(i <- items, do: i.entry.name)
+        {:ok, %{paths: paths}} = Query.path(first, second, get, "sql - " <> other, [])
+        assert paths != [] == (other == name)
+
+        {:ok, %{paths: paths}} =
+          Query.path(first, second, "r.Base#update()V", "sql - " <> other, [])
+
+        assert [_ | _] = paths
+      end
+    end
+
+    Index.delete(index)
+  end
+
   test "split takes off what a call reaches for sure; a link of several calls never says it" do
     marks = %{"dispatch" => true, "sdmap.reaches" => ["a", "b"], "sdmap.certain" => ["b"]}
     sure = Link.new("calls", "f", "t", marks)

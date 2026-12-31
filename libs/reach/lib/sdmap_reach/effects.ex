@@ -458,8 +458,14 @@ defmodule SdmapReach.Effects do
     sure = CallTargets.sure(reached, nil, Map.get(follow, :certain, %{})[{f, t}])
     runs? = SdmapReach.runs(link) == :always
 
-    for to <- Dispatch.followed_in(link, reached, Map.get(follow, :implementations, %{}), by_id),
-        do: {to, runs? and (to in sure or not Dispatch.one_of?(to, link, reached))}
+    # Of a method that a caller has chosen, only what runs round it counts here.
+    methods = Enum.map(reached || [], &by_id[&1])
+    chosen = for to <- Dispatch.chosen(methods, t), do: {{:only, to}, false}
+
+    for(
+      to <- Dispatch.followed_in(link, reached, Map.get(follow, :implementations, %{}), by_id),
+      do: {to, runs? and (to in sure or not Dispatch.one_of?(to, link, reached))}
+    ) ++ chosen
   end
 
   # A method that goes on for the code that calls it has its own sides.
@@ -528,7 +534,7 @@ defmodule SdmapReach.Effects do
   # The method that a call leads to, by way of what intercepts it or not, in any
   # transaction.
   defp called({to, codes}) when is_list(codes), do: called(to)
-  defp called({:reading, id}), do: id
+  defp called({kind, id}) when kind in [:reading, :only], do: id
   defp called(id), do: id
 
   # A method runs the code at its links as if it called it, that at a write that a
