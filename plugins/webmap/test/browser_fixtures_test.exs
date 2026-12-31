@@ -1116,22 +1116,33 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     send = flow([call_node("org.springframework.kafka.core.KafkaTemplate#send()", 10)])
 
+    # onArchive() writes to a table itself; if it fails, the framework sends what it got on.
+    write = flow([call_node("org.springframework.jdbc.core.JdbcTemplate#update()", 20)])
+    table = Element.new("dataset", "app", "sql archive", name: "archive", parent: shop.id)
+
     [log | takers] =
-      for class <- ~w(Journal Archive Statistics) do
+      for {class, flow} <- [{"Journal", send}, {"Archive", write}, {"Statistics", nil}] do
         unit = fixture_class(shop_package, class, [])
-        sends = if(class == "Journal", do: %{"control_flow" => send}, else: %{})
-        code = fixture_method(unit, "on#{class}()", "public", sends)
+        flow = if(flow, do: %{"control_flow" => flow}, else: %{})
+        code = fixture_method(unit, "on#{class}()", "public", flow)
         {unit, fixture_bean(shop, unit, "service"), code}
       end
 
+    archive = elem(hd(takers), 2)
+    fails = %{"phase" => "after_throwing", "runs" => "possible"}
+
     shop_map =
-      {shop_elements ++
+      {[table | shop_elements] ++
          [stock, events, item, told, ask, topic, log_topic] ++
          Enum.flat_map([log | takers], &Tuple.to_list/1),
        shop_links ++
          for({unit, bean, _} <- [log | takers], do: Link.new("represents", bean.id, unit.id)) ++
          for({_, _, code} <- takers, do: Link.new("listens", code.id, log_topic.id)) ++
-         [Link.new("publishes", elem(log, 2).id, log_topic.id, %{"lines" => [10]})] ++
+         [
+           Link.new("publishes", elem(log, 2).id, log_topic.id, %{"lines" => [10]}),
+           Link.new("writes", archive.id, table.id, %{"lines" => [20]}),
+           Link.new("publishes", archive.id, topic.id, fails)
+         ] ++
          fixture_calls(checkout, [item, told]) ++
          [Link.new("requests", item.id, ask.id), Link.new("publishes", told.id, topic.id)]}
 

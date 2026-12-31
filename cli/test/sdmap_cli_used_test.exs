@@ -55,11 +55,8 @@ defmodule SdmapCliUsedTest do
       drawn = run(["diagram", "sequence", "GET /used/#{name}", "--config", config])
       assert {name, drawn =~ "write"} == {name, writes != nil}
 
-      # The web map has effects beside calls only.
-      if is_map_key(web, name), do: assert({name, web[name]} == {name, writes})
+      assert {name, web[name]} == {name, writes}
     end
-
-    assert map_size(web) == 10
   end
 
   defp writes(text, write) do
@@ -100,7 +97,8 @@ defmodule SdmapCliUsedTest do
     out
   end
 
-  # The mark of the one effect beside the call of each endpoint with one in the web map.
+  # The mark of the one effect of each endpoint in the web map: beside its call or as a
+  # step of its own.
   defp web_effects(dir) do
     for file <- Path.wildcard(dir <> "/uml/d/*.js"),
         [_, json] = Regex.run(~r/\A[^(]*\((.*)\);?\s*\z/s, File.read!(file)),
@@ -111,6 +109,8 @@ defmodule SdmapCliUsedTest do
       marks =
         for [_call, effects] <- e["effects"] || [], [_, _, _, _, mark | _] <- effects, do: mark
 
+      marks = marks ++ for [_, _, _, _, mark | _] <- accesses(e["calls"]), do: mark
+
       {name |> String.split("(") |> hd(),
        case Enum.uniq(marks) do
          [] -> nil
@@ -118,4 +118,8 @@ defmodule SdmapCliUsedTest do
        end}
     end
   end
+
+  defp accesses(["access", _step, effects | _]), do: effects
+  defp accesses(calls) when is_list(calls), do: Enum.flat_map(calls, &accesses/1)
+  defp accesses(_other), do: []
 end

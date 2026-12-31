@@ -783,7 +783,7 @@ defmodule SdmapWebmap.UmlTest do
       for m <- [go, save], do: %{"kind" => "call", "method" => m.key, "dispatch" => true}
 
     flow = in_a_row([%{"kind" => "initial"} | nodes])
-    run = %{run | attributes: %{"control_flow" => flow}}
+    run = %{run | attributes: %{"access" => ["public"], "control_flow" => flow}}
     intercepts = &SdmapSdk.Aspect.intercepts(log.id, &1.id, phase: "before", mechanism: "weaving")
 
     links = [
@@ -841,6 +841,28 @@ defmodule SdmapWebmap.UmlTest do
     # Without aspects, an alt is as before.
     {json, _number} = calls.(links)
     assert [["alt", _, [_, _], ["A", "C"]], ["alt", _, [], [], nil, _]] = json["calls"]
+
+    # What the method itself writes at a call is at whichever target runs,
+    # and at a call that something intercepts.
+    base = with_representers(false)
+    elements = Enum.uniq_by(elements ++ base.elements, & &1.id)
+    links = [intercepts.(save) | links] ++ base.links
+
+    for {node, count} <- [{1, 2}, {2, 1}] do
+      own = Link.new("writes", run.id, orders.id, %{"nodes" => [node]})
+      views = [%{name: "all", layers: ["java", "spring"], abstractions: ["spring"]}]
+      files = files(%{base | elements: elements, links: [own | links], views: views})
+
+      written =
+        for {"uml/f/" <> _, content} <- files,
+            {"flows", [_, flows]} = call(content),
+            {_, flow} <- flows,
+            step <- flow["nodes"],
+            inspect(step) =~ ~s(["orders", "sql"),
+            do: step
+
+      assert length(written) == count
+    end
   end
 
   test "a step that something intercepts has it beside its calls or what it does" do
@@ -1174,7 +1196,7 @@ defmodule SdmapWebmap.UmlTest do
     {_files, elements} =
       built.([listens | Enum.reject(links, &(&1.type == "exposes" and &1.from == handler.id))])
 
-    assert [["request", _, _, [_], [true]], _] = elements["#{number.(run)}"]["calls"]
+    assert [["request", _, _, [_], [" (possible)"]], _] = elements["#{number.(run)}"]["calls"]
 
     # The page shows no lambda: one that listens stands for the method around it.
     listens = [
@@ -1425,8 +1447,8 @@ defmodule SdmapWebmap.UmlTest do
     # The one with a condition is only possible, and does nothing of its own.
     assert behind == %{
              "#{number.(paid)}" => [
-               [number.(bill), 0, "after_commit", 0],
-               [number.(tell), 2, nil, nil]
+               [number.(bill), 0, "after commit", 0],
+               [number.(tell), 2, "if #paid", nil]
              ],
              "#{number.(sent)}" => []
            }

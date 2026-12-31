@@ -81,6 +81,66 @@ defmodule SdmapCliEffectsTest do
     end
   end
 
+  for app <- ~w(effects-app messaging-app events-app) do
+    @tag :tmp_dir
+    test "what each method of #{app} uses is a step of its sequence and its activity, in order",
+         %{tmp_dir: dir} do
+      jar = "../../plugins/jar/test/fixtures/#{unquote(app)}/#{unquote(app)}.jar"
+      File.cp!(Path.expand(jar, __DIR__), Path.join(dir, "app.jar"))
+      {elements, links} = map(dir)
+      by_id = Map.new(elements, &{&1.id, &1})
+      {shown, activities} = drawings(elements, links)
+      numbers = Map.new(shown, fn {n, e} -> {e["key"], n} end)
+
+      compared =
+        for {from, links} <- Enum.group_by(links, & &1.from),
+            method = by_id[from],
+            n = numbers[method.key],
+            activity = activities[n],
+            flow = SdmapReach.Flow.read(method.attributes["control_flow"]),
+            dead = SdmapSdk.ControlFlow.unreached(method.attributes["control_flow"]),
+            used = used(links, flow, method, dead, by_id),
+            used != [] do
+          names = Enum.uniq(used)
+
+          assert {method.key, shown[n]["calls"] |> steps(names) |> Enum.dedup()} ==
+                   {method.key, Enum.dedup(used)}
+
+          # An activity has its steps as a graph.
+          there = Enum.map(effects(activity["nodes"]), &elem(&1, 1))
+          assert {method.key, names -- there} == {method.key, []}
+          n
+        end
+
+      assert length(compared) > 4
+    end
+  end
+
+  # The names of what a method uses, in the order of its code; what the framework sends
+  # once the method is over comes last.
+  defp used(links, flow, method, dead, by_id) do
+    for l <- links,
+        l.type in ~w(reads writes requests publishes),
+        {nodes, condition} = SdmapReach.Flow.use(flow, l, method),
+        condition != nil or nodes != [],
+        at <- if(nodes == [], do: [:end], else: Enum.reject(nodes, &(&1 in dead))) do
+      {at, by_id[l.to].name}
+    end
+    |> Enum.sort()
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  # Those of `names` that the steps of a sequence use, in its order.
+  # A lambda has its steps there too.
+  defp steps(["access", _text, effects | _], names),
+    do: for({_dir, name, _happens} <- effects(effects), name in names, do: name)
+
+  defp steps(["request", text | _], names),
+    do: Enum.filter(names, &String.contains?(text, &1 |> String.split(".") |> List.last()))
+
+  defp steps(list, names) when is_list(list), do: Enum.flat_map(list, &steps(&1, names))
+  defp steps(_other, _names), do: []
+
   test "every output leaves what a generic service does to the caller that has chosen the repository" do
     {elements, links} = generic()
     by_id = Map.new(elements, &{&1.id, &1})
@@ -155,25 +215,39 @@ defmodule SdmapCliEffectsTest do
 
   # The effects that the drawings of each method show, by its key.
   defp drawn(elements, links) do
+    {shown, activities} = drawings(elements, links)
+
+    for {n, %{"key" => key} = e} <- shown, a = activities[n], into: %{} do
+      {key, [effects([e["effects"], e["aspects"]]), effects([a["nodes"], a["effects"]])]}
+    end
+  end
+
+  # What the web map writes of each method and its activity, by its number.
+  defp drawings(elements, links) do
     app = %SdmapSdk.Output.Input{name: "App", elements: elements, links: links, sources: []}
     {:ok, files} = SdmapWebmap.render(app, %{})
 
     json =
       for {"uml/" <> <<dir::binary-size(1)>> <> "/" <> _, content} <- files, dir in ["d", "f"] do
         [_, json] = Regex.run(~r/\A[^(]*\((.*)\);?\s*\z/s, IO.iodata_to_binary(content))
-        [_, data | _] = JSON.decode!("[" <> json <> "]")
-        {dir, data}
+        [_, data | more] = JSON.decode!("[" <> json <> "]")
+
+        {dir,
+         if(dir == "f", do: with_lists(data, List.to_tuple(Enum.at(more, 1) || [])), else: data)}
       end
 
     shown = for {"d", %{"elements" => all}} <- json, {n, e} <- all, into: %{}, do: {n, e}
 
-    activities =
-      for {"f", all} <- json, {n, a} <- all, into: %{}, do: {n, [a["nodes"], a["effects"]]}
-
-    for {n, %{"key" => key} = e} <- shown, nodes = activities[n], into: %{} do
-      {key, [effects([e["effects"], e["aspects"]]), effects(nodes)]}
-    end
+    {shown, for({"f", all} <- json, {n, a} <- all, into: %{}, do: {n, a})}
   end
+
+  # A file has each list of effects once, at the place that `s` says.
+  defp with_lists(%{"s" => at} = list, lists) when map_size(list) == 1,
+    do: lists |> elem(at) |> with_lists(lists)
+
+  defp with_lists(%{} = all, lists), do: Map.new(all, fn {k, v} -> {k, with_lists(v, lists)} end)
+  defp with_lists(all, lists) when is_list(all), do: Enum.map(all, &with_lists(&1, lists))
+  defp with_lists(other, _lists), do: other
 
   # The effects anywhere in a drawing: `[name, technology, shape, direction, deep, …]`.
   # What the map does not know (`gap`) is none.

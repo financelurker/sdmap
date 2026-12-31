@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Requests.place/2` also says at which steps a method itself reads and writes
+  data (`accesses`) and what the framework sends once it is over (`returned`, `ended`).
+  `handlers/2` says when each handler gets a message.
 - Sequence diagrams say when a listener runs that does not just as the message comes, such as
   `(after commit)` or `(possible, if #order.paid)`. What the framework sends once a method is
   over stands behind its other steps, and in `opt if it fails` if only then.
