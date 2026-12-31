@@ -101,7 +101,7 @@ defmodule SdmapUml.Layout.Labels do
   # The first of the places that is clear, else the first that covers least.
   defp find(line, places, known) do
     Enum.reduce_while(places, nil, fn place, best ->
-      case covered(place, line, known) do
+      case covered(place, line, known, best) do
         {0, 0} -> {:halt, %{place: place, covers: {0, 0}}}
         cost when best == nil or cost < best.covers -> {:cont, %{place: place, covers: cost}}
         _ -> {:cont, best}
@@ -173,21 +173,28 @@ defmodule SdmapUml.Layout.Labels do
     end
   end
 
-  # What a label at a place covers: boxes and labels, then lines.
-  defp covered({{x, y}, i}, line, {boxes, levels, placed}) do
-    {top, bottom} = {y - @baseline, y - @baseline + @height}
-    rect = {x, top, x + line.width, bottom}
+  # What a label at a place covers: boxes and labels, then lines. Counting stops
+  # where the place cannot be better than the best so far, as then no more matters.
+  defp covered({{x, y}, _} = place, line, {boxes, levels, placed}, best) do
+    rect = {x, y - @baseline, x + line.width, y - @baseline + @height}
+    {most, most_lines} = if best, do: best.covers, else: {:any, :any}
+
+    case count(boxes, rect, labels(placed, rect, line), most) do
+      n when n > most -> {n, 0}
+      n when n < most -> {n, crossed(place, rect, line, levels, :any)}
+      n -> {n, crossed(place, rect, line, levels, most_lines - 1)}
+    end
+  end
+
+  defp crossed({_, i}, rect, line, levels, most) do
     own = Enum.slice(line.segments, max(i - 1, 0)..(i + 1))
     # The bands say of the line's own segments only that they are near.
     near = own |> Enum.map(&near(&1, rect)) |> Enum.sum()
     crossed = Enum.count(own, &crosses?(&1, rect))
 
-    lines =
-      for level <- levels(line), reduce: 0 do
-        n -> n + count(levels[level], rect) - near + crossed
-      end
-
-    {count(boxes, rect) + labels(placed, rect, line), lines}
+    for level <- levels(line), reduce: 0 do
+      n -> count(levels[level], rect, n - near + crossed, most)
+    end
   end
 
   ## Labels placed so far, by cell
@@ -239,14 +246,12 @@ defmodule SdmapUml.Layout.Labels do
     end
   end
 
-  # How many pieces of a segment `count/2` takes for ones that meet the rect.
+  # How many pieces of a segment `count/4` takes for ones that meet the rect.
   defp near([{x, _}, {x, _}], {x1, _, x2, _}) when x <= x1 or x >= x2, do: 0
 
-  defp near(segment, {x1, top, x2, bottom} = rect) do
-    bands = bands_of(rect)
-
-    Enum.count(pieces(segment, top, bottom - 1), fn {band, from, to} ->
-      from < x2 and to > x1 and band in bands
+  defp near(segment, {x1, top, x2, bottom}) do
+    Enum.count(pieces(segment, top, bottom - 1), fn {{size, band}, from, to} ->
+      from < x2 and to > x1 and band * size < bottom and (band + 1) * size > top
     end)
   end
 
@@ -282,15 +287,20 @@ defmodule SdmapUml.Layout.Labels do
     end)
   end
 
-  # How many pieces meet the rect: those that start before its right end but
-  # do not end before its left one.
-  defp count(index, {x1, _, x2, _} = rect) do
-    for band <- bands_of(rect), {starts, ends} <- [index[band]], reduce: 0 do
-      n -> n + below(starts, x2) - below(ends, x1 + 1)
-    end
+  # `n` and how many pieces meet the rect, which are those that start before its
+  # right end but do not end before its left one; no more once above `most`.
+  defp count(index, rect, n, most, bands \\ @bands)
+
+  defp count(index, {x1, top, x2, bottom} = rect, n, most, [size | higher]) when n <= most do
+    n =
+      for band <- bands(top, bottom - 1, size), {starts, ends} <- [index[band]], reduce: n do
+        n -> n + below(starts, x2) - below(ends, x1 + 1)
+      end
+
+    count(index, rect, n, most, higher)
   end
 
-  defp bands_of({_, top, _, bottom}), do: Enum.flat_map(@bands, &bands(top, bottom - 1, &1))
+  defp count(_index, _rect, n, _most, _bands), do: n
 
   # How many of the sorted values are smaller than `x`.
   defp below(sorted, x), do: below(sorted, x, 0, tuple_size(sorted))
