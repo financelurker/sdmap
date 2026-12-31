@@ -75,17 +75,19 @@ defmodule SdmapReach.Escapes do
     end
   end
 
-  @doc "The element without what analyzers left in it for this module and `SdmapReach.Errors`."
+  @doc "The element without what analyzers left in it for the steps that settle the map."
   @spec without_helpers(Element.t()) :: Element.t()
   def without_helpers(%Element{attributes: %{"control_flow" => %{} = flow} = a} = e)
-      when is_map_key(flow, "thrown") or is_map_key(flow, "platform") do
-    flow = Map.drop(flow, ["thrown", "platform"])
+      when is_map_key(flow, "thrown") or is_map_key(flow, "platform") or
+             is_map_key(flow, "results") do
+    flow = Map.drop(flow, ["thrown", "platform", "results"])
     without_helpers(%{e | attributes: %{a | "control_flow" => flow}})
   end
 
   def without_helpers(%Element{attributes: attributes} = e)
-      when is_map_key(attributes, "above") or is_map_key(attributes, "errors_from"),
-      do: %{e | attributes: Map.drop(attributes, ["above", "errors_from"])}
+      when is_map_key(attributes, "above") or is_map_key(attributes, "errors_from") or
+             is_map_key(attributes, "result_used"),
+      do: %{e | attributes: Map.drop(attributes, ["above", "errors_from", "result_used"])}
 
   def without_helpers(element), do: element
 

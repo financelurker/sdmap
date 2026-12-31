@@ -445,6 +445,7 @@ defmodule SdmapReach.Effects do
     goes_on = Map.get(follow, :sides, %{})
 
     for %{type: "calls", from: f} = l <- links,
+        not SdmapReach.unused?(l),
         {to, sure?} <- followed(l, by_id, follow),
         to = if(SdmapReach.unstored?(l) and to in reading, do: {:reading, to}, else: to),
         grade = if(sure?, do: grade.(l), else: :possible),

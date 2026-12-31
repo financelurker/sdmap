@@ -28,6 +28,8 @@ defmodule SdmapJavaArchive.ControlFlow do
         true` for a call on the object that runs the method (`this`) in
         an instance method that never stores to that variable, where the
         bytecode loads it right before the call's arguments;
+        `"dropped": true` where the code leaves alone the stream or publisher that
+        the call gives;
         `"constructor": true` for a constructor called outside a `new`
         (`super(…)`, `this(…)`) or referred to (`Item::new`); and
         `"indirect": true` for a call by reflection, which runs a method
@@ -116,7 +118,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   `SdmapJavaArchive.ClassFile.parse/2` turns into an error.
   """
 
-  alias SdmapJavaArchive.{Cleanups, SourceLines, Switches}
+  alias SdmapJavaArchive.{Cleanups, Fetched, SourceLines, Switches}
   alias SdmapSpec.ConfigValue
 
   # The types whose values hold no other object.
@@ -1191,6 +1193,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     n = if cast = use[:cast], do: Map.put(n, "cast", cast), else: n
     n = if on == nil, do: n, else: Map.put(n, "on", value(on, index))
     n = if from == [], do: n, else: Map.put(n, "from", Enum.map(from, &value(&1, index)))
+    n = if use[:dropped] && Fetched.lazy?(n["method"]), do: Map.put(n, "dropped", true), else: n
     unwrapping(n)
   end
 

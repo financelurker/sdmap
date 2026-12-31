@@ -302,6 +302,7 @@ defmodule SdmapSpring.Analyzer do
       "maps:sql",
       "function.errors",
       "function.errors_from",
+      "function.result_used",
       "function.spring",
       "function.steps",
       "operation:grpc",
@@ -1096,6 +1097,7 @@ defmodule SdmapSpring.Analyzer do
         enrichments(java, classes, handlers, facts, requests, listens ++ event_links) ++
           summary_enrichments(java, classes) ++
           HandledErrors.enrichments(java, classes, web_aspects.links) ++
+          subscribed(java, classes, handlers, event_links) ++
           Enum.map(known_tables, &table_enrichment/1) ++ data.enrichments ++ aop.enrichments,
       diagnostics:
         file_warnings ++
@@ -3220,6 +3222,20 @@ defmodule SdmapSpring.Analyzer do
 
       class_enrichment ++ method_enrichments
     end)
+  end
+
+  @publishers ~w(reactor.core.publisher.Mono reactor.core.publisher.Flux
+                 org.reactivestreams.Publisher)
+
+  # The methods whose publisher Spring subscribes to (`SdmapReach.Results`): those that
+  # answer requests, and those that listen to its events.
+  defp subscribed(java, classes, handlers, event_links) do
+    called = for %{type: "listens", from: from} <- event_links, into: handlers, do: from
+
+    for class <- classes,
+        method <- Java.methods(java, class),
+        method.id in called and method.attributes["returns"] in @publishers,
+        do: Enrichment.new(method.id, attributes: %{"result_used" => true})
   end
 
   defp method_roles(java, method, ids) do

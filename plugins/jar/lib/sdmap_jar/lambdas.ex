@@ -41,7 +41,11 @@ defmodule SdmapJar.Lambdas do
       no call ends. Its node has `kept: true`, and there is no link.
     * **Only for a value or an element.** `orders.forEach(λ)` and
       `given.ifPresent(λ)`, unless the method shows that there is one (see
-      `SdmapJavaArchive.Conditional`): the link has `runs: possible`.
+      `SdmapJavaArchive.Conditional`): the link has `runs: possible`. If it shows that
+      there is none, the lambda never runs.
+    * **Only where the result is used.** One in a stream or a publisher that the method
+      returns: the link has `runs: possible`, until `SdmapReach.Results` has seen what the
+      callers do with it.
 
   In doubt a lambda counts as run: if the method returns it, if the control
   flow does not show where it goes (as in an array), or if the method goes
@@ -49,7 +53,7 @@ defmodule SdmapJar.Lambdas do
   """
 
   alias SdmapJar.Unread
-  alias SdmapJavaArchive.{Conditional, Descriptor, Hierarchy, Holders, Later}
+  alias SdmapJavaArchive.{Conditional, Descriptor, Held, Hierarchy, Holders, Later}
   alias SdmapJavaFlow.Reaching
 
   @typedoc "The methods of the source, the methods that stand in for each, and the fields."
@@ -58,7 +62,8 @@ defmodule SdmapJar.Lambdas do
           methods: %{Hierarchy.ref() => map()},
           classes: %{String.t() => true},
           overriders: %{Hierarchy.ref() => [Hierarchy.ref()]},
-          fields: Unread.t()
+          fields: Unread.t(),
+          returned: %{Hierarchy.ref() => Held.held()}
         }
 
   # What a call on a lambda does not run: the methods of every object.
@@ -73,6 +78,8 @@ defmodule SdmapJar.Lambdas do
   # What a call on a map neither runs nor adds.
   @map_sizes ~w(clear containsKey containsValue isEmpty remove size)
   @ends ~w(close shutdown shutdownNow)
+  # What gives an `Optional`, a collection, a stream or a publisher.
+  @holding ~r/\)L(java\/util\/|reactor\/core\/publisher\/)/
   @max_depth 8
 
   @doc "What `flow/3` needs to know of `classes`."
@@ -84,14 +91,53 @@ defmodule SdmapJar.Lambdas do
     methods = for c <- classes, m <- c.methods, into: %{}, do: {{c.name, m.name, m.descriptor}, m}
     fields = Unread.read(classes)
 
-    %{
+    known = %{
       hierarchy: hierarchy,
       methods: methods,
       classes: Map.new(classes, &{&1.name, true}),
       overriders: overriders,
-      fields: fields
+      fields: fields,
+      returned: %{}
     }
+
+    refs = for c <- classes, m <- c.methods, do: {c.name, m.name, m.descriptor}
+    %{known | returned: refs |> Enum.sort() |> Enum.reduce(%{}, &returned(&1, &2, known))}
   end
+
+  # What a method returns that gives something which holds elements, or is the code of a
+  # lambda (`SdmapJavaArchive.Held`), after what it calls. One that calls itself does not
+  # tell.
+  defp returned(ref, found, _known) when is_map_key(found, ref), do: found
+
+  defp returned({_class, name, descriptor} = ref, found, known) do
+    case known.methods[ref] do
+      %{control_flow: %{"nodes" => nodes, "truncated" => false}} ->
+        if descriptor =~ @holding or String.starts_with?(name, "lambda$"),
+          do: returned(nodes, ref, found, known),
+          else: found
+
+      _ ->
+        found
+    end
+  end
+
+  defp returned(nodes, ref, found, known) do
+    called = for node <- nodes, to = returning(node, known), uniq: true, do: to
+    found = Enum.reduce(called, Map.put(found, ref, nil), &returned(&1, &2, known))
+    held = Held.read(nodes, &found[returning(&1, known)])
+    Map.put(found, ref, Held.returned(nodes, held))
+  end
+
+  # The one method of the source that a node names, or nil. Where a class may override it,
+  # that can be one of another source.
+  defp returning(%{"kind" => "call", "method" => key}, known) when is_binary(key) do
+    with {_, _, _} = target <- key |> parts() |> List.to_tuple() |> own(known),
+         false <- Hierarchy.overridable?(known.hierarchy, target),
+         do: target,
+         else: (_ -> nil)
+  end
+
+  defp returning(_node, _known), do: nil
 
   @doc """
   The control flow of a method with what the rules add to its nodes, and
@@ -118,21 +164,60 @@ defmodule SdmapJar.Lambdas do
       for {node, i} <- Enum.with_index(nodes),
           do: if(node["lambda"] == true, do: placed(node, i, ctx), else: node)
 
-    ranks =
-      for {%{"kind" => "call", "method" => key} = n, i} <- Enum.with_index(nodes), reduce: %{} do
-        acc ->
-          rank = rank(n, i, flow, ctx)
-          Map.update(acc, key, rank, &max(&1, rank))
-      end
+    runs = Conditional.read(nodes, &(target(&1, ctx) != nil), &ctx.returned[returning(&1, ctx)])
+    nodes = if flow["truncated"], do: nodes, else: without_never(nodes, runs.lambdas)
 
+    ranks = ranks(nodes, runs.lambdas, flow, ctx)
     [never, kept] = for r <- [0, 1], do: for({key, ^r} <- ranks, into: MapSet.new(), do: key)
 
-    {%{flow | "nodes" => nodes},
-     %{never: never, kept: kept, possible: Conditional.methods(nodes, &(target(&1, ctx) != nil))}}
+    {with_results(%{flow | "nodes" => nodes}, runs, ctx),
+     %{never: never, kept: kept, possible: Conditional.methods(nodes, not_sure(runs.lambdas))}}
   end
 
-  def flow(flow, _lambdas, _known),
-    do: {flow, %{never: MapSet.new(), kept: MapSet.new(), possible: MapSet.new()}}
+  def flow(flow, _lambdas, known) do
+    {flow && with_results(flow, Conditional.read(flow["nodes"], fn _node -> false end), known),
+     %{never: MapSet.new(), kept: MapSet.new(), possible: MapSet.new()}}
+  end
+
+  defp not_sure(lambdas),
+    do: for({i, how} <- lambdas, how != :sure, into: MapSet.new(), do: i)
+
+  defp ranks(nodes, lambdas, flow, ctx) do
+    for {%{"kind" => "call", "method" => key} = n, i} <- Enum.with_index(nodes), reduce: %{} do
+      ranks ->
+        rank = if lambdas[i] == :never, do: 0, else: rank(n, i, flow, ctx)
+        Map.update(ranks, key, rank, &max(&1, rank))
+    end
+  end
+
+  defp without_never(nodes, lambdas) do
+    for {node, i} <- Enum.with_index(nodes),
+        do: if(lambdas[i] == :never, do: Map.put(node, "kept", true), else: node)
+  end
+
+  # What the callers of methods do with the streams and publishers that these return
+  # (`SdmapReach.Results`): by the number of the node, how far a call or a lambda of the
+  # source is fetched, and which lambdas run only if the result of this method is.
+  defp with_results(flow, runs, known) do
+    nodes = List.to_tuple(flow["nodes"])
+
+    calls =
+      for {i, {none, _start, _whole} = by_use} <- runs.results,
+          none != nil and own?(elem(nodes, i), known),
+          into: %{},
+          do: {Integer.to_string(i), by_use |> Tuple.to_list() |> Enum.map(&word/1)}
+
+    used = for {i, {:used, how}} <- runs.lambdas, into: %{}, do: {Integer.to_string(i), word(how)}
+
+    if flow["truncated"] or (calls == %{} and used == %{}),
+      do: flow,
+      else: Map.put(flow, "results", %{"calls" => calls, "used" => used})
+  end
+
+  defp word(nil), do: "unknown"
+  defp word(how), do: Atom.to_string(how)
+
+  defp own?(%{"method" => key}, known), do: key |> parts() |> List.to_tuple() |> own(known) != nil
 
   # Of several nodes that name a method, the one that runs it most counts.
   defp rank(%{"kept" => true}, i, flow, ctx) do

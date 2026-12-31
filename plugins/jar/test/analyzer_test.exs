@@ -1449,15 +1449,15 @@ defmodule SdmapJar.AnalyzerTest do
       assert later("rejected") == [true, false]
     end
 
-    test "what the method shows not to run is only possible" do
+    test "what the method shows not to run does not" do
       # The second `orElseGet` runs if the function of `map` gives null.
-      assert later("given") == [true, false, false, true, true]
+      assert later("given") == [:never, false, false, :never, :never]
       assert later("maybeGiven") == [false, false, false, false]
-      assert later("ifFilled") == [true, false, false]
+      assert later("ifFilled") == [:never, false, false]
       assert later("byName") == [true, false, false]
       assert later("cancelled") == [true, false]
       assert later("afterEnd") == [false, true]
-      assert later("neverEnded") == [true, :never]
+      assert later("neverEnded") == [:never, :never]
     end
 
     test "an object of the source that only counts what it keeps runs nothing" do

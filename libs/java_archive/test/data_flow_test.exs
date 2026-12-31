@@ -391,7 +391,7 @@ defmodule SdmapJavaArchive.DataFlowTest do
       {code, size, expected} = program(steps)
       blocks = [%{pcs: Enum.to_list(0..(size - 1)), next: [], caught: []}]
       uses = DataFlow.uses(blocks, code, @object, true)
-      for {pc, use} <- expected, do: assert(uses[pc] == use)
+      for {pc, use} <- expected, do: assert(Map.delete(uses[pc], :dropped) == use)
     end
   end
 

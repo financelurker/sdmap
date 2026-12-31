@@ -76,11 +76,18 @@ defmodule SdmapCore.Query.Ways do
       Enum.map_reduce(elements, {[], 0}, fn e, links ->
         if contract?(e),
           do: {<<>>, links},
-          else: e |> access.outgoing.(nil) |> Enum.map_reduce(links, &encode(&1, &2, at))
+          else:
+            e
+            |> access.outgoing.(nil)
+            |> following()
+            |> Enum.map_reduce(links, &encode(&1, &2, at))
       end)
 
     {packed(parts), links}
   end
+
+  defp following(steps),
+    do: Enum.reject(steps, &(is_tuple(&1) and SdmapReach.unused?(elem(&1, 0))))
 
   defp encode(:proceed, links, _at), do: {<<@proceed>>, links}
 

@@ -74,8 +74,9 @@ defmodule SdmapJar.Across do
     possible =
       for %Element{id: id, attributes: a} <- elements,
           is_map_key(names, id),
+          nodes = ControlFlow.nodes(a["control_flow"]),
           into: %{},
-          do: {id, Conditional.methods(ControlFlow.nodes(a["control_flow"]), &own?(&1, known))}
+          do: {id, Conditional.methods(nodes, Conditional.lambdas(nodes, &own?(&1, known)))}
 
     elements = for e <- elements, not is_map_key(moved, e.id), do: renamed(e, names[e.id])
 

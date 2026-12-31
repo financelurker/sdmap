@@ -135,6 +135,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An answer with an error (`sendError`, `ResponseEntity.notFound()`) counts as an error:
   a dataset says what surely happens without one, and what stays although one follows.
+- What code does in a stream, an `Optional` or a `Mono` is no longer called possible where the
+  code shows that it runs, and is left out where it never does, such as in a `Mono` that
+  nobody subscribes to.
 - `sdmap query` and the diagrams show what a query of JPA reads or writes where it
   is executed. One of several queries, such as
   `(all ? em.createQuery(a) : em.createQuery(b)).executeUpdate()`, has the

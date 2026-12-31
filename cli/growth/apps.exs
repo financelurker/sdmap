@@ -392,7 +392,8 @@ defmodule SdmapCli.Growth.Apps do
     ]
   end
 
-  # Asynchronous methods, and beans that could be their executor.
+  # Asynchronous methods, beans that could be their executor, and streams that one method
+  # hands to the next.
   defp sources(:async, n) do
     [
       {"app.Main",
@@ -418,6 +419,16 @@ defmodule SdmapCli.Growth.Apps do
                  service.run(0);
                  try { while (true) service.run(queue.take()); } catch (InterruptedException e) { }
                }
+             }
+             """},
+            {"app.L#{i}",
+             ~s"""
+             import java.util.stream.Stream;
+             public class L#{i} {
+               static Stream<Integer> make() { return Stream.of(1).peek(x -> System.out.println(x)); }
+               static Stream<Integer> give() { return #{if rem(i, 10) == 1, do: "make", else: "L#{i - 1}.give"}().map(x -> x + 1); }
+               static void use() { give().toList(); }
+               static void leave() { make(); L#{other(i)}.give(); }
              }
              """},
             {"app.C#{i}",

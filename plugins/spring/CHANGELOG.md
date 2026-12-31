@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spring subscribes to the `Mono` or `Flux` that a request handler or an event listener
+  returns, so what these do surely runs.
 - The interceptors and messages of Spring gRPC reach the services and calls in other JARs of
   the application, and what an application of several JARs tells of the nodes of a graph
   database that the `neo4j` analyzer found is no longer left out.

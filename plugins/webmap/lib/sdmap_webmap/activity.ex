@@ -273,7 +273,7 @@ defmodule SdmapWebmap.Activity do
   `entered` holds, for each method that runs for entries alone whose links
   name what they call, what each method behind it reaches for them, and what of
   that does not always happen. `unsure` has the calls that may not run
-  (`SdmapReach.runs/1`), and `reading` those in a transaction that only reads
+  (`SdmapReach.runs/1`), `unused` those that do nothing (`SdmapReach.unused?/1`), and `reading` those in a transaction that only reads
   of what writes (`SdmapReach.unstored?/1`), by the calling and the called method;
   `reading` with the lambda that makes the call.
   `elsewhere` is, for each application that shares code with others, the
@@ -287,6 +287,7 @@ defmodule SdmapWebmap.Activity do
             String.t() => %{SdmapReach.Effects.key() => {places(), {places(), places()}}}
           },
           unsure: MapSet.t({String.t(), String.t()}),
+          unused: MapSet.t({String.t(), String.t()}),
           reading: %{{String.t(), String.t()} => String.t()},
           elsewhere: %{String.t() => MapSet.t(non_neg_integer())},
           roots: %{non_neg_integer() => places()}
@@ -595,6 +596,7 @@ defmodule SdmapWebmap.Activity do
           into: MapSet.new(),
           do: {l.from, l.to}
         ),
+      unused: for(l <- links, SdmapReach.unused?(l), into: MapSet.new(), do: {l.from, l.to}),
       reading: round_lambdas(reached.reading, links, by_id),
       elsewhere: reached.elsewhere,
       roots: outside.all |> Tuple.to_list() |> join_roots()
@@ -974,11 +976,16 @@ defmodule SdmapWebmap.Activity do
 
   defp in_transaction(id, _effects, _env), do: id
 
-  # Whether the method whose activity is built surely calls that of a key.
+  # Whether the method whose activity is built surely runs what that of a key does.
   defp called({id, running}, effects, env) when is_list(running), do: called(id, effects, env)
 
-  defp called(id, %{unsure: unsure}, %{caller: %{id: caller}}),
-    do: if({caller, id} in unsure, do: :possible, else: :always)
+  defp called(id, %{unsure: unsure, unused: unused}, %{caller: %{id: caller}}) do
+    cond do
+      {caller, id} in unused -> :never
+      {caller, id} in unsure -> :possible
+      true -> :always
+    end
+  end
 
   defp called(_id, _effects, _env), do: :always
 
