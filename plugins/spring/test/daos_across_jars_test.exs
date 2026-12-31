@@ -60,6 +60,45 @@ defmodule SdmapSpring.DaosAcrossJarsTest do
     assert data_links(split([{"core", @generic ++ @bound}])) == whole
   end
 
+  test "what a repository declares itself counts for a generic service that calls it" do
+    input = shop_with_tables()
+    key = @package <> "ProductRepository"
+    repository = Enum.find(input.elements, &(&1.type == "unit" and &1.key == key))
+    text = "select p from Product p left join fetch p.tags"
+
+    own =
+      Element.new("function", repository.source, "#{key}#save(Ljava/lang/Object;)V",
+        parent: repository.id,
+        attributes: %{
+          "annotations" => [
+            %{
+              "type" => "org.springframework.data.jpa.repository.Query",
+              "values" => %{"value" => text}
+            }
+          ],
+          "parameters" => ["java.lang.Object"]
+        }
+      )
+
+    # `CatalogAdmin.change` calls `EntityService.update`, which calls `repository.save`.
+    tags = fn input ->
+      {:ok, contribution} = Analyzer.analyze(input)
+      names = Map.new(input.elements ++ contribution.elements, &{&1.id, &1.key <> " "})
+
+      for %{type: type} = l <- contribution.links,
+          names[l.from] =~ "CatalogAdmin#change(",
+          names[l.to] =~ "shop-app tag ",
+          do: {type, names[l.to], l.attributes["via"]}
+    end
+
+    assert tags.(input) == []
+
+    assert tags.(%{input | elements: input.elements ++ [own]}) == [
+             {"reads", "sql io.sdmap:shop-app tag ",
+              [%{"entity" => @package <> "Product", "path" => "tags"}]}
+           ]
+  end
+
   test "the order of the JARs does not matter" do
     jars = [{"base", @generic}, {"core", @bound}]
     input = split(jars)

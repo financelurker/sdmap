@@ -229,15 +229,36 @@ defmodule SdmapSpring.EntityManager do
   @doc """
   What the calls of a parsed method (`SdmapJavaArchive.ClassFile`) use, with
   the call site or argument each comes from (its `call` and `occurrence`),
-  in bytecode order.
+  in bytecode order. The site of a `from` has the `events` `["load"]` where
+  the method makes a query of Criteria that selects this entity
+  (`builder.createQuery(Order.class)`).
   """
   @spec uses(map(), String.t()) :: [{use(), map()}]
   def uses(m, method \\ "") do
     first = first_arguments(m)
     sites = ClassFile.call_sites(m, site_targets())
+    selected = selected(m, sites)
 
-    Enum.flat_map(sites, &site_uses(first, method, &1)) ++
+    Enum.flat_map(sites, &site_uses(first, method, selecting(&1, selected))) ++
       Enum.flat_map(m.arguments, &argument_uses/1)
+  end
+
+  # The classes of the queries of Criteria that a method makes, `nil` for one that is
+  # no constant, as in a generic DAO.
+  defp selected(m, sites) do
+    created = for owner <- @builders, Enum.any?(sites, &from?/1), do: {owner, "createQuery"}
+
+    for %{call: {_, _, "(Ljava/lang/Class;)" <> _}} = site <- ClassFile.call_sites(m, created),
+        do: List.last(site.classes)
+  end
+
+  defp from?(%{call: {owner, name, _}}),
+    do: name == "from" and String.ends_with?(owner, ".CriteriaQuery")
+
+  defp selecting(site, selected) do
+    if from?(site) and List.last(site.classes) in selected,
+      do: Map.put(site, :events, ["load"]),
+      else: site
   end
 
   defp site_targets do

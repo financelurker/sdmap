@@ -15,10 +15,11 @@ defmodule SdmapSpring.UnsavedTest do
     {:ok, contribution} = Analyzer.analyze(input)
     elements = Map.new(input.elements ++ contribution.elements, &{&1.id, &1})
 
-    for %{type: "writes", attributes: %{"deferred" => "transaction"} = a} = link <-
+    # Those of join and collection tables have no lifecycle.
+    for %{type: "writes", attributes: %{"deferred" => "transaction", "lifecycle" => l} = a} = link <-
           contribution.links,
         into: %{} do
-      [%{"events" => events}] = a["lifecycle"]
+      [%{"events" => events}] = l
 
       {elements[link.from].key |> String.split(".") |> List.last() |> name(),
        {elements[link.to].name, events, a["runs"], a["lines"]}}
@@ -126,6 +127,44 @@ defmodule SdmapSpring.UnsavedTest do
 
     circle = %{input | elements: Enum.map(input.elements, back)}
     assert deleted.(circle) == %{"order_lines" => delete, "orders" => delete}
+  end
+
+  test "a call that needs what an association holds loads it, and so does a removal" do
+    input = callbacks_app()
+    {:ok, contribution} = Analyzer.analyze(input)
+    elements = Map.new(input.elements ++ contribution.elements, &{&1.id, &1})
+
+    # {kind, table, what it is reached by, whether possible, lines}, but for the object itself.
+    found =
+      for %{type: type, attributes: a} = l <- contribution.links,
+          type in ["reads", "writes"],
+          "io.sdmap.cb.LoadingService#" <> method <- [elements[l.from].key],
+          a["runs"] == "possible" do
+        via = for %{"path" => path} <- a["via"] || [], do: path
+        {name(method), {type, elements[l.to].name, via, a["lines"]}}
+      end
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Map.new(fn {method, found} -> {method, Enum.sort(found)} end)
+
+    lines = &[{"reads", "order_lines", ["lines"], [&1]}]
+    last = &[{"reads", "orders", ["last"], [&1]}]
+    removed = &(lines.(&1) ++ [{"writes", "order_lines", [], [&1]}])
+
+    assert found == %{
+             "lines" => lines.(28),
+             # Not where the lines are there already.
+             "linesTwice" => lines.(34),
+             "tagged" => [{"reads", "customer_tags", ["tags"], [41]}],
+             "lastStatus" => last.(45),
+             "handedOn" => last.(54),
+             "mapped" => last.(58),
+             # Nothing is loaded for a new object.
+             "created" => [{"writes", "order_lines", [], [65]}],
+             "removed" => removed.(70),
+             "removedByQuery" => removed.(74),
+             "removedAtOnce" => [{"writes", "customer_tags", [], [84]}],
+             "referred" => [{"reads", "orders", [], [88]}]
+           }
   end
 
   test "a change joined to a write leaves what that may leave out possible" do

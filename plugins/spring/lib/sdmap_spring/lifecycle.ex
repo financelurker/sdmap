@@ -20,13 +20,12 @@ defmodule SdmapSpring.Lifecycle do
   | `merge`, `saveOrUpdate` | `persist`, `update` |
   | `update` | `update` |
   | `remove`, `delete` | `remove` |
-  | `find`, `get`, `byId`, `loadAll`, `refresh` | `load` |
+  | `find`, `get`, `byId`, `loadAll`, `refresh`, a query that selects entities | `load` |
 
   Batch deletes (`…InBatch`), `count…`, `exists…`, references
   (`getReference…`, `getById`, `getOne`, Hibernate's `load`), queries
-  (`@Query`, named queries, JPQL and SQL strings), Criteria updates and
-  deletes, `StatelessSession` and JDBC go past the life of objects and
-  have none.
+  that select no entities, bulk updates and deletes, SQL, `StatelessSession`
+  and JDBC go past the life of objects and have none.
 
   An access also goes through the life of the entities that JPA cascades
   it to (`SdmapSpring.Cascades`), on links to their tables.
@@ -177,9 +176,16 @@ defmodule SdmapSpring.Lifecycle do
   """
   @spec call_events(String.t(), String.t()) :: [String.t()]
   def call_events(owner, name) do
-    if owner in @sessions or String.starts_with?(owner, "org.springframework.orm.hibernate"),
-      do: session_events(name),
-      else: []
+    cond do
+      owner in @sessions or String.starts_with?(owner, "org.springframework.orm.hibernate") ->
+        session_events(name)
+
+      String.starts_with?(owner, "com.querydsl.") and name == "selectFrom" ->
+        ["load"]
+
+      true ->
+        []
+    end
   end
 
   defp session_events(name) when name in ~w(persist save), do: ["persist"]

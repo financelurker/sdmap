@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Flow.use/3` says at which nodes a method uses a contract and when, also of what the
   framework does once the method is over (`Order.after_method/1`), which `Order` places
   behind its other steps. `Words.received/1` says when the listener of a link runs.
+- `SdmapReach.EveryWay.first/2`: those of the given nodes that no other one runs before.
 - `Chains.receivers/3`: the code that receives each contract that code sends to, and
   `Concurrent.later/1`: when it runs if the sender does not wait.
 - `SdmapReach.Places`: sets of places in a list, in blocks with a bit for each place.
@@ -142,6 +143,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- What one call reads is shown before what it writes: a removal reads the lines of an order
+  before it deletes them.
 - Where a generic service may call the method of several repositories, a caller has chosen
   one, and what that does stands at the caller. `SdmapReach.Dispatch.chosen/2` says so for
   every reader: before, `SdmapReach.Effects` alone followed this rule, and

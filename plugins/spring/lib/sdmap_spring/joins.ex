@@ -65,8 +65,55 @@ defmodule SdmapSpring.Joins do
   @spec reached(entities(), String.t()) :: [reached()]
   def reached(entities, text) do
     text = plain(text)
-    sources = SdmapSql.Query.sources(text)
+    {roots, found, aliases} = named(entities, SdmapSql.Query.sources(text))
 
+    only =
+      case roots do
+        [{_a, key, _name}] when key != nil -> {key, key, []}
+        _ -> nil
+      end
+
+    used =
+      for {[first | fields] = path, whole?} <- text |> SdmapSql.Query.paths() |> Enum.uniq(),
+          {start, fields} = if(aliases[first], do: {aliases[first], fields}, else: {only, path}),
+          start != nil,
+          do: through(entities, start, fields, whole?)
+
+    [Enum.reverse(found) | used] |> Enum.concat() |> Enum.uniq()
+  end
+
+  @doc """
+  The entities (class names) that a statement selects as they are, such as those
+  behind `o` and `o.customer` in `select o, o.customer from Order o`.
+  """
+  @spec selected(entities(), String.t()) :: [String.t()]
+  def selected(entities, text) do
+    case SdmapSql.Query.select(text) do
+      %{constructor: nil} = select -> selected_by(entities, select)
+      _ -> []
+    end
+  end
+
+  defp selected_by(entities, select) do
+    {roots, _found, aliases} = named(entities, [select])
+
+    # Without `SELECT`, all entities of the `FROM` clause.
+    paths =
+      if select.items == [],
+        do: for({a, key, _name} <- roots, key != nil, do: [a]),
+        else: for(%{paths: [path], expression: nil} <- select.items, do: path)
+
+    for [first | fields] <- paths,
+        {key, _root, _prefix} <- [aliases[first]],
+        entity = entities.keys[type_at(entities.java, key, fields)],
+        entity != nil,
+        uniq: true,
+        do: entity
+  end
+
+  # The entities that a statement names in its clauses, what its joins reach, and
+  # what its aliases stand for.
+  defp named(entities, sources) do
     roots =
       for %{from: from} <- sources, %{name: name, alias: a} <- from do
         {a || List.last(name), entities.keys[Enum.join(name, ".")], name}
@@ -83,20 +130,7 @@ defmodule SdmapSpring.Joins do
         Enum.flat_map(sources, & &1.joins)
 
     {found, aliases} = Enum.reduce(joins, {[], aliases}, &join(entities, &1, &2))
-
-    only =
-      case roots do
-        [{_a, key, _name}] when key != nil -> {key, key, []}
-        _ -> nil
-      end
-
-    used =
-      for {[first | fields] = path, whole?} <- text |> SdmapSql.Query.paths() |> Enum.uniq(),
-          {start, fields} = if(aliases[first], do: {aliases[first], fields}, else: {only, path}),
-          start != nil,
-          do: through(entities, start, fields, whole?)
-
-    [Enum.reverse(found) | used] |> Enum.concat() |> Enum.uniq()
+    {roots, found, aliases}
   end
 
   @doc """

@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `phase` on `requests` and `publishes`, `after_returning` or `after_throwing`: the
   framework sends once the method is over, such as an event that a listener returns, a
   reply by `@SendTo`, a `forward:` or a record for a dead letter topic. It is optional.
+- `associations` of an entity lists all its associations and element collections, with
+  `inverse: true` for one that the other end stores. Before, it left out those that neither
+  cascade nor load with the entity.
 - `awaited: true` on a lambda of a `control_flow`: the call that gets it returns only after
   the lambda has run without an exception, such as `transactionTemplate.execute(…)`. It is
   optional.

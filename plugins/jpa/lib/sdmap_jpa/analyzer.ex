@@ -1089,10 +1089,10 @@ defmodule SdmapJpa.Analyzer do
 
   ## Associations
 
-  # The associations of an entity that pass its changes on to the entity
-  # at the other end (by their `cascade`, by Hibernate's `@Cascade` or by
-  # `orphanRemoval`) or load it with the entity (`fetch`), and the element
-  # collections loaded with it; also inherited ones and, by path, those of
+  # The associations of an entity and its element collections: how they pass
+  # its changes on to the entity at the other end (by their `cascade`, by
+  # Hibernate's `@Cascade` or by `orphanRemoval`) and whether they load with
+  # the entity (`fetch`); also inherited ones and, by path, those of
   # embedded objects; sorted by field.
   defp associations(class, ctx) do
     for(c <- lineage(class, ctx), a <- associations(c, "", ctx, 0), do: a)
@@ -1112,12 +1112,10 @@ defmodule SdmapJpa.Analyzer do
 
     cond do
       relation != nil ->
-        eager = if to_one?(f), do: "EAGER", else: "LAZY"
-        target = target_type(f, element_type(f))
-        passed_on(path, target, cascade(relation, f["annotations"]), eager?(relation, eager))
+        [related(f, path, relation)]
 
       collection = annotation(f["annotations"], "ElementCollection") ->
-        passed_on(path, nil, {[], false}, eager?(collection, "LAZY"))
+        [compact(%{"field" => path, "fetch" => if(eager?(collection, "LAZY"), do: "EAGER")})]
 
       embeddable != nil and depth < @max_embedding and
           (embedded?(f) or embeddable?(embeddable)) ->
@@ -1136,18 +1134,18 @@ defmodule SdmapJpa.Analyzer do
     end
   end
 
-  defp passed_on(_path, _target, {[], false}, false), do: []
+  defp related(f, path, relation) do
+    eager = if to_one?(f), do: "EAGER", else: "LAZY"
+    {cascade, orphans?} = cascade(relation, f["annotations"])
 
-  defp passed_on(path, target, {cascade, orphans?}, eager?) do
-    [
-      compact(%{
-        "field" => path,
-        "target" => target,
-        "cascade" => cascade,
-        "orphan_removal" => if(orphans?, do: true),
-        "fetch" => if(eager?, do: "EAGER")
-      })
-    ]
+    compact(%{
+      "field" => path,
+      "target" => target_type(f, element_type(f)),
+      "cascade" => cascade,
+      "orphan_removal" => if(orphans?, do: true),
+      "fetch" => if(eager?(relation, eager), do: "EAGER"),
+      "inverse" => if(value(relation, "mappedBy") != nil, do: true)
+    })
   end
 
   # What an association cascades, in JPA's names, and whether it removes

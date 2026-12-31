@@ -1865,7 +1865,8 @@ defmodule SdmapSpring.AnalyzerTest do
 
       input = %{input | elements: elements}
       reads = data_links(analyze(input), input, "reads")
-      assert {"CatalogDao#named()Ljava/util/List;", "tag", %{}} in reads
+      tags = lifecycle(["io.sdmap.shop.catalog.Tag"], ["load"])
+      assert {"CatalogDao#named()Ljava/util/List;", "tag", tags} in reads
     end
 
     test "EntityManager, Session and HibernateTemplate read and write the tables they name" do
@@ -1876,20 +1877,25 @@ defmodule SdmapSpring.AnalyzerTest do
       requests = for {from, to, _} <- data_links(c, input, "requests"), do: {from, to}
       dao = "CatalogDao#"
 
-      # Query strings: JPQL by entity name, native SQL by table name.
-      assert {dao <> "byName(Ljava/lang/String;)Ljava/util/List;", "product", %{}} in reads
+      # Query strings: JPQL by entity name, native SQL by table name. One that
+      # selects entities loads them.
+      products = lifecycle(@products, ["load"])
+      tags = lifecycle(["io.sdmap.shop.catalog.Tag"], ["load"])
+      assert {dao <> "byName(Ljava/lang/String;)Ljava/util/List;", "product", products} in reads
       assert {dao <> "purgeTags()I", "tag", %{}} in writes
       assert {dao <> "audit()Ljava/util/List;", "shop.order_audit", %{}} in reads
 
-      # Class constants: find (which loads), getReference (which does
-      # not) and Criteria. A query string goes past the life of objects.
+      # Class constants: find (which loads), getReference (which may load
+      # later) and Criteria.
       assert {dao <> "product(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Product;", "product",
-              lifecycle(@products, ["load"])} in reads
+              products} in reads
 
       assert {dao <> "tagReference(Lio/sdmap/shop/catalog/Product;)Lio/sdmap/shop/catalog/Tag;",
-              "tag", %{}} in reads
+              "tag", %{"runs" => "possible"}} in reads
 
-      assert {dao <> "criteria()Ljakarta/persistence/criteria/CriteriaQuery;", "product", %{}} in reads
+      assert {dao <> "criteria()Ljakarta/persistence/criteria/CriteriaQuery;", "product",
+              products} in reads
+
       # Nothing executes what `criteriaDelete` creates.
       refute Enum.any?(writes, &match?({"CatalogDao#criteriaDelete()V", _, _}, &1))
 
@@ -1902,17 +1908,17 @@ defmodule SdmapSpring.AnalyzerTest do
       assert {dao <> "addNew()V", "tag", persisted} in writes
 
       # Named queries and procedures.
-      assert {dao <> "named()Ljava/util/List;", "tag", %{}} in reads
+      assert {dao <> "named()Ljava/util/List;", "tag", tags} in reads
       assert {dao <> "close()V", "close_invoice"} in requests
       assert {dao <> "archive()V", "shop.archive_orders"} in requests
 
       # A query in a parameter belongs to the caller that passes it.
-      assert {dao <> "allTags()Ljava/util/List;", "tag", %{}} in reads
+      assert {dao <> "allTags()Ljava/util/List;", "tag", tags} in reads
       refute Enum.any?(reads ++ writes, fn {from, _, _} -> from =~ "anything(" end)
 
       # Assembled queries: concatenation and a StringBuilder (HQL's delete
       # without from); an unknown part is no table.
-      assert {dao <> "byField(Ljava/lang/String;)Ljava/util/List;", "product", %{}} in reads
+      assert {dao <> "byField(Ljava/lang/String;)Ljava/util/List;", "product", products} in reads
       assert {dao <> "purgeProducts(Z)I", "product", %{}} in writes
 
       # Joins of associations read the target's table and the join or
@@ -1924,7 +1930,7 @@ defmodule SdmapSpring.AnalyzerTest do
       end
 
       assert for({^tagged, table, attrs} <- reads, do: {table, attrs}) |> Enum.sort() == [
-               {"product", %{}},
+               {"product", products},
                {"product_images", via.("images")},
                {"product_tag", via.("tags")},
                {"tag", via.("tags")}
@@ -1937,8 +1943,10 @@ defmodule SdmapSpring.AnalyzerTest do
               lifecycle(@products, ["load"])} in reads
 
       assert {legacy <> "store(Lio/sdmap/shop/catalog/Tag;)V", "tag", persisted} in writes
-      assert {legacy <> "tags()Ljava/util/List;", "tag", %{}} in reads
-      assert {legacy <> "products(Ljava/lang/String;)Ljava/util/List;", "product", %{}} in reads
+      assert {legacy <> "tags()Ljava/util/List;", "tag", tags} in reads
+
+      assert {legacy <> "products(Ljava/lang/String;)Ljava/util/List;", "product", products} in reads
+
       assert {legacy <> "clearTags()I", "tag", %{}} in writes
       tag = ["io.sdmap.shop.catalog.Tag"]
 
@@ -2037,11 +2045,13 @@ defmodule SdmapSpring.AnalyzerTest do
 
       assert {repo <> "deleteById(Ljava/lang/Object;)V", "order_lines", possible.(["remove"])} in writes
 
-      # Loading does not cascade, nor do a bulk update and a query.
-      refute Enum.any?(
-               data_links(c, input, "reads"),
-               &match?({"OrderRepository#" <> _, "order_lines", _}, &1)
-             )
+      # What is merged or removed with an order is loaded for that. Loading does not
+      # cascade, nor do a bulk update and a query.
+      loading =
+        for {"OrderRepository#" <> method, "order_lines", attrs} <- data_links(c, input, "reads"),
+            do: {method |> String.split("(") |> hd(), attrs["runs"]}
+
+      assert Enum.sort(loading) == [{"deleteById", "possible"}, {"save", "possible"}]
 
       refute {repo <> "closeAll()I", "order_lines", %{}} in writes
     end
@@ -2101,7 +2111,7 @@ defmodule SdmapSpring.AnalyzerTest do
                   "via" => [%{"entity" => "io.sdmap.shop.catalog.Tag", "path" => "products"}]
                 }},
                {"product_tag", %{"via" => tags_via}},
-               {"tag", %{"named" => true, "via" => tags_via}}
+               {"tag", Map.merge(tags, %{"named" => true, "via" => tags_via})}
              ]
     end
 
@@ -2197,7 +2207,9 @@ defmodule SdmapSpring.AnalyzerTest do
              end)
 
       # A fragment's method reads by its code, not by its name.
-      assert {"TagRepositoryImpl#findPopular()Ljava/util/List;", "tag", %{}} in reads
+      assert {"TagRepositoryImpl#findPopular()Ljava/util/List;", "tag",
+              lifecycle(["io.sdmap.shop.catalog.Tag"], ["load"])} in reads
+
       refute Enum.any?(reads, fn {from, _, _} -> from =~ "popular" end)
     end
 

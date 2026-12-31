@@ -70,6 +70,33 @@ defmodule SdmapJavaFlow.TypesTest do
     assert bound.("lib.Unknown") == []
   end
 
+  test "what a type parameter stands for, by super classes and interfaces" do
+    service = fn key, parent -> class(key, %{"generic_interfaces" => [parent]}) end
+
+    java =
+      Classes.index(
+        [
+          class("a.Order", %{}),
+          class("a.Service", %{"type_parameters" => ["K", "E"]}),
+          class("a.Own", %{
+            "type_parameters" => ["T"],
+            "generic_interfaces" => ["a.Service<java.lang.Long, T>"]
+          }),
+          service.("a.Orders", "a.Own<a.Order>"),
+          service.("a.Lists", "a.Own<java.util.List<a.Order>>"),
+          service.("a.Circle", "a.Circle")
+        ],
+        []
+      )
+
+    assert Classes.bound(java, "a.Orders", "a.Service", "E") == "a.Order"
+    # Of the classes that the index does not know, and types that are no class, nothing.
+    assert Classes.bound(java, "a.Orders", "a.Service", "K") == nil
+    assert Classes.bound(java, "a.Lists", "a.Service", "E") == nil
+    assert Classes.bound(java, "a.Own", "a.Service", "E") == nil
+    assert Classes.bound(java, "a.Circle", "a.Service", "E") == nil
+  end
+
   test "super classes as far as the index knows them, also in a circle" do
     chain = for i <- 1..30, do: class("a.C#{i}", %{"super" => "a.C#{i + 1}"})
     keys = fn java, key -> for {c, _} <- Classes.lineage(java, key), do: c.key end

@@ -573,6 +573,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- What one call reads is shown before what it writes: a removal reads the lines of an order
+  before it deletes them.
 - `query impact`, `path` and `chain` no longer say that code which uses a generic service
   may read and write the tables of all other repositories of the application. They name the
   same effects as the web map.

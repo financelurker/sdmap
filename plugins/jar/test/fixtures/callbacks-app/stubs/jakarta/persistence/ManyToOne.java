@@ -11,4 +11,6 @@ import java.lang.annotation.RetentionPolicy;
 @Retention(RetentionPolicy.RUNTIME)
 public @interface ManyToOne {
   CascadeType[] cascade() default {};
+
+  FetchType fetch() default FetchType.EAGER;
 }

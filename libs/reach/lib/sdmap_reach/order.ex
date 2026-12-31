@@ -251,8 +251,9 @@ defmodule SdmapReach.Order do
       body of a `finally`, stands at its last copy, where the source has
       it: the last node on the same line that calls the same method.
 
-  Steps at the same place keep their order, and so do all steps of a
-  method whose `control_flow` has no nodes.
+  Steps at the same place keep their order, but for the data of a call: what it reads
+  comes before what it reads through associations (`via`), and that before what it
+  writes. So it is for all steps of a method whose `control_flow` has no nodes.
   """
   @spec in_order([step], map() | nil, (String.t() -> String.t() | nil)) :: [step]
         when step: tuple()
@@ -293,11 +294,17 @@ defmodule SdmapReach.Order do
         end
     end)
     |> elem(0)
-    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.sort_by(fn {at, step} -> {at, turn(elem(step, 0))} end)
     |> Enum.map(&elem(&1, 1))
   end
 
-  def in_order(steps, _flow, _key), do: steps
+  def in_order(steps, _flow, _key), do: Enum.sort_by(steps, &turn(elem(&1, 0)))
+
+  # What one call reads and writes, it reads first: the rows that it removes, then what
+  # belongs to them.
+  defp turn(%{type: "reads", attributes: %{"via" => _}}), do: 1
+  defp turn(%{type: "writes"}), do: 2
+  defp turn(_step), do: 0
 
   # The nodes that create an object, as the calls are numbered.
   defp created(nodes) do

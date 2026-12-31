@@ -288,10 +288,32 @@ defmodule SdmapReach.OrderTest do
     end
 
     test "steps at the same place and steps of a method without nodes keep their order" do
-      links = [link("writes", "t2", %{"lines" => [10]}), link("reads", "t1", %{"lines" => [10]})]
-      assert ordered(links, flow([call("jdbc", 10)])) == [{"writes", "t2"}, {"reads", "t1"}]
-      assert ordered(links, nil) == [{"writes", "t2"}, {"reads", "t1"}]
-      assert ordered(links, %{"truncated" => true}) == [{"writes", "t2"}, {"reads", "t1"}]
+      links = [link("writes", "t2", %{"lines" => [10]}), link("writes", "t1", %{"lines" => [10]})]
+      assert ordered(links, flow([call("jdbc", 10)])) == [{"writes", "t2"}, {"writes", "t1"}]
+      assert ordered(links, nil) == [{"writes", "t2"}, {"writes", "t1"}]
+      assert ordered(links, %{"truncated" => true}) == [{"writes", "t2"}, {"writes", "t1"}]
+    end
+
+    test "what one call reads comes before what it writes, first what it names itself" do
+      at = %{"nodes" => [0]}
+      via = Map.put(at, "via", [%{"entity" => "Order", "path" => "lines"}])
+
+      links = [
+        link("writes", "lines", at),
+        link("writes", "orders", at),
+        link("reads", "lines", via),
+        link("reads", "orders", at)
+      ]
+
+      expected = [
+        {"reads", "orders"},
+        {"reads", "lines"},
+        {"writes", "lines"},
+        {"writes", "orders"}
+      ]
+
+      assert ordered(links, flow([call("remove", 10)])) == expected
+      assert ordered(links, nil) == expected
     end
 
     property "steps that have a place come in the order of the code, however they are given" do

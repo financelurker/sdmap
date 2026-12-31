@@ -3,8 +3,9 @@
 
 defmodule SdmapSpring.Unsaved do
   @moduledoc """
-  Writes that no call asks for: JPA stores at the end of a transaction what
-  the code changed in the entities that were loaded in it.
+  Accesses that no call asks for: JPA stores at the end of a transaction what
+  the code changed in the entities that were loaded in it, and loads what an
+  association holds when the code first needs it.
 
       @Transactional
       void pay(Long id) { orders.findById(id).orElseThrow().setStatus(PAID); }
@@ -45,6 +46,17 @@ defmodule SdmapSpring.Unsaved do
   to the change, the caller has the write, at that call and with `runs: possible`.
   Callers further up store nothing more.
 
+  A call that needs what a lazy association of an entity holds reads its tables:
+
+      order.getLines().size();
+      order.getCustomer().getName();
+
+  The method that has the entity gets the `reads` at the call, with `via` and
+  `lifecycle` (`load`), and those of what is loaded with it (`SdmapSpring.Fetches`).
+  They are always possible: the objects may have been loaded before. An
+  element added to a list whose elements have the key (`mappedBy`), the key of the
+  object at the other end and its class need no loading.
+
   A change of an entity that is then given to `save`, `merge`, `remove`
   and the like on every way is part of the write of that call. Not looked at:
   whether the new value differs from the old one, and entities in fields of
@@ -54,7 +66,7 @@ defmodule SdmapSpring.Unsaved do
   alias SdmapJavaFlow.{Changes, Classes, Types}
   alias SdmapReach.CalleesFirst
   alias SdmapSdk.{ControlFlow, Diagnostic, Element, Link}
-  alias SdmapSpring.{Cascades, Data, Java, Lifecycle, Transactions}
+  alias SdmapSpring.{Cascades, Data, Fetches, Java, Lifecycle, Transactions}
 
   @managers ~w(jakarta.persistence.EntityManager javax.persistence.EntityManager
                org.hibernate.Session org.hibernate.SharedSessionContract)
@@ -62,17 +74,18 @@ defmodule SdmapSpring.Unsaved do
   @takes ~w(persist merge save update saveOrUpdate remove delete)
   @detaches ~w(detach clear evict close)
   @queries ~r/^(jakarta|javax)\.persistence\.(Typed)?Query#get|^org\.hibernate\.(query\.)?\w*Query#(get|list|unique|stream)|^com\.querydsl\.\S+#fetch/
+  @needs_given ~r/^java\.util\.\w+#(<init>|copyOf|\w+All)\(|\.CollectionUtils#|^org\.hibernate\.Hibernate#(initialize|unproxy|size|contains|get)\(/
   @library_repository ~r/^org\.springframework\.data\.[\w.]+Repository$/
 
   @doc """
-  The writes, as accesses for `SdmapSpring.Data.join/2`. `links` are those of
+  The writes and reads, as accesses for `SdmapSpring.Data.join/2`. `links` are those of
   the map so far, `transactions` those of the methods, `elements` the
   elements of the map. With them the warnings where methods that call each
   other were not read to the end.
   """
-  @spec writes(Java.t(), [Element.t()], [Link.t()], Transactions.t(), [Element.t()]) ::
+  @spec accesses(Java.t(), [Element.t()], [Link.t()], Transactions.t(), [Element.t()]) ::
           {[{String.t(), Element.t(), String.t(), map()}], [Diagnostic.t()]}
-  def writes(java, classes, links, transactions, elements) do
+  def accesses(java, classes, links, transactions, elements) do
     class_by_id = for %{type: "unit"} = e <- elements, into: %{}, do: {e.id, e}
     stored = stored(java, links, class_by_id)
 
@@ -87,7 +100,8 @@ defmodule SdmapSpring.Unsaved do
       {found, unsettled} =
         Changes.find(java, Types.new(java), knowledge(java, stored, repositories, transactions))
 
-      changes = for c <- found, is_map_key(java.classes, owner(c.method.key)), do: c
+      own = for c <- found, is_map_key(java.classes, owner(c.method.key)), do: c
+      {loads, changes} = Enum.split_with(own, &match?({:loads, _}, &1.meaning))
 
       later =
         for {id, method} <- Map.new(changes, &{&1.method.id, &1.method}),
@@ -101,17 +115,20 @@ defmodule SdmapSpring.Unsaved do
             do: {change, runs(states, change, change.node in later[change.method.id])}
 
       tables = stored.tables
-      {never, stored} = Enum.split_with(changes, &(elem(&1, 1) == :never))
+      {never, kept} = Enum.split_with(changes, &(elem(&1, 1) == :never))
       by_callers = never |> Enum.map(&elem(&1, 0)) |> by_callers(transactions, java)
 
       writes =
-        for {change, runs} <- stored ++ Enum.map(by_callers, &{&1, :possible}),
+        for {change, runs} <- kept ++ Enum.map(by_callers, &{&1, :possible}),
             table <- change.meaning.tables,
             write = {"writes", change.method, table, attributes(change, runs, lifecycles)},
             write <- [write | removed(write, change.meaning, java, tables, lifecycles)],
             do: write
 
-      {writes, for(m <- unsettled, is_map_key(java.classes, owner(m.key)), do: unsettled(m))}
+      reads = Enum.flat_map(loads, &loaded(&1, java, stored, lifecycles))
+
+      {writes ++ reads,
+       for(m <- unsettled, is_map_key(java.classes, owner(m.key)), do: unsettled(m))}
     end
   end
 
@@ -134,6 +151,34 @@ defmodule SdmapSpring.Unsaved do
     |> Map.merge(if(runs == :possible, do: %{"runs" => "possible"}, else: %{}))
     # A link names only nodes that call.
     |> Link.put_places([{node["line"], if(node["kind"] != "write", do: at)}])
+  end
+
+  # What a call reads that needs what an association holds.
+  defp loaded(%{meaning: {:loads, {entity, path, target}}} = load, java, stored, lifecycles) do
+    node = Enum.at(load.method.attributes["control_flow"]["nodes"], load.node)
+
+    base =
+      %{"runs" => "possible", "via" => [%{"entity" => entity, "path" => path}]}
+      |> Link.put_places([{node["line"], load.node}])
+
+    collection =
+      for t <- stored.collections[{entity, path}] || [], do: {"reads", load.method, t, base}
+
+    entities =
+      for concrete <- Map.get(lifecycles, target, []), table <- stored.tables[concrete] || [] do
+        attributes = Lifecycle.put(base, lifecycles, concrete, ["load"])
+        {"reads", load.method, table, attributes}
+      end
+
+    # The object that has the association is there.
+    with_them =
+      for access <- entities,
+          {_, _, table, _} = more <-
+            Fetches.accesses(access, java, lifecycles, stored.tables, stored.collections),
+          table not in (stored.tables[entity] || []),
+          do: more
+
+    collection ++ entities ++ with_them
   end
 
   # What is deleted with an element that leaves a collection, by its cascades.
@@ -196,10 +241,53 @@ defmodule SdmapSpring.Unsaved do
       fields: Enum.group_by(fields, &elem(&1, 0), &elem(&1, 1)),
       collections: Enum.group_by(collections, &elem(&1, 0), &elem(&1, 1)),
       associations: associations,
+      lazy: lazy(java, associations),
+      keys: keys(java, maps),
       parts: parts(java, Map.keys(tables)),
       tables: Map.new(tables, fn {class, tables} -> {class, Enum.uniq(tables)} end),
       entities: Map.keys(tables)
     }
+  end
+
+  # The associations that do not load with their entity, by the classes that may
+  # stand for the one with the field, and the field.
+  defp lazy(java, associations) do
+    for(
+      {{entity, path}, a} <- associations,
+      a["fetch"] != "EAGER",
+      {classes, field} <- List.wrap(field_at(java, entity, String.split(path, "."))),
+      class <- classes,
+      uniq: true,
+      do: {{class, field["name"]}, {{entity, path, a["target"]}, field["type"], a["inverse"]}}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  # The field at the end of a path from a class, with that and the one that declares it.
+  defp field_at(java, name, [first | rest]) do
+    class = java.types[name]
+
+    found =
+      for c <- if(class, do: Java.super_classes(java, class), else: []),
+          %{"name" => ^first} = field <- c.attributes["fields"] || [],
+          do: {c.key, field}
+
+    case {found, rest} do
+      {[], _} -> nil
+      {[{declaring, field} | _], []} -> {Enum.uniq([name, declaring]), field}
+      {[{_, field} | _], _} -> field_at(java, field["type"], rest)
+    end
+  end
+
+  # The getters of the keys of entities, by class and name.
+  defp keys(java, maps) do
+    for {entity, _, %{"fields" => fields}} <- maps,
+        %{"key" => true, "field" => path} <- fields,
+        [field | _] = String.split(path, "."),
+        {first, rest} = String.split_at(field, 1),
+        class <- Java.super_classes(java, entity),
+        into: MapSet.new(),
+        do: {class.key, "get" <> String.upcase(first) <> rest}
   end
 
   # The classes that entities inherit fields from or that their fields hold,
@@ -254,8 +342,41 @@ defmodule SdmapSpring.Unsaved do
       source: &source(java, repositories, transactions, &1),
       field: &field(stored, &1, &2),
       collection: &collection(stored, &1, &2, &3),
-      settles: &settles(java, repositories, &1)
+      settles: &settles(java, repositories, &1),
+      uses: &uses(java, stored, &1),
+      loads: &loads(stored, &1, &2, &3)
     }
+  end
+
+  # What a call needs of the object that it is called on or of those that it is given.
+  defp uses(_java, %{lazy: lazy}, _key) when lazy == %{}, do: []
+
+  defp uses(java, stored, key) do
+    {owner, name} = split(key)
+    given = if key =~ @needs_given, do: [{:given, :elements}, {:given, :object}], else: []
+
+    cond do
+      name == "getClass" or {owner, name} in stored.keys ->
+        given
+
+      owner == "java.lang.Object" or is_map_key(java.types, owner) ->
+        [{:on, :object} | given]
+
+      String.starts_with?(owner, "java.") ->
+        [{:on, if(name in ~w(add addAll), do: :added, else: :elements)} | given]
+
+      true ->
+        given
+    end
+  end
+
+  # A list need not look at its elements before it gets another one.
+  defp loads(stored, class, field, kind) do
+    for {what, type, inverse?} <- stored.lazy[{class, field}] || [],
+        String.starts_with?(type, "java.") == (kind != :object),
+        kind != :added or
+          not (inverse? == true and type in ~w(java.util.List java.util.Collection)),
+        do: what
   end
 
   defp source(java, repositories, transactions, key) do

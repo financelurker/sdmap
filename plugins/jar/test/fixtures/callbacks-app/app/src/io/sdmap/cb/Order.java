@@ -44,6 +44,10 @@ public class Order extends Stamped {
         fresh = false;
     }
 
+    long getId() {
+        return id;
+    }
+
     public String getStatus() {
         return status;
     }

@@ -3,9 +3,14 @@
 
 package io.sdmap.cb;
 
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.ExcludeSuperclassListeners;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
+import jakarta.persistence.ManyToOne;
+import java.util.HashSet;
+import java.util.Set;
 import org.hibernate.envers.Audited;
 
 /**
@@ -22,6 +27,24 @@ public class Customer extends Stamped {
 
     private String name;
 
+    /** Loaded when the code first needs more of it than its key. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    private Order last;
+
+    @ElementCollection private Set<String> tags = new HashSet<>();
+
     /** A callback that only orm.xml names. */
     void renamed() {}
+
+    long getId() {
+        return id;
+    }
+
+    Order getLast() {
+        return last;
+    }
+
+    Set<String> getTags() {
+        return tags;
+    }
 }

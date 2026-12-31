@@ -408,7 +408,9 @@ saving an Order writes its lines' table and runs their callbacks, `possible`
 since an order may have no lines;
 loading reads the tables of the associations loaded with the entity
 (`EAGER`, the default of `@ManyToOne` and `@OneToOne`), `possible` after a query,
-which may find nothing. The join and collection tables of its to-many
+which may find nothing. Other associations read their tables at the call that
+first needs what they hold, such as `order.getLines().size()`, also `possible`:
+they may be there already. The join and collection tables of its to-many
 fields (`@ManyToMany`, `@ElementCollection`) are written with it.
 Spring Data JDBC reads and writes the tables of a whole aggregate. Hibernate Envers writes the audit table of the entity
 that changes (`orders_AUD`) and `REVINFO`; saving an Order does not
