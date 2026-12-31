@@ -1610,6 +1610,22 @@ defmodule SdmapJar.AnalyzerTest do
                [{@task_run, %{"order" => 0, "handed" => true, "dispatch" => true}}]
     end
 
+    test "a method that a call surely runs on one object, and may on another, is named once" do
+      both = "io.sdmap.handed.Later#both(Z)V"
+      compute = "io.sdmap.handed.Later$Job#compute()V"
+      c = handed_app()
+
+      node =
+        node_of(
+          c,
+          both,
+          "java.util.concurrent.ForkJoinTask#invokeAll(Ljava/util/concurrent/ForkJoinTask;Ljava/util/concurrent/ForkJoinTask;)V"
+        )
+
+      assert node["handed"] == [compute]
+      assert {compute, %{"order" => 1}} in calls_of(c, both)
+    end
+
     test "a setter, a parameter of type Object and a plain getter hand nothing over" do
       c = handed_app()
       handed = for {from, to, %{"handed" => true}} <- calls_by_key(c), do: {from, to}

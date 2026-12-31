@@ -240,4 +240,9 @@ class Later {
   private String text() {
     return "a";
   }
+
+  /** The first job surely runs; of the second it is not known which object it is. */
+  void both(boolean other) {
+    ForkJoinTask.invokeAll(new Job(), other ? new Job() : new Job());
+  }
 }
