@@ -28,7 +28,8 @@ defmodule SdmapSpring.Events do
       that its `control_flow` returns) makes the method behind it, the
       body of the lambda or the referenced method, a listener of `X`; so
       does one that returns `ApplicationListener.forPayload(...)` of a
-      lambda or a method reference;
+      lambda or a method reference, which listens to the class that this takes if
+      the return type is `ApplicationListener<?>`;
     * a lambda or a method reference that the code hands to
       `addApplicationListener` (of a context or a multicaster) makes the
       method behind it a listener of the class of its last parameter;
@@ -86,8 +87,8 @@ defmodule SdmapSpring.Events do
       type, or only `Object`, `ApplicationEvent` or `ApplicationEvent`'s
       own super types, is returned as unresolved, with its line;
     * a method with `@EventListener` (or the other listener annotations)
-      that returns a value publishes it as a new event: a heuristic for the
-      declared return type; for an array, or a `Collection`, `List` or
+      that returns a value publishes it as a new event: the class of the object
+      that it surely returns, or as a heuristic the declared return type; for an array, or a `Collection`, `List` or
       `Set` with a type argument (`generic_returns`), the element type, as
       Spring publishes each element; for a `CompletableFuture`, a
       `CompletionStage`, a `Mono` or a `Flux`, what it yields. Where that
@@ -102,9 +103,10 @@ defmodule SdmapSpring.Events do
       `EventPublishingRepositoryProxyPostProcessor` decides), publish the
       classes that the aggregate class, or a class above it, hands to
       `registerEvent` or `andEvent` (found as for `publishEvent`), and the
-      return or element type of its method with `@DomainEvents`. Always a
-      heuristic: which events an instance holds depends on what was called
-      on it before;
+      return or element type of its method with `@DomainEvents`, or the classes
+      of the objects that this creates. A heuristic, unless that method always
+      returns the object, or every caller of the repository has called on the
+      aggregate what registers the event (`repository.save(new Order().paid())`);
     * Spring Data JDBC publishes the lifecycle events of an aggregate when
       a repository saves, deletes or reads it (`lifecycle/3`), each with
       the aggregate, `AfterSaveEvent<X>`. A listener that names the
@@ -543,13 +545,17 @@ defmodule SdmapSpring.Events do
   # or a method reference, also inside `ApplicationListener.forPayload`:
   # the method behind that listens to `X`.
   defp handed_out(java, m) do
+    returns = m.attributes["generic_returns"] || elem(parameters(m), 1)
+
     with true <- Java.has?(java, Java.annotations(m), @bean),
-         {@application_listener, [argument]} <-
-           Java.type_arguments(m.attributes["generic_returns"] || ""),
-         event when is_binary(event) <- payload(argument) || class_argument(argument),
+         {@application_listener, arguments} <- Java.type_arguments(returns),
          %{"nodes" => nodes} <- m.attributes["control_flow"] do
+      named = Enum.find_value(arguments, &(payload(&1) || class_argument(&1)))
+
       for %{"kind" => "return", "value" => %{"node" => i} = value} <- nodes,
-          target <- behind(java, nodes, unwrapped(Enum.at(nodes, i), value)),
+          node = Enum.at(nodes, i),
+          target <- behind(java, nodes, unwrapped(node, value)),
+          event <- List.wrap(named || payload_of(node, target)),
           uniq: true,
           do: lambda_listener(event, target)
     else
@@ -564,6 +570,10 @@ defmodule SdmapSpring.Events do
   # `forPayload(x)` what it wraps.
   defp unwrapped(%{"method" => @for_payload <> _, "from" => from}, _value), do: from
   defp unwrapped(_node, value), do: [value]
+
+  # `ApplicationListener<?>` names no event, but the function given to `forPayload` takes it.
+  defp payload_of(%{"method" => @for_payload <> _}, target), do: taken(target)
+  defp payload_of(_node, _target), do: []
 
   # The methods of the map behind the lambdas among `values`.
   defp behind(java, nodes, values) do
@@ -785,26 +795,42 @@ defmodule SdmapSpring.Events do
 
   defp domain_events(flow, aggregates) do
     for {saving, methods} <- aggregates,
-        {event, below} <- registered(flow, methods) ++ declared_events(flow.java, methods),
+        registered = registered(flow, methods),
+        declared = declared_events(flow, methods),
         m <- saving,
-        do: {:ok, %{event: event, method: m, heuristic: true, below: below, line: nil, node: nil}}
+        {event, sure, below} <- declared ++ held(flow, m, registered) do
+      {:ok, %{event: event, method: m, heuristic: not sure, below: below, line: nil, node: nil}}
+    end
   end
 
+  # The events that the methods of an aggregate register, each with the method if this
+  # surely does.
   defp registered(flow, methods) do
     for m <- methods,
-        %{"kind" => "call", "method" => key} = node <-
-          get_in(m.attributes, ["control_flow", "nodes"]) || [],
+        {%{"kind" => "call", "method" => key} = node, at} <-
+          Enum.with_index(get_in(m.attributes, ["control_flow", "nodes"]) || []),
         key =~ ~r/#(registerEvent|andEvent)\(Ljava\/lang\/Object;\)/,
-        %{class: class} <- SdmapJavaFlow.sites(flow, m, node, 0),
+        sites = SdmapJavaFlow.sites(flow, m, node, 0),
+        %{class: class, sure: sure} <- sites,
         class != nil and class not in @unspecific,
-        do: {class, false}
+        do: {class, if(sure and SdmapJavaFlow.always?(m, at), do: m.key)}
   end
 
-  defp declared_events(java, methods) do
+  # The aggregate that `saving` gets holds an event for sure if every caller has called, on
+  # that object, a method which registers it.
+  defp held(flow, saving, registered) do
+    for {event, by} <- Enum.group_by(registered, &elem(&1, 0), &elem(&1, 1)) do
+      by = Enum.reject(by, &is_nil/1)
+      {event, by != [] and SdmapJavaFlow.called_before?(flow, saving, 0, by), false}
+    end
+  end
+
+  defp declared_events(flow, methods) do
     for m <- methods,
-        Java.has?(java, Java.annotations(m), @domain_events),
-        {:event, event} <- [returned(m)],
-        do: {event, true}
+        Java.has?(flow.java, Java.annotations(m), @domain_events),
+        returned = returned(m),
+        found <- objects(flow, m, returned),
+        do: found
   end
 
   # What a call publishes: the classes of its argument where it comes from,
@@ -856,7 +882,7 @@ defmodule SdmapSpring.Events do
   end
 
   # What the value a method returns publishes: the event class that its
-  # declared type names (`{:event, class}`: the type itself, the element
+  # declared type names (`{:event, class, elements?}`: the type itself, the element
   # type of an array or a collection, what a future or a reactive type
   # yields), or `{:open, elements?}` where that type says nothing and the
   # object, or the elements of the array or collection, tell; nil for none.
@@ -873,7 +899,7 @@ defmodule SdmapSpring.Events do
 
   defp named("java.lang.Void", _elements?), do: nil
   defp named(type, elements?) when type == nil or type in @unspecific, do: {:open, elements?}
-  defp named(type, _elements?), do: {:event, type}
+  defp named(type, elements?), do: {:event, type, elements?}
 
   # The type argument of the generic return type `raw<X>`, if it is a class.
   defp argument(m, raw) do
@@ -887,20 +913,27 @@ defmodule SdmapSpring.Events do
     end
   end
 
-  # What a listener publishes by what it returns: its declared type as a
-  # heuristic, or the classes of the objects or elements its code returns.
-  defp returned_events(_flow, {m, {:event, event}}),
-    do: [returned_event(m, event, true, true)]
-
-  defp returned_events(flow, {m, {:open, elements?}}) do
-    for {class, sure} <- SdmapJavaFlow.returned(flow, m, elements?), class not in @unspecific do
-      returned_event(m, class, not sure, false)
+  defp returned_events(flow, {m, returned}) do
+    for {event, sure, below} <- objects(flow, m, returned) do
+      found = %{event: event, method: m, heuristic: not sure, below: below, line: nil, node: nil}
+      {:ok, Map.put(found, :phase, "after_returning")}
     end
   end
 
-  defp returned_event(m, event, heuristic, below) do
-    found = %{event: event, method: m, heuristic: heuristic, below: below, line: nil, node: nil}
-    {:ok, Map.put(found, :phase, "after_returning")}
+  # The classes of the objects or elements that the code of a method returns, each with
+  # whether it surely does and whether that is only a declared type: the classes that it
+  # creates, and the type that it declares.
+  defp objects(flow, m, {:open, elements?}) do
+    for {class, sure} <- SdmapJavaFlow.returned(flow, m, elements?),
+        class not in @unspecific,
+        do: {class, sure, false}
+  end
+
+  defp objects(flow, m, {:event, type, elements?}) do
+    sure = for {class, true, _} <- objects(flow, m, {:open, elements?}), do: {class, true, false}
+    # The one object that a method returns is all that it publishes; a list may have more.
+    all? = List.keymember?(sure, type, 0) or (sure != [] and not elements?)
+    if all?, do: sure, else: sure ++ [{type, false, true}]
   end
 
   # The class a type argument names: `X`, `X<...>` or `? extends X`;

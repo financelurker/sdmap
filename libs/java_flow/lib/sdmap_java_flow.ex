@@ -18,8 +18,8 @@ defmodule SdmapJavaFlow do
     * one of several values (`ok ? new A() : new B()`) has each of their
       classes, none of them for sure;
     * the result of a call of a method of the map has the classes of the
-      objects that method creates and returns, for sure unless the call is
-      dispatched; of a method without code (abstract, or of an interface),
+      objects that method creates and returns, for sure unless the call may reach
+      another method below; of a method without code (abstract, or of an interface),
       those that the methods which implement it in the classes below return;
     * a parameter of the method has what each caller passes. The place is
       then the caller's call, also where it names a method further up that
@@ -38,7 +38,11 @@ defmodule SdmapJavaFlow do
       sure, the classes of what the methods of the class put into the
       field (`add`, `addAll`, `offer`, `push`), also what their callers
       pass; of what a method of the map returns, those of the field that
-      it returns, also as a copy (`new ArrayList<>(events)`).
+      it returns, also as a copy (`new ArrayList<>(events)`). Of any other, such as
+      one that the method fills with `add`, it has the `objects` that the
+      `jar` analyzer knows to be in it: for sure if it is always put in before;
+    * a parameter of a lambda has what the call that gets the lambda hands it
+      (`receives`), such as the result of a future.
 
   Callers are followed 20 levels up. All callers of the method itself
   count; above them, the numbers of callers of the levels, multiplied,
@@ -58,12 +62,16 @@ defmodule SdmapJavaFlow do
 
   alias SdmapJavaArchive.Descriptor
   alias SdmapJavaFlow.Classes
+  alias SdmapReach.Dominators
   alias SdmapSdk.{ClassName, ControlFlow, Element}
 
   @max_callers 20
   @max_wide 2_500
   # Calls on the result of each other that are followed to the class that one is given.
   @max_steps 10
+
+  # Classes below that of a call which are looked at for a method that overrides the called one.
+  @max_below 20
 
   # Calls that build a collection, or a future or a stream of values, from
   # their arguments.
@@ -81,6 +89,13 @@ defmodule SdmapJavaFlow do
     "reactor.core.publisher.Mono#just"
   ]
 
+  # Calls that build a future or a stream of what the function given to them returns.
+  @supplying [
+    "java.util.concurrent.CompletableFuture#supplyAsync",
+    "reactor.core.publisher.Mono#fromCallable",
+    "reactor.core.publisher.Mono#fromSupplier"
+  ]
+
   # Calls of the JDK that take an element out of a collection, that put
   # one or several in, and that copy a collection.
   @taking ~r/^java\.util\.[\w.]+#((next|poll|pop|remove)\(\)|(get|remove)\(I\))/
@@ -91,15 +106,16 @@ defmodule SdmapJavaFlow do
   What `sites/4` reads: the classes and their methods, the ids of the
   methods that call each method, the methods of all `jar` sources by id,
   the `wrappers`: classes whose objects stand for the argument of their
-  constructor at the given position (from 0), and whether `lambdas` count
-  as objects.
+  constructor at the given position (from 0), whether `lambdas` count
+  as objects, and the classes `below` each one that objects are of.
   """
   @type context :: %{
           java: Classes.t(),
           callers: %{String.t() => [String.t()]},
           methods: %{String.t() => Element.t()},
           wrappers: %{String.t() => non_neg_integer()},
-          lambdas: boolean()
+          lambdas: boolean(),
+          below: %{String.t() => [String.t()]}
         }
 
   @typedoc """
@@ -125,7 +141,15 @@ defmodule SdmapJavaFlow do
           context()
   def context(java, callers, wrappers \\ %{}) do
     methods = for {_class, methods} <- java.methods_of, m <- methods, into: %{}, do: {m.id, m}
-    %{java: java, callers: callers, methods: methods, wrappers: wrappers, lambdas: false}
+
+    %{
+      java: java,
+      callers: callers,
+      methods: methods,
+      wrappers: wrappers,
+      lambdas: false,
+      below: Classes.concrete(java, :all)
+    }
   end
 
   @doc """
@@ -264,8 +288,8 @@ defmodule SdmapJavaFlow do
   The classes of the objects that `method` returns, as far as its code
   creates them, each with whether it is sure, sorted. With `elements?`,
   the classes of the elements of the array or collection it returns,
-  where the method fills the array itself or builds the collection from
-  its arguments (`List.of(new OrderPlaced())`).
+  where the method fills the array or the collection itself, builds it from
+  its arguments (`List.of(new OrderPlaced())`), or returns a field that the class fills.
   """
   @spec returned(context(), Element.t(), boolean()) :: [{String.t(), boolean()}]
   def returned(ctx, %Element{} = method, elements?) do
@@ -274,15 +298,146 @@ defmodule SdmapJavaFlow do
 
     found =
       for origin <- returns,
-          origin <- if(elements?, do: elements(origin, method), else: [origin]),
+          {origin, always?} <-
+            if(elements?, do: held(ctx, origin, method), else: [{origin, true}]),
           values = values(origin, ctx, method, true),
           {:class, class, sure} <- values,
-          do: {class, one? and sure and match?([_], values)}
+          do: {class, one? and always? and sure and match?([_], values)}
 
-    found
+    fields =
+      for origin <- returns,
+          elements?,
+          %{"field" => _, "of" => %{"this" => true}} = field <- [collection(origin, method)],
+          class <- put(ctx, method, field, {{@max_callers, nil}, MapSet.new([method.id])}),
+          do: {class, false}
+
+    (found ++ fields)
     |> Enum.sort_by(fn {class, sure} -> {class, not sure} end)
     |> Enum.dedup_by(&elem(&1, 0))
   end
+
+  @doc "Whether the node `at` of `method` runs whenever the method returns."
+  @spec always?(Element.t(), non_neg_integer()) :: boolean()
+  def always?(method, at),
+    do: Dominators.dominates?(before(method), at, length(nodes(method)) - 1)
+
+  @doc """
+  Whether each call of `method` in the map passes as its argument at `index` an object on
+  which one of the methods `keys` has surely been called before, where the caller holds it:
+
+      Order o = new Order(); o.pay(); orders.save(o);
+      orders.save(new Order().paid());   // `paid` returns `this`
+
+  A constructor among the `keys` counts where the caller creates the object.
+  """
+  @spec called_before?(context(), Element.t(), non_neg_integer(), [String.t()]) :: boolean()
+  def called_before?(ctx, method, index, keys) do
+    calls = calls_of(ctx, [{method, true}], MapSet.new())
+
+    calls != [] and
+      Enum.all?(calls, fn {caller, call, _sure?} ->
+        call != nil and called_on?(ctx, caller, call["at"], origin(call, index), keys)
+      end)
+  end
+
+  defp called_on?(ctx, caller, at, %{"node" => _} = object, keys) do
+    nodes = List.to_tuple(nodes(caller))
+    object = itself(ctx, object, nodes, @max_steps)
+
+    ready =
+      for {%{"method" => key} = node, i} <- Enum.with_index(Tuple.to_list(nodes)),
+          key in keys,
+          (node["kind"] == "create" and object == %{"node" => i}) or
+            (node["on"] != nil and itself(ctx, node["on"], nodes, @max_steps) == object),
+          do: i
+
+    before = if ready != [], do: before(caller)
+    Enum.any?(ready, &Dominators.dominates?(before, &1, at))
+  end
+
+  defp called_on?(_ctx, _caller, _at, _origin, _keys), do: false
+
+  # The object that a chain of calls which return `this` is made on.
+  defp itself(ctx, %{"node" => n} = origin, nodes, steps) when steps > 0 do
+    with %{"kind" => "call", "method" => key, "on" => %{} = on} <- elem(nodes, n),
+         %Element{} = called <- Classes.method(ctx.java, key),
+         [_ | _] = returned <- for(%{"kind" => "return"} = r <- nodes(called), do: r["value"]),
+         true <- Enum.all?(returned, &(&1 == %{"this" => true})),
+         do: itself(ctx, on, nodes, steps - 1),
+         else: (_ -> origin)
+  end
+
+  defp itself(_ctx, origin, _nodes, _steps), do: origin
+
+  # Where the elements of an array or a collection come from, each with whether it is always
+  # among them once the method returns.
+  defp held(ctx, origin, method) do
+    case elements(origin, method) do
+      [] -> filled(ctx, origin, method, length(nodes(method)) - 1)
+      origins -> Enum.map(origins, &{&1, true})
+    end
+  end
+
+  # The objects that the `jar` analyzer knows to be in what the node of `origin` gives, each
+  # with whether a call that puts it in runs on every way to the node `at`.
+  defp filled(ctx, %{"node" => n}, method, at) do
+    nodes = List.to_tuple(nodes(method))
+
+    case n < tuple_size(nodes) and elem(nodes, n) do
+      %{"objects" => [_ | _] = objects} = node ->
+        always? = always_put(node, objects, method, at)
+        Enum.map(objects, &{made(ctx, &1, nodes), always?.(&1)})
+
+      _ ->
+        []
+    end
+  end
+
+  defp filled(_ctx, _origin, _method, _at), do: []
+
+  # The class of an object that the method creates: looked up once for all in a list.
+  defp made(%{wrappers: wrappers}, %{"node" => n} = object, nodes) do
+    case elem(nodes, n) do
+      %{"kind" => "create", "class" => class} when not is_map_key(wrappers, class) ->
+        %{"class" => class}
+
+      _ ->
+        object
+    end
+  end
+
+  defp made(_ctx, object, _nodes), do: object
+
+  defp always_put(node, objects, method, at) do
+    if called(node["method"] || "") in @supplying do
+      fn _object -> match?([_], objects) end
+    else
+      puts =
+        for {%{"kind" => "call", "method" => key, "from" => [_ | _] = from}, i} <-
+              Enum.with_index(nodes(method)),
+            key =~ @putting,
+            do: {List.last(from), i}
+
+      puts = Enum.group_by(puts, &elem(&1, 0), &elem(&1, 1))
+      before = if puts != %{}, do: before(method)
+      fn object -> Enum.any?(puts[object] || [], &Dominators.dominates?(before, &1, at)) end
+    end
+  end
+
+  # What runs before each node of a method on every way to it.
+  defp before(method) do
+    flow = method.attributes["control_flow"]
+    steps = for %{"from" => from, "to" => to} <- flow["edges"] || [], do: {from, to}
+
+    caught =
+      for %{"nodes" => nodes, "handler" => handler} <- flow["regions"] || [],
+          i <- nodes,
+          do: {i, handler}
+
+    (steps ++ caught) |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) |> Dominators.tree(0)
+  end
+
+  defp called(key), do: key |> String.split("(", parts: 2) |> hd()
 
   # Where the elements of an array or a collection come from, if the
   # method builds it in place.
@@ -293,7 +448,7 @@ defmodule SdmapJavaFlow do
 
   defp elements(%{"node" => n}, method) do
     with %{"kind" => "call", "method" => key, "from" => from} <- Enum.at(nodes(method), n),
-         true <- hd(String.split(key, "(")) in @collecting do
+         true <- called(key) in @collecting do
       # Many arguments reach the call as one array.
       Enum.flat_map(from, &Map.get(&1 || %{}, "computed", [&1]))
     else
@@ -410,8 +565,20 @@ defmodule SdmapJavaFlow do
 
   defp elements_placed(origin, ctx, method, node, depth, seen) do
     case elements(origin, method) do
-      [] -> declared([site(method, node, nil, false)], element_type(origin, ctx, method))
+      [] -> filled_placed(origin, ctx, method, node, depth, seen)
       origins -> Enum.flat_map(origins, &placed(&1, ctx, method, node, depth, seen))
+    end
+  end
+
+  defp filled_placed(origin, ctx, method, node, depth, seen) do
+    case filled(ctx, origin, method, node["at"]) do
+      [] ->
+        declared([site(method, node, nil, false)], element_type(origin, ctx, method))
+
+      found ->
+        for {object, always?} <- found,
+            site <- placed(object, ctx, method, node, depth, seen),
+            do: %{site | sure: site.sure and always?}
     end
   end
 
@@ -436,10 +603,25 @@ defmodule SdmapJavaFlow do
     this = if is_map_key(lambda, "on") or static?, do: 0, else: 1
     captured = length(Map.get(lambda, "from", [])) - this
 
-    cond do
-      index < captured -> next.(ctx, caller, lambda, index + this, depth, seen)
-      index == captured -> iterations(ctx, caller, lambda, depth, seen)
-      true -> []
+    if index < captured,
+      do: next.(ctx, caller, lambda, index + this, depth, seen),
+      else: received(ctx, caller, lambda, index - captured, depth, seen)
+  end
+
+  # What the call that gets the lambda hands it as its parameter `index`: an element of what
+  # `forEach` is called on, or a value that the `jar` analyzer knows.
+  defp received(ctx, method, lambda, index, depth, seen) do
+    iterated = if index == 0, do: iterations(ctx, method, lambda, depth, seen), else: []
+
+    case {iterated, Enum.at(lambda["receives"] || [], index)} do
+      {[], %{} = value} ->
+        case filled(ctx, value, method, lambda["at"]) do
+          [] -> placed(value, ctx, method, lambda, depth, seen)
+          _ -> filled_placed(value, ctx, method, lambda, depth, seen)
+        end
+
+      _ ->
+        iterated
     end
   end
 
@@ -541,6 +723,9 @@ defmodule SdmapJavaFlow do
 
   defp values(%{"parameter" => i}, _ctx, _method, _deeper?), do: [{:parameter, i}]
 
+  # An object that another method makes (`objects`).
+  defp values(%{"class" => class}, _ctx, _method, _deeper?), do: [{:class, class, true}]
+
   # A string constant is a `String`.
   defp values(%{"constant" => "\"" <> _}, _ctx, _method, _deeper?),
     do: [{:class, "java.lang.String", true}]
@@ -590,7 +775,7 @@ defmodule SdmapJavaFlow do
         [{:supplied, i}]
 
       {%Element{}, _on, _taking?} when deeper? ->
-        ctx |> returned(key) |> Enum.map(&unsure(&1, call["dispatch"] == true))
+        ctx |> returned(key) |> Enum.map(&unsure(&1, call["dispatch"] && other?(ctx, key)))
 
       _ ->
         [:unknown]
@@ -636,7 +821,17 @@ defmodule SdmapJavaFlow do
 
   defp simple(key), do: ClassName.short(key)
 
-  # A dispatched call may reach another method than the one it names.
+  # Whether a dispatched call may reach another method than the one it names, or, of one
+  # without code, more than one.
+  defp other?(ctx, key) do
+    [owner, signature] = String.split(key, "#", parts: 2)
+    below = Map.get(ctx.below, owner, [])
+    run = &Classes.runs(ctx.java, &1, signature, :all)
+
+    match?([_, _ | _], Enum.take(below, @max_below + 1) |> Enum.uniq_by(run)) or
+      length(below) > @max_below
+  end
+
   defp unsure({:class, class, _}, true), do: {:class, class, false}
   defp unsure(value, _dispatch?), do: value
 

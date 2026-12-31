@@ -346,23 +346,28 @@ defmodule SdmapSpring.EventListenersTest do
     wrap = @application_listener <> "#forPayload(Ljava/util/function/Consumer;)L"
     payload = "org.springframework.context.PayloadApplicationEvent<#{@p}Sent>"
 
-    wrapped = fn name, call ->
+    wrapped = fn name, call, payload ->
       nodes = [%{"kind" => "call", "lambda" => true, "method" => lambda.key}, call]
       bean = handing_out(config, name, payload, nodes)
       returns = %{"kind" => "return", "value" => %{"node" => 1}}
       put_in(bean.attributes["control_flow"]["nodes"], nodes ++ [returns])
     end
 
+    for_payload = %{"kind" => "call", "method" => wrap, "from" => [%{"node" => 0}]}
+
     elements = [
       config,
       lambda,
-      wrapped.("sent", %{"kind" => "call", "method" => wrap, "from" => [%{"node" => 0}]}),
+      wrapped.("sent", for_payload, payload),
       # Another method wraps the lambda; forPayload of something else.
-      wrapped.("other", %{"kind" => "call", "method" => "x.Y#of()V", "from" => [%{"node" => 0}]}),
-      wrapped.("open", %{"kind" => "call", "method" => wrap, "from" => [%{"parameter" => 0}]})
+      wrapped.("other", %{for_payload | "method" => "x.Y#of()V"}, payload),
+      wrapped.("open", %{for_payload | "from" => [%{"parameter" => 0}]}, payload)
     ]
 
-    assert listeners(elements) == [{"Config#lambda$sent$0(Lio/sdmap/listen/Sent;)V", "Sent"}]
+    sent = [{"Config#lambda$sent$0(Lio/sdmap/listen/Sent;)V", "Sent"}]
+    assert listeners(elements) == sent
+    # `ApplicationListener<?>`: what the lambda takes tells the event.
+    assert listeners([config, lambda, wrapped.("any", for_payload, "?")]) == sent
   end
 
   test "a lambda or a method reference that the code adds as a listener listens" do
@@ -527,9 +532,10 @@ defmodule SdmapSpring.EventListenersTest do
                [{"Paid", false, false}]
     end
 
-    # The declared type names the event, as before.
+    # The declared type names the event where the code does not create the object.
     paid = "L#{String.replace(@p, ".", "/")}Paid;"
-    assert returning(paid, nil, ["Sent", back(%{"node" => 0})]) == [{"Paid", true, true}]
+    assert returning(paid, nil, ["Sent", back(%{"node" => 0})]) == [{"Sent", false, false}]
+    assert returning(paid, nil, ["Sent", back(%{"parameter" => 0})]) == [{"Paid", true, true}]
     assert returning("[" <> paid, nil, []) == [{"Paid", true, true}]
     assert returning(list, "java.util.List<#{@p}Paid>", []) == [{"Paid", true, true}]
     assert returning("[[" <> paid, nil, []) == []

@@ -1,8 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapJavaFlowTest do
-  use ExUnit.Case, async: true
+  # Counts the calls of the functions of modules, in every process.
+  use ExUnit.Case, async: false
   use ExUnitProperties
 
   import StreamData, only: [shuffle: 1]
@@ -197,9 +200,14 @@ defmodule SdmapJavaFlowTest do
     elements = [factory, make, load, a, static, virtual, loaded, outside]
 
     assert sites(elements, static) == [{"A#static()V", 3, "Placed", true}]
-    assert sites(elements, virtual) == [{"A#virtual()V", 3, "Placed", false}]
+    assert sites(elements, virtual) == [{"A#virtual()V", 3, "Placed", true}]
     assert sites(elements, loaded) == [{"A#loaded()V", 3, nil, false}]
     assert sites(elements, outside) == [{"A#outside()V", 3, nil, false}]
+
+    # A class below may give another object.
+    other = class("Other", %{"super" => factory.key})
+    below = [other, method(other, "make()L#{@p}Base;", [create("Paid"), returns(at(0))])]
+    assert sites(elements ++ below, virtual) == [{"A#virtual()V", 3, "Placed", false}]
   end
 
   test "a string constant is a String" do
@@ -239,7 +247,7 @@ defmodule SdmapJavaFlowTest do
     ]
 
     assert sites(elements, made) == [{"A#made()V", 3, "Placed", true}]
-    assert sites(elements, loaded) == [{"A#loaded()V", 3, "Paid", false}]
+    assert sites(elements, loaded) == [{"A#loaded()V", 3, "Paid", true}]
 
     # Two classes below return different objects: each may be it.
     more = elements ++ [method(two, "make()Ljava/lang/Object;", [create("Sent"), returns(at(0))])]
@@ -427,6 +435,148 @@ defmodule SdmapJavaFlowTest do
 
   @for_each "java.util.List#forEach(Ljava/util/function/Consumer;)V"
   @list_of "java.util.List#of(Ljava/lang/Object;)Ljava/util/List;"
+
+  # A flow through all nodes; before each of those in `skipped`, a way leads past it.
+  defp run(owner, signature, nodes, skipped \\ []) do
+    nodes = [%{"kind" => "initial"} | nodes] ++ [%{"kind" => "final"}]
+    next = for i <- 1..(length(nodes) - 1), do: %{"from" => i - 1, "to" => i}
+    past = for i <- skipped, do: %{"from" => i - 1, "to" => i + 1}
+    m = method(owner, signature, nodes)
+    put_in(m.attributes["control_flow"]["edges"], next ++ past)
+  end
+
+  @list_add "java.util.List#add(Ljava/lang/Object;)Z"
+
+  # `var l = new ArrayList<Object>(); l.add(new E());` of each of `events`, from node 1 on: the
+  # list, then for each event its object and the call.
+  defp filled(events) do
+    count = length(events)
+    objects = for i <- 1..count, do: at(2 * i)
+    list = %{"kind" => "create", "class" => "java.util.ArrayList", "objects" => objects}
+
+    added =
+      for {event, i} <- Enum.with_index(events, 1),
+          node <- [create(event), call(@list_add, [at(2 * i)], %{"on" => at(1)})],
+          do: node
+
+    [list | added]
+  end
+
+  test "an object taken out of a list that the method fills is one of those it puts in" do
+    a = class("A")
+    iterator = call("java.util.List#iterator()Ljava/util/Iterator;", [], %{"on" => at(1)})
+    next = call("java.util.Iterator#next()Ljava/lang/Object;", [], %{"on" => at(6)})
+    publish = call(@publish, [at(7)], %{"line" => 9})
+    nodes = filled(["Placed", "Paid"]) ++ [iterator, next, publish]
+    loop = run(a, "loop()V", nodes)
+    # `if (…) l.add(new Paid())`
+    maybe = run(a, "maybe()V", nodes, [5])
+
+    assert sites([a, loop], loop) == [
+             {"A#loop()V", 9, "Paid", true},
+             {"A#loop()V", 9, "Placed", true}
+           ]
+
+    assert sites([a, maybe], maybe) == [
+             {"A#maybe()V", 9, "Paid", false},
+             {"A#maybe()V", 9, "Placed", true}
+           ]
+
+    # `l.forEach(events::publishEvent)`
+    reference = call(@publish, [], %{"lambda" => true})
+    each = call(@for_each, [at(4)], %{"on" => at(1), "line" => 4})
+    each = run(a, "each()V", filled(["Placed"]) ++ [reference, each])
+    assert sites([a, each], each) == [{"A#each()V", 4, "Placed", true}]
+  end
+
+  test "a lambda is handed what the analyzer knows that it receives" do
+    a = class("A")
+    body = publisher(a, "lambda$run$0(Ljava/lang/Object;)V")
+    lambda = %{"lambda" => true, "receives" => [at(1)], "line" => 5, "on" => %{"this" => true}}
+    lambda = call(body.key, [], lambda)
+    accept = "java.util.concurrent.CompletableFuture#thenAccept(Ljava/util/function/Consumer;)V"
+    future = "java.util.concurrent.CompletableFuture#supplyAsync(L;)L;"
+    made = call(future, [], %{"objects" => [%{"class" => @p <> "Paid"}]})
+    start = run(a, "start()V", [made, lambda, call(accept, [at(2)], %{"on" => at(1)})])
+    direct = run(a, "direct()V", [create("Sent"), lambda, call("x.Y#later(L;)V", [at(2)], %{})])
+
+    assert sites([a, body, start, direct], body) == [
+             {"A#direct()V", 5, "Sent", true},
+             {"A#start()V", 5, "Paid", true}
+           ]
+  end
+
+  test "what a method returns in a list, in a future or in a field of its class" do
+    a = class("A")
+    ctx = &SdmapJavaFlow.context(index([a | &1]), %{})
+    returned = &SdmapJavaFlow.returned(ctx.([&1 | &2]), &1, true)
+
+    list = run(a, "list()L;", filled(["Placed"]) ++ [returns(at(1))])
+    assert returned.(list, []) == [{@p <> "Placed", true}]
+    maybe = run(a, "maybe()L;", filled(["Placed"]) ++ [returns(at(1))], [3])
+    assert returned.(maybe, []) == [{@p <> "Placed", false}]
+
+    objects = %{"objects" => [%{"class" => @p <> "Paid"}]}
+    supplied = call("java.util.concurrent.CompletableFuture#supplyAsync(L;)L;", [], objects)
+    future = run(a, "future()L;", [supplied, returns(at(1))])
+    assert returned.(future, []) == [{@p <> "Paid", true}]
+
+    # Who has put what into the field before is not known.
+    events = %{"field" => "events", "of" => %{"this" => true}}
+    pay = run(a, "pay()V", [create("Paid"), call(@list_add, [at(1)], %{"on" => events})])
+    field = run(a, "events()L;", [returns(events)])
+    assert returned.(field, [pay]) == [{@p <> "Paid", false}]
+  end
+
+  test "whether every caller has called a method on the object that it passes" do
+    order = class("Order")
+    this = %{"this" => true}
+    pay = run(order, "pay()L;", [returns(this)])
+    init = @p <> "Order#<init>()V"
+    save = method(class("Orders"), "save(L;)V", [])
+    a = class("A")
+    paid = call(pay.key, [], %{"on" => at(1)})
+    saving = &call(save.key, [at(&1)], %{})
+
+    before? = fn callers, keys ->
+      ctx = SdmapJavaFlow.context(index([order, pay, save, a | callers]), %{})
+      ctx = %{ctx | callers: %{save.id => Enum.map(callers, & &1.id)}}
+      SdmapJavaFlow.called_before?(ctx, save, 0, keys)
+    end
+
+    # `Order o = new Order(); o.pay(); save(o);` and `save(new Order().pay())`
+    apart = run(a, "apart()V", [create("Order"), paid, saving.(1)])
+    chained = run(a, "chained()V", [create("Order"), paid, saving.(2)])
+    assert before?.([apart, chained], [pay.key])
+    assert before?.([run(a, "made()V", [create("Order"), saving.(1)])], [init])
+
+    refute before?.([], [pay.key])
+    refute before?.([apart, run(a, "never()V", [create("Order"), saving.(1)])], [pay.key])
+    refute before?.([run(a, "later()V", [create("Order"), saving.(1), paid])], [pay.key])
+    refute before?.([run(a, "if()V", [create("Order"), paid, saving.(1)], [2])], [pay.key])
+    # On another object, and one that the caller only gets.
+    other = [create("Order"), create("Order"), paid, saving.(2)]
+    refute before?.([run(a, "other()V", other)], [pay.key])
+    refute before?.([run(a, "given(L;)V", [call(save.key, [parameter()], %{})])], [pay.key])
+  end
+
+  test "the work grows with the objects in a list" do
+    a = class("A")
+    next = call("java.util.Iterator#next()Ljava/lang/Object;", [], %{"on" => at(1)})
+
+    calls = fn n ->
+      nodes = filled(List.duplicate("Placed", n))
+      nodes = nodes ++ [next, call(@publish, [at(2 * n + 2)], %{"line" => 9})]
+      loop = run(a, "loop()V", nodes)
+
+      SdmapTest.CallCount.total(
+        [SdmapJavaFlow, SdmapReach.Dominators, Enum, Map, :lists, :maps],
+        fn -> assert [_] = sites([a, loop], loop) end
+      )
+    end
+
+    assert calls.(200) / calls.(100) < 2.3
+  end
 
   test "a method reference to publishEvent is handed the elements of what is iterated" do
     a = class("A")

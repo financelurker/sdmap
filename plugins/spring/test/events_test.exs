@@ -94,7 +94,7 @@ defmodule SdmapSpring.EventsTest do
 
     assert {@n <>
               "Notifications#shipOnPlace(Lio/sdmap/events/order/OrderPlaced;)Lio/sdmap/events/order/OrderShipped;",
-            channel(@o <> "OrderShipped"), %{"heuristic" => true, "phase" => "after_returning"}} in publishes
+            channel(@o <> "OrderShipped"), %{"phase" => "after_returning"}} in publishes
 
     refute Enum.any?(publishes, fn {from, _, _} -> String.contains?(from, "#forward(") end)
   end
@@ -310,7 +310,7 @@ defmodule SdmapSpring.EventsTest do
       @n <> "Notifications#payload(Lorg/springframework/context/PayloadApplicationEvent;)V"
 
     # Spring publishes what the listener returns, once it has returned.
-    returned = %{"heuristic" => true, "phase" => "after_returning"}
+    returned = %{"phase" => "after_returning"}
 
     assert {ship_all, channel(@o <> "OrderShipped"), returned} in links(
              c,
