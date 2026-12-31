@@ -29,6 +29,17 @@ defmodule SdmapJavaFlow.Changes do
   (`SdmapReach.EveryWay`) and is the only one that the call may run. Whether
   the place itself runs, the control flow of its method tells.
 
+  With the changes come the calls that load what a field of such an object
+  holds, for a framework that fetches it when the code first needs it:
+
+      Order order = orders.load(id);
+      order.getLines().size();
+
+  The analyzer says which calls need an object that they are called on or given
+  (`uses`), and what it means for one that a field holds (`loads`). The object
+  may be there already, so none is `sure`. Behind a call that loads it
+  on every way, a further one does not count.
+
   Each method is read after those that it calls, so the work grows
   with the code. Methods that call each other are read again until nothing
   new is found, five times at most: `find/3` tells those where that was not enough.
@@ -68,7 +79,10 @@ defmodule SdmapJavaFlow.Changes do
     * `field` what it means to set the field of the class;
     * `collection` the same for a collection in the field that gets
       (`:add`) or loses (`:remove`) elements, each with whether that is sure;
-    * `settles` which argument the called method takes over.
+    * `settles` which argument the called method takes over;
+    * `uses` what kind of use the call of a method is for the object that it is
+      called on (`:on`) and for those that it is given (`:given`), any terms;
+    * `loads` what a use of this kind loads if the field of the class holds the object.
   """
   @type knowledge :: %{
           source: (String.t() ->
@@ -78,13 +92,15 @@ defmodule SdmapJavaFlow.Changes do
                      ]),
           field: (String.t(), String.t() -> meaning()),
           collection: (String.t(), String.t(), :add | :remove -> [{term(), boolean()}]),
-          settles: (String.t() -> non_neg_integer() | nil)
+          settles: (String.t() -> non_neg_integer() | nil),
+          uses: (String.t() -> [{:on | :given, term()}]),
+          loads: (String.t(), String.t(), term() -> [term()])
         }
 
   @typedoc """
   A place that changes an object: the `method` and the index of its `node`,
-  the `meaning` of the change, and the object as a value of the method, if
-  it is the very one that is changed.
+  the `meaning` of the change (`{:loads, term}` for a call that loads something),
+  and the object as a value of the method, if it is the very one that is changed.
   """
   @type change :: %{
           method: Element.t(),
@@ -173,7 +189,7 @@ defmodule SdmapJavaFlow.Changes do
         {root, %{inside: false} = change} <- found.changes,
         {class, sure?} <- List.wrap(got(root, given[method.id] || %{})),
         change <- of_class(change, class, knowledge),
-        change.meaning != :open,
+        change.meaning != :open and not match?({:uses, _}, change.meaning),
         uniq: true do
       %{
         method: method,
@@ -200,6 +216,7 @@ defmodule SdmapJavaFlow.Changes do
     %{
       sources: sources,
       settles: knowledge.settles.(key),
+      uses: knowledge.uses.(key),
       collects:
         for({kind, calls} <- [add: @adding, remove: @removing], java?, key =~ calls, do: kind),
       gives:
@@ -344,7 +361,7 @@ defmodule SdmapJavaFlow.Changes do
           for(
             {root, type, c} <- told.changes,
             reduce: known.changes,
-            do: (acc -> by_type(acc, root, type, c))
+            do: (acc -> by_type(acc, root, type, %{c | takes: type}))
           ),
         settles: Enum.uniq(told.settles ++ known.settles),
         keeps:
@@ -420,6 +437,15 @@ defmodule SdmapJavaFlow.Changes do
         do: (acc -> Map.update(acc, n, class, &common(&1, class, ctx)))
   end
 
+  # The class that the type of the called object says for the result of a
+  # generic method: `Order` for `orders.get(id)` of `OrderService extends Service<Order>`.
+  defp declared(ctx, i) do
+    with %{"method" => key, "receiver" => receiver} <- elem(ctx.nodes, i),
+         %{attributes: %{"generic_returns" => type}} <- Classes.method(ctx.java, key),
+         do: Classes.bound(ctx.java, receiver, owner(key), type),
+         else: (_ -> nil)
+  end
+
   defp common(nil, _class, _ctx), do: nil
 
   defp common(known, class, ctx) do
@@ -464,7 +490,16 @@ defmodule SdmapJavaFlow.Changes do
         used_as: used_as(nodes, ctx)
       })
 
-    start = %{values: %{}, read: %{}, changes: [], settles: [], returned: [], lambdas: []}
+    start = %{
+      values: %{},
+      read: %{},
+      changes: [],
+      settles: [],
+      returned: [],
+      lambdas: [],
+      # The nodes of objects that a source got as an argument: they are new.
+      new: MapSet.new()
+    }
 
     found =
       Enum.reduce(nodes, start, fn {node, i}, state -> step(node, i, ctx, state) end)
@@ -475,7 +510,7 @@ defmodule SdmapJavaFlow.Changes do
       found
       | changes:
           for(
-            {root, c} <- found.changes,
+            {root, c} <- first(found.changes, method),
             not (c.own and c.node < Map.get(until, root, -1)),
             do: {root, c}
           )
@@ -509,6 +544,7 @@ defmodule SdmapJavaFlow.Changes do
 
     state
     |> collected(node, facts.collects, i, ctx)
+    |> used(node, facts.uses, i, ctx)
     |> called(node, known, i, ctx)
     |> settled_at(node, known, facts.settles, i, ctx)
     |> lambda(node, known, ctx)
@@ -524,16 +560,32 @@ defmodule SdmapJavaFlow.Changes do
   defp put_result(state, _i, [], _ctx), do: state
 
   defp put_result(state, i, value, ctx) do
+    declared = declared(ctx, i)
+
     value =
       for {root, held, sure?} <- value do
         case root do
-          {:source, n, nil} -> {{:source, n, ctx.used_as[i]}, held, sure?}
-          _ -> {root, held, sure?}
+          {:source, n, class} when held == nil ->
+            {{:source, n, of(declared, class, ctx) || ctx.used_as[i]}, held, sure?}
+
+          {:source, n, nil} ->
+            {{:source, n, ctx.used_as[i]}, held, sure?}
+
+          _ ->
+            {root, held, sure?}
         end
       end
 
-    %{state | values: Map.put(state.values, i, value)}
+    %{state | values: Map.put(state.values, i, Enum.uniq(value))}
   end
+
+  # The more special one of the class that the type of a call says and that
+  # of the object that its code gives, which is another object's if none is.
+  defp of(nil, class, _ctx), do: class
+  defp of(declared, nil, _ctx), do: declared
+
+  defp of(declared, class, ctx),
+    do: if(declared in Types.get(ctx.types, class).supertypes, do: class, else: declared)
 
   # What a call gives.
   defp result(%{"kind" => "create"} = node, gives, _known, _sources, _i, ctx, state),
@@ -688,6 +740,25 @@ defmodule SdmapJavaFlow.Changes do
 
   defp collected(state, _node, _kinds, _i, _ctx), do: state
 
+  # Calls that need what they are called on or given.
+  defp used(state, %{"lambda" => true}, _uses, _i, _ctx), do: state
+
+  defp used(state, node, uses, i, ctx) do
+    for {what, kind} <- uses,
+        value <- if(what == :on, do: List.wrap(node["on"]), else: node["from"] || []),
+        {root, held, _} <- value(value, ctx, state),
+        use = %{
+          meaning: {:uses, kind},
+          field: nil,
+          own: false,
+          sure: false,
+          inside: false,
+          takes: nil
+        },
+        reduce: state,
+        do: (state -> changed(state, [{root, held, false}], nil, i, [use], ctx))
+  end
+
   # What the called methods change in what they are given.
   defp called(state, _node, nil, _i, _ctx), do: state
 
@@ -725,12 +796,25 @@ defmodule SdmapJavaFlow.Changes do
     for {root, held, sure?} <- value,
         change <- changes,
         change <- held_by(change, held, root, ctx),
+        not (is_map_key(change, :through) and new?(root, state)),
         reduce: state do
       state ->
         object = if change.own and held == nil, do: argument
         add(state, root, %{change | sure: change.sure and sure?}, object, i)
     end
   end
+
+  # A parameter may be what a field of an object of the caller holds.
+  defp held_by(%{meaning: {:uses, _}} = use, nil, {:parameter, _}, _ctx), do: [use]
+  defp held_by(%{meaning: {:uses, _}}, nil, _root, _ctx), do: []
+
+  defp held_by(%{meaning: {:uses, kind}} = use, {class, field}, _root, ctx) do
+    for loaded <- if(class, do: ctx.loads.(class, field, kind), else: []),
+        do: Map.merge(use, %{meaning: {:loads, loaded}, takes: nil, through: nil, inside: false})
+  end
+
+  defp held_by(%{meaning: {:loads, _}} = load, held, _root, _ctx),
+    do: [Map.merge(load, %{takes: if(held == nil, do: load.takes), through: held})]
 
   defp held_by(change, {class, field}, _root, ctx) when class != nil do
     if change.meaning == :open,
@@ -746,6 +830,24 @@ defmodule SdmapJavaFlow.Changes do
   defp held_by(change, nil, {:source, _, class}, ctx), do: of_class(change, class, ctx)
   defp held_by(change, nil, _root, _ctx), do: [change]
   defp held_by(change, _held, _root, _ctx), do: [%{change | own: false, takes: nil}]
+
+  defp new?({:source, node, _class}, state), do: node in state.new
+  defp new?(_root, _state), do: false
+
+  # Of the calls that load the same thing, those with no other one before them.
+  defp first(changes, method) do
+    {loads, changes} = Enum.split_with(changes, &match?({_, %{meaning: {:loads, _}}}, &1))
+
+    first =
+      for {_, found} <- Enum.group_by(loads, fn {root, l} -> {root, l.through, l.meaning} end),
+          nodes = Enum.uniq(for {_, l} <- found, do: l.node),
+          nodes = EveryWay.first(method.attributes["control_flow"], nodes),
+          load <- found,
+          elem(load, 1).node in nodes,
+          do: load
+
+    first ++ changes
+  end
 
   defp add(state, root, change, object, i) do
     change = Map.merge(change, %{object: object, node: i})
@@ -824,8 +926,11 @@ defmodule SdmapJavaFlow.Changes do
   defp given_over(state, node, sources, ctx) do
     for {{:argument, index}, class, sure?} <- sources,
         %{"node" => n} <- [Enum.at(node["from"] || [], index)],
-        reduce: state,
-        do: (state -> put_result(state, n, [{{:source, n, class}, nil, sure?}], ctx))
+        reduce: state do
+      state ->
+        new = if state.values[n] in [nil, []], do: MapSet.put(state.new, n), else: state.new
+        put_result(%{state | new: new}, n, [{{:source, n, class}, nil, sure?}], ctx)
+    end
   end
 
   ## Lambdas

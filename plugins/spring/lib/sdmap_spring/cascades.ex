@@ -47,7 +47,9 @@ defmodule SdmapSpring.Cascades do
   def accesses({_type, method, _table, attrs}, java, lifecycles, tables, collections) do
     start = for %{"entity" => e, "events" => events} <- attrs["lifecycle"] || [], do: {e, events}
     reached = reach(start, java, lifecycles)
-    base = attrs |> Map.take(["heuristic", "lines", "nodes"]) |> Map.put("runs", "possible")
+
+    base =
+      attrs |> Map.take(["choices", "heuristic", "lines", "nodes"]) |> Map.put("runs", "possible")
 
     cascaded =
       for {entity, events} <- reached, table <- Map.get(tables, entity, []) do
@@ -128,7 +130,9 @@ defmodule SdmapSpring.Cascades do
     end
   end
 
-  defp cascaded(association, events) do
+  @doc "The events that an association cascades of some `events`."
+  @spec cascaded(map(), [String.t()]) :: [String.t()]
+  def cascaded(association, events) do
     types = association["cascade"] || []
     orphans? = association["orphan_removal"] == true
     any? = &Enum.any?(&1, fn t -> t in types end)

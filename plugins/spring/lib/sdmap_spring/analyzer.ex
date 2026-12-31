@@ -491,7 +491,8 @@ defmodule SdmapSpring.Analyzer do
     through =
       Parallel.async(fn ->
         all = elements ++ input.elements
-        Data.through_daos(base, groups, daos, all, input.links, injected)
+        accesses = links |> Map.values() |> Enum.concat()
+        Data.through_daos(base, groups, daos, all, input.links, accesses, injected)
       end)
 
     in_code = Parallel.await(in_code)
@@ -503,7 +504,7 @@ defmodule SdmapSpring.Analyzer do
         transactions = Transactions.new(java, input.links, settings, in_code, requested, injected)
 
         {unsaved, unsettled} =
-          Unsaved.writes(java, Java.classes(java), input.links, transactions, input.elements)
+          Unsaved.accesses(java, Java.classes(java), input.links, transactions, input.elements)
 
         {transactions, unsaved, unsettled}
       end)

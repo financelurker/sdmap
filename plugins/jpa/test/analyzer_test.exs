@@ -548,7 +548,7 @@ defmodule SdmapJpa.AnalyzerTest do
 
   defp fetch(name), do: %{"enum" => "FetchType", "constant" => name}
 
-  test "an entity names the associations that cascade or load with it, also embedded ones" do
+  test "an entity names its associations and how they cascade and load, also embedded ones" do
     embeddable = "io.sdmap.shop.order.OrderAudit"
     hibernate = "org.hibernate.annotations.Cascade"
     to_one = &%{"name" => &1, "type" => @account, "annotations" => &2}
@@ -563,6 +563,7 @@ defmodule SdmapJpa.AnalyzerTest do
             ]),
             to_one.("tags", [jpa("ElementCollection", %{"fetch" => fetch("EAGER")})]),
             to_one.("notes", [jpa("ElementCollection")]),
+            to_one.("back", [jpa("OneToMany", %{"mappedBy" => "order"})]),
             to_one.("own", [
               jpa("ManyToOne", %{"fetch" => fetch("LAZY")}),
               %{"type" => hibernate, "values" => %{"value" => cascade(~w(SAVE_UPDATE DELETE))}}
@@ -601,7 +602,10 @@ defmodule SdmapJpa.AnalyzerTest do
 
     assert %{"cascade" => ~w(MERGE PERSIST REMOVE), "field" => "own", "target" => @account} in found
 
-    refute Enum.any?(found, &(&1["field"] in ["lazy", "notes"]))
+    # Without `fetch`, they load when the code needs them.
+    assert %{"field" => "lazy", "target" => @account} in found
+    assert %{"field" => "notes"} in found
+    assert %{"field" => "back", "target" => @account, "inverse" => true} in found
   end
 
   test "an entity names the fields in embeddables that are nested too deeply" do
@@ -700,14 +704,12 @@ defmodule SdmapJpa.AnalyzerTest do
     c = analyze(input(shop(), [getter | shop_elements()]))
     jpa = Enum.find(c.enrichments, &(&1.element == unit.id)).attributes["jpa"]
 
-    assert jpa["associations"] == [
-             %{
-               "cascade" => ["ALL"],
-               "fetch" => "EAGER",
-               "field" => "owner",
-               "target" => @account
-             }
-           ]
+    assert %{
+             "cascade" => ["ALL"],
+             "fetch" => "EAGER",
+             "field" => "owner",
+             "target" => @account
+           } in jpa["associations"]
   end
 
   test "reads orm.xml where Spring Boot's plugins put it, in META-INF of the JAR" do

@@ -95,6 +95,56 @@ defmodule SdmapSpring.QueryPathsTest do
     assert reached.("select o from Order o where size(o.lines) > 1") == [elements]
   end
 
+  test "a statement that finds what it changes through an association reads that, too" do
+    input = callbacks_app()
+    name = "io.sdmap.cb.LineRepository"
+    repository = Enum.find(input.elements, &(&1.type == "unit" and &1.key == name))
+
+    query = fn method, text ->
+      annotation = %{
+        "type" => "org.springframework.data.jpa.repository.Query",
+        "values" => %{"value" => text}
+      }
+
+      Element.new("function", repository.source, "#{name}##{method}()V",
+        parent: repository.id,
+        attributes: %{"annotations" => [annotation], "parameters" => []}
+      )
+    end
+
+    added = [
+      query.("removeLate", "delete from OrderLine l where l.order.status = 'late'"),
+      query.("removeCheap", "delete from OrderLine l where l.price < 1")
+    ]
+
+    {:ok, contribution} =
+      Analyzer.analyze(%{input | elements: input.elements ++ added})
+
+    names = Map.new(input.elements ++ added ++ contribution.elements, &{&1.id, &1.name})
+    ids = for m <- added, do: m.id
+
+    assert Enum.sort(
+             for l <- contribution.links, l.from in ids, do: {names[l.from], l.type, names[l.to]}
+           ) ==
+             [
+               {"io.sdmap.cb.LineRepository#removeCheap()V", "writes", "order_lines"},
+               {"io.sdmap.cb.LineRepository#removeLate()V", "reads", "order_lines"},
+               {"io.sdmap.cb.LineRepository#removeLate()V", "reads", "orders"},
+               {"io.sdmap.cb.LineRepository#removeLate()V", "writes", "order_lines"}
+             ]
+  end
+
+  test "which entities a statement selects as they are" do
+    selected = &Joins.selected(entities(), &1)
+
+    assert selected.("select l from OrderLine l where l.order.status = 'late'") == [@lines]
+    assert selected.("select l, l.order from OrderLine l") == [@lines, @orders]
+    assert selected.("from Order") == [@orders]
+    assert selected.("select l.id, count(l) from OrderLine l") == []
+    assert selected.("select new x.Line(l) from OrderLine l") == []
+    assert selected.("delete from OrderLine l") == []
+  end
+
   test "the effort grows linearly with the paths of a statement" do
     entities = entities()
 

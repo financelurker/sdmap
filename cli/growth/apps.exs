@@ -137,9 +137,11 @@ defmodule SdmapCli.Growth.Apps do
   # Entities, repositories, services and controllers that use each other.
   defp sources(:web, n) do
     Enum.flat_map(1..n, fn i ->
-      p = "app.m#{div(i, 8)}"
+      # Names as long in the larger application as in the smaller one: how wide the
+      # boxes of a diagram are counts for how they are packed.
+      p = "app.m#{10 + div(i, 8)}"
       o = other(i)
-      q = "app.m#{div(o, 8)}"
+      q = "app.m#{10 + div(o, 8)}"
 
       [
         {"#{p}.E#{i}",
@@ -147,6 +149,10 @@ defmodule SdmapCli.Growth.Apps do
          import jakarta.persistence.*;
          @Entity @Table(name = "t#{i}") public class E#{i} {
            @Id Long id; String name; int count; @ManyToOne #{q}.E#{o} other;
+           @OneToMany(mappedBy = "owner", cascade = CascadeType.ALL) java.util.List<L#{i}> lines;
+           @ElementCollection java.util.Set<String> tags;
+           public java.util.List<L#{i}> getLines() { return lines; }
+           public java.util.Set<String> getTags() { return tags; }
            public String getName() { return name; }
            public void setName(String n) { name = n; }
            public void setCount(int c) { count = c; }
@@ -154,6 +160,14 @@ defmodule SdmapCli.Growth.Apps do
            State state = State.NEW;
            public State getState() { return state; }
            public void setState(State s) { state = s; }
+         }
+         """},
+        {"#{p}.L#{i}",
+         ~s"""
+         import jakarta.persistence.*;
+         @Entity @Table(name = "l#{i}") public class L#{i} {
+           @Id Long id; @ManyToOne(fetch = FetchType.LAZY) E#{i} owner;
+           public E#{i} getOwner() { return owner; }
          }
          """},
         {"#{p}.D#{i}",
@@ -192,6 +206,11 @@ defmodule SdmapCli.Growth.Apps do
              try { repo.save(e); } catch (RuntimeException ex) { repo.save(e); throw ex; }
            }
            public void mark(Long id) { one(id).setCount(0); }
+           public void drop(Long id) {
+             E#{i} e = one(id);
+             for (L#{i} l : e.getLines()) l.getOwner().getTags().size();
+             repo.delete(e);
+           }
            public java.util.List<E#{i}> sorted() {
              return repo.findByCount(1, #{@spring}.data.domain.Sort.by("other.name"));
            }
@@ -215,7 +234,7 @@ defmodule SdmapCli.Growth.Apps do
            @PostMapping public E#{i} add(@RequestBody D#{i} d, int x) { return svc.save(d, x); }
            @PostMapping("/{id}/pay") public void pay(@PathVariable("id") Long id) { svc.pay(id); }
            @PostMapping("/{id}/mark") public void mark(@PathVariable("id") Long id) {
-             svc.mark(id); svc.touch(id, 1);
+             svc.mark(id); svc.touch(id, 1); svc.drop(id);
            }
          }
          """}
@@ -930,7 +949,7 @@ defmodule SdmapCli.Growth.Apps do
             {"#{@spring}.validation.annotation", ~w(Validated)},
             {"#{@spring}.web.bind.annotation",
              ~w(RestController RequestBody ModelAttribute InitBinder)},
-            {"jakarta.persistence", ~w(Entity Id ManyToOne)},
+            {"jakarta.persistence", ~w(Entity Id ElementCollection)},
             {"jakarta.validation", ~w(Valid)},
             {"org.aspectj.lang.annotation", ~w(Aspect)}
           ],
@@ -1048,6 +1067,13 @@ defmodule SdmapCli.Growth.Apps do
         {"#{@spring}.web.servlet.config.annotation.WebMvcConfigurer",
          "public interface WebMvcConfigurer { void addArgumentResolvers(java.util.List<" <>
            "#{@spring}.web.method.support.HandlerMethodArgumentResolver> r); }"},
+        {"jakarta.persistence.FetchType", "public enum FetchType { LAZY, EAGER }"},
+        {"jakarta.persistence.CascadeType", "public enum CascadeType { ALL }"},
+        annotation("jakarta.persistence.ManyToOne", "FetchType fetch() default FetchType.EAGER;"),
+        annotation(
+          "jakarta.persistence.OneToMany",
+          "String mappedBy() default \"\"; CascadeType[] cascade() default {};"
+        ),
         annotation(
           "#{@spring}.data.jpa.repository.EntityGraph",
           "String[] attributePaths() default {};"
@@ -1075,10 +1101,10 @@ defmodule SdmapCli.Growth.Apps do
            "#{@spring}.data.jpa.repository.JpaRepository<T, I> { " <>
            "public <S extends T> S save(S t) { return t; } " <>
            "public java.util.Optional<T> findById(I i) { return null; } " <>
-           "public java.util.List<T> findAll() { return null; } }"},
+           "public java.util.List<T> findAll() { return null; } public void delete(T t) { } }"},
         {"#{@spring}.data.jpa.repository.JpaRepository",
          "public interface JpaRepository<T, I> { <S extends T> S save(S t); java.util.Optional<T> findById(I i); " <>
-           "java.util.List<T> findAll(); }"}
+           "java.util.List<T> findAll(); void delete(T t); }"}
       ]
   end
 

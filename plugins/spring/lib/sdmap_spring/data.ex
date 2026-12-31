@@ -168,7 +168,7 @@ defmodule SdmapSpring.Data do
         }
 
   @typedoc """
-  What an artifact has for `through_daos/6`: the accesses whose entity its code
+  What an artifact has for `through_daos/7`: the accesses whose entity its code
   leaves `open`, the `calls` of its methods, those of them on interfaces of other
   artifacts (`foreign`), which may be repositories, the `homes` whose tables it uses, what
   is `stored` in the tables of each, and the `bases` of its repositories
@@ -315,7 +315,8 @@ defmodule SdmapSpring.Data do
   The generic class, the one that binds the entity and the caller may each be in
   another artifact, so what is known of all is found once, and a group adds only its
   own classes. `found` has by source what `analyze/7` found in each artifact, and
-  `elements` those of the map with the tables of the `spring` analyzer.
+  `elements` those of the map with the tables of the `spring` analyzer. `links` has the
+  `maps` links of the entities, `accesses` the `reads` and `writes` found so far.
   """
   @spec through_daos(
           Java.base(),
@@ -323,9 +324,10 @@ defmodule SdmapSpring.Data do
           %{String.t() => found()},
           [Element.t()],
           [Link.t()],
+          [Link.t()],
           SdmapJavaFlow.Classes.in_fields()
         ) :: [{[{String.t(), Element.t(), String.t(), map()}], [Diagnostic.t()]}]
-  def through_daos(base, groups, found, elements, links, injected) do
+  def through_daos(base, groups, found, elements, links, accesses, injected) do
     if Enum.all?(found, fn {_, one} -> one.open == [] and one.foreign == [] end) do
       Enum.map(groups, fn _ -> {[], []} end)
     else
@@ -350,7 +352,11 @@ defmodule SdmapSpring.Data do
       repos = for r <- repositories(java, classes, %{}), r.store == nil, do: {r.class.key, r}
 
       ctx =
-        Map.merge(objects, %{bases: Enum.flat_map(all, & &1.bases), repositories: Map.new(repos)})
+        Map.merge(objects, %{
+          bases: Enum.flat_map(all, & &1.bases),
+          repositories: Map.new(repos),
+          declared: by_method(accesses, repos)
+        })
 
       for group <- groups do
         java = Java.view(base, group)
@@ -359,6 +365,23 @@ defmodule SdmapSpring.Data do
         group_through_daos(ctx, index, group, found)
       end
     end
+  end
+
+  # The tables of the entities of other applications with the same artifact.
+  defp tables_in(stored),
+    do: for(s <- stored, {_, tables} <- s.entities, t <- tables, into: MapSet.new(), do: t)
+
+  # The accesses of the methods of the repositories.
+  defp by_method(accesses, repos) do
+    ids = for {_, repo} <- repos, m <- repo.methods, into: MapSet.new(), do: m.id
+
+    for(
+      %Link{type: type, from: from} = l <- accesses,
+      type in ["reads", "writes"],
+      from in ids,
+      do: {from, {type, l.to, l.attributes}}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   defp by_id(one), do: put_elem(one, 0, elem(one, 0).id)
@@ -376,13 +399,14 @@ defmodule SdmapSpring.Data do
       for(
         {_homes, found} <- Enum.sort_by(by_homes, &elem(&1, 0)),
         stored <- hd(found).stored,
-        ctx = Map.merge(ctx, stored),
+        others = List.delete(hd(found).stored, stored),
+        ctx = ctx |> Map.merge(stored) |> Map.put(:others, tables_in(others)),
         {open, calls} = {Enum.flat_map(found, & &1.open), Enum.flat_map(found, & &1.calls)},
         foreign = Enum.flat_map(found, & &1.foreign),
         through =
           Daos.access(index, java, ctx.entities, &entity_argument(java, &1), open, calls),
         access <-
-          Enum.map(through, &through_dao(ctx, by_entity, &1)) ++
+          Enum.flat_map(through, &through_dao(ctx, by_entity, &1)) ++
             Enum.flat_map(foreign, fn {method, call} -> inherited(ctx, method, call) end),
         access <- [access | cascades(ctx, access)],
         uniq: true,
@@ -979,7 +1003,18 @@ defmodule SdmapSpring.Data do
           |> Enum.reduce(%{}, &Lifecycle.put(&2, ctx.lifecycles, &1, ["load"]))
 
     for(t <- reads, do: {"reads", method, elem(t, 0), via(loads, elem(t, 1))}) ++
-      for(t <- writes, do: {"writes", method, t, %{}}) ++ open(uses, method)
+      for(t <- writes, do: {"writes", method, t, deleted(ctx, uses, text, native?)}) ++
+      open(uses, method)
+  end
+
+  # A JPQL statement that deletes objects of an entity without loading them.
+  defp deleted(_ctx, _uses, _text, true = _native?), do: %{}
+
+  defp deleted(ctx, uses, text, false) do
+    with true <- text =~ ~r/\A\s*delete\s/i,
+         [entity | _] <- for(path <- uses.writes, key = ctx.keys[Enum.join(path, ".")], do: key),
+         do: %{"bulk_delete" => entity},
+         else: (_ -> %{})
   end
 
   # SQL or JPQL that leaves open what it does, or to which table.
@@ -1041,8 +1076,16 @@ defmodule SdmapSpring.Data do
   # if it names the table itself, `{root class, path}` for each join.
   defp read_tables(ctx, uses, text, native?) do
     direct = for t <- resolve(ctx, uses.reads, native?), do: {t, nil}
+    joined = joined(ctx, text, native?)
 
-    (direct ++ joined(ctx, text, native?))
+    # What an update or delete changes is found by a query of its own where it
+    # takes a join.
+    changed = if joined == [], do: [], else: resolve(ctx, uses.writes, native?)
+
+    found =
+      for {_, {root, _}} <- joined, t <- ctx.entities[root] || [], t in changed, do: {t, nil}
+
+    (direct ++ found ++ joined)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Enum.map(fn {t, vias} -> {t, vias |> Enum.uniq() |> Enum.sort()} end)
     |> Enum.sort()
@@ -1060,6 +1103,17 @@ defmodule SdmapSpring.Data do
   # The writes of the entities that an access with a lifecycle cascades to,
   # and of the join and collection tables; the reads of what is loaded with
   # the entities it loads.
+  defp cascades(ctx, {_type, method, _table, %{"bulk_delete" => entity} = attrs}) do
+    attrs =
+      attrs |> Map.take(["choices", "heuristic", "lines", "nodes"]) |> Map.put("runs", "possible")
+
+    for concrete <- Map.get(ctx.lifecycles, entity, []),
+        table <- Map.get(ctx.collections_of, concrete, []),
+        table not in ctx.with_join_column,
+        uniq: true,
+        do: {"writes", method, table, attrs}
+  end
+
   defp cascades(ctx, {_type, _method, _table, attrs} = access) when is_map(attrs),
     do:
       SdmapSpring.Cascades.accesses(
@@ -1079,8 +1133,27 @@ defmodule SdmapSpring.Data do
           ctx.collections
         )
       )
+      |> Kernel.++(found_to_remove(ctx, access))
 
   defp cascades(_ctx, _access), do: []
+
+  # What finds the objects that it removes reads their table, whether there are
+  # some or not.
+  defp found_to_remove(ctx, {"writes", method, table, %{"lifecycle" => lifecycle} = attrs}) do
+    entities = for %{"events" => ["load", "remove"], "entity" => entity} <- lifecycle, do: entity
+
+    kept = if attrs["found_first"], do: [], else: ["runs"]
+    attrs = Map.take(attrs, ["choices", "heuristic", "lines", "nodes" | kept])
+
+    if entities == [],
+      do: [],
+      else: [
+        {"reads", method, table,
+         Enum.reduce(entities, attrs, &Lifecycle.put(&2, ctx.lifecycles, &1, ["load"]))}
+      ]
+  end
+
+  defp found_to_remove(_ctx, _access), do: []
 
   # A to-many field with a join column sets that in the rows of its target.
   defp join_column(ctx, {type, method, table, attrs} = access) do
@@ -1195,9 +1268,11 @@ defmodule SdmapSpring.Data do
 
   defp with_operations(_ctx, access), do: access
 
-  # `by_key` only tells how what is loaded with an entity is read.
+  # These only tell what else the access does (`cascades/2`): `by_key`, how what is
+  # loaded with an entity is read, `found_first`, that it may find nothing to remove,
+  # and `bulk_delete`, the entity whose objects it deletes without loading them.
   defp without_key({type, method, table, attrs}) when is_map(attrs),
-    do: {type, method, table, Map.delete(attrs, "by_key")}
+    do: {type, method, table, Map.drop(attrs, ~w(by_key found_first bulk_delete))}
 
   defp without_key(access), do: access
 
@@ -1261,6 +1336,7 @@ defmodule SdmapSpring.Data do
           |> with_objects(ctx, repo, method, name, events)
           |> put_key(name == "findById" and not overridden?(ctx, repo, name))
           |> found_first(type, name, events)
+          |> in_bulk(name, repo.entity)
           |> on_use(name, is_map_key(method.attributes, "inherited"))
 
         for(table <- repo.tables, do: {type, method, table, attrs}) ++
@@ -1274,14 +1350,23 @@ defmodule SdmapSpring.Data do
   # `deleteByName` removes the objects that it finds, which may be none.
   defp found_first(attrs, "writes", name, ["load", "remove"])
        when name not in ~w(deleteById deleteAll deleteAllById),
-       do: Map.put(attrs, "runs", "possible")
+       do: Map.merge(attrs, %{"runs" => "possible", "found_first" => true})
 
   defp found_first(attrs, _type, _name, _events), do: attrs
 
-  # These methods of Spring Data return a reference, which reads the table only
-  # when the code uses more of it than its key.
-  defp on_use(attrs, name, true) when name in ~w(getReferenceById getById getOne),
-    do: Map.put(attrs, "runs", "possible")
+  defp in_bulk(attrs, "delete" <> _ = name, entity) do
+    if String.ends_with?(name, "InBatch"),
+      do: Map.put(attrs, "bulk_delete", entity),
+      else: attrs
+  end
+
+  defp in_bulk(attrs, _name, _entity), do: attrs
+
+  # These methods of Spring Data, JPA and Hibernate return a reference, which reads
+  # the table only when the code uses more of it than its key.
+  defp on_use(attrs, name, true)
+       when name in ~w(getReferenceById getById getOne getReference load),
+       do: Map.put(attrs, "runs", "possible")
 
   defp on_use(attrs, _name, _inherited?), do: attrs
 
@@ -1316,16 +1401,55 @@ defmodule SdmapSpring.Data do
   # method `made`: the same as a repository of the entity, or as such a call
   # of the `EntityManager` in the caller.
   defp through_dao(ctx, repos, {type, method, table, attrs, made}) do
+    case if(repository_call?(ctx, made), do: declared(ctx, repos, made), else: []) do
+      [] ->
+        [by_name(ctx, repos, {type, method, table, attrs, made})]
+
+      found ->
+        for {type, table, more} <- found, do: {type, method, table, as_declared(more, attrs)}
+    end
+  end
+
+  # What the repositories of the entity do in the method, where they declare it
+  # themselves (`@Query … List<Group> findAll()`).
+  defp declared(ctx, repos, %{entity: entity, call: {_, name, descriptor}}) do
+    {:ok, {parameters, _}} = Descriptor.method(descriptor)
+
+    for repo <- repos[entity] || [],
+        method <- repo.methods,
+        method_name(method) == name,
+        not is_map_key(method.attributes, "inherited"),
+        length(method.attributes["parameters"] || []) == length(parameters),
+        {_type, table, _attrs} = found <- Map.get(ctx.declared, method.id, []),
+        table not in ctx.others,
+        do: found
+  end
+
+  # The places and the certainty are those of the caller.
+  defp as_declared(more, attrs) do
+    runs = for %{"runs" => runs} <- [more, attrs], into: %{}, do: {"runs", runs}
+
+    more
+    |> Map.take(~w(via named lifecycle heuristic))
+    |> Map.merge(Map.take(attrs, ~w(choices lines nodes heuristic)))
+    |> Map.merge(runs)
+  end
+
+  defp repository_call?(ctx, %{call: {owner, _, _}}),
+    do: data_interface?(owner) or is_map_key(ctx.java.types, owner)
+
+  defp by_name(ctx, repos, {type, method, table, attrs, made}) do
     {owner, name, descriptor} = made.call
 
     attrs =
       cond do
-        not (data_interface?(owner) or is_map_key(ctx.java.types, owner)) ->
+        not repository_call?(ctx, made) ->
           events = Lifecycle.call_events(owner, name)
 
           attrs
           |> Lifecycle.put(ctx.lifecycles, made.entity, events)
           |> put_key(by_key?(events, name))
+          |> on_use(name, true)
 
         Enum.any?(repos[made.entity] || [], &overridden?(ctx, &1, name)) ->
           attrs
@@ -1337,6 +1461,7 @@ defmodule SdmapSpring.Data do
           |> Lifecycle.put(ctx.lifecycles, made.entity, events)
           |> given(ctx, made, name, descriptor, events)
           |> put_key(name == "findById")
+          |> in_bulk(name, made.entity)
       end
 
     {type, method, table, attrs}
@@ -1660,7 +1785,10 @@ defmodule SdmapSpring.Data do
   end
 
   defp lifecycle(ctx, repo, name),
-    do: Lifecycle.put(%{}, ctx.lifecycles, repo.entity, Lifecycle.repository_events(name))
+    do:
+      %{}
+      |> Lifecycle.put(ctx.lifecycles, repo.entity, Lifecycle.repository_events(name))
+      |> in_bulk(name, repo.entity)
 
   defp jdbc_calls(m, element) do
     targets = for n <- ~w(withSchemaName withFunctionName withProcedureName), do: {@jdbc_call, n}
@@ -1830,11 +1958,20 @@ defmodule SdmapSpring.Data do
       for {{_, value}, _site} <- statements, {:projection, _} = p <- statement(ctx, value), do: p
 
     used
-    |> Enum.flat_map(fn {use, site} -> jpa_use(ctx, m, element, use, site) end)
+    |> Enum.flat_map(fn {use, site} ->
+      ctx |> jpa_use(m, element, use, site) |> Enum.map(&by_reference(&1, elem(site.call, 1)))
+    end)
     |> sure_or_possible(element)
     |> Enum.concat(projections ++ created ++ executed)
     |> Enum.uniq()
   end
+
+  defp by_reference({:through, access, at}, name), do: {:through, by_reference(access, name), at}
+
+  defp by_reference({type, method, table, attrs}, name) when is_map(attrs),
+    do: {type, method, table, on_use(attrs, name, true)}
+
+  defp by_reference(access, _name), do: access
 
   # A statement of Criteria whose class the code does not say, as in a generic DAO, counts
   # where it is created, for the entity that the DAO is for.
@@ -1855,7 +1992,7 @@ defmodule SdmapSpring.Data do
     do: by_class(ctx, m, element, type, site)
 
   defp jpa_use(ctx, _m, element, use, site),
-    do: ctx |> entity_use(element, use, site.call) |> Enum.map(&at(&1, site))
+    do: ctx |> entity_use(element, use, site.call, site[:events]) |> Enum.map(&at(&1, site))
 
   # The entity of the object that a call or a method reference is given, at
   # the method that decides it.
@@ -1876,7 +2013,8 @@ defmodule SdmapSpring.Data do
           is_map_key(ctx.entities, class),
           # What `through/3` says of all calls counts, not of this one alone.
           at = with({line, node, :unsure} <- at, do: {line, node}),
-          access <- entity_use(ctx, place, {:entity, type, [class], false}, site.call),
+          use = {:entity, type, [class], false},
+          access <- entity_use(ctx, place, use, site.call, site[:events]),
           do: access |> at_place(at) |> through(element, site)
 
     if found == [], do: [at({:unresolved, element, type, nil, site.call}, site)], else: found
@@ -1913,27 +2051,47 @@ defmodule SdmapSpring.Data do
   defp query(ctx, text, native?) do
     uses = SdmapSql.uses(text)
 
+    # The entities that it loads, by their tables.
+    loads =
+      for false <- [native? or uses.writes != []],
+          entity <- Joins.selected(joins(ctx), text),
+          table <- Map.get(ctx.entities, entity, []),
+          reduce: %{} do
+        loads ->
+          attrs = Map.get(loads, table, %{})
+          Map.put(loads, table, Lifecycle.put(attrs, ctx.lifecycles, entity, ["load"]))
+      end
+
     for(
       {table, vias} <- read_tables(ctx, uses, text, native?),
-      do: {"reads", nil, table, via(%{}, vias)}
+      do: {"reads", nil, table, via(Map.get(loads, table, %{}), vias)}
     ) ++
-      for(table <- resolve(ctx, uses.writes, native?), do: {"writes", nil, table, %{}}) ++
-      open(uses, nil)
+      for(
+        table <- resolve(ctx, uses.writes, native?),
+        do: {"writes", nil, table, deleted(ctx, uses, text, native?)}
+      ) ++ open(uses, nil)
   end
 
   # An entity of a call goes through the life of its objects, as
   # `SdmapSpring.Lifecycle` says. One of a class that is only declared may be of a
   # class below it.
-  defp entity_use(ctx, element, {:entity, type, classes, declared?}, {owner, name, _} = call) do
+  defp entity_use(ctx, element, use, {owner, name, _} = call, events \\ nil) do
+    {:entity, type, classes, declared?} = use
+
     case Enum.find(classes, &ctx.entities[&1]) do
       nil ->
         [{:unresolved, element, type, nil, call}]
 
       class ->
-        events = Lifecycle.call_events(owner, name)
+        events = events || Lifecycle.call_events(owner, name)
 
         attrs =
-          %{} |> Lifecycle.put(ctx.lifecycles, class, events) |> put_key(by_key?(events, name))
+          %{}
+          |> Lifecycle.put(ctx.lifecycles, class, events)
+          |> put_key(by_key?(events, name))
+
+        attrs =
+          if name == "createCriteriaDelete", do: Map.put(attrs, "bulk_delete", class), else: attrs
 
         for table <- ctx.entities[class],
             do:
@@ -1945,7 +2103,7 @@ defmodule SdmapSpring.Data do
   defp guess(attrs, false), do: attrs
   defp guess(attrs, true), do: Map.put(attrs, "heuristic", true)
 
-  defp by_key?(events, name), do: events == ["load"] and name != "loadAll"
+  defp by_key?(events, name), do: events == ["load"] and name not in ~w(loadAll selectFrom from)
 
   # The artifact's code with the classes of the whole map as types, by
   # name (the artifact's own first, else the first by id): entities and

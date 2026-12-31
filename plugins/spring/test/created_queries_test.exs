@@ -34,10 +34,13 @@ defmodule SdmapSpring.CreatedQueriesTest do
              # Which of the queries an object of `Held` has is not known.
              {"held", "orders", "possible"},
              {"heldForCustomers", "customer", "possible"},
+             # Hibernate deletes what the customers have in their collections, too.
+             {"heldForCustomers", "customer_tags", "possible"},
              # What comes back out of the map is not followed.
              {"lost", "orders", "possible"},
              {"maybeExecuted", "orders", "possible"},
              {"oneOfTwo", "customer", "possible"},
+             {"oneOfTwo", "customer_tags", "possible"},
              {"oneOfTwo", "orders", "possible"},
              {"referred", "orders", nil}
            ]

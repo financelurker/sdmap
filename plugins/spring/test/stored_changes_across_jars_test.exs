@@ -69,7 +69,7 @@ defmodule SdmapSpring.StoredChangesAcrossJarsTest do
 
   test "a change of an object that another JAR has and loads is written, too" do
     whole = deferred(callbacks_app())
-    assert map_size(whole) == 21
+    assert map_size(whole) == 22
     assert deferred(split()) == whole
   end
 
@@ -96,7 +96,7 @@ defmodule SdmapSpring.StoredChangesAcrossJarsTest do
     artifacts = for id <- ids, do: Element.new("artifact", id, "artifact", name: id)
     input = %{input | elements: artifacts ++ input.elements}
 
-    SdmapTest.CallCount.total(modules, fn -> assert map_size(deferred(input)) == 21 end)
+    SdmapTest.CallCount.total(modules, fn -> assert map_size(deferred(input)) == 22 end)
   end
 
   test "more JARs do not repeat what is read of all methods" do

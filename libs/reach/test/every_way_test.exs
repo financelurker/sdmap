@@ -41,6 +41,16 @@ defmodule SdmapReach.EveryWayTest do
     refute EveryWay.passes?(branches, [2])
   end
 
+  test "of several calls, the first ones have no other before them" do
+    # if (fresh) 2 else 3; 4; 5
+    branches = flow(["decision", "call", "call", "call", "call"], [{1, 3}, {2, 4}])
+    branches = Map.update!(branches, "edges", &List.delete(&1, %{"from" => 2, "to" => 3}))
+    assert EveryWay.first(branches, [2, 3, 4, 5]) == [2, 3]
+    assert EveryWay.first(branches, [2, 4, 5]) == [2, 4]
+    assert EveryWay.first(branches, [5]) == [5]
+    assert EveryWay.first(%{branches | "truncated" => true}, [2, 4, 5]) == [2, 4, 5]
+  end
+
   describe "put_runs/3" do
     # if (a) { 2 } else { 3 } 5
     defp runs(found) do

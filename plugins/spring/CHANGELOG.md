@@ -18,6 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by `@SendTo` and forwards to another path have `after_returning`, a dead letter
   `after_throwing`. Diagrams and queries place it behind the steps of the method, and a dead
   letter under "if it fails".
+- Tables that JPA reads and deletes through associations: at the call that needs what
+  one holds (`order.getLines().size()`), also in a method that gets the object; what is
+  loaded to be removed or merged with an entity; the table of what a `delete` or an
+  `update` with a join finds; and the join and collection tables of a batch delete.
+  Except for the `delete` or `update` with a join, all are possible, as the objects may be
+  there already.
+- Queries of an `EntityManager` that select entities load them, so their callbacks run and
+  what is loaded with them is read.
+- A generic service that calls a method which the repository of the entity declares itself,
+  such as `findAll()` with a `@Query`, reads what that query reads.
 - What a `TransactionTemplate` runs is told to be undone by an exception only before the
   template commits (`persists`), so a write in it stays if an error follows later.
 - Queries through JPA read all tables that their paths go through, not only those of joins:
@@ -115,6 +125,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `getReference` of JPA and `load` of Hibernate only may read the table, as `getReferenceById`
+  of Spring Data does.
+- What a method does to a customer no longer counts for the order that a generic service
+  gives, where the code hands both on through the same base class.
 - A write in a transaction that the code begins itself, with a `PlatformTransactionManager`,
   JPA, JTA or Hibernate, is only possible where the code may roll it back, and says where an
   exception undoes it (`persists`). What comes before the transaction or after its end is not.

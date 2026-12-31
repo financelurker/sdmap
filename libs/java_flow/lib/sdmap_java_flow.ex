@@ -62,6 +62,8 @@ defmodule SdmapJavaFlow do
 
   @max_callers 20
   @max_wide 2_500
+  # Calls on the result of each other that are followed to the class that one is given.
+  @max_steps 10
 
   # Calls that build a collection, or a future or a stream of values, from
   # their arguments.
@@ -189,7 +191,7 @@ defmodule SdmapJavaFlow do
   `type` is what the code before the call shows (`t:SdmapJavaArchive.ClassFile.argument/0`).
   If its class counts, the method decides it, and callers do not add to it.
   Else a place without a class has the first that counts of the types that
-  the code declares.
+  the code declares, or else its `guess`.
   """
   @spec objects(
           context(),
@@ -207,7 +209,8 @@ defmodule SdmapJavaFlow do
     found =
       for s <- given,
           own == [] or s.method.id == method.id,
-          class = Enum.find([s.class | s[:declared] || []], &(&1 && known?.(&1))),
+          classes = [s.class | s[:declared] || []] ++ [s[:guess]],
+          class = Enum.find(classes, &(&1 && known?.(&1))),
           do: %{s | class: class}
 
     all? = own != [] or (found != [] and length(found) == length(given))
@@ -565,19 +568,19 @@ defmodule SdmapJavaFlow do
          {:ok, wrapped} <- Enum.fetch(from, index) do
       values(wrapped, ctx, method, deeper?)
     else
-      _ -> produced(node, ctx, deeper?)
+      _ -> produced(node, ctx, method, deeper?)
     end
   end
 
   defp values(_origin, _ctx, _method, _deeper?), do: [:unknown]
 
-  defp produced(%{"kind" => "create", "class" => class}, _ctx, _deeper?),
+  defp produced(%{"kind" => "create", "class" => class}, _ctx, _method, _deeper?),
     do: [{:class, class, true}]
 
-  defp produced(%{"kind" => "call", "lambda" => true, "method" => key}, %{lambdas: true}, _),
+  defp produced(%{"kind" => "call", "lambda" => true, "method" => key}, %{lambdas: true}, _, _),
     do: [{:class, key, true}]
 
-  defp produced(%{"kind" => "call", "method" => key} = call, ctx, deeper?)
+  defp produced(%{"kind" => "call", "method" => key} = call, ctx, method, deeper?)
        when not is_map_key(call, "lambda") do
     case {Classes.method(ctx.java, key), call["on"], key =~ @taking} do
       {nil, on, true} when on != nil ->
@@ -592,16 +595,17 @@ defmodule SdmapJavaFlow do
       _ ->
         [:unknown]
     end
-    |> guessed(call, ctx)
+    |> guessed(call, ctx, method)
   end
 
-  defp produced(_node, _ctx, _deeper?), do: [:unknown]
+  defp produced(_node, _ctx, _method, _deeper?), do: [:unknown]
 
   # A result that the code says nothing about, of a call that is given one
-  # class object (`mapper.map(source, OrderPlaced.class)`): a guess, where
-  # one class of the map has the name that the source writes there.
-  defp guessed([:unknown], %{"arguments" => arguments}, ctx) do
-    with [name] <- for(a when is_binary(a) <- arguments, String.ends_with?(a, ".class"), do: a),
+  # class object (`mapper.map(source, OrderPlaced.class)`), or that is made on what
+  # such a call gives (`em.createQuery(text, Order.class).getSingleResult()`): a guess,
+  # where one class of the map has the name that the source writes there.
+  defp guessed([:unknown], call, ctx, method) do
+    with name when name != nil <- named_class(call, method, @max_steps),
          [class] <- for({key, _} <- ctx.java.types, simple(key) <> ".class" == name, do: key) do
       [{:guess, class}]
     else
@@ -609,7 +613,26 @@ defmodule SdmapJavaFlow do
     end
   end
 
-  defp guessed(values, _call, _ctx), do: values
+  defp guessed(values, _call, _ctx, _method), do: values
+
+  defp named_class(call, method, steps) do
+    names =
+      for a when is_binary(a) <- call["arguments"] || [], String.ends_with?(a, ".class"), do: a
+
+    case {names, call} do
+      {[name], _} ->
+        name
+
+      {[], %{"on" => %{"node" => n}, "method" => key}} when steps > 0 ->
+        with %{"kind" => "call"} = before <- method |> nodes() |> Enum.at(n),
+             true <- steps < @max_steps or String.ends_with?(key, ")Ljava/lang/Object;"),
+             do: named_class(before, method, steps - 1),
+             else: (_ -> nil)
+
+      _ ->
+        nil
+    end
+  end
 
   defp simple(key), do: ClassName.short(key)
 

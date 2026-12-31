@@ -107,6 +107,34 @@ defmodule SdmapJavaFlow.Classes do
   end
 
   @doc """
+  The class that a type parameter of `base` stands for in a class or interface below
+  it, by its super classes and interfaces, or nil if these leave it open:
+  `Order` for the `T` of `Service<T>` in `OrderService extends Service<Order>`.
+  """
+  @spec bound(t(), String.t(), String.t(), String.t()) :: String.t() | nil
+  def bound(java, below, base, parameter) do
+    case bound(java, below, %{}, {base, parameter}, []) do
+      type when is_binary(type) -> if is_map_key(java.types, type), do: type
+      nil -> nil
+    end
+  end
+
+  defp bound(_java, base, bound, {base, parameter}, _seen), do: bound[parameter]
+
+  defp bound(java, name, bound, wanted, seen) do
+    with %{attributes: a} <- java.types[name], false <- name in seen do
+      Enum.find_value(List.wrap(a["generic_super"]) ++ (a["generic_interfaces"] || []), fn type ->
+        {above, arguments} = type_arguments(type)
+        parameters = get_in(java.types, [above, Access.key(:attributes), "type_parameters"]) || []
+        given = Enum.map(arguments, &Map.get(bound, &1, &1))
+        bound(java, above, Map.new(Enum.zip(parameters, given)), wanted, [name | seen])
+      end)
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
   A generic type as written in the map (`generic_interfaces`,
   `generic_type` …), `Raw<A, B<C>>`, as its raw class and its type
   arguments as written; a type without arguments has none.

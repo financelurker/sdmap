@@ -14,13 +14,27 @@ defmodule SdmapJavaFlow.ChangesTest do
   @p0 %{"parameter" => 0}
 
   # `load` gives an object, `keep` takes one over; the fields that count are
-  # `status` of each class, and `items` as a collection.
+  # `status` of each class, and `items` as a collection. `use` needs its object, and
+  # `size` the collection in `lines`; `customer` and `lines` are loaded when needed.
   defp knowledge do
     %{
       source: fn key -> if key == @load, do: [{:result, nil, true}], else: [] end,
       field: fn class, field -> if field == "status", do: [{class, field}], else: [] end,
       collection: fn _class, field, kind -> if field == "items", do: [{kind, true}], else: [] end,
-      settles: fn key -> if key == "p.Repo#keep(LObject;)V", do: 0 end
+      settles: fn key -> if key == "p.Repo#keep(LObject;)V", do: 0 end,
+      uses: fn key ->
+        cond do
+          key =~ "#use(" -> [{:on, :object}]
+          key =~ "#size(" -> [{:on, :elements}]
+          key =~ "#copy(" -> [{:given, :elements}]
+          true -> []
+        end
+      end,
+      loads: fn
+        class, "customer", :object -> [{class, "customer"}]
+        class, "lines", :elements -> [{class, "lines"}]
+        _class, _field, _kind -> []
+      end
     }
   end
 
@@ -156,6 +170,20 @@ defmodule SdmapJavaFlow.ChangesTest do
     end
   end
 
+  test "the work grows with the entities that go through the same generic classes" do
+    count = fn n ->
+      {methods, more} = generic(for i <- 1..n, do: "Order#{i}")
+      java = classes(methods, more)
+      types = Types.new(java)
+
+      SdmapTest.CallCount.total([Changes, Classes, Types, SdmapReach.EveryWay], fn ->
+        assert length(elem(Changes.find(java, types, knowledge()), 0)) == n
+      end)
+    end
+
+    assert count.(200) < 2.2 * count.(100)
+  end
+
   test "methods that call each other in a circle, with work that grows with their number" do
     count = fn n ->
       java = classes(circle(n), %{})
@@ -199,6 +227,125 @@ defmodule SdmapJavaFlow.ChangesTest do
              Changes.find(java, Types.new(java), knowledge)
 
     assert change.method.key == run.key
+  end
+
+  defp held(field, of, class \\ "p.Order"), do: %{"field" => field, "of" => of, "in" => class}
+
+  defp returned(key), do: [call(key), %{"kind" => "return", "value" => at(0)}]
+
+  defp dispatched, do: %{"dispatch" => true, "from" => [@p0]}
+
+  test "a call loads what a field of an object holds, at the place in the method that got it" do
+    customer = {:loads, {"p.Order", "customer"}}
+    lines = {:loads, {"p.Order", "lines"}}
+    use = &call("p.Customer#use()V", %{"on" => &1})
+    size = &call("java.util.List#size()I", %{"on" => &1})
+
+    # What a method needs of its parameter counts where it is what a field holds.
+    print = method("p.C#print(Lp/Customer;)V", [use.(@p0)], %{"parameters" => ["p.Customer"]})
+    count = method("p.Order#count()V", [size.(held("lines", %{"this" => true}))])
+
+    run =
+      method("p.A#run()V", [
+        call(@load),
+        use.(held("customer", at(0))),
+        call("p.C#print(Lp/Customer;)V", %{"from" => [at(0)]})
+      ])
+
+    given =
+      method("p.A#given()V", [
+        call(@load),
+        call("p.C#print(Lp/Customer;)V", %{"from" => [held("customer", at(0))]}),
+        call("p.Order#count()V", %{"on" => at(0)})
+      ])
+
+    copied =
+      method("p.A#copied()V", [
+        call(@load),
+        call("p.X#copy(LList;)V", %{"from" => [held("lines", at(0))]})
+      ])
+
+    unknown = method("p.A#unknown(Lp/Order;)V", [use.(held("customer", @p0)), use.(@p0)])
+
+    assert changes([print, count, run, given, copied, unknown]) == [
+             {"p.A#copied", 1, lines, false},
+             {"p.A#given", 1, customer, false},
+             {"p.A#given", 2, lines, false},
+             {"p.A#run", 1, customer, false}
+           ]
+  end
+
+  test "the type of a generic service tells what it gives, and that what the call loads" do
+    {methods, more} = generic(["Order", "Bill"])
+
+    assert changes(methods, more) == [
+             {"p.BillA#run", 1, {:loads, {"p.Bill", "customer"}}, false},
+             {"p.OrderA#run", 1, {:loads, {"p.Order", "customer"}}, false}
+           ]
+  end
+
+  # For each entity, `T Service.get()` of a service bound to it, and a printer that
+  # `Base.print(Object)` calls among all others. A method gives one the result of the other.
+  defp generic(entities) do
+    get = method("p.Service#get()LObject;", returned(@load), %{"generic_returns" => "T"})
+    base = method("p.Base#print(LObject;)V", [call("p.Printer#print(LObject;)V", dispatched())])
+
+    methods =
+      for name <- entities do
+        use = call("p.Customer#use()V", %{"on" => held("customer", @p0, "p.#{name}")})
+        key = "p.#{name}Printer#print(LObject;)V"
+        service = call(get.key, %{"receiver" => "p.#{name}Service"})
+
+        [
+          method(key, [use], %{"parameters" => ["p.#{name}"]}),
+          method("p.#{name}A#run()V", [service, call(base.key, %{"from" => [at(0)]})])
+        ]
+      end
+
+    more =
+      for name <- entities,
+          class <- [
+            {"p.#{name}", %{}},
+            {"p.#{name}Printer", %{"interfaces" => ["p.Printer"]}},
+            {"p.#{name}Service", %{"generic_interfaces" => ["p.Service<p.#{name}>"]}}
+          ],
+          into: %{
+            "p.Service" => %{"type_parameters" => ["T"]},
+            "p.Printer" => %{"kind" => "interface"}
+          },
+          do: class
+
+    {[get, base | List.flatten(methods)], more}
+  end
+
+  test "only the first calls load what a field holds, one on each way" do
+    size = call("java.util.List#size()I", %{"on" => held("lines", at(0))})
+    after_it = method("p.A#twice()V", [call(@load), size, size])
+
+    # if (…) lines.size(); else lines.size(); lines.size();
+    edges = [{0, 1}, {1, 2}, {1, 3}, {2, 4}, {3, 4}, {4, 5}]
+    either = [call(@load), %{"kind" => "decision"}, size, size, size]
+    either = method("p.A#either()V", either, %{}, edges)
+
+    assert for({name, at, _, _} <- changes([after_it, either]), do: {name, at}) ==
+             [{"p.A#either", 2}, {"p.A#either", 3}, {"p.A#twice", 1}]
+  end
+
+  test "an object is new where a source is given it" do
+    source = &if(&1 == "p.Repo#add(LObject;)V", do: [{{:argument, 0}, nil, true}], else: [])
+
+    run =
+      method("p.A#run()V", [
+        %{"kind" => "create", "class" => "p.Order", "method" => "p.Order#<init>()V"},
+        call("p.Repo#add(LObject;)V", %{"from" => [at(0)]}),
+        set(at(0)),
+        call("java.util.List#size()I", %{"on" => held("lines", at(0))})
+      ])
+
+    java = classes([run], %{})
+
+    assert {[%{node: 2, meaning: @status}], []} =
+             Changes.find(java, Types.new(java), %{knowledge() | source: source})
   end
 
   test "tells the methods calling each other that are not read to the end" do

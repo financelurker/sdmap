@@ -17,7 +17,7 @@ defmodule SdmapSpring.FetchesTest do
     ],
     "Customer" => [%{"field" => "home.region", "target" => "Region", "fetch" => "EAGER"}],
     "Region" => [%{"field" => "latest", "target" => "Order", "fetch" => "EAGER"}],
-    "Line" => []
+    "Line" => [%{"field" => "region", "target" => "Region", "fetch" => "EAGER"}]
   }
 
   @tables %{
@@ -75,8 +75,19 @@ defmodule SdmapSpring.FetchesTest do
     assert runs.(%{"by_key" => true, "runs" => "possible"}) == ["possible"]
   end
 
-  test "saving loads nothing, and an access past the life of objects neither" do
-    assert reads(~w(persist update)) == []
+  test "merging and removing load what they cascade to, and what loads with that" do
+    for events <- [~w(persist update), ["remove"]] do
+      assert {"lines", "lines"} in paths(reads(events))
+      assert {"order_lines", "lines"} in paths(reads(events))
+      assert {"regions", "lines.region"} in paths(reads(events))
+      refute Enum.any?(paths(reads(events)), &match?({"order_tags", _}, &1))
+      assert Enum.all?(reads(events, %{"by_key" => true}), &(elem(&1, 1)["runs"] == "possible"))
+    end
+  end
+
+  test "persisting loads nothing, and an access past the life of objects neither" do
+    assert reads(["persist"]) == []
+    assert reads(["update"]) == []
     access = {"reads", @method, "orders", %{}}
     assert Fetches.accesses(access, java(@associations), %{}, @tables, %{}) == []
   end

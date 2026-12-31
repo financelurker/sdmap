@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `associations` of an entity lists all its associations and element collections, also
+  those that neither cascade nor load with it, and tells which are stored at the other
+  end (`inverse`).
 - An application and the JARs that only it bundles are analyzed as one, so that nothing
   depends on which class is in which JAR: super classes, listeners,
   embeddables, join tables and mapping files of one JAR reach the entities of the others.

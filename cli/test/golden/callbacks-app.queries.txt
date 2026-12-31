@@ -52,6 +52,7 @@ $ sdmap query impact io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;
 
 ## effects
 
+- read «sql» order_lines (possible)
 - write «sql» order_lines (possible)
 - write «sql» orders
 - write «sql» order_log
@@ -66,6 +67,8 @@ $ sdmap query impact io.sdmap.cb.OrderService#cancel(J)V
 
 ## effects
 
+- read «sql» orders
+- read «sql» order_lines (possible)
 - write «sql» order_lines (possible)
 - write «sql» orders
 - write «sql» REVINFO
@@ -217,6 +220,7 @@ $ sdmap query impact io.sdmap.cb.ReadingService#save(Lio/sdmap/cb/Order;)V
 
 ## effects
 
+- read «sql» order_lines (possible)
 - write «sql» order_lines (possible, in a transaction that only reads or may be rolled back)
 - write «sql» orders (possible, in a transaction that only reads or may be rolled back)
 - write «sql» order_log (possible)
@@ -224,6 +228,7 @@ $ sdmap query impact io.sdmap.cb.ReadingService#save(Lio/sdmap/cb/Order;)V
 - write «sql» orders_AUD (possible)
 
 $ sdmap query chain io.sdmap.cb.ReadingService#save(Lio/sdmap/cb/Order;)V
+reads   dataset  sql io.sdmap:callbacks-app order_lines  order_lines  7aafc0f01bd9  if intercepting or called code lets it run  (ends the chain)
 writes  dataset  sql io.sdmap:callbacks-app order_lines  order_lines  7aafc0f01bd9  if it is stored                             in a transaction that only reads or may be rolled back  (ends the chain)
 writes  dataset  sql io.sdmap:callbacks-app orders       orders       d63b6e62ca4f  if it is stored                             in a transaction that only reads or may be rolled back  (ends the chain)
 writes  dataset  sql io.sdmap:callbacks-app order_log    order_log    5205ab814f63  (condition unknown)                         (ends the chain)
@@ -260,6 +265,7 @@ $ sdmap query impact io.sdmap.cb.ReadingService#alone(Lio/sdmap/cb/Order;)V
 
 ## effects
 
+- read «sql» order_lines (possible)
 - write «sql» order_lines (possible)
 - write «sql» orders
 - write «sql» order_log (possible)
@@ -336,8 +342,9 @@ sequenceDiagram
   p1->>p7: write
 
 $ sdmap query chain io.sdmap.cb.Queries#oneOfTwo()V
-writes  dataset  sql io.sdmap:callbacks-app customer  customer  09b4588a38da  if not (on)  (ends the chain)
-writes  dataset  sql io.sdmap:callbacks-app orders    orders    d63b6e62ca4f  if on        (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app customer       customer       09b4588a38da  if not (on)  (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app customer_tags  customer_tags  48a763515fac  if not (on)  (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app orders         orders         d63b6e62ca4f  if on        (ends the chain)
 
 $ sdmap query impact io.sdmap.cb.Queries#oneOfTwo()V
 ## element
@@ -348,6 +355,7 @@ $ sdmap query impact io.sdmap.cb.Queries#oneOfTwo()V
 ## effects
 
 - write «sql» customer (possible)
+- write «sql» customer_tags (possible)
 - write «sql» orders (possible)
 
 $ sdmap diagram sequence io.sdmap.cb.Queries#oneOfTwo()V
@@ -356,11 +364,13 @@ sequenceDiagram
   participant p1 as Queries
   participant p2 as orders #40;sql#41;
   participant p3 as customer #40;sql#41;
+  participant p4 as customer_tags #40;sql#41;
   p0->>p1: oneOfTwo#40;#41;
   alt if on
     p1->>p2: write
   else if not (on)
     p1->>p3: write
+    p1->>p4: write
   end
 
 $ sdmap diagram sequence io.sdmap.cb.Queries#oneOfTwo()V --view code

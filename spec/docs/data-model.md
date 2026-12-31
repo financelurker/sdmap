@@ -1308,12 +1308,13 @@ On an entity class it adds the layer `jpa` and the attribute `jpa` with
 `entity` (the entity name), `table` (the table's address) and
 `named_queries`: its named queries, each with `name` and either `query`
 (JPQL, or SQL with `native: true`) or `procedure` (a stored procedure),
-sorted by name. `associations` lists its associations that pass changes
-on to the entity at the other end or load it with the entity, sorted by
+sorted by name. `associations` lists its associations and element
+collections, sorted by
 `field` (its path, for one in an embedded object), each with `target` (the
 class at the other end; none for an element collection), `cascade` (`ALL`,
-`MERGE`, `PERSIST`, `REMOVE`, sorted), `orphan_removal: true` and
-`fetch: EAGER`, where it has them. `own_delete: true` says that a delete may
+`MERGE`, `PERSIST`, `REMOVE`, sorted), `orphan_removal: true`,
+`fetch: EAGER` and `inverse: true` (the other end stores it, `mappedBy`), where
+it has them. One without `fetch` is loaded when the code first needs it. `own_delete: true` says that a delete may
 leave the row where it is, as the entity, or one above or below it, has SQL
 of its own for that (`@SQLDelete`, `<sql-delete>`) or marks its rows as
 deleted (`@SoftDelete`).
@@ -1533,7 +1534,10 @@ cascades to the entities its associations reach (`cascade`,
 the events cascaded to them. It also writes the join and collection
 tables of the entities it changes, without a `lifecycle`. An access that
 loads an entity also `reads` the tables of what JPA loads with it (`fetch`
-`EAGER`), with `via` and, for an entity, a `lifecycle`. Readers run the
+`EAGER`), with `via` and, for an entity, a `lifecycle`. So does a call that
+needs what another association holds (`order.getLines().size()`), at that call
+and with `runs: possible`, since it may be there already. An access that
+removes an entity, or merges one, loads first what it cascades to. Readers run the
 callbacks of an access only from its `lifecycle`; an access without it
 sets off none.
 
@@ -1680,7 +1684,8 @@ not count. The `spring` analyzer sets it for the methods of generic DAOs and
 services, and for entities that a method hands on to the code that stores them.
 It also sets it for what happens only to objects that a query finds or that an
 object has: writes that JPA cascades, join and collection tables, the
-associations that a query loads afterwards, and the objects of a `deleteByName`.
+associations that a query loads afterwards, or a call that needs them, and the
+objects of a `deleteByName`.
 All analyzers of Java code set it for a query, a URL, a topic, a queue or a path
 that a method hands on to the code that uses it.
 

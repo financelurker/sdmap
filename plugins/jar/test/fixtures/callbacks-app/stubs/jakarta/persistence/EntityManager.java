@@ -12,9 +12,15 @@ public interface EntityManager {
 
     <T> T find(Class<T> entityClass, Object primaryKey);
 
+    <T> T getReference(Class<T> entityClass, Object primaryKey);
+
+    void remove(Object entity);
+
     void detach(Object entity);
 
     Query createQuery(String qlString);
+
+    <T> TypedQuery<T> createQuery(String qlString, Class<T> resultClass);
 
     Query createQuery(CriteriaDelete<?> deleteQuery);
 

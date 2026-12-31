@@ -24,6 +24,27 @@ defmodule SdmapReach.EveryWay do
   """
   @spec passes?(map() | nil, [non_neg_integer()]) :: boolean()
   def passes?(%{"nodes" => nodes, "truncated" => false} = flow, [_ | _] = on_way) do
+    seen = before(flow, on_way)
+    not Enum.any?(Enum.with_index(nodes), fn {n, i} -> n["kind"] == "final" and i in seen end)
+  end
+
+  def passes?(_flow, _nodes), do: false
+
+  @doc """
+  Those of `nodes` that a way reaches which passes none of the others before
+  it, such as the calls that load what the later ones only use. All of them
+  in a flow that was cut.
+  """
+  @spec first(map(), [non_neg_integer()]) :: [non_neg_integer()]
+  def first(%{"truncated" => false} = flow, [_, _ | _] = nodes) do
+    seen = before(flow, nodes)
+    Enum.filter(nodes, &(&1 in seen))
+  end
+
+  def first(_flow, nodes), do: nodes
+
+  # The nodes that a way reaches without going on from one of those `on_way`.
+  defp before(%{"nodes" => nodes} = flow, on_way) do
     next = Enum.group_by(flow["edges"], & &1["from"], & &1["to"])
     lambda? = for {%{"lambda" => true}, i} <- Enum.with_index(nodes), into: MapSet.new(), do: i
     on_way = MapSet.difference(MapSet.new(on_way), lambda?)
@@ -40,11 +61,8 @@ defmodule SdmapReach.EveryWay do
         {i, if(i in on_way, do: caught, else: caught ++ Map.get(next, i, []))}
       end
 
-    seen = reach([0], next, MapSet.new([0]))
-    not Enum.any?(Enum.with_index(nodes), fn {n, i} -> n["kind"] == "final" and i in seen end)
+    reach([0], next, MapSet.new([0]))
   end
-
-  def passes?(_flow, _nodes), do: false
 
   @doc """
   The attributes `joined` of a link that stands for the `found` ones, those of
