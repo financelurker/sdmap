@@ -344,6 +344,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .marker-open, #uml-deep .marker-open { fill: none; stroke: #57606a; stroke-width: 1.5; }
 #uml .xref { stroke: #0969da; opacity: .75; }
 #uml .xref.in { stroke: #bf3989; }
+#uml .holds-selection { pointer-events: none; }
 #uml line.holds-selection { stroke: #0969da; }
 #uml rect.holds-selection { fill: #0969da; fill-opacity: .12; }
 #uml .marker-rel { fill: #57606a; stroke: none; }
