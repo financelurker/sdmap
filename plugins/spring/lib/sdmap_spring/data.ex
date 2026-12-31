@@ -237,27 +237,29 @@ defmodule SdmapSpring.Data do
     elsewhere = Tables.of_used_entities(known, links, java.by_id, sources)
 
     results =
-      for {home, ns} <- homes do
-        datasets = known |> Tables.contracts("dataset", ns) |> Tables.by_name()
-        stored = stored_in(class_by_id, links, foreign, datasets)
+      Texts.shared(values.texts, fn texts ->
+        for {home, ns} <- homes do
+          datasets = known |> Tables.contracts("dataset", ns) |> Tables.by_name()
+          stored = stored_in(class_by_id, links, foreign, datasets)
 
-        ctx = %{
-          java: java,
-          home: home,
-          ns: ns,
-          datasets: datasets,
-          elsewhere: elsewhere,
-          operations: Tables.contracts(known, "operation", ns),
-          keys: projection_ctx.entities,
-          values: values,
-          bases: bases,
-          named: named,
-          mapped: mapped
-        }
+          ctx = %{
+            java: java,
+            home: home,
+            ns: ns,
+            datasets: datasets,
+            elsewhere: elsewhere,
+            operations: Tables.contracts(known, "operation", ns),
+            keys: projection_ctx.entities,
+            values: %{values | texts: texts},
+            bases: bases,
+            named: named,
+            mapped: mapped
+          }
 
-        found = ctx |> Map.merge(objects) |> Map.merge(stored) |> analyze_home(classes, read)
-        Map.put(found, :stored, stored)
-      end
+          found = ctx |> Map.merge(objects) |> Map.merge(stored) |> analyze_home(classes, read)
+          Map.put(found, :stored, stored)
+        end
+      end)
 
     sources =
       for(r <- repos, m <- r.methods, do: {:repository, r.entity, m}) ++

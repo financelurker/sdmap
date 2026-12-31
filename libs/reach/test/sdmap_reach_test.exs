@@ -192,8 +192,8 @@ defmodule SdmapReachTest do
     # In no application, or in one without a contract of its own: to all.
     assert SdmapReach.own(steps, nil, & &1) == steps
     assert SdmapReach.own(steps, "third", & &1) == steps
-    assert SdmapReach.others(steps, mine) == ["worker"]
-    assert SdmapReach.others([call, own], mine) == []
+    assert SdmapReach.others(SdmapReach.uses(steps)["lib"], mine) == ["worker"]
+    assert SdmapReach.others(SdmapReach.uses([call, own])["lib"], mine) == []
   end
 
   test "behind a contract a chain is in the application of the contract" do

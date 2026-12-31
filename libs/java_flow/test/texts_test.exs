@@ -512,4 +512,35 @@ defmodule SdmapJavaFlow.TextsTest do
     for node <- [0, 1], do: assert(run.(%{"parameter" => 0}, node) == "possible")
     assert run.(%{"parameter" => 0}, 2) == nil
   end
+
+  test "processes read the code of each class once between them", %{classes: classes} do
+    {ctx, methods} = context(classes)
+    reads = :counters.new(1, [])
+
+    read = fn class ->
+      :counters.add(reads, 1, 1)
+      ctx.read.(class)
+    end
+
+    sites = fn ctx -> for {m, element} <- methods, do: Texts.sites(ctx, element, m) end
+    expected = sites.(%{ctx | read: read, cache: make_ref()})
+    once = :counters.get(reads, 1)
+
+    Texts.shared(%{ctx | read: read}, fn ctx ->
+      found = 1..8 |> Task.async_stream(fn _ -> sites.(ctx) end) |> Enum.map(&elem(&1, 1))
+      assert Enum.uniq(found) == [expected]
+    end)
+
+    assert :counters.get(reads, 1) == 2 * once
+  end
+
+  test "the next one reads the code that another failed to read", %{classes: classes} do
+    {ctx, methods} = context(classes)
+    sites = fn ctx -> for {m, element} <- methods, do: Texts.sites(ctx, element, m) end
+
+    Texts.shared(ctx, fn shared ->
+      assert_raise RuntimeError, fn -> sites.(%{shared | read: fn _ -> raise "no" end}) end
+      assert sites.(shared) == sites.(ctx)
+    end)
+  end
 end

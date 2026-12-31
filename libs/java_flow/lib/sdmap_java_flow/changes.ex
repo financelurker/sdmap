@@ -116,13 +116,24 @@ defmodule SdmapJavaFlow.Changes do
       Map.merge(knowledge, %{
         java: java,
         types: types,
-        # What is known about each called method by its key.
-        facts: for({key, _} <- called, uniq: true, into: %{}, do: {key, facts(key, knowledge)}),
         # What the methods that a call may run do, by the call.
         known: Map.new(targets, fn {call, run} -> {call, unread(run)} end)
       })
 
     by_id = Map.new(methods, fn {m, _} = found -> {m.id, found} end)
+    sources = for {key, _} <- called, uniq: true, into: %{}, do: {key, knowledge.source.(key)}
+    groups = order(methods, targets, sources)
+
+    # What is known about each method that one of these calls, by its key.
+    facts =
+      for {ids, _} <- groups,
+          id <- ids,
+          {%{"method" => key}, _} <- elem(by_id[id], 1),
+          uniq: true,
+          into: %{},
+          do: {key, facts(key, sources[key], knowledge)}
+
+    ctx = Map.put(ctx, :facts, facts)
 
     calls =
       for {call, run} <- targets,
@@ -131,7 +142,7 @@ defmodule SdmapJavaFlow.Changes do
           do: (acc -> Map.update(acc, m.id, [call], &[call | &1]))
 
     {_ctx, read, open} =
-      for {ids, circle?} <- order(methods, targets, ctx.facts),
+      for {ids, circle?} <- groups,
           reduce: {ctx, [], []} do
         {ctx, read, open} ->
           {found, unsettled} = read_group(ids, by_id, ctx, calls, circle?)
@@ -183,11 +194,11 @@ defmodule SdmapJavaFlow.Changes do
 
   defp nodes(_method), do: nil
 
-  defp facts(key, knowledge) do
+  defp facts(key, sources, knowledge) do
     java? = String.starts_with?(key, "java.util.")
 
     %{
-      sources: knowledge.source.(key),
+      sources: sources,
       settles: knowledge.settles.(key),
       collects:
         for({kind, calls} <- [add: @adding, remove: @removing], java?, key =~ calls, do: kind),
@@ -219,7 +230,7 @@ defmodule SdmapJavaFlow.Changes do
   # each with whether they lead back to themselves: those that may have an object
   # of a source, and what they call. The calls stand between them, so that many
   # that may run the same methods share the steps to these.
-  defp order(methods, targets, facts) do
+  defp order(methods, targets, sources) do
     steps =
       for {m, nodes} <- methods,
           into: Map.new(targets, fn {call, run} -> {call, Enum.map(run, & &1.id)} end) do
@@ -235,7 +246,7 @@ defmodule SdmapJavaFlow.Changes do
 
     given =
       for {m, nodes} <- methods,
-          Enum.any?(nodes, fn {n, _} -> gives?(facts[n["method"]]) end),
+          Enum.any?(nodes, fn {n, _} -> gives?(sources[n["method"]]) end),
           do: m.id
 
     callers =
@@ -254,7 +265,7 @@ defmodule SdmapJavaFlow.Changes do
   end
 
   defp gives?(nil), do: false
-  defp gives?(%{sources: sources}), do: sources != [] and sources != [:none]
+  defp gives?(sources), do: sources != [] and sources != [:none]
 
   # Reads methods that call each other again, with what was found before,
   # until they do nothing new; whether that was so.

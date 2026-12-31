@@ -62,7 +62,7 @@ defmodule SdmapCli.Growth.Check do
 
   defp applications(dir) do
     for {shape, {n, twice}} <- Apps.shapes(), size <- [n, twice] do
-      {shape, size, Path.join(dir, "#{shape}-#{size}")}
+      {shape, size, Path.join(dir, "#{shape_name(shape)}-#{size}")}
     end
     |> Task.async_stream(
       fn {shape, size, app} = built ->
@@ -87,15 +87,18 @@ defmodule SdmapCli.Growth.Check do
           do: {what, before, count}
 
     IO.puts(
-      "#{shape} #{n} -> #{twice}: calls #{factor(one, two, &is_tuple/1)}, " <>
+      "#{shape_name(shape)} #{n} -> #{twice}: calls #{factor(one, two, &is_tuple/1)}, " <>
         "links #{factor(one, two, &(&1 == :links))}, bytes #{factor(one, two, &(&1 == :bytes))}"
     )
 
     for {what, before, count} <- Enum.sort_by(grown, fn {_, b, c} -> 2 * b - c end),
         not known?(what, known),
         do:
-          "  #{shape}: #{name(what)}: #{before} -> #{count}, #{Float.round(count / before, 1)} times"
+          "  #{shape_name(shape)}: #{name(what)}: #{before} -> #{count}, #{Float.round(count / before, 1)} times"
   end
+
+  defp shape_name({:split, shape}), do: "#{shape}-in-two-jars"
+  defp shape_name(shape), do: to_string(shape)
 
   defp factor(one, two, which) do
     sum = fn counts -> Enum.sum(for {what, n} <- counts, which.(what), do: n) end

@@ -703,7 +703,33 @@ defmodule SdmapSpring.SecurityRules do
     lists = for {:patterns, patterns, _methods} <- matchers, do: patterns
     meeting = PathPatterns.meeting(lists, Enum.map(endpoints, &elem(&1, 1)))
 
-    for {s, address} <- endpoints, t <- target(s, address, chains, ignored, meeting), do: t
+    find = finder(chains)
+
+    for {s, address} <- endpoints,
+        t <- target(s, address, find.(meeting.patterns[address] || []), ignored, meeting),
+        do: t
+  end
+
+  # Gives for the patterns that meet an address the chains to ask, in their order:
+  # those with one of the patterns and those without any.
+  defp finder(chains) do
+    places = chains |> Enum.with_index() |> Map.new(fn {chain, place} -> {place, chain} end)
+    always = for {place, %{matcher: matcher}} when is_atom(matcher) <- places, do: place
+
+    by_pattern =
+      for(
+        {place, %{matcher: {:patterns, patterns, _}}} <- places,
+        p <- Map.keys(patterns),
+        do: {p, place}
+      )
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    fn met ->
+      (always ++ Enum.flat_map(met, &Map.get(by_pattern, &1, [])))
+      |> Enum.uniq()
+      |> Enum.sort()
+      |> Enum.map(&places[&1])
+    end
   end
 
   defp address(s), do: Contract.http_address(operation_method(s.operation), s.path)

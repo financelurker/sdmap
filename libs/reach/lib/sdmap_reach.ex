@@ -20,7 +20,7 @@ defmodule SdmapReach do
 
   And which contracts the code of an artifact uses that several
   applications contain, as rule 9 says (`homes/2`, `home/2`, `behind/4`,
-  `own/3`, `others/2`).
+  `own/3`, `uses/1`, `others/2`).
   """
 
   alias SdmapSdk.{Element, Link}
@@ -398,26 +398,46 @@ defmodule SdmapReach do
 
   def serving(steps, _home, _counts?), do: steps
 
+  @typedoc "How the code of a method uses contracts, and in which sources, for `others/2`."
+  @type uses :: %{
+          contracts: %{String.t() => [{term(), String.t()}]},
+          sources: %{term() => [String.t()]}
+        }
+
+  @doc "The uses of the methods, by their id, that lead there by `steps`: links with their targets."
+  @spec uses([{Link.t(), Element.t() | nil}]) :: %{String.t() => uses()}
+  def uses(steps) do
+    for(
+      {l, %Element{} = t} <- steps,
+      key = copy(l, t),
+      do: {l.from, contract_id(t), key, t.source}
+    )
+    |> Enum.group_by(&elem(&1, 0))
+    |> Map.new(fn {from, all} ->
+      {from,
+       %{
+         contracts: Enum.group_by(all, &elem(&1, 1), &{elem(&1, 2), elem(&1, 3)}),
+         sources:
+           all
+           |> Enum.group_by(&elem(&1, 2), &elem(&1, 3))
+           |> Map.new(fn {key, sources} -> {key, Enum.uniq(sources)} end)
+       }}
+    end)
+  end
+
   @doc """
-  The applications that a chain is not in if code follows one of `steps`
-  (each a link and its target) to `contract`: the sources of the other
-  contracts that the code uses in the same way, one for each application,
-  sorted.
+  The applications that a chain is not in if code with the `uses` (`uses/1`) goes on
+  to `contract`: the sources of the other contracts that the code uses in the
+  same way, one for each application, sorted.
   """
-  @spec others([{Link.t(), Element.t() | nil}], Element.t()) :: [String.t()]
-  def others(steps, contract) do
-    id = contract_id(contract)
+  @spec others(uses() | nil, Element.t()) :: [String.t()]
+  def others(nil, _contract), do: []
 
-    to =
-      for {l, %Element{} = t} <- steps,
-          contract_id(t) == id,
-          key = copy(l, t),
-          do: {key, t.source}
-
-    keys = Enum.map(to, &elem(&1, 0))
+  def others(uses, contract) do
+    to = Map.get(uses.contracts, contract_id(contract), [])
     own = Enum.map(to, &elem(&1, 1))
 
-    for({l, %Element{source: s} = t} <- steps, s not in own, copy(l, t) in keys, do: s)
+    for({key, _source} <- to, source <- uses.sources[key], source not in own, do: source)
     |> Enum.uniq()
     |> Enum.sort()
   end

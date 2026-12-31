@@ -293,12 +293,13 @@ defmodule SdmapJar.Analyzer do
 
     methods = for %Element{type: "function"} = e <- elements, do: e
     by_id = Map.new(methods, &{&1.id, &1})
+    by_class = Enum.group_by(methods, & &1.parent)
 
     moved =
       for class <- external,
           target = own[class.key],
           target != nil,
-          stubs = Enum.filter(methods, &(&1.parent == class.id)),
+          stubs = Map.get(by_class, class.id, []),
           targets =
             Enum.map(stubs, fn m ->
               SdmapSpec.Id.element_id("function", target.source, m.key)

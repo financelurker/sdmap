@@ -467,6 +467,7 @@ defmodule SdmapUml.Sequence do
 
     steps = Enum.group_by(used, fn {l, _contract} -> l.from end)
     places = places(links, steps, by_id)
+    all_uses = SdmapReach.uses(used)
 
     offerers =
       for {_l, contract} <- used, uniq: true, into: %{} do
@@ -480,7 +481,7 @@ defmodule SdmapUml.Sequence do
           contract
           |> crossing(l, offerers[contract.id])
           |> Map.put(:clients, Map.get(l.attributes, "clients", []))
-          |> Map.put(:others, SdmapReach.others(steps[l.from], contract))
+          |> Map.put(:others, SdmapReach.others(all_uses[l.from], contract))
           |> Map.merge(choices(l))
           |> Map.merge(places[l])
 
