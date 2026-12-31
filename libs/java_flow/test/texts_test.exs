@@ -8,7 +8,7 @@ defmodule SdmapJavaFlow.TextsTest do
   import StreamData, only: [shuffle: 1]
 
   alias SdmapJavaArchive.{Addresses, ClassFile, Endings, Hierarchy, Zip}
-  alias SdmapJavaFlow.{CallPlaces, Classes, Texts}
+  alias SdmapJavaFlow.{CallPlaces, Classes, EnumConstants, Texts}
   alias SdmapSdk.Element
 
   # Classes built by javac from test/fixtures/texts (build.sh).
@@ -188,6 +188,43 @@ defmodule SdmapJavaFlow.TextsTest do
           {"All", ["first", "second"]}
         ],
         do: assert({name, sent(code, "enum" <> name)} == {name, texts})
+  end
+
+  test "the constants of an enum, and what their constructors store", %{classes: classes} do
+    {%{java: java}, _methods} = context(classes)
+    enums = EnumConstants.classes(java)
+
+    [text, delegating, named] =
+      for n <- ~w(Text Delegating Named), do: "io.sdmap.texts.Enums$#{n}"
+
+    assert text in enums and named in enums and @texts not in enums
+
+    flows =
+      for {bytes, _} <- classes,
+          {:ok, c} =
+            ClassFile.parse(bytes, text_flow: {&(&1 in enums), fn _, _ -> nil end}),
+          m <- c.methods,
+          into: %{},
+          do: {key({c.name, m.name, m.descriptor}), m.text_flow}
+
+    flow = &flows[&1.key]
+
+    held = fn class ->
+      field = {class, "value", "Ljava/lang/String;"}
+
+      for {{_, constant, _}, {constructor, arguments}} <-
+            Enum.sort(EnumConstants.created(java, class, flow)),
+          do: {constant, EnumConstants.given(java, constructor, arguments, field, flow)}
+    end
+
+    assert held.(text) == [{"FIRST", [[text: "first"]]}, {"SECOND", [[text: "second"]]}]
+
+    assert held.(delegating) == [
+             {"FIRST", [[text: "to first"]]},
+             {"SECOND", [[text: "to second"]]}
+           ]
+
+    assert EnumConstants.constructed?(java, {text, "value", "Ljava/lang/String;"}, flow)
   end
 
   test "a constant that callers pass counts at each of them", %{classes: classes} do

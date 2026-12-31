@@ -51,7 +51,7 @@ defmodule SdmapJavaFlow.Texts do
   """
 
   alias SdmapJavaArchive.{Addresses, ClassFile, TextFlow}
-  alias SdmapJavaFlow.{CallPlaces, Choices, Classes}
+  alias SdmapJavaFlow.{CallPlaces, Choices, Classes, EnumConstants}
   alias SdmapReach.EveryWay
   alias SdmapSdk.{ControlFlow, Element, Link, Parallel}
 
@@ -629,12 +629,12 @@ defmodule SdmapJavaFlow.Texts do
   # What a caller passes. Around a circle of calls, a value that comes back
   # as it was says nothing new (`nil`), and one that changed ends there.
   defp passed_on(at, caller, arguments) do
-    passed = substitute(at.value, arguments)
+    passed = TextFlow.substitute(at.value, arguments)
 
     cond do
       caller.id not in at.way -> passed
       passed == at.value -> nil
-      true -> substitute(passed, [])
+      true -> TextFlow.substitute(passed, [])
     end
   end
 
@@ -655,38 +655,6 @@ defmodule SdmapJavaFlow.Texts do
   defp takes?(part) when is_tuple(part), do: part |> Tuple.to_list() |> takes?()
   defp takes?(parts) when is_list(parts), do: Enum.any?(parts, &takes?/1)
   defp takes?(_other), do: false
-
-  # The value with what a call passes in place of the parameters.
-  defp substitute(nil, _arguments), do: nil
-
-  defp substitute(value, arguments) do
-    value
-    |> Enum.flat_map(fn
-      {:parameter, i} ->
-        Enum.at(arguments, i) || [:unknown]
-
-      {kind, values} when kind in [:one_of, :list] ->
-        [{kind, each(values, arguments)}]
-
-      {kind, value} when kind in [:element, :called] ->
-        [{kind, substitute(value, arguments)}]
-
-      {:of, object, part} ->
-        [{:of, substitute(object, arguments), hd(substitute([part], arguments))}]
-
-      {kind, member, passed} ->
-        [{kind, member, each(passed, arguments)}]
-
-      {kind, member, passed, class} ->
-        [{kind, member, each(passed, arguments), class}]
-
-      part ->
-        [part]
-    end)
-    |> then(&Addresses.join([], &1))
-  end
-
-  defp each(values, arguments), do: Enum.map(values, &substitute(&1, arguments))
 
   # A collection or a lambda is no text, nor is a class but by itself, or where
   # an object stands for it.
@@ -970,16 +938,13 @@ defmodule SdmapJavaFlow.Texts do
   # The constructor of a constant, with what it is given.
   defp created(ctx, {class, _, _} = member) do
     if enum?(ctx, class),
-      do: Map.get(cached(ctx, {:created, class}, fn -> creations(ctx, class) end), member)
-  end
-
-  defp creations(ctx, class) do
-    for method <- Classes.methods(ctx.java, ctx.java.types[class]),
-        Classes.method_name(method) == "<clinit>",
-        %{writes: writes} <- [flow(ctx, method)],
-        {member, [{:new, constructor, arguments}]} <- writes,
-        into: %{},
-        do: {member, {constructor, arguments}}
+      do:
+        Map.get(
+          cached(ctx, {:created, class}, fn ->
+            EnumConstants.created(ctx.java, class, &flow(ctx, &1))
+          end),
+          member
+        )
   end
 
   # What a field of a constant holds, by its constructor; if other code
@@ -991,8 +956,8 @@ defmodule SdmapJavaFlow.Texts do
       values =
         if constructed?(ctx, member),
           do:
-            ctx
-            |> given_to(constructor, arguments, member, [])
+            ctx.java
+            |> EnumConstants.given(constructor, arguments, member, &flow(ctx, &1))
             |> Enum.flat_map(&expand(ctx, &1, %{method: nil, arguments: []})),
           else: []
 
@@ -1002,52 +967,14 @@ defmodule SdmapJavaFlow.Texts do
     end)
   end
 
-  # Whether only constructors write the field.
-  defp constructed?(ctx, {class, _, _} = member) do
+  defp constructed?(ctx, member) do
     cached(ctx, {:constructed, member}, fn ->
-      Enum.all?(Classes.methods(ctx.java, ctx.java.types[class]), fn method ->
-        flow = flow(ctx, method)
-
-        Classes.method_name(method) == "<init>" or flow == nil or
-          not Enum.any?(flow.writes, &match?({^member, _}, &1))
-      end)
+      EnumConstants.constructed?(ctx.java, member, &flow(ctx, &1))
     end)
   end
 
-  # What a constructor stores in the field, or the one that it calls.
-  defp given_to(ctx, {class, "<init>", descriptor} = constructor, arguments, member, seen) do
-    with false <- constructor in seen,
-         %Element{} = method <- Classes.method(ctx.java, "#{class}#<init>#{descriptor}"),
-         %{} = flow <- flow(ctx, method) do
-      own = for {^member, value} <- flow.writes, do: substitute(value, arguments)
-      if own == [], do: given_on(ctx, constructor, flow, arguments, member, seen), else: own
-    else
-      _ -> []
-    end
-  end
-
-  defp given_on(ctx, constructor, flow, arguments, member, seen) do
-    for %{call: {_, "<init>", _} = next, on: :this} = call <- flow.calls,
-        passed = each(call.arguments, arguments),
-        value <- given_to(ctx, next, passed, member, [constructor | seen]),
-        do: value
-  end
-
-  # Whether an object of the class may be a constant of an enum: the enums,
-  # the classes of their constants, and what they extend and implement.
-  defp enum?(ctx, class) do
-    enums =
-      cached(ctx, :enums, fn ->
-        for {_, type} <- ctx.java.types,
-            chain = Classes.hierarchy(ctx.java, type),
-            Enum.any?(chain, &(&1.attributes["super"] == "java.lang.Enum")),
-            t <- chain,
-            into: MapSet.new(),
-            do: t.key
-      end)
-
-    class in enums
-  end
+  defp enum?(ctx, class),
+    do: class in cached(ctx, :enums, fn -> EnumConstants.classes(ctx.java) end)
 
   # The values that are stored in a field, with the method that has them, by
   # the class of the object as the code there has it (`nil` if it does not

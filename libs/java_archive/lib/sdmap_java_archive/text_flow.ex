@@ -197,6 +197,39 @@ defmodule SdmapJavaArchive.TextFlow do
         do: {key, state |> Map.fetch!(key) |> Enum.reverse()}
   end
 
+  @doc "The value with what a call passes in place of the parameters."
+  @spec substitute(value() | nil, [value() | nil]) :: value() | nil
+  def substitute(nil, _arguments), do: nil
+
+  def substitute(value, arguments) do
+    value
+    |> Enum.flat_map(fn
+      {:parameter, i} ->
+        Enum.at(arguments, i) || [:unknown]
+
+      {kind, values} when kind in [:one_of, :list] ->
+        [{kind, each(values, arguments)}]
+
+      {kind, value} when kind in [:element, :called] ->
+        [{kind, substitute(value, arguments)}]
+
+      {:of, object, part} ->
+        [{:of, substitute(object, arguments), hd(substitute([part], arguments))}]
+
+      {kind, member, passed} ->
+        [{kind, member, each(passed, arguments)}]
+
+      {kind, member, passed, class} ->
+        [{kind, member, each(passed, arguments), class}]
+
+      part ->
+        [part]
+    end)
+    |> then(&Addresses.join([], &1))
+  end
+
+  defp each(values, arguments), do: Enum.map(values, &substitute(&1, arguments))
+
   # The variable that an `instanceof` right after the instruction tests.
   defp loaded({:load, slot}), do: slot
   defp loaded(_instruction), do: nil

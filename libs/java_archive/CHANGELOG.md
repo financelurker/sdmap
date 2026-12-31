@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.TextFlow.substitute/2`: a value with what a call passes in place of the
+  parameters, moved from `SdmapJavaFlow.Texts`.
 - `SdmapJavaArchive.Callbacks.awaits?/2`: whether a call returns only after the function that it
   gets has run. `runs?/2` knows the calls of Spring Retry and Resilience4j that run what they get.
 - `SdmapJavaArchive.Transactions.step/1`: whether a call begins, commits or rolls back a

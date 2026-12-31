@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapJavaFlow.Classes.bound/4`: the class that a type parameter stands for below a
   generic class or interface. `SdmapJavaFlow.Changes` takes the object that a generic
   service gives for one of that class, not of any that the service is for.
+- `SdmapJavaFlow.EnumConstants`: what the constants of an enum are created with and what
+  their fields hold, moved from `Texts`.
 - `SdmapJavaFlow.Texts.made_calls/2` gives the calls that a method makes, with what a
   library builds from them step by step, such as `root.get("customer").get("name")`.
 - `SdmapJavaFlow.Injection`, `Conditions` and `Stereotypes`: which beans Spring puts where,
