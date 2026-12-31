@@ -5,9 +5,10 @@ defmodule SdmapSql.Query do
   @moduledoc """
   Reads what a query selects: the list of its outermost `SELECT`, the
   class of a JPQL constructor expression (`SELECT NEW x.Dto(…)`), and the
-  names and aliases of its `FROM` clause and joins. It works for SQL and
-  for JPQL and HQL, whose names are entity names and whose joins follow
-  paths (`JOIN o.customer c`).
+  names and aliases of its `FROM` clause and joins; and the paths that any
+  statement uses elsewhere (`paths/1`). It works for SQL and for JPQL and
+  HQL, whose names are entity names and whose joins follow paths
+  (`JOIN o.customer c`).
 
   Like `SdmapSql`, it is a tolerant reader of untrusted text: it never
   raises, and what it does not understand it leaves out.
@@ -39,7 +40,7 @@ defmodule SdmapSql.Query do
           joins: [%{path: SdmapSql.path(), alias: String.t() | nil}]
         }
 
-  @clause_end ~w(WHERE GROUP ORDER HAVING UNION INTERSECT EXCEPT LIMIT OFFSET WINDOW)
+  @clause_end ~w(WHERE GROUP ORDER HAVING UNION INTERSECT EXCEPT LIMIT OFFSET WINDOW SET)
   @join_words ~w(LEFT RIGHT INNER OUTER CROSS FULL NATURAL)
   @not_paths ~w(AS DISTINCT CASE WHEN THEN ELSE END AND OR NOT NULL IS IN LIKE BETWEEN
                 TRUE FALSE NEW ALL ANY SOME EXISTS ESCAPE MEMBER OF EMPTY TYPE TREAT KEY VALUE
@@ -92,26 +93,112 @@ defmodule SdmapSql.Query do
         }
 
   @doc ~S"""
-  The `FROM` clause and joins of every `SELECT` of a query, also of its
-  sub-queries, in the order the `SELECT`s appear.
+  The `FROM` clause and joins of every `SELECT` of a statement, also of its
+  sub-queries, in the order the `SELECT`s appear; what an `UPDATE` or
+  `DELETE` changes comes first, as if it were a `FROM` clause.
 
       iex> SdmapSql.Query.sources("select o from Order o where exists (select 1 from Item i join i.tags t where i.order = o)")
       [
         %{from: [%{name: ["Order"], alias: "o"}], joins: []},
         %{from: [%{name: ["Item"], alias: "i"}], joins: [%{path: ["i", "tags"], alias: "t"}]}
       ]
+
+      iex> SdmapSql.Query.sources("update Order o set o.open = false")
+      [%{from: [%{name: ["Order"], alias: "o"}], joins: []}]
   """
   @spec sources(binary()) :: [sources()]
   def sources(text) when is_binary(text) do
-    text
-    |> SdmapSql.tokens()
-    |> selects([])
-    |> Enum.map(fn scope ->
-      {_list, rest} = top_level_until(scope, ["FROM"], [])
-      {from, joins} = from_clause(rest)
+    tokens = SdmapSql.tokens(text)
+
+    scopes =
+      for scope <- selects(tokens, []), do: scope |> top_level_until(["FROM"], []) |> elem(1)
+
+    for clause <- changed(tokens) ++ scopes do
+      {from, joins} = from_clause(clause)
       %{from: from, joins: joins}
-    end)
+    end
   end
+
+  # What an UPDATE or DELETE changes, from the word before its name on.
+  defp changed([{:word, w} = t | rest]) do
+    case {String.upcase(w), rest} do
+      {"DELETE", [{:word, from} | _]} when from in ["FROM", "from", "From"] -> [rest]
+      {change, _} when change in ["UPDATE", "DELETE"] -> [[t | rest]]
+      _ -> []
+    end
+  end
+
+  defp changed(_tokens), do: []
+
+  @doc ~S"""
+  The paths of two or more names that a statement and its sub-queries use
+  outside their `FROM` clauses, in order, each once, with whether it is a
+  selected value of its own, also as an argument of a constructor expression.
+
+      iex> SdmapSql.Query.paths("select o.customer, upper(o.name) from Order o join o.items i on i.open = 1 order by o.customer.name")
+      [{["o", "customer"], true}, {["o", "name"], false}, {["i", "open"], false}, {["o", "customer", "name"], false}]
+
+      iex> SdmapSql.Query.paths("select new x.Dto(o.customer) from Order o where o.status = x.Status.OPEN")
+      [{["o", "customer"], true}, {["o", "status"], false}, {["x", "Status", "OPEN"], false}]
+  """
+  @spec paths(binary()) :: [{SdmapSql.path(), boolean()}]
+  def paths(text) when is_binary(text),
+    do: text |> SdmapSql.tokens() |> used([nil], []) |> Enum.reverse() |> Enum.uniq()
+
+  # `clauses` are the clause that the tokens are in and those around the
+  # parentheses that are open: `:item` at the start of a selected value,
+  # `:select` in one, `:from`, `:other`, or nil before the first one.
+  defp used([], _clauses, acc), do: acc
+
+  defp used([{:punct, ?(} | rest], clauses, acc), do: used(rest, [:other | clauses], acc)
+  defp used([{:punct, ?)} | rest], [_, c | clauses], acc), do: used(rest, [c | clauses], acc)
+
+  defp used([{:punct, ?,} | rest], [c | clauses], acc) when c in [:item, :select],
+    do: used(rest, [:item | clauses], acc)
+
+  defp used([{:punct, ?:}, {:word, _} | rest], clauses, acc), do: used(rest, clauses, acc)
+
+  defp used([{:word, w} | rest] = tokens, [c | outer] = clauses, acc) do
+    case clause(String.upcase(w), c, rest) do
+      nil -> used_name(tokens, clauses, acc)
+      :constructor -> constructor(rest, clauses, acc)
+      next -> used(rest, [next | outer], acc)
+    end
+  end
+
+  defp used([{:ident, _} | _] = tokens, clauses, acc), do: used_name(tokens, clauses, acc)
+  defp used([_ | rest], [:item | outer], acc), do: used(rest, [:select | outer], acc)
+  defp used([_ | rest], clauses, acc), do: used(rest, clauses, acc)
+
+  # The clause that a word starts, if it is no part of the one before.
+  defp clause("SELECT", _c, _rest), do: :item
+  defp clause(word, :item, _rest) when word in ["DISTINCT", "ALL"], do: :item
+  defp clause("NEW", :item, _rest), do: :constructor
+  defp clause("FROM", c, _rest) when c in [:item, :select, nil], do: :from
+  defp clause(word, nil, _rest) when word in ["UPDATE", "DELETE"], do: :from
+  defp clause("JOIN", _c, _rest), do: :from
+  defp clause(word, :from, _rest) when word in ["ON", "WITH", "SET"], do: :other
+  defp clause(word, _c, rest), do: if(ends?(word, rest, @clause_end), do: :other)
+
+  defp constructor(rest, clauses, acc) do
+    case name(rest, []) do
+      {:ok, _class, [{:punct, ?(} | rest]} -> used(rest, [:item | clauses], acc)
+      _ -> used(rest, clauses, acc)
+    end
+  end
+
+  defp used_name(tokens, [c | outer], acc) do
+    {:ok, path, rest} = name(tokens, [])
+    next = if c == :item, do: [:select | outer], else: [c | outer]
+
+    if c == :from or match?([_], path) or match?([{:punct, ?(} | _], rest) or
+         not name_start?(hd(tokens)),
+       do: used(rest, next, acc),
+       else: used(rest, next, [{path, c == :item and value_ends?(rest)} | acc])
+  end
+
+  defp value_ends?([{:punct, c} | _]), do: c in [?,, ?)]
+  defp value_ends?(_rest), do: true
 
   # The tokens of each SELECT up to the end of its parentheses.
   defp selects([], acc), do: Enum.reverse(acc)

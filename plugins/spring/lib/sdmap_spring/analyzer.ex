@@ -880,7 +880,15 @@ defmodule SdmapSpring.Analyzer do
     code = CodeValues.context(java, &class_bytes(archive, &1), injected)
     annotated = Messaging.listeners(java, classes)
     listeners = annotated ++ KafkaContainers.listeners(java, classes, code)
-    failures = KafkaContainers.errors(java, classes, annotated, code, spring_kafka(java))
+
+    failures =
+      KafkaContainers.errors(
+        java,
+        classes,
+        annotated,
+        code,
+        Java.library_version(java, "spring-kafka")
+      )
 
     {unresolved_sends, senders} =
       senders(java, classes, annotated, code, kafka_templates, failures)
@@ -1785,26 +1793,6 @@ defmodule SdmapSpring.Analyzer do
 
     (Messaging.senders(java, classes, listeners, code, default) ++ failed)
     |> Enum.split_with(&(&1.channel == :unresolved))
-  end
-
-  # The version of Spring for Apache Kafka that the artifact holds, as its
-  # first two numbers, if it is the only one.
-  defp spring_kafka(java) do
-    found =
-      for %{type: "library", attributes: a} <- Map.values(java.by_id),
-          name =
-            if(a["artifact"],
-              do: "#{a["artifact"]}-#{a["version"]}",
-              else: Path.basename(a["path"] || "")
-            ),
-          [_, major, minor] <- [Regex.run(~r/^spring-kafka-(\d+)\.(\d+)/, name)],
-          uniq: true,
-          do: {String.to_integer(major), String.to_integer(minor)}
-
-    case found do
-      [version] -> version
-      _ -> nil
-    end
   end
 
   # What runs when a Kafka listener throws.

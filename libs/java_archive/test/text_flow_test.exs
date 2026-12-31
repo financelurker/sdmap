@@ -62,6 +62,25 @@ defmodule SdmapJavaArchive.TextFlowTest do
     assert scan(code).returns == [[{:one_of, [[], [{:text, "a"}]]}]]
   end
 
+  test "a call of a library stays with its object where that is asked for" do
+    path = "Lx/Path;"
+    get = {"x.Path", "get", "(Ljava/lang/String;)#{path}"}
+    step = &[{:string, &1}, {:invoke, get, :interface}]
+    code = [{:load, 0}] ++ step.("customer") ++ step.("name") ++ [{:return, :value}]
+    gives = fn call, _n -> if call == get, do: :of end
+
+    returns = fn gives ->
+      code
+      |> Enum.with_index(&{&2, &1})
+      |> TextFlow.scan("(#{path})#{path}", true, fn _class -> false end, gives)
+      |> Map.fetch!(:returns)
+    end
+
+    customer = {:of, [{:parameter, 0}], {:result, get, [[{:text, "customer"}]]}}
+    assert returns.(gives) == [[{:of, [customer], {:result, get, [[{:text, "name"}]]}}]]
+    assert returns.(fn _call, _n -> nil end) == [[{:result, get, [[{:text, "name"}]]}]]
+  end
+
   test "a text that grows past the bound is unknown" do
     double = [{:load, 0}, {:load, 0}, @concat, {:store, 0}]
     grown = List.flatten(List.duplicate(double, 60)) ++ [{:load, 0}]

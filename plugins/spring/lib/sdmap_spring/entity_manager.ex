@@ -42,6 +42,7 @@ defmodule SdmapSpring.EntityManager do
 
   alias SdmapJavaArchive.{Addresses, ClassFile, TextFlow}
   alias SdmapJavaFlow.Texts
+  alias SdmapSpring.CodePaths
 
   @entity_managers ~w(jakarta.persistence.EntityManager javax.persistence.EntityManager)
   @sessions ~w(org.hibernate.Session org.hibernate.StatelessSession
@@ -136,10 +137,11 @@ defmodule SdmapSpring.EntityManager do
   @doc """
   What a call gives, for `SdmapJavaFlow.Texts.context/7`: `createQuery` a
   statement, which stands for its text, or for the `CriteriaUpdate` that it
-  takes and that stands for its class; `setParameter` the same one again; and a
-  transaction what its callback gives.
+  takes and that stands for its class; `setParameter` the same one again; a
+  transaction what its callback gives; and a step of a path the path with it
+  (`SdmapSpring.CodePaths`).
   """
-  @spec gives(Addresses.member()) :: :first | :same | :called | nil
+  @spec gives(Addresses.member()) :: :first | :same | :called | :of | nil
   def gives({class, name, descriptor}) when is_map_key(@creating, name) and class in @makers do
     type = first_type(descriptor)
     if type == "java.lang.String" or type in @criteria_writes, do: :first
@@ -148,12 +150,15 @@ defmodule SdmapSpring.EntityManager do
   def gives({class, name, _}) when class in @builders and name in @class_writes, do: :first
   def gives({class, "execute", _}) when class in @transactions, do: :called
 
-  def gives({class, _name, descriptor}) when class in @statements or class in @criteria_writes do
+  def gives({class, _name, descriptor} = call)
+      when class in @statements or class in @criteria_writes do
     type = descriptor |> String.split(")L") |> List.last() |> class_name()
-    if type in @statements or type in @criteria_writes, do: :same
+    if type in @statements or type in @criteria_writes, do: :same, else: step(call)
   end
 
-  def gives(_call), do: nil
+  def gives(call), do: step(call)
+
+  defp step(call), do: if(CodePaths.keeps?(call), do: :of)
 
   defp first_type("(L" <> types), do: types |> String.split(";", parts: 2) |> hd() |> class_name()
   defp first_type(_descriptor), do: nil

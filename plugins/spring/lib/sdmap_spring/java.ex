@@ -387,6 +387,31 @@ defmodule SdmapSpring.Java do
   end
 
   @doc """
+  The version of a library that the artifact holds, by the name of its
+  artifact, as its first two numbers; nil unless it is the only one.
+  """
+  @spec library_version(t(), String.t()) :: {non_neg_integer(), non_neg_integer()} | nil
+  def library_version(java, artifact) do
+    pattern = Regex.compile!("^#{Regex.escape(artifact)}-(\\d+)\\.(\\d+)")
+
+    found =
+      for %{type: "library", attributes: a} <- Map.values(java.by_id),
+          name =
+            if(a["artifact"],
+              do: "#{a["artifact"]}-#{a["version"]}",
+              else: Path.basename(a["path"] || "")
+            ),
+          [_, major, minor] <- [Regex.run(pattern, name)],
+          uniq: true,
+          do: {String.to_integer(major), String.to_integer(minor)}
+
+    case found do
+      [version] -> version
+      _ -> nil
+    end
+  end
+
+  @doc """
   The class a field refers to: its type, or for a generic type its last
   type argument (the element of a collection, the value of a map),
   without its own type arguments.

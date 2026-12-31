@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Texts.made_calls/2` gives the calls that a method makes, with what a
+  library builds from them step by step, such as `root.get("customer").get("name")`.
 - `SdmapJavaFlow.Injection`, `Conditions` and `Stereotypes`: which beans Spring puts where,
   moved from the `spring` plugin. `Injection.beyond/3` gives them for fields and parameters
   of library types, such as `Runnable`.

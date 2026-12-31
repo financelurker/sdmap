@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - What a `TransactionTemplate` runs is told to be undone by an exception only before the
   template commits (`persists`), so a write in it stays if an error follows later.
+- Queries through JPA read all tables that their paths go through, not only those of joins:
+  `where o.customer.name = …`, `select o.customer`, `size(o.lines)` and the condition of an
+  `update` or `delete` in JPQL; `get`, `join` and `fetch` of Criteria and of a `Specification`,
+  with a constant name or a field of the metamodel; the constant names of a `Sort`; and
+  `@EntityGraph(attributePaths = …)`.
 - SQL of `JdbcTemplate`, `JdbcClient` and `EntityManager` with a part from the configuration
   names its table: `"insert into " + table` with `@Value("${table}") String table`, a getter of
   a `@ConfigurationProperties` class or `environment.getProperty("table")`. With several
