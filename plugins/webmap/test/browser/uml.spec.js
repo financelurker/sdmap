@@ -335,6 +335,7 @@ for (const name of maps) {
         await expectClean(page, "beside element " + n);
         await flyTo(page, n);
         await expectMarkedOut(page, fit, "element " + n);
+        await expectHolderBehindClicks(page, "element " + n);
       }
       expect(errors).toEqual([]);
     });
@@ -354,6 +355,20 @@ async function expectMarkedOut(page, fit, what) {
     expect([marks > 0, holders], what + " at zoom " + k / fit).toEqual(marks > 0 ? [true, 0] : [false, boxes > 0 ? 1 : 0]);
     await zoomIn(page, 0.3);
   }
+}
+
+// The frame of the box that stands for the selection lies in the map's own
+// layer, where a fill as large as the drawn area does not stop the browser
+// (see drawHolder), and takes no click from what it covers.
+async function expectHolderBehindClicks(page, what) {
+  const found = await page.evaluate(() => {
+    const rect = document.querySelector("#uml rect.holds-selection");
+    if (!rect) return null;
+    const b = rect.getBoundingClientRect(), s = document.getElementById("uml").getBoundingClientRect();
+    const x = (Math.max(b.left, s.left) + Math.min(b.right, s.right)) / 2, y = (Math.max(b.top, s.top) + Math.min(b.bottom, s.bottom)) / 2;
+    return [rect.parentNode.getAttribute("class"), document.elementFromPoint(x, y).closest(".holds-selection") === null];
+  });
+  if (found) expect(found, what).toEqual(["camera", true]);
 }
 
 const zoomOf = (page) => page.evaluate(() => SDMAP_UML.stats().camera.k);
