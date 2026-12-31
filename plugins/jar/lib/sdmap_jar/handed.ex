@@ -264,10 +264,9 @@ defmodule SdmapJar.Handed do
         {target, how(origin, target, sure? and not one_of?(node, at), hierarchy)}
       end
 
-    case gained do
-      [] -> {node, []}
-      _ -> {Map.put(node, "handed", gained |> Enum.map(&key(elem(&1, 0))) |> Enum.sort()), gained}
-    end
+    # A call may surely run a method on one object, and possibly on another.
+    keys = for {target, _how} <- gained, uniq: true, do: key(target)
+    {if(keys == [], do: node, else: Map.put(node, "handed", Enum.sort(keys))), gained}
   end
 
   defp how(origin, target, sure?, hierarchy) do

@@ -335,6 +335,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A build no longer stops with "the map violates the specification" where a call surely runs a
+  method on one object and may run it on another: the `control_flow` names the method once.
 - A lambda, a method reference or an object of the application no longer counts as run where
   the code took it back before: in a variable that got another value, in a list that was
   cleared or from which it was removed, under a key of a map that got another value, or as a
