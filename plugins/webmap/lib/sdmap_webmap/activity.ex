@@ -197,9 +197,8 @@ defmodule SdmapWebmap.Activity do
       any: the request coming in, the response going out
   """
 
-  alias SdmapReach.Concurrent
+  alias SdmapReach.{Chains, Concurrent, Interceptions, Places}
   alias SdmapReach.Effects, as: Reached
-  alias SdmapReach.Places
   alias SdmapSdk.{ClassName, ControlFlow}
   alias SdmapWebmap.Activity.{Aspects, EffectSets, Parallel, Pipeline, Shared}
 
@@ -267,7 +266,10 @@ defmodule SdmapWebmap.Activity do
   requests or publishes to, the place of its effect and those of the messages
   it carries (`by_contract`). `roots` has for the place of each joined table
   (see `t:joined/0`) those of the effects of its root tables, in order, and
-  `joined` these places.
+  `joined` these places. `behind` has, for each contract that code requests or
+  publishes to, the methods of the map that receive it, when they run if the sender
+  does not wait for them (`SdmapReach.Concurrent.later/1`), and whether only
+  possibly; `goes_on` has the places of the effects with such methods.
   `entered` holds, for each method that runs for entries alone whose links
   name what they call, what each method behind it reaches for them, and what of
   that does not always happen. `unsure` has the calls that may not run
@@ -289,7 +291,9 @@ defmodule SdmapWebmap.Activity do
           reading: %{{String.t(), String.t()} => String.t()},
           elsewhere: %{String.t() => places()},
           roots: %{non_neg_integer() => [non_neg_integer()]},
-          joined: places()
+          joined: places(),
+          behind: %{String.t() => [{String.t(), String.t() | nil, boolean()}]},
+          goes_on: MapSet.t(non_neg_integer())
         }
 
   # At most this many helpers of a bean are followed for what an internal step
@@ -583,7 +587,9 @@ defmodule SdmapWebmap.Activity do
           %{String.t() => SdmapSdk.Element.t()}
         ) :: effects()
   def effects(outside, reached, links, by_id) do
-    roots = outside.all |> Tuple.to_list() |> join_roots()
+    all = Tuple.to_list(outside.all)
+    roots = join_roots(all)
+    behind = behind(all, links, by_id)
 
     %{
       all: outside.all,
@@ -601,9 +607,41 @@ defmodule SdmapWebmap.Activity do
       reading: round_lambdas(reached.reading, links, by_id),
       elsewhere: reached.elsewhere,
       roots: roots,
-      joined: roots |> Map.keys() |> Places.new()
+      joined: roots |> Map.keys() |> Places.new(),
+      behind: behind,
+      goes_on:
+        for(
+          {effect, i} <- Enum.with_index(all),
+          received?(effect, behind),
+          into: MapSet.new(),
+          do: i
+        )
     }
   end
+
+  # The methods behind each contract among the effects `all`.
+  defp behind(all, links, by_id) do
+    sent =
+      for {_name, _tech, _shape, _dir, _data, id} <- all,
+          %{type: type} = contract when type in ["operation", "channel"] <- [by_id[id]],
+          uniq: true,
+          do: contract
+
+    places = if sent != [], do: Interceptions.places(by_id, links)
+    access = if sent != [], do: SdmapReach.access(Map.values(by_id), links)
+
+    for {id, receivers} <- Chains.receivers(sent, access, places), into: %{} do
+      {id, for({method, from, possible} <- receivers, do: {method, later(from), possible})}
+    end
+  end
+
+  defp later(%SdmapSdk.Link{} = link), do: Concurrent.later(link)
+  defp later(_contract), do: nil
+
+  defp received?({_name, _tech, _shape, _dir, _data, id}, behind),
+    do: Map.get(behind, id, []) != []
+
+  defp received?(_joined, _behind), do: false
 
   @typedoc "The effects of the methods themselves, and those of each contract (see `t:effects/0`)."
   @type outside :: %{
@@ -1051,7 +1089,7 @@ defmodule SdmapWebmap.Activity do
   end
 
   defp list_json(effects, env, action?),
-    do: effects |> in_order(env) |> each_effect() |> listed_json(env, action?)
+    do: effects |> in_order(env) |> each_effect(env) |> listed_json(env, action?)
 
   defp listed_json(listed, env, action?) do
     numbers = Enum.map(listed, &effect_number(&1, env, action?))
@@ -1066,18 +1104,33 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
+  @doc """
+  All effects of a method, such as one that receives a contract, as numbers for
+  `effect_json/3`.
+  """
+  @spec all_effects(SdmapSdk.Element.t(), env()) :: EffectSets.set()
+  def all_effects(method, env) do
+    env = Map.put(env, :caller, method)
+
+    for effect <- method.id |> found(env) |> in_order(env) |> each_effect(env),
+        do: effect_number(effect, env, false)
+  end
+
   @doc "Whether an effect happens, as a number of the web map's files."
   @spec happens(Reached.happens()) :: 0 | 2 | 4
   def happens(:always), do: 0
   def happens(:possible), do: 2
   def happens(:conditional), do: 4
 
-  # Each effect as whether it is deeper in the flow (0 or 1, see `happens/1`), its place among
-  # all and how many tables it joins.
-  defp each_effect({parts, unsure, joins}) do
-    for {set, deep} <- parts,
-        {i, happens} <- Reached.with_happens(set, unsure),
-        do: {deep + happens(happens), i, Map.get(joins, i, 0)}
+  # Each effect as whether it is deeper in the flow (0 or 1, see `happens/1`) and goes on
+  # in the map (8), its place among all and how many tables it joins.
+  defp each_effect({parts, unsure, joins}, env) do
+    received = env[:effects][:goes_on] || MapSet.new()
+
+    for {set, deep} <- parts, {i, happens} <- Reached.with_happens(set, unsure) do
+      goes_on = if i in received, do: 8, else: 0
+      {deep + happens(happens) + goes_on, i, Map.get(joins, i, 0)}
+    end
   end
 
   # The direct effects and those deeper in the flow (1). A joined table
@@ -1130,8 +1183,9 @@ defmodule SdmapWebmap.Activity do
   @doc """
   An effect by its number in a list of a step's effects, as JSON: `[name,
   technology, shape, direction, deep]`, where `deep` counts 1 for an effect deeper
-  in the flow, 2 for one that is only possible and 4 for one that happens on
-  some ways through the code only, then the structure it names as
+  in the flow, 2 for one that is only possible, 4 for one that happens on
+  some ways through the code only and 8 for a contract that a method of the map
+  receives, then the structure it names as
   `{:structure, key}` (or `nil`) and the element's number, if the output shows the
   element, then the number of tables it joins, if any. `all` are the effects
   that `effects/4` found.
@@ -1327,7 +1381,7 @@ defmodule SdmapWebmap.Activity do
 
     first =
       {first, unsure, joins}
-      |> each_effect()
+      |> each_effect(env)
       |> Enum.take(@max_effects)
       |> Enum.map(&(&1 |> effect_number(env, true) |> effect_json(env.effects.all, env.numbers)))
 
@@ -1439,7 +1493,8 @@ defmodule SdmapWebmap.Activity do
 
   # The contracts among the direct effects of a node, with their names.
   defp contracts_left(effects, env) do
-    for [name, _tech, _shape, _dir, deep, _data, n | _] when deep in [0, 2] <- made(effects, env),
+    for [name, _tech, _shape, _dir, deep, _data, n | _] when deep in [0, 2, 8, 10] <-
+          made(effects, env),
         is_integer(n),
         id = env.ids[n],
         match?(%{type: type} when type in ["operation", "channel"], env.by_id[id]),
@@ -3801,7 +3856,10 @@ defmodule SdmapWebmap.Activity do
     file = if n, do: file(n, env)
     # A request that carries messages shows them instead of its contract.
     listed =
-      effects |> in_order(env) |> each_effect() |> Enum.map(&{&1, effect_shape(elem(&1, 1), env)})
+      effects
+      |> in_order(env)
+      |> each_effect(env)
+      |> Enum.map(&{&1, effect_shape(elem(&1, 1), env)})
 
     messages? = Enum.any?(listed, &match?({_, "message"}, &1))
     shown = for {e, shape} <- listed, not (messages? and shape == "call"), do: e

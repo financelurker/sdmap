@@ -210,7 +210,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   end
 
   test "writes a map of a method with many effects", %{dir: dir} do
-    {elements, links} = effects_map(30, 15, %{})
+    {elements, links} = 30 |> effects_map(15, %{}) |> heard()
     write(Path.join(dir, "effects"), "Effects", elements, links)
   end
 
@@ -1737,6 +1737,26 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     {[artifact, package, build, load] ++
        classes ++ Enum.map(beans, &elem(&1, 0)) ++ tables ++ channels, links}
+  end
+
+  # Audits.heard() hears topic15 later, writes a table and tells it on, and publishes
+  # to a topic that nobody hears.
+  defp heard({elements, links}) do
+    [artifact, package, table, last, other] =
+      for name <- ["reports 1.0", nil, "table1", "topic15", "topic14"],
+          do: Enum.find(elements, &(&1.name == name or (name == nil and &1.type == "namespace")))
+
+    audits = fixture_class(package, "Audits", [])
+    bean = fixture_bean(artifact, audits, "service")
+    heard = fixture_method(audits, "heard()", "public", %{"control_flow" => flow([])})
+    publishes = for t <- [last, other], do: Link.new("publishes", heard.id, t.id)
+
+    {[audits, bean, heard | elements],
+     [
+       Link.new("represents", bean.id, audits.id),
+       Link.new("listens", heard.id, last.id),
+       Link.new("writes", heard.id, table.id) | publishes
+     ] ++ links}
   end
 
   defp many_contracts(artifact, type, {concept, technology}, name, count) do

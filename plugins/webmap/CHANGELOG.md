@@ -103,6 +103,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The panel shows what lies behind the contracts that code requests or publishes to: the
+  effects of the methods of the map that receive them, and of those behind these in turn, each
+  with its contract and method, whether it is only possible and whether it happens later.
+  Contracts that nothing in the map receives are named. An effect whose contract is received
+  says `goes on`.
 - A dataset says only of what is in a loop, or where an exception is caught, that it is
   possible for this reason, not of all that the function does.
 - A dataset says of a write that it stays even if an exception follows, and no longer that

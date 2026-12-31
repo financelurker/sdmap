@@ -44,6 +44,7 @@ defmodule SdmapCore.Query.Impact do
   """
 
   alias SdmapCore.Query.{Aspects, Flow, Index, Steps, Ways}
+  alias SdmapReach.Concurrent
   alias SdmapSdk.{Element, Link}
 
   @max_expansions 100_000
@@ -561,7 +562,11 @@ defmodule SdmapCore.Query.Impact do
 
   # What intercepts the receiver runs when that does.
   defp received_at(link, _target, receives, level, access) do
-    level = %{level | later: level.through && (later(receives) || level.later), start: true}
+    level = %{
+      level
+      | later: level.through && (Concurrent.later(receives) || level.later),
+        start: true
+    }
 
     case access.behind.(link, level.home) do
       {application, named} -> %{level | home: {application, {link.from, link.to}}, named: named}
@@ -589,19 +594,6 @@ defmodule SdmapCore.Query.Impact do
         end
     end)
   end
-
-  @doc """
-  When the listener of a `listens` link runs, if not while the sender
-  waits (see `t:effect/0`); nil for any other link.
-  """
-  @spec later(Link.t()) :: String.t() | nil
-  def later(%Link{type: "listens", attributes: %{"phase" => phase}}) when is_binary(phase),
-    do: phase
-
-  def later(%Link{type: "listens"} = link),
-    do: if(SdmapReach.Concurrent.at_once?(link), do: nil, else: "asynchronous")
-
-  def later(_link), do: nil
 
   @doc """
   The paths from `from` (a method or a contract) to `to` (a method or a

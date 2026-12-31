@@ -447,7 +447,7 @@
     classes: function (n, items) { writtenOf(scriptMap()).k[n] = items; },
     refs: function (list, max) { writtenOf(scriptMap()).refs = { list: list, max: max }; },
     used: function (list) { written.used = list; },
-    effects: function (effects, keys, sets) { writtenOf(scriptMap()).effects = { effects: effects, keys: keys, sets: sets }; },
+    effects: function (effects, keys, sets, behind) { writtenOf(scriptMap()).effects = { effects: effects, keys: keys, sets: sets, behind: behind }; },
     element: function (n, d) { receivedFlow(n, d); },
     // For tests: the class diagram of a data structure by its key.
     structureOf: function (k) { return structures[k] || null; },
@@ -2767,7 +2767,11 @@
   // each list is the difference to another one, [its place, what it has
   // besides, what it does not have] (see SdmapWebmap.Activity.EffectSets).
   function effectsIn(f, key) {
-    var at = f.keys.indexOf(key), out = {}, found = [];
+    return effectsOfSet(f, f.keys.indexOf(key));
+  }
+
+  function effectsOfSet(f, at) {
+    var out = {}, found = [];
     while (has(at) && at >= 0) {
       f.sets[at][1].forEach(function (i) { if (!out[i]) { out[i] = true; found.push(i); } });
       f.sets[at][2].forEach(function (i) { out[i] = true; });
@@ -2808,11 +2812,11 @@
   function certainty(n) { return n & 2 ? "possible" : n & 4 ? "conditional" : null; }
 
   // Whether an effect always happens, its technology, how many tables it
-  // joins and whether it is deeper in the flow: "possible · sql · +16 joins ·
-  // deeper".
+  // joins, whether it is deeper in the flow and whether a method of the map
+  // receives it: "possible · sql · +16 joins · deeper", "kafka · goes on".
   function effectTech(e) {
     var joins = e[7] ? "+" + e[7] + (e[7] === 1 ? " join" : " joins") : null;
-    return [certainty(e[4]), e[1], joins, e[4] & 1 ? "deeper" : null].filter(function (t) { return t; }).join(" · ");
+    return [certainty(e[4]), e[1], joins, e[4] & 1 ? "deeper" : null, e[4] & 8 ? "goes on" : null].filter(function (t) { return t; }).join(" · ");
   }
 
   // The size of what stands beside a node. A message, table or call whose
@@ -6991,6 +6995,8 @@
       }
       html += flowSection(selected.element, e);
       html += activitySection() + sequenceNote(e);
+      if (e.links.some(function (l) { return l[0] === "in" && (l[2] === "requests" || l[2] === "publishes"); }))
+        html += behindList([[e.name, null, "call", "out", 0, null, selected.element]], undefined, e.name);
       html += sameData(e);
       html += linkList("Links out", e.links, "out");
       html += linkList("Links in", e.links, "in");
@@ -7274,26 +7280,79 @@
 
   // Names and places of linked elements come from the search index, which
   // is loaded the first time a link list is shown.
+  // The file of effects of a map (`map`), or what to show in its place under `title`.
+  function effectsFile(title, map) {
+    var files = writtenOf(map);
+    if (files.effects === undefined) loadFile(files, "effects", "effects", renderPanel, map);
+    return files.effects || "<h3>" + title + '</h3><p class="hint">' + (files.effects === null ? "Could not be loaded." : "Loading…") + "</p>";
+  }
+
   // All effects of a step or a method, as it takes them in or gives them
-  // out; those of another map (`map`) without a link.
+  // out, and what lies behind the contracts among them; those of another map
+  // (`map`) without a link.
   function effectList(list, map) {
     var all = list, key = list[list.length - 1];
     if (typeof key === "string") {
-      var files = writtenOf(map), title = "<h3>Effects (" + list[list.length - 2] + ")</h3>";
-      if (files.effects === undefined) loadFile(files, "effects", "effects", renderPanel, map);
-      if (!files.effects) return title + '<p class="hint">' + (files.effects === null ? "Could not be loaded." : "Loading…") + "</p>";
-      all = effectsIn(files.effects, key);
+      var file = effectsFile("Effects (" + list[list.length - 2] + ")", map);
+      if (typeof file === "string") return file;
+      all = effectsIn(file, key);
     }
     if (!searchIndex) loadSearch();
-    var what = function (e) { return [e[2], effectTech(e), e[3]].filter(Boolean).join(" · "); };
     return lists.list({
       title: "Effects", items: all,
-      text: function (e) { return e[0] + " " + what(e); },
-      html: function (e) {
-        var name = has(e[6]) && !map && searchIndex ? jump(e[0], place(e[6])) : escapeHtml(e[0]);
-        return name + ' <span class="type">' + escapeHtml(what(e)) + "</span>";
+      text: function (e) { return e[0] + " " + effectWhat(e); },
+      html: function (e) { return effectHtml(e, map); }
+    }) + behindList(all, map);
+  }
+
+  function effectWhat(e) { return [e[2], effectTech(e), e[3]].filter(Boolean).join(" · "); }
+
+  function effectHtml(e, map) {
+    var name = has(e[6]) && !map && searchIndex ? jump(e[0], place(e[6])) : escapeHtml(e[0]);
+    return name + ' <span class="type">' + escapeHtml(effectWhat(e)) + "</span>";
+  }
+
+  // What lies behind the contracts among `effects`: the effects of the methods
+  // that receive them, and so on for the contracts that these request or publish
+  // to, each once. An effect is only as sure as the way to it, and later if any
+  // message on the way is. `own` is the name of the contract that is selected.
+  function behindList(effects, map, own) {
+    var sent = effects.filter(function (e) { return (e[2] === "call" || e[2] === "channel") && has(e[6]); });
+    if (!sent.length) return "";
+    var file = effectsFile("Behind contracts", map);
+    if (typeof file === "string") return file;
+    var seen = {}, items = [], ends = [];
+    var ahead = sent.map(function (e) { return { of: e, happens: e[4] & 6, later: null }; });
+    for (var i = 0; i < ahead.length; i++) {
+      var c = ahead[i], n = c.of[6], methods = file.behind[n];
+      if (seen[n] || !methods) continue;
+      seen[n] = true;
+      if (!methods.length) ends.push(c.of);
+      methods.forEach(function (m) {
+        var later = m[2] || c.later, happens = c.happens | m[1];
+        if (has(m[3])) effectsOfSet(file, m[3]).forEach(function (e) {
+          var there = e.slice();
+          there[4] = e[4] | happens;
+          items.push({ e: there, of: c.of[0], by: m[0], later: later });
+          if (e[2] === "call" || e[2] === "channel") ahead.push({ of: there, happens: there[4] & 6, later: later });
+        });
+      });
+    }
+    var by = function (t) { return typeof t.by === "string" ? t.by : searchIndex ? entryText(t.by) : ""; };
+    var when = function (t) { return t.later ? t.later.replace(/_/g, " ") : ""; };
+    return (items.length ? lists.list({
+      title: "Behind contracts", items: items,
+      groups: [function (t) { return t.of; }, by],
+      text: function (t) { return [t.e[0], effectWhat(t.e), t.of, by(t), when(t)].join(" "); },
+      html: function (t) {
+        var name = typeof t.by === "string" || map || !searchIndex ? escapeHtml(by(t)) : jump(entryOf(searchIndex, t.by)[0], place(t.by));
+        return effectHtml(t.e, map) + '<div class="pairs">' + (t.later ? escapeHtml(when(t)) + ", " : "") + (t.of === own ? "" : "behind " + escapeHtml(t.of) + ", ") + "in " + name + "</div>";
       }
-    });
+    }) : "") + (ends.length ? lists.list({
+      title: "Nothing in the map receives", items: ends,
+      text: function (e) { return e[0] + " " + effectWhat(e); },
+      html: function (e) { return effectHtml(e, map); }
+    }) : "");
   }
 
   function linkList(title, links, dir) {

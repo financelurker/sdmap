@@ -85,7 +85,7 @@ defmodule SdmapWebmap.UmlTest do
   end
 
   # The activities of a file with the lists that they name, as the page reads them.
-  defp with_lists([h, activities, structures, lists]) do
+  defp with_lists([h, activities, structures, lists]) when is_list(lists) do
     activities = filled(activities, List.to_tuple(lists))
     if structures == %{}, do: [h, activities], else: [h, activities, structures]
   end
@@ -1372,10 +1372,64 @@ defmodule SdmapWebmap.UmlTest do
 
     key = "method:" <> y.id
 
-    assert [["POST /y", nil, "call", "out", 0, ^key | _]] =
+    assert [["POST /y", nil, "call", "out", 8, ^key | _]] =
              Enum.flat_map(Map.values(activities), & &1["effects"])
 
     assert ["y", [_, _, _, _, [_ | _]]] = written(files, "s", structures[key])
+  end
+
+  test "the methods behind a contract are there with their effects and when they run" do
+    base = input()
+
+    [artifact, run, b, c] =
+      for k <- ["artifact", "com.x.A#run()V", "com.x.B", "com.x.C"],
+          do: Enum.find(base.elements, &(&1.key == k))
+
+    channel = &Element.new("channel", "s", "spring_event " <> &1, name: &1, parent: artifact.id)
+    [paid, sent] = for name <- ~w(Paid Sent), do: channel.(name)
+    table = Element.new("dataset", "s", "sql bills", name: "bills", parent: artifact.id)
+
+    [bill, tell] =
+      for {class, name} <- [{b, "bill"}, {c, "tell"}],
+          do:
+            Element.new("function", "s", "#{class.key}##{name}()V",
+              name: name <> "()",
+              parent: class.id,
+              layers: ["java"]
+            )
+
+    links = [
+      Link.new("publishes", run.id, paid.id),
+      Link.new("listens", bill.id, paid.id, %{"phase" => "after_commit"}),
+      Link.new("listens", tell.id, paid.id, %{"synchronous" => true, "condition" => "#paid"}),
+      Link.new("writes", bill.id, table.id),
+      Link.new("publishes", bill.id, sent.id)
+    ]
+
+    files =
+      files(%{
+        base
+        | elements: Enum.sort_by([paid, sent, table, bill, tell | base.elements], & &1.id),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1),
+          views: [%{name: "all", layers: ["java", "libraries"], abstractions: []}]
+      })
+
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> number_of(search, &(Enum.at(&1, 2) == e.key)) end
+
+    assert {"effects", [effects, _keys, [[nil, places, []]], behind]} =
+             files |> List.keyfind("uml/effects.js", 0) |> elem(1) |> call()
+
+    assert Enum.sort(for i <- places, do: hd(Enum.at(effects, i))) == ["Sent", "bills"]
+
+    # The one with a condition is only possible, and does nothing of its own.
+    assert behind == %{
+             "#{number.(paid)}" => [
+               [number.(bill), 0, "after_commit", 0],
+               [number.(tell), 2, nil, nil]
+             ],
+             "#{number.(sent)}" => []
+           }
   end
 
   test "generated code is no bean, and the search leaves its parts out" do

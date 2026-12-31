@@ -2722,11 +2722,23 @@ test.describe("many effects", () => {
     }
     await page.fill("#uml-panel input", "topic15");
     await expect(effects.locator("h3")).toHaveText("Effects (1 of 45)");
-    await expect(effects.locator("li")).toHaveText("topic15 channel · kafka · out");
+    await expect(effects.locator("li")).toHaveText("topic15 channel · kafka · goes on · out");
+    // What the method that hears it does, each contract once: it tells itself on.
+    const behind = page.locator("#uml-panel section.list", { has: page.locator("h3", { hasText: /^Behind contracts/ }) });
+    await expect(behind.locator("h3")).toHaveText("Behind contracts (3 of 3)");
+    await expect(behind.locator("li").first()).toHaveText(/^\w+ .*asynchronous, behind topic15, in heard\(\)$/);
+    const nobody = page.locator("#uml-panel section.list", { has: page.locator("h3", { hasText: /^Nothing in the map receives/ }) });
+    await page.fill("#uml-panel input", "topic14");
+    await expect(nobody.locator("li")).toHaveText("topic14 channel · kafka · out");
+    await page.fill("#uml-panel input", "topic15");
     await shot(page, "effects", "panel");
     await effects.locator("a.jump").click();
     await settle(page);
     await expect(page.locator("#uml-panel h2")).toHaveText("topic15");
+    // The contract says so itself.
+    await page.fill("#uml-panel input", "");
+    await expect(behind.locator("h3")).toHaveText("Behind contracts (3)");
+    await expect(behind.locator("li", { hasText: "table1" })).toHaveText(/^table1 table · sql · out\s*asynchronous, in heard\(\)$/);
     expect(errors).toEqual([]);
   });
 

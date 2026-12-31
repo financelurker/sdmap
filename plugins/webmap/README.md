@@ -124,6 +124,14 @@ its tables with their columns, types and primary keys.
   the branches cannot be told, a note says so.
   A flow longer than 22 steps goes on in sections side by side, and stops
   after 200 steps.
+- **What lies behind a contract:** an effect that code of the map receives, such as an
+  event with a listener, says `goes on`. The panel of the contract lists under "Behind
+  contracts" what the methods that receive it do, and so does the panel of a step with
+  more effects than it shows, for all its contracts: also what lies behind the contracts
+  that these methods request or publish to in turn, each once. Each effect names
+  the contract and the method, is `possible` or `conditional` where the way to it is,
+  and says when it happens if the sender does not wait for it: `asynchronous`, or in
+  which phase of the transaction. Contracts that nothing in the map receives are named, too.
 - **What is not known:** where the analysis reports that something is missing (the
   attribute `diagnostics`), such as a file whose name only the running program
   knows, the box has a red `!` at its corner, and the panel lists it under
@@ -501,7 +509,7 @@ follows these rules:
 | `uml/k/<n>.js` | Some of the classes and tables in them each, by their numbers, every one written once |
 | `uml/refs.js` | Which classes each class refers to, loaded with the first data structure: the page finds the classes of a data structure from them |
 | `uml/across.json` | For each contract of a call or message: its number and the code that offers it here, with its file and label. `sdmap` reads it to link the web maps of the user's maps; the page does not |
-| `uml/effects.js` | The effects of each step that has more than its activity draws, each list as the difference to another one, loaded when the panel first shows them |
+| `uml/effects.js` | The effects of each step that has more than its activity draws, each list as the difference to another one, and for each contract that code requests or publishes to, the methods that receive it with the lists of their effects, loaded when the panel first shows them |
 | `uml/used.js` | The methods and data types that show classes, loaded when the panel first shows where a class is used |
 | `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml-structure.js`, `assets/uml-list.js`, `assets/uml.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the layout of class diagrams, the lists of the panel, the diagrams |
 

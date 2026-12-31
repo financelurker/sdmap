@@ -92,7 +92,7 @@ defmodule SdmapReach.Chains do
           match?(%Element{type: "function"}, by_id[from]) and is_map_key(by_id, to),
           do: l
 
-    receivers = receivers(uses, by_id, SdmapReach.access(elements, links), homes, places)
+    receivers = received(uses, by_id, SdmapReach.access(elements, links), homes, places)
 
     sent =
       for %Link{type: type, from: from, to: to} <- uses,
@@ -118,6 +118,29 @@ defmodule SdmapReach.Chains do
 
     chains = of(steps, starts, receivers, uses, foreign)
     %{chains | reached: CallTargets.reached(targets), certain: CallTargets.certain(targets)}
+  end
+
+  @doc """
+  The code that receives each of the contracts `sent`, which code requests or
+  publishes to, by the contract's id: the methods that offer it
+  (`SdmapReach.offerers/2`), each with that link and whether it is only possible,
+  then those that intercept it where it is entered, with the contract entered.
+  None for a contract that nothing in the map receives.
+  """
+  @spec receivers([Element.t()], SdmapReach.access(), Interceptions.places()) ::
+          %{String.t() => [{String.t(), Link.t() | Element.t(), possible :: boolean()}]}
+  def receivers(sent, access, places) do
+    for contract <- sent, {false, contracts} <- [SdmapReach.from(contract, access)], into: %{} do
+      offered =
+        for {link, %Element{type: "function", id: id}, possible} <-
+              SdmapReach.offerers(contract, access),
+            do: {id, link, possible}
+
+      entered =
+        for c <- contracts, code <- Map.get(places.entered, c.id, []), do: {code, c, false}
+
+      {contract.id, offered ++ entered}
+    end
   end
 
   @doc """
@@ -203,33 +226,23 @@ defmodule SdmapReach.Chains do
 
   # The code that receives each contract that code sends to, with the home
   # that a chain is in there, and whether it is only possible.
-  defp receivers(uses, by_id, access, homes, places) do
+  defp received(uses, by_id, access, homes, places) do
     sent = for %Link{type: type, to: to} <- uses, type in @sends, uniq: true, do: by_id[to]
 
-    for contract <- sent,
-        {false, contracts} <- [SdmapReach.from(contract, access)],
-        offered = offered(SdmapReach.offerers(contract, access), by_id, homes),
-        receivers = offered ++ entered(contracts, places, homes),
-        receivers != [],
+    for {id, [_ | _] = of} <- receivers(sent, access, places),
         into: %{},
-        do: {contract.id, receivers}
+        do: {id, Enum.map(of, &at_home(&1, by_id, homes))}
   end
 
-  defp offered(offerers, by_id, homes) do
-    for {link, %Element{type: "function", id: id}, possible} <- offerers do
-      case SdmapReach.behind(link, nil, &by_id[&1], homes) do
-        {_application, _calls} = home -> {id, home, possible}
-        application -> {id, {application, %{}}, possible}
-      end
+  defp at_home({id, %Link{} = link, possible}, by_id, homes) do
+    case SdmapReach.behind(link, nil, &by_id[&1], homes) do
+      {_application, _calls} = home -> {id, home, possible}
+      application -> {id, {application, %{}}, possible}
     end
   end
 
-  # The code that intercepts contracts where they are entered.
-  defp entered(contracts, places, homes) do
-    for c <- contracts,
-        code <- Map.get(places.entered, c.id, []),
-        do: {code, {SdmapReach.home(c, homes), %{}}, false}
-  end
+  defp at_home({id, contract, possible}, _by_id, homes),
+    do: {id, {SdmapReach.home(contract, homes), %{}}, possible}
 
   # By application, and by method, the contracts that the method uses
   # only in other applications (rule 9).
