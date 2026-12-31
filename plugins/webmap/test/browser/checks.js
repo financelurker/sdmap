@@ -252,7 +252,8 @@ function renderProblems(limit) {
   const all = { left: 0, top: 0, right: 0, bottom: 0 };
   for (const shape of svg.querySelectorAll("rect, line, polyline, path, circle, text")) {
     if (shape.closest("defs, [display=none]")) continue;
-    const r = pointsRect(shape), far = Math.max(stage.width, stage.height) / 2;
+    // The last redraw can be of another zoom (LOD_STEP in uml.js).
+    const r = pointsRect(shape), far = 1.5 * Math.max(stage.width, stage.height);
     if (!r.width && !r.height) continue;
     if (shape.tagName !== "text" && (r.left > area.right + far || r.right < area.left - far || r.top > area.bottom + far || r.bottom < area.top - far)) {
       report("shape beside the drawn area (" + rectText(r) + ")", shape);

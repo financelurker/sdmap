@@ -364,18 +364,24 @@
     // A text element. One whose letters are taller than the screen (half
     // the drawn area) is hidden: no one reads a single letter that large,
     // and browsers painted such letters as smears or ran out of memory.
-    // One beside the drawn area is not painted; `chars` is how long it is
-    // at most, whatever side of its place it lies on.
-    function label(parent, attrs, key, chars) {
+    // One beside the drawn area is not painted either (see lettered).
+    function label(parent, attrs, key) {
       var a = copy(attrs), ar = area(parent);
       var f = has(attrs["font-size"]) ? +attrs["font-size"] : ar && ar.font;
-      var wide = f * (has(chars) ? chars : MOST_CHARS);
-      painted(a, (+attrs.x || 0) - wide, (+attrs.y || 0) - 2 * f, 2 * wide, 4 * f, ar);
       if (ar && f > ar.h / 2) a.display = "none";
-      return el("text", a, parent, key);
+      var node = el("text", a, parent, key);
+      node.__place = { x: +attrs.x || 0, y: +attrs.y || 0, f: f, area: ar };
+      return node;
     }
 
-    var MOST_CHARS = 200;
+    // Once a text element has its `chars` letters: whether it lies beside
+    // the drawn area, on whatever side of its place the letters stand.
+    function lettered(node, chars) {
+      var p = node.__place, wide = p && p.f * chars;
+      if (!p || !painted({}, p.x - wide, p.y - 2 * p.f, 2 * wide, 4 * p.f, p.area).display) return;
+      node.setAttribute("display", "none");
+      if (node.__attrs) node.__attrs.display = "none";
+    }
 
     // A text cut to `cols` characters, with "…" where it is cut.
     function cut(text, cols) {
@@ -385,8 +391,8 @@
 
     // A text element cut to `cols`, with the full text as its title if cut.
     function text(attrs, parent, s, cols, key) {
+      var t = label(parent, attrs, key);
       var shown = has(cols) ? cut(s, cols) : s;
-      var t = label(parent, attrs, key, String(shown).length);
       setText(t, shown);
       if (shown !== s) setText(el("title", {}, t), s);
       return t;
@@ -561,7 +567,7 @@
     return {
       points: points, pathOf: pathOf, flat: flat, rectPath: rectPath, unit: unit,
       visible: visible, covers: covers, inView: inView,
-      area: area, label: label, bounds: bounds, rect: rect, border: border, rects: rects, poly: poly, circle: circle, curve: curve,
+      area: area, label: label, lettered: lettered, bounds: bounds, rect: rect, border: border, rects: rects, poly: poly, circle: circle, curve: curve,
       cut: cut, text: text, bars: bars,
       line: line, path: path, segment: segment, head: head, markers: markers,
       port: port, dot: dot, shape: shape
