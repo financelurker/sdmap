@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Code that one class registers with another is called where the other one runs it:
+  `bus.add(this::first)`, also through an interface, a super class, a record in the list, a
+  lambda for an executor, or `Collections.addAll`. Such calls were missing where the type of
+  the listener is one of a library, such as `Consumer`.
 - The warning `unknown_caller` names a class of a type of a library that SDMap does not know,
   such as a job of a scheduler, and its methods with an effect that nothing in the code
   calls: whether and when the library calls them is not known.

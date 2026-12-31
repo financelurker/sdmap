@@ -323,7 +323,7 @@ defmodule SdmapJar.Handed do
       case {Kept.called(ctx, on, ref), handed_on(node, ctx)} do
         {[], []} -> {node, []}
         {[], all} -> possible(node, all)
-        {all, _} -> reached(node, all)
+        {all, _} -> reached(node, all, Kept.other?(ctx, on))
       end
     else
       _ -> {node, []}
@@ -428,13 +428,14 @@ defmodule SdmapJar.Handed do
         do: target
   end
 
-  # One kept lambda or object is the one called; of several, each may be.
-  defp reached(node, [{class, _, _} = to]) do
+  # One kept lambda or object is the one called, unless something else may be there; of
+  # several, each may be.
+  defp reached(node, [{class, _, _} = to], false) do
     platform = if String.starts_with?(class, "java."), do: [], else: ["standard_library"]
     {node |> Map.drop(platform) |> Map.put("method", key(to)), [{to, :called}]}
   end
 
-  defp reached(node, all), do: possible(node, all)
+  defp reached(node, all, _other?), do: possible(node, all)
 
   defp possible(node, all),
     do: {Map.put(node, "handed", Enum.map(all, &key/1)), Enum.map(all, &{&1, :handed})}

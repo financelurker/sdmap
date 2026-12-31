@@ -113,9 +113,14 @@ class stores there (`SdmapJar.Kept`), or injected by Spring: what the
 each link has `handed: true`, since the code does not tell which one
 runs. So has a link to what a method hands to a lambda
 (`tasks.forEach(t -> t.run())`), or passes to a method of the source that
-calls it (`run(new Task())`). What reaches the field another way (through
-a second object or a static field) is not followed, nor is a reference to
-a method that no class of the source has.
+calls it (`run(new Task())`).
+
+Another class may register the code: `bus.add(this::first)` leads to the
+field of the bus over the methods that hand it on, over a super class, and over
+an interface with up to four implementations. Not followed are an element
+of an array (`listeners.toArray(…)`), the elements of a list of an interface of the
+source that Spring injects, and a reference to a method that no class of the
+source has.
 
 ## An application of several modules
 

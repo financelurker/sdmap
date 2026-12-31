@@ -19,13 +19,17 @@ defmodule SdmapJar.Kept do
     * in both, it may be in a collection that the JDK makes of its
       arguments (`Map.of("a", new Audit())`), and a parameter of the
       method stands for each one that a caller passes for it
-      (`new Adapter(handler::on)`, the constant of an enum).
+      (`new Adapter(handler::on)`, the constant of an enum), also over other
+      methods, an interface or what a super class has: `bus.add(this)` with
+      `void add(Runnable r) { keep(r); }`.
 
   A call on a field, or on what calls on it give (`get(key)`,
   `iterator().next()`), reaches what is there and implements the method it
   names, and so does one on the result of a method that returns the field
-  or an object that it creates (`called/3`). What comes to the field
-  another way (through a second object) is not followed.
+  or an object that it creates (`called/3`), or in a lambda that gets it:
+  `for (Runnable r : tasks) pool.execute(() -> r.run())`. What an array has at
+  an index and the elements of a list of an interface of the source that
+  Spring injects are not followed, nor whether something is taken out again.
 
   What Spring puts into a field or a parameter (`SdmapJar.Injected`) comes there as if
   the code stored or passed it: what a `@Bean` method returns, lambdas too, or an
@@ -48,12 +52,14 @@ defmodule SdmapJar.Kept do
   What is kept: a lambda by the name and descriptor of the interface
   method it implements, with its code, or an object by its class, and
   whether it is the value itself or an element of it, or the code that an
-  object of a library holds.
+  object of a library holds, or `:other` for what the code passes there and does not
+  tell.
   """
   @type entry ::
           {:lambda, String.t(), Hierarchy.ref()}
           | {:object, String.t(), :itself | :element | {:held, String.t()}}
           | {:held, Hierarchy.ref()}
+          | :other
 
   @typedoc """
   The entries in each field, by class and field name; what the methods
@@ -96,42 +102,130 @@ defmodule SdmapJar.Kept do
 
   @doc """
   What the methods of `classes` keep, return and call, with the parameters that
-  they pass on (see `SdmapJavaArchive.Passed.passing/1`), and what Spring injects.
+  they pass on (see `SdmapJavaArchive.Passed.passing/1`), which method overrides
+  which (`SdmapJavaArchive.Hierarchy.overrides/1`), and what Spring injects.
   """
-  @spec read([map()], Hierarchy.t(), [{Passed.parameter(), Passed.parameter()}], Injected.t()) ::
-          t()
-  def read(classes, hierarchy, passing, injected) do
+  @spec read(
+          [map()],
+          Hierarchy.t(),
+          [{Passed.parameter(), Passed.parameter()}],
+          [Hierarchy.overriding()],
+          Injected.t()
+        ) :: t()
+  def read(classes, hierarchy, passing, overriding, injected) do
     own = MapSet.new(classes, & &1.name)
+    known = %{leaves: leaves(classes), hierarchy: hierarchy, fields: declaring(classes)}
 
     facts =
       for c <- classes,
           m <- c.methods,
-          fact <- facts(c.name, m, hierarchy) ++ parameters(c.name, m, own),
+          fact <- facts(c, m, known) ++ parameters(c.name, m, own),
           do: fact
 
     grouped = Enum.group_by(facts, &elem(&1, 0), &Tuple.delete_at(&1, 0))
     stores = by_key(grouped[:stores])
     beans = beans(classes, hierarchy, injected)
-    given = arriving(beans.(injected.parameters), passing, classes)
+    captures = captures(classes)
+    given = arriving(beans.(injected.parameters), passing, captures)
+    direct = grouped[:kept] || []
 
-    passed =
-      for {at, entry} <- given ++ (grouped[:passed] || []),
-          {field, how} <- stores[at] || [],
-          entry <- as(entry, how),
-          do: {field, entry}
+    way =
+      way(stores, passing, held_captures(captures, direct), Passed.called(hierarchy, overriding))
 
-    on_parameters =
-      {grouped[:calls] || [], grouped[:given] || [], passing}
+    arrived = &arrived(Passed.arriving(&1, way), stores)
 
-    %{
-      fields: by_key((grouped[:kept] || []) ++ passed ++ beans.(injected.fields)),
+    {in_lambdas, in_fields} = arrived.(given ++ (grouped[:passed] || []))
+    on_parameters = {grouped[:calls] || [], grouped[:given] || [], passing}
+    fields = direct ++ in_fields ++ beans.(injected.fields)
+
+    kept = %{
+      fields: by_key(fields),
       returns: by_key(grouped[:returns]),
-      injected: by_key(given),
+      injected: by_key(given ++ in_lambdas),
       named: by_key(beans.(injected.named)),
       parameters: uses(on_parameters, own),
       on_parameters: on_parameters
     }
+
+    # The same for what the methods take from the fields known now.
+    taken =
+      classes |> taken(kept, known, way) |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
+
+    captured = arriving(taken[:captured] || [], passing, captures)
+    {later, more} = arrived.(taken[:passed] || [])
+
+    %{
+      kept
+      | fields: by_key(fields ++ more),
+        injected: by_key(given ++ in_lambdas ++ captured ++ later)
+    }
   end
+
+  # A lambda that a field keeps runs with what the method that makes it got.
+  defp held_captures(captures, kept) do
+    lambdas = for {_field, {:lambda, _, to}} <- kept, into: MapSet.new(), do: key(to)
+    for {_from, {key, _at}} = capture <- captures, key in lambdas, do: capture
+  end
+
+  # The way of what methods pass to the fields and lambdas that keep it.
+  defp way(stores, passing, held, called) do
+    ends = Map.keys(stores) ++ Enum.map(held, &elem(&1, 1))
+    Passed.way(passing ++ for({from, to} <- held, do: {to, from}), called, ends)
+  end
+
+  # What arrives at the parameters of lambdas, and in the fields that parameters go to.
+  defp arrived(found, stores) do
+    {in_fields, in_lambdas} = Enum.split_with(found, &is_map_key(stores, elem(&1, 0)))
+
+    kept =
+      for {at, entry} <- in_fields,
+          {field, how} <- stores[at],
+          entry <- as(entry, how),
+          do: {field, entry}
+
+    {in_lambdas, kept}
+  end
+
+  # What the methods take from fields and pass to another method, or a lambda gets of
+  # it: `for (Runnable task : tasks) pool.execute(() -> task.run())`.
+  defp taken(classes, kept, known, way) do
+    for c <- classes,
+        %{control_flow: %{"nodes" => nodes}} = m <- c.methods,
+        [_ | _] = values <- [Enum.flat_map(nodes, &handing(&1, way))],
+        place =
+          Map.merge(within(c, m, nodes, known), %{
+            kept: kept,
+            self: {c.name, m.name, m.descriptor}
+          }),
+        {kind, at, value} <- values,
+        entry <- taken_entries(kind, value, place),
+        do: {kind, at, itself(entry)}
+  end
+
+  # The values that a node hands on to a lambda, or to a parameter on the way to a field.
+  defp handing(%{"method" => key, "from" => [_ | _] = from} = node, way) when is_binary(key) do
+    lambda? = is_map_key(node, "lambda")
+
+    for {value, at} <- Enum.with_index(if(lambda?, do: without_this(from), else: from)),
+        not match?(%{"parameter" => _}, value),
+        lambda? or Passed.leads?(way, {key, at}),
+        do: {if(lambda?, do: :captured, else: :passed), {key, at}, value}
+  end
+
+  defp handing(_node, _way), do: []
+
+  # Nothing tells what the code passes, unless it is `null` or made there.
+  defp taken_entries(kind, value, place) do
+    found = entries(value, place, :itself, @max_depth)
+
+    if kind == :captured or found != [] or value == %{"constant" => "null"} or
+         itself_or_made(value, place) != [],
+       do: found,
+       else: [:other]
+  end
+
+  defp itself({:object, class, :element}), do: {:object, class, :itself}
+  defp itself(entry), do: entry
 
   # What the beans that arrive at places are.
   defp beans(classes, hierarchy, injected) do
@@ -186,19 +280,41 @@ defmodule SdmapJar.Kept do
 
   # What Spring passes for the parameters, also of those that the methods pass them to,
   # and of the lambdas that capture them.
-  defp arriving([], _passing, _classes), do: []
+  defp arriving([], _passing, _captures), do: []
 
-  defp arriving(given, passing, classes) do
-    captured =
-      for c <- classes,
-          %{control_flow: %{"nodes" => nodes}} = m <- c.methods,
-          %{"lambda" => true, "method" => key, "from" => from} <- nodes,
-          {%{"parameter" => n}, at} <- from |> without_this() |> Enum.with_index(),
-          do: {{"#{c.name}##{m.name}#{m.descriptor}", n}, {key, at}}
-
+  defp arriving(given, passing, captures) do
     given
-    |> Passed.on(captured ++ for({to, from} <- passing, do: {from, to}))
+    |> Passed.on(captures ++ for({to, from} <- passing, do: {from, to}))
     |> Enum.to_list()
+  end
+
+  # Each parameter of a method with the one of a lambda that captures it.
+  defp captures(classes) do
+    for c <- classes,
+        %{control_flow: %{"nodes" => nodes}} = m <- c.methods,
+        %{"lambda" => true, "method" => key, "from" => from} <- nodes,
+        {%{"parameter" => n}, at} <- from |> without_this() |> Enum.with_index(),
+        do: {{"#{c.name}##{m.name}#{m.descriptor}", n}, {key, at}}
+  end
+
+  defp declaring(classes),
+    do: for(c <- classes, f <- c.fields, into: MapSet.new(), do: {c.name, f.name})
+
+  # The field by the class that declares it, which code below it may name by its own.
+  defp declared({class, name} = field, %{fields: fields, hierarchy: hierarchy}) do
+    [class | Hierarchy.super_classes(hierarchy, class)]
+    |> Enum.find_value(field, &if({&1, name} in fields, do: {&1, name}))
+  end
+
+  # Fields and parameters of a class of the source that no other extends hold an
+  # object of it.
+  defp leaves(classes) do
+    extended = MapSet.new(classes, & &1.super)
+
+    for %{name: name, kind: "class"} <- classes,
+        name not in extended,
+        into: MapSet.new(),
+        do: name
   end
 
   # The object of a lambda is none of its parameters.
@@ -281,6 +397,10 @@ defmodule SdmapJar.Kept do
         do: target
   end
 
+  @doc "Whether the value `on` may be something else than the code kept there, too."
+  @spec other?(place(), map() | nil) :: boolean()
+  def other?(place, on), do: :other in entries(on, place, :itself, @max_depth)
+
   @doc """
   The code that a call of a library on the value `on` may run, as the
   object in it holds it, or as the class of the object overrides what the
@@ -335,6 +455,7 @@ defmodule SdmapJar.Kept do
   defp given_code({:object, class, :element}, _as, hierarchy),
     do: Enum.flat_map(@to_run, &method(hierarchy, class, &1))
 
+  defp given_code(:other, _as, _hierarchy), do: []
   defp given_code({:held, _target}, _as, _hierarchy), do: []
   defp given_code({:object, _class, {:held, _type}}, _as, _hierarchy), do: []
 
@@ -409,6 +530,7 @@ defmodule SdmapJar.Kept do
   defp target({:lambda, signature, target}, {_, name, descriptor}, _place),
     do: if(signature == name <> descriptor, do: [target], else: [])
 
+  defp target(:other, _ref, _place), do: []
   defp target({:held, _target}, _ref, _place), do: []
   defp target({:object, _class, {:held, _type}}, _ref, _place), do: []
 
@@ -418,7 +540,7 @@ defmodule SdmapJar.Kept do
   # What a value may be, or hold: a field, what a method of the source
   # returns, or, of its elements, what other calls on such a value give.
   defp entries(%{"field" => field, "of" => %{"this" => true}} = value, place, how, _depth),
-    do: in_field(place.kept, {value["in"] || elem(place.self, 0), field}, how)
+    do: in_fields(place, {value["in"] || elem(place.self, 0), field}, how)
 
   defp entries(%{"static" => field}, place, how, _depth),
     do: in_field(place.kept, static(field), how)
@@ -426,7 +548,7 @@ defmodule SdmapJar.Kept do
   # A field of another object: its read names the class.
   defp entries(%{"field" => field}, place, how, _depth) do
     for %{"kind" => "read", "field" => ^field, "class" => class} <- Tuple.to_list(place.nodes),
-        entry <- in_field(place.kept, {class, field}, how),
+        entry <- in_fields(place, {class, field}, how),
         uniq: true,
         do: entry
   end
@@ -465,6 +587,13 @@ defmodule SdmapJar.Kept do
   defp returned({:field, field}, kept, how), do: in_field(kept, field, how)
   defp returned(entry, _kept, how), do: if(how?(entry, how), do: [entry], else: [])
 
+  # A field that the class has, or inherits.
+  defp in_fields(place, {class, name}, how) do
+    for class <- [class | Hierarchy.super_classes(place.hierarchy, class)],
+        entry <- in_field(place.kept, {class, name}, how),
+        do: entry
+  end
+
   defp in_field(kept, field, how),
     do: kept.fields |> Map.get(field, []) |> Enum.filter(&how?(&1, how))
 
@@ -476,13 +605,44 @@ defmodule SdmapJar.Kept do
   # What the nodes of a method tell: what a field keeps, a parameter that
   # the method stores in a field, what it passes to a method, what it
   # returns, and what it calls on a parameter.
-  defp facts(class, %{control_flow: %{"nodes" => nodes} = flow} = method, hierarchy) do
-    ctx = context(class, method, nodes, hierarchy)
+  defp facts(class, %{control_flow: %{"nodes" => nodes} = flow} = method, known) do
+    ctx = within(class, method, nodes, known)
     static = for w <- flow["static_writes"] || [], do: Map.put(w, "kind", "write")
     Enum.flat_map(nodes ++ static, &fact(&1, ctx))
   end
 
-  defp facts(_class, _method, _hierarchy), do: []
+  defp facts(_class, _method, _known), do: []
+
+  defp within(class, method, nodes, known) do
+    class.name
+    |> context(method, nodes, known.hierarchy)
+    |> Map.merge(%{declared: declared(class, method, known.leaves), fields: known.fields})
+  end
+
+  # The classes in `leaves` that the fields of the class and the parameters of the
+  # method are declared with.
+  defp declared(class, method, leaves) do
+    fields = for f <- class.fields, do: {f.name, f.descriptor}
+
+    parameters =
+      case Descriptor.method(method.descriptor) do
+        {:ok, {types, _returns}} ->
+          types |> Enum.with_index() |> Enum.map(fn {t, n} -> {n, t} end)
+
+        :error ->
+          []
+      end
+
+    for {at, type} <- fields ++ parameters,
+        name =
+          type
+          |> String.trim_leading("L")
+          |> String.trim_trailing(";")
+          |> String.replace("/", "."),
+        name in leaves,
+        into: %{},
+        do: {at, name}
+  end
 
   defp context(class, method, nodes, hierarchy) do
     lambdas =
@@ -492,6 +652,7 @@ defmodule SdmapJar.Kept do
 
     %{
       nodes: List.to_tuple(nodes),
+      reads: reads(nodes),
       class: class,
       own: "#{class}##{method.name}#{method.descriptor}",
       lambdas: lambdas,
@@ -499,20 +660,40 @@ defmodule SdmapJar.Kept do
     }
   end
 
+  # The class of each field that a method reads of another object.
+  defp reads(nodes) do
+    for %{"kind" => "read", "field" => field, "class" => class, "of" => of} <- nodes,
+        of != %{"this" => true},
+        reduce: %{} do
+      reads -> Map.update(reads, field, %{of => class}, &Map.put(&1, of, class))
+    end
+  end
+
   defp fact(%{"kind" => "write", "class" => class, "field" => field, "value" => value}, ctx),
-    do: stored(value, {class, field}, ctx)
+    do: stored(value, declared({class, field}, ctx), ctx)
 
   # A lambda that a method returns runs, for the map, where it is made.
   defp fact(%{"kind" => "return", "value" => value}, ctx) do
-    for(field when field != nil <- [field(value, ctx)], do: {:returns, ctx.own, {:field, field}}) ++
+    for(
+      field when field != nil <- [field(value, ctx)],
+      do: {:returns, ctx.own, {:field, declared(field, ctx)}}
+    ) ++
       for {:object, _, _} = entry <- made(value, ctx, @max_depth), do: {:returns, ctx.own, entry}
+  end
+
+  defp fact(%{"method" => "java.util.Collections#addAll(" <> _, "from" => [to | from]}, ctx) do
+    case based(to, ctx) do
+      nil -> []
+      field -> for fact <- Enum.flat_map(from, &stored(&1, field, ctx)), do: added(fact)
+    end
   end
 
   defp fact(%{"method" => key, "from" => from} = node, ctx)
        when is_binary(key) and is_list(from) and not is_map_key(node, "lambda") do
-    field = base(node["on"], ctx, @max_depth)
+    field = based(node["on"], ctx)
 
-    if field != nil and (name(key) in @adders or name(key) =~ @registers) do
+    # `bus.add(task)` of a class of the source is no collection, whatever the name says.
+    if field != nil and (name(key) in @adders or name(key) =~ @registers) and library?(key, ctx) do
       given_to(field, node, ctx)
     else
       passed(node, ctx)
@@ -524,22 +705,34 @@ defmodule SdmapJar.Kept do
   # What a call adds to the collection in a field, or registers with the
   # object of a library there.
   defp given_to(field, %{"method" => key, "from" => from} = node, ctx) do
-    cond do
-      name(key) in @adders ->
-        for fact <- Enum.flat_map(from, &stored(&1, field, ctx)), do: added(fact)
-
-      library?(key, ctx) ->
-        for {value, type} <- typed(node), fact <- registered(value, type, field, ctx), do: fact
-
-      true ->
-        passed(node, ctx)
+    if name(key) in @adders do
+      for fact <- Enum.flat_map(from, &stored(&1, field, ctx)), do: added(fact)
+    else
+      for {value, type} <- typed(node), fact <- registered(value, type, field, ctx), do: fact
     end
   end
 
   defp passed(%{"method" => key, "from" => from}, ctx) do
     for {value, n} <- Enum.with_index(from),
-        entry <- made(value, ctx, @max_depth),
+        entry <- itself_or_made(value, ctx),
         do: {:passed, {key, n}, entry}
+  end
+
+  # `bus.add(this)` passes an object of the class of the method.
+  defp itself_or_made(%{"this" => true}, ctx), do: [{:object, ctx.class, :itself}]
+
+  defp itself_or_made(value, ctx) do
+    at =
+      case value do
+        %{"parameter" => n} -> n
+        %{"field" => name, "of" => %{"this" => true}} -> name
+        _ -> nil
+      end
+
+    case ctx.declared do
+      %{^at => class} -> [{:object, class, :itself}]
+      _ -> made(value, ctx, @max_depth)
+    end
   end
 
   defp registered(%{"parameter" => n}, type, field, ctx),
@@ -572,6 +765,10 @@ defmodule SdmapJar.Kept do
     end
   end
 
+  defp based(value, ctx) do
+    with {_, _} = field <- base(value, ctx, @max_depth), do: declared(field, ctx)
+  end
+
   # A call on the field, or on a collection in the collection of the field:
   # `lists.computeIfAbsent(key, k -> new ArrayList<>()).add(task)`.
   defp base(%{"node" => i}, ctx, depth) when depth > 0 and i < tuple_size(ctx.nodes) do
@@ -589,14 +786,24 @@ defmodule SdmapJar.Kept do
     outside?(ctx.hierarchy, {class, name, "(" <> args})
   end
 
+  defp key({class, name, descriptor}), do: "#{class}##{name}#{descriptor}"
   defp class(key), do: key |> String.split("#") |> hd()
   defp name(key), do: key |> String.split(["#", "("]) |> Enum.at(1)
 
-  # The field that a value is: one of `this`, or a static one.
+  # The field that a value is: one of `this`, a static one, or one of another
+  # object, whose read names the class.
   defp field(%{"field" => field, "of" => %{"this" => true}} = value, ctx),
     do: {value["in"] || ctx.class, field}
 
   defp field(%{"static" => field}, _ctx), do: static(field)
+
+  defp field(%{"field" => field, "of" => of}, ctx) do
+    case ctx.reads[field] do
+      %{^of => class} -> {class, field}
+      _ -> nil
+    end
+  end
+
   defp field(_value, _ctx), do: nil
 
   defp static(field), do: field |> String.split("#", parts: 2) |> List.to_tuple()

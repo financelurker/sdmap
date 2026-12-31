@@ -697,7 +697,7 @@ defmodule SdmapJar.AnalyzerTest do
 
     Map.merge(source, %{
       sources: [source.id],
-      kept: Kept.read([], none, [], %{fields: %{}, parameters: %{}, named: %{}}),
+      kept: Kept.read([], none, [], [], %{fields: %{}, parameters: %{}, named: %{}}),
       concurrent: Concurrent.read([], none, []),
       uses: []
     })
@@ -1760,6 +1760,40 @@ defmodule SdmapJar.AnalyzerTest do
                c.elements,
                &is_map_key(&1.attributes["control_flow"] || %{}, "static_writes")
              )
+    end
+
+    test "a call runs the code that another class registers with the object" do
+      c = handed_app()
+      posted = "io.sdmap.handed.Posted"
+
+      reached = fn method ->
+        for {to, _} <- calls_of(c, posted <> method),
+            String.starts_with?(to, posted),
+            do: to |> String.replace_prefix(posted, "") |> String.replace(~r/\(.*/, "")
+      end
+
+      # Through an interface, a method of a super class and one that this calls, and
+      # what registers itself.
+      assert Enum.sort(reached.("$Bus#fire(Ljava/lang/String;)V")) == ["#first", "$Audit#accept"]
+      assert reached.("$Bus#changed()V") == ["$Changes#propertyChange"]
+
+      # In a lambda for an executor, for an argument that is an array.
+      lambda = "$Later#lambda$fire$0(Ljava/util/function/Consumer;Ljava/lang/String;)V"
+      assert reached.(lambda) == ["#second"]
+
+      # In a record in the list, and in a lambda that the field keeps.
+      named = reached.("$Named#fire(Ljava/lang/String;)V") -- ["$Entry#to"]
+      assert named == ["$Audit#accept"]
+      lambda = "$Named#lambda$set$0(Ljava/util/function/Consumer;Ljava/lang/String;)V"
+      assert reached.(lambda) == ["#third"]
+
+      # One caller passes what nothing tells: the other's code only may run.
+      any = calls_of(c, posted <> "$Named#any(Ljava/lang/String;)V")
+      assert [%{"handed" => true}] = for({to, a} <- any, to =~ "#first", do: a)
+
+      # Nothing keeps it: only the method that makes it leads there.
+      callers = for {from, to, _} <- calls_by_key(c), to =~ "Posted#never", do: from
+      assert callers == [posted <> "#register()V"]
     end
 
     test "a call may run the code that an object of the JDK in a field holds" do
