@@ -375,6 +375,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The label of a line in a structure diagram lies at the middle of the whole straight part
+  of the line, where that is clear, not close to one of its boxes.
 - Writing the web map takes less time and memory where many methods reach many effects.
 - An answer with an error (`sendError`, `ResponseEntity.notFound()`) counts as an error:
   a dataset says what surely happens without one, and what stays although one follows.

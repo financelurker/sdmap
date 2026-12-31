@@ -41,6 +41,30 @@ defmodule SdmapUml.Layout.LabelsTest do
     assert [{112, ^y}, {49, ^y}] = Labels.place([line(points, 39), line(points, 39)], [])
   end
 
+  test "a line that runs straight on through several points is one segment" do
+    bend = [{0, 0}, {100, 0}]
+    whole = bend ++ [{100, 800}, {300, 800}]
+    parts = bend ++ [{100, 50}, {100, 50}, {100, 700}, {100, 800}, {300, 800}]
+    [at] = Labels.place([line(whole, 39, on: 1)], [])
+    assert at == {112, 407}
+
+    # Whichever of its parts the label belongs at.
+    for on <- 1..4, do: assert([^at] = Labels.place([line(parts, 39, on: on)], []))
+
+    # The segment after it stays the next, and a line that turns back is not one.
+    assert Labels.place([line(whole, 39, on: 2)], [{101, 0, 90, 790}, {0, 1, 99, 800}]) ==
+             Labels.place([line(parts, 39, on: 5)], [{101, 0, 90, 790}, {0, 1, 99, 800}])
+
+    assert [{112, 57}] =
+             Labels.place([line([{100, 0}, {100, 100}, {100, 40}], 39)], [])
+  end
+
+  test "a label takes a clear place near the end of a long line" do
+    points = [{100, 0}, {100, 1600}]
+    assert [{112, y}] = Labels.place([line(points, 39)], [{40, 0, 160, 1500}])
+    assert y - 20 >= 1500 and y + 6 <= 1600
+  end
+
   test "lines and labels of other zoom levels do not count" do
     points = [{100, 0}, {100, 400}]
     beside = [{120, 0}, {120, 400}]
