@@ -107,7 +107,9 @@
     // more there is to say of it (`more`, HTML, if anything) and as the text
     // that the filter searches, the levels it is grouped by, each a
     // function that gives an item's group, and the items `below` an item, with
-    // `fold` only once it is unfolded or the filter searches.
+    // `fold` (of the item) only once it is unfolded or the filter searches, and
+    // then only those that match, if any does. With `each`, what is folded below an
+    // item counts, not the item, as if each stood for itself.
     // With `names` (see naming()), `html` also gets what the item is called
     // among those it stands with, and the filter finds it by its whole name.
     function list(o) {
@@ -155,7 +157,7 @@
     function fill() {
       portions.clear();
       lists.forEach(function (o, i) {
-        var hits = matching(o), count = words.length ? hits.length + " of " + o.rows.length : o.rows.length;
+        var hits = matching(o), count = (words.length ? size(o, hits, under) + " of " : "") + size(o, o.rows, all);
         o.place.hidden = !hits.length;
         o.place.textContent = "";
         if (!hits.length) return;
@@ -170,10 +172,30 @@
 
     function matching(o) {
       if (!words.length) return o.rows;
-      return o.rows.filter(function (row) {
-        var text = textOf(o, row);
-        return words.every(function (w) { return text.indexOf(w) >= 0; });
-      });
+      return o.rows.filter(function (row) { return found(textOf(o, row)); });
+    }
+
+    function found(text) { return words.every(function (w) { return text.indexOf(w) >= 0; }); }
+
+    function all(o, row) { return o.below ? o.below(row.item) : []; }
+
+    // The items below that of a row, of a folded one only those that match.
+    function under(o, row) {
+      var inner = all(o, row);
+      if (!words.length || !o.fold || !o.fold(row.item)) return inner;
+      if (row.line === undefined) {
+        var line = document.createElement("p");
+        line.innerHTML = o.html(row.item);
+        row.line = line.textContent.toLowerCase() + " ";
+      }
+      var hits = inner.filter(function (item) { return found(row.line + o.text(item).toLowerCase()); });
+      return hits.length ? hits : inner;
+    }
+
+    // How many entries the rows are, `below` giving those of a folded one.
+    function size(o, rows, below) {
+      if (!o.each) return rows.length;
+      return rows.reduce(function (sum, row) { return sum + (o.fold(row.item) ? below(o, row).length : 1); }, 0);
     }
 
     // The rows, or the groups they are in on the given level. They are named
@@ -181,7 +203,7 @@
     function entries(o, rows, all, level, path) {
       var ul = document.createElement("ul"), groups = null, levels = (o.groups || []).length;
       ul.className = o.cls || "";
-      for (; rows.length > OPEN && level < levels && !groups; level++) groups = grouped(o, rows, level);
+      for (var many = size(o, rows, under); many > OPEN && level < levels && !groups; level++) groups = grouped(o, rows, level);
       var name = all === o.rows && o.name;
       if (!groups && !name) name = called(o, all.map(function (row) { return row.item; }));
       if (all === o.rows) o.name = name;
@@ -195,8 +217,8 @@
 
     // An entry, with what more there is to say of it.
     function entry(o, row, name, path) {
-      var li = document.createElement("li"), html = o.html(row.item, name), inner = o.below ? o.below(row.item) : [];
-      if (o.fold && inner.length && !words.length) {
+      var li = document.createElement("li"), html = o.html(row.item, name), inner = under(o, row);
+      if (o.fold && o.fold(row.item) && !words.length) {
         li.appendChild(folded(html, path, function (details) { below(details, o, inner); }));
         return li;
       }
@@ -237,7 +259,7 @@
     function fold(o, group, level, path) {
       var li = document.createElement("li");
       li.className = "group";
-      li.appendChild(folded(escapeHtml(group.name) + ' <span class="type">' + group.rows.length + "</span>", path, function (details) {
+      li.appendChild(folded(escapeHtml(group.name) + ' <span class="type">' + size(o, group.rows, under) + "</span>", path, function (details) {
         details.appendChild(entries(o, group.rows, group.rows, level, path));
       }));
       li.querySelector("summary").title = group.key;

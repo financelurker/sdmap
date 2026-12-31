@@ -200,6 +200,28 @@ defmodule SdmapMermaidTest do
                "- orders.status = NEW: no entry in the map sets it\n\nthe data that"
   end
 
+  test "a line that many entries share names the first of them and how to list all" do
+    entries = for n <- 1..6, do: Element.new("operation", "app", "pay#{n}", name: "pay#{n}")
+    paid = %{"static" => "x.Status#PAID"}
+    changes = for e <- entries, do: %{"entry" => e.id, "from" => %{"any" => true}, "to" => paid}
+    reads = for e <- entries, do: %{"entry" => e.id, "operations" => ["read"]}
+    fields = [%{"field" => "status", "changes" => changes}]
+    usage = %{"accesses" => reads, "fields" => fields}
+    orders = Element.new("dataset", "app", "o", name: "o'$(x)", attributes: %{"usage" => usage})
+
+    [{"README.md", readme} | _] = render(input([orders | entries], []))
+
+    for text <- ["read", "any → PAID"] do
+      assert readme =~ """
+             - #{text}
+               - pay1
+               - pay2
+               - pay3
+               - … and 3 more, list them with sdmap query impact #{String.slice(orders.id, 0, 8)} --details
+             """
+    end
+  end
+
   test "says so when there are no diagrams" do
     [{"README.md", readme}, {"across.json", across}] = render(input([], [], "Empty"))
     assert readme =~ "The map has no diagrams."

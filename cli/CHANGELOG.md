@@ -139,6 +139,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query impact` puts more than 5 lines of `accesses` or `values of <field>` that differ
+  only in the entry together: one line with the first 3 entries and how many more there
+  are. `--details` lists all of them, JSON up to `--limit`.
 - An answer with an error (`sendError`, `ResponseEntity.notFound()`) counts as an error:
   a dataset says what surely happens without one, and what stays although one follows.
 - What code does in a stream, an `Optional` or a `Mono` is no longer called possible where the

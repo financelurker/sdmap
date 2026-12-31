@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- More than 5 lines of `accesses` or `values of <field>` that differ only in the entry are one line with
+  the entries below it (`group`). `Report.brief/2` keeps the first 3 of them and says how
+  to list the others.
 - What surely happens is told of entries that end without an exception and do not answer
   with an error. What is written on a way with an error answer is possible, and stays.
 - An access that the analyzer is not sure of is only possible.

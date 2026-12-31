@@ -237,7 +237,10 @@ defmodule SdmapMermaid do
     for element <- Enum.sort_by(input.elements, &{&1.type, &1.key, &1.id}),
         section <- Report.sections(element, access) do
       note = if section.note, do: ["\n", markdown(section.note), "\n"], else: []
-      lines = Report.lines(section.items, &markdown/1, &named/1)
+      # Not by its name, which others may have too, and which a shell may not take as it is.
+      id = binary_part(element.id, 0, 8)
+      items = Report.brief(section.items, "sdmap query impact #{id} --details")
+      lines = Report.lines(items, &markdown/1, &named/1)
 
       [
         "\n## ",

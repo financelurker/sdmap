@@ -200,6 +200,35 @@ defmodule SdmapCliImpactTest do
     end
   end
 
+  test "a line of many entries names the first ones, and all with --details" do
+    entries = for n <- 1..7, do: Element.new("operation", "app", "GET /#{n}", name: "GET /#{n}")
+    paid = %{"static" => "x.Status#PAID"}
+    changes = for e <- entries, do: %{"entry" => e.id, "from" => %{"any" => true}, "to" => paid}
+    usage = %{"fields" => [%{"field" => "status", "changes" => changes}]}
+
+    orders =
+      Element.new("dataset", "app", "orders", name: "orders", attributes: %{"usage" => usage})
+
+    {:ok, result} = SdmapCore.Query.impact([orders | entries], [], "orders", [])
+    text = &Enum.drop_while(Impact.impact_text(&1, fn e -> e.name end, 5), fn l -> l != &2 end)
+    names = for n <- 1..7, do: "  - «operation» GET /#{n}"
+
+    assert text.(result, "- any → PAID") ==
+             ["- any → PAID" | Enum.take(names, 3)] ++
+               ["  - … and 4 more, list them with --details"]
+
+    assert text.(Map.put(result, :details, true), "- any → PAID") == ["- any → PAID" | names]
+
+    of_status = fn limit ->
+      json = Impact.impact_json(result, limit)
+      %{"items" => [item]} = List.last(json["lifecycle"])
+      {item["text"], item["entry"], length(item["items"]), json["truncated"]}
+    end
+
+    assert of_status.(5) == {"any → PAID", nil, 5, true}
+    assert of_status.(7) == {"any → PAID", nil, 7, false}
+  end
+
   test "impact says what entries do to a table, and what an entry runs after" do
     [new, paid] = for name <- ["NEW", "PAID"], do: %{"static" => "x.Status##{name}"}
     http = %{"contract" => %{"technology" => "http"}}
