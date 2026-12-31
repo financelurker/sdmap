@@ -156,7 +156,7 @@ defmodule SdmapSpring.Analyzer do
       fragments (`SdmapSpring.Fragments`)
 
   New links: `injects` from a class to the classes whose beans are
-  injected into it, with the beans at each field (`SdmapSpring.Injection`),
+  injected into it, with the beans at each field (`SdmapJavaFlow.Injection`),
   `reads_config` from classes and methods to the keys they read, and
   `exposes` links of functional routes (see `SdmapSpring.Routes`) and
   `renders` from controller methods to templates whose view name appears
@@ -197,7 +197,7 @@ defmodule SdmapSpring.Analyzer do
     Zip
   }
 
-  alias SdmapJavaFlow.Texts
+  alias SdmapJavaFlow.{Injection, Texts}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options, Parallel}
   alias SdmapSpec.{Contract, PatternPairs}
 
@@ -226,7 +226,6 @@ defmodule SdmapSpring.Analyzer do
     HandledErrors,
     HttpClients,
     HttpClientSetup,
-    Injection,
     Java,
     JaxRs,
     KafkaContainers,
@@ -794,7 +793,7 @@ defmodule SdmapSpring.Analyzer do
     classes = Java.classes(java)
     proxied = Proxied.find(java, classes)
     java = %{java | conditional: proxied.conditional}
-    injects = Injection.injects(java, classes)
+    injects = Injection.injects(java, classes, &(Beans.stereotypes(java, &1) != []))
     injected = Injection.in_fields(java, injects)
 
     # The longest steps depend only on what is known by now, so they run

@@ -22,7 +22,8 @@ defmodule SdmapSpring.Registrations do
   whose code cannot be read so is `unresolved`, not guessed.
   """
 
-  alias SdmapSpring.{Injection, Java}
+  alias SdmapJavaFlow.Injection
+  alias SdmapSpring.Java
 
   @bean "org.springframework.context.annotation.Bean"
 
@@ -235,7 +236,7 @@ defmodule SdmapSpring.Registrations do
   The bean name of the one among `clients` that Spring injects into a
   field or parameter (`name`, `type`, `annotations`), chosen among those
   whose type `assignable` (its type, client type) accepts as
-  `SdmapSpring.Injection.choose/3` chooses; `[]` if none or several fit.
+  `SdmapJavaFlow.Injection.choose/3` chooses; `[]` if none or several fit.
   """
   @spec injected(
           [

@@ -25,13 +25,12 @@ defmodule SdmapSpring.Advisors do
   """
 
   alias SdmapAspectJ.TypePattern
-  alias SdmapJavaFlow.Classes
+  alias SdmapJavaFlow.{Classes, Conditions}
   alias SdmapSdk.Element
 
   alias SdmapSpring.{
     Beans,
     BuiltObjects,
-    Conditions,
     HandMadeProxies,
     Java,
     Proxied,

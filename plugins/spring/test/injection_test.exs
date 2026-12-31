@@ -1,15 +1,16 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapSpring.InjectionTest do
+defmodule SdmapJavaFlow.InjectionTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
   import SdmapSpring.TestHelper
 
+  alias SdmapJavaFlow.Injection
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
-  alias SdmapSpring.{Analyzer, Injection}
+  alias SdmapSpring.Analyzer
 
   @golden Path.expand("golden/injection-app.jsonl", __DIR__)
   @package "io.sdmap.injection."

@@ -7,8 +7,9 @@ defmodule SdmapSpring.DaosTest do
   # Counts the calls of the functions of modules, in every process.
   use ExUnit.Case, async: false
 
+  alias SdmapJavaFlow.Injection
   alias SdmapSdk.{Element, Link}
-  alias SdmapSpring.{Daos, Injection, Java}
+  alias SdmapSpring.{Daos, Java}
 
   @entities %{"Order" => ["orders"], "Tag" => ["tags"]}
   @crud "org.springframework.data.repository.CrudRepository"

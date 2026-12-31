@@ -5,37 +5,17 @@ defmodule SdmapSpring.Beans do
   @moduledoc """
   Spring beans: stereotypes, `@Bean` methods, scheduled methods and the
   configuration keys that code reads. What gets injected where is in
-  `SdmapSpring.Injection`.
+  `SdmapJavaFlow.Injection`.
 
   Only what the bytecode shows is used: annotations, field and parameter
   types. Beans that only exist at runtime (auto-configuration, component
   scanning of other JARs, conditions) are not resolved.
   """
 
+  alias SdmapJavaFlow.Stereotypes
   alias SdmapSpring.Java
   alias SdmapSpringConfig, as: Config
 
-  @stereotypes [
-    {"org.springframework.boot.autoconfigure.SpringBootApplication", "application"},
-    {"org.springframework.context.annotation.Configuration", "configuration"},
-    {"org.springframework.stereotype.Component", "component"},
-    {"org.springframework.stereotype.Service", "service"},
-    {"org.springframework.stereotype.Repository", "repository"},
-    {"org.springframework.stereotype.Controller", "controller"},
-    {"org.springframework.web.bind.annotation.RestController", "rest_controller"},
-    {"org.springframework.web.bind.annotation.ControllerAdvice", "controller_advice"},
-    {"org.springframework.web.bind.annotation.RestControllerAdvice", "controller_advice"},
-    {"org.springframework.boot.context.properties.ConfigurationProperties",
-     "configuration_properties"}
-  ]
-
-  # The stereotypes whose `value` names the bean.
-  @naming ~w(org.springframework.context.annotation.Configuration
-             org.springframework.stereotype.Component
-             org.springframework.stereotype.Service
-             org.springframework.stereotype.Repository
-             org.springframework.stereotype.Controller
-             org.springframework.web.bind.annotation.RestController)
   @value "org.springframework.beans.factory.annotation.Value"
   @bean "org.springframework.context.annotation.Bean"
   @configuration_properties "org.springframework.boot.context.properties.ConfigurationProperties"
@@ -45,18 +25,13 @@ defmodule SdmapSpring.Beans do
   @doc """
   The stereotypes of a class, sorted: from Spring's stereotype annotations
   (directly, through the artifact's own annotations, or through Spring's
-  composed annotations listed in `SdmapSpring.Java`), `repository`
+  composed annotations, see `SdmapJavaFlow.Stereotypes`), `repository`
   for Spring Data repositories (`SdmapSpring.Data.repository?/2`), and
   `xml_bean` for classes declared as beans in Spring XML files (also
   `controller` if a bean's name is a URL path).
   """
   @spec stereotypes(Java.t(), SdmapSdk.Element.t()) :: [String.t()]
   def stereotypes(java, class) do
-    annotations = Java.annotations(class)
-
-    from_annotations =
-      for {type, name} <- @stereotypes, Java.has?(java, annotations, type), do: name
-
     data = if SdmapSpring.Data.repository?(java, class), do: ["repository"], else: []
 
     xml =
@@ -65,7 +40,7 @@ defmodule SdmapSpring.Beans do
         beans -> ["xml_bean" | url_handler(beans)]
       end
 
-    (from_annotations ++ data ++ xml) |> Enum.uniq() |> Enum.sort()
+    (Stereotypes.of(java, class) ++ data ++ xml) |> Enum.uniq() |> Enum.sort()
   end
 
   # A bean whose name is a URL path is a controller of Spring MVC's
@@ -75,36 +50,6 @@ defmodule SdmapSpring.Beans do
       do: ["controller"],
       else: []
   end
-
-  @doc """
-  The bean name of a class with a stereotype: the stereotype's `value`,
-  else the class name with a lower-case first letter, of a nested class
-  with the names of its outer classes: `orderService.Nested`.
-  """
-  @spec bean_name(Java.t(), SdmapSdk.Element.t()) :: String.t()
-  def bean_name(java, class) do
-    explicit =
-      Java.annotations(class)
-      |> Enum.find_value(fn a ->
-        if Enum.any?(@naming, &Java.has?(java, [a], &1)), do: Java.string(a, "value")
-      end)
-
-    case explicit do
-      name when is_binary(name) and name != "" ->
-        name
-
-      _ ->
-        class.key
-        |> String.split(".")
-        |> List.last()
-        |> String.replace("$", ".")
-        |> decapitalize()
-    end
-  end
-
-  defp decapitalize(<<a, b, _::binary>> = name) when a in ?A..?Z and b in ?A..?Z, do: name
-  defp decapitalize(<<a, rest::binary>>) when a in ?A..?Z, do: <<a + 32, rest::binary>>
-  defp decapitalize(name), do: name
 
   defp parameters(method) do
     types =

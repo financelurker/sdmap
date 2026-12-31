@@ -51,8 +51,9 @@ defmodule SdmapSpring.MessagingSetup do
   Everything is read, never run; the result is sorted.
   """
 
+  alias SdmapJavaFlow.Injection
   alias SdmapJavaArchive.ClassFile
-  alias SdmapSpring.{Beans, Injection, Java, Registrations}
+  alias SdmapSpring.{Beans, Java, Registrations}
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @kafka_template "org.springframework.kafka.core.KafkaTemplate"

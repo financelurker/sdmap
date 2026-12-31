@@ -47,7 +47,7 @@ defmodule SdmapSpring.CodeValues do
 
   @doc """
   The context for the artifact's code, a reader of class files, and the beans in
-  the fields (`SdmapSpring.Injection.in_fields/2`).
+  the fields (`SdmapJavaFlow.Injection.in_fields/2`).
   """
   @spec context(Java.t(), read(), Classes.in_fields()) :: context()
   def context(java, read, beans \\ %{}) do

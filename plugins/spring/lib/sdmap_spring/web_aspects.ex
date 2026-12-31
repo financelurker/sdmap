@@ -81,7 +81,7 @@ defmodule SdmapSpring.WebAspects do
   without covering. The link keeps the pattern as written (`pattern`).
   `order` comes from `setOrder`, `order(…)` or `@Order` on the class.
 
-  What is a bean only under a condition (`SdmapSpring.Conditions`), as the
+  What is a bean only under a condition (`SdmapJavaFlow.Conditions`), as the
   class itself or as what registers it, runs only as a heuristic.
 
   A registration whose filter or interceptor class is not a class of the
@@ -90,20 +90,11 @@ defmodule SdmapSpring.WebAspects do
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
-  alias SdmapJavaFlow.Constraints
+  alias SdmapJavaFlow.{Conditions, Constraints}
   alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.Contract
 
-  alias SdmapSpring.{
-    Arguments,
-    Aspects,
-    Beans,
-    Conditions,
-    Java,
-    PathPatterns,
-    ValidatedObjects,
-    Web
-  }
+  alias SdmapSpring.{Arguments, Aspects, Beans, Java, PathPatterns, ValidatedObjects, Web}
 
   @filters ["jakarta.servlet.Filter", "javax.servlet.Filter"]
   @spring_filters "org.springframework.web.filter."

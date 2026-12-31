@@ -103,7 +103,7 @@ defmodule SdmapSpring.Daos do
   entity a class leaves open and `calls` the calls of the methods, of any artifact.
   `classes` are all of the map, and `java` knows them. If several have one name, the
   index has what holds for any of them. `injected` are the beans in fields
-  (`SdmapSpring.Injection.in_fields/2`), `versions` the classes that differ between
+  (`SdmapJavaFlow.Injection.in_fields/2`), `versions` the classes that differ between
   the artifacts (`SdmapSpring.Java.versions/1`).
   """
   @spec index(

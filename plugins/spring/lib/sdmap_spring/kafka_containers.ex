@@ -33,9 +33,10 @@ defmodule SdmapSpring.KafkaContainers do
   method, by a method of the application, or a bean in a parameter or field.
   """
 
+  alias SdmapJavaFlow.{Injection, Stereotypes}
   alias SdmapJavaArchive.{Addresses, ClassFile}
   alias SdmapSdk.ControlFlow
-  alias SdmapSpring.{Beans, CodeValues, Injection, Java, MessagingSetup, Registrations}
+  alias SdmapSpring.{Beans, CodeValues, Java, MessagingSetup, Registrations}
 
   @package "org.springframework.kafka.listener."
   @recoverer @package <> "DeadLetterPublishingRecoverer"
@@ -328,7 +329,7 @@ defmodule SdmapSpring.KafkaContainers do
       for class <- classes,
           Beans.stereotypes(java, class) != [],
           do: %{
-            bean: Beans.bean_name(java, class),
+            bean: Stereotypes.bean_name(java, class),
             type: class.key,
             method: nil,
             primary: Injection.primary?(java, class)

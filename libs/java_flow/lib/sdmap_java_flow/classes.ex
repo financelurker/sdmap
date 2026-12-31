@@ -63,6 +63,21 @@ defmodule SdmapJavaFlow.Classes do
     end
   end
 
+  @doc "The class and its super classes that the index knows, nearest first."
+  @spec super_classes(t(), Element.t()) :: [Element.t()]
+  def super_classes(java, class), do: super_classes(java, class, %{})
+
+  defp super_classes(java, class, seen) do
+    if Map.has_key?(seen, class.key) do
+      []
+    else
+      case java.types[class.attributes["super"]] do
+        nil -> [class]
+        parent -> [class | super_classes(java, parent, Map.put(seen, class.key, true))]
+      end
+    end
+  end
+
   @doc """
   The super classes of a class that the index knows, nearest first,
   each with its type parameters bound to
