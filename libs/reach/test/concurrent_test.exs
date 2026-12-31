@@ -79,6 +79,9 @@ defmodule SdmapReach.ConcurrentTest do
     assert Enum.map([at_once, commit, listens.(%{})], &Concurrent.later/1) ==
              [[], ["after_commit"], ["asynchronous"]]
 
+    beside = listens.(%{"phase" => "after_commit", "synchronous" => false})
+    assert Concurrent.later(beside) == ["after_commit", "asynchronous"]
+
     way = {[], true} |> Concurrent.along(commit) |> Concurrent.along(at_once)
     assert way == {["after_commit"], false}
     assert Concurrent.along(way, listens.(%{})) == {["after_commit", "asynchronous"], false}
@@ -196,6 +199,9 @@ defmodule SdmapReach.ConcurrentTest do
 
     assert Concurrent.unanswered?(sent, [])
     assert Concurrent.unanswered?(sent, [later])
+    # In the thread of the sender, but only once its transaction is over.
+    after_commit = %{"synchronous" => true, "phase" => "after_commit"}
+    assert Concurrent.unanswered?(sent, [link.("listens", after_commit)])
     refute Concurrent.unanswered?(sent, [later, at_once])
 
     refute Concurrent.unanswered?(link.("requests", %{}), [])

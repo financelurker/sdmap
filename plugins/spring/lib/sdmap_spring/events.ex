@@ -54,8 +54,8 @@ defmodule SdmapSpring.Events do
   Any class can be an event type, also `Object` or `ApplicationEvent`,
   which receive every event.
 
-  A listener is synchronous (it runs in the publisher's thread, before
-  publishing returns) unless it is transactional or annotated with
+  A listener is synchronous (it runs in the publisher's thread: before
+  publishing returns, or in its `phase`) unless it is annotated with
   `@Async`, wherever Spring finds that: on the method, its class, or the method
   or type above it. The `condition` of the annotation
   is kept as written.
@@ -118,6 +118,7 @@ defmodule SdmapSpring.Events do
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
+  alias SdmapJavaFlow.Classes
   alias SdmapSpring.{AnnotationCode, Aspects, Beans, Data, Java, Libraries}
 
   @event_listener "org.springframework.context.event.EventListener"
@@ -176,11 +177,13 @@ defmodule SdmapSpring.Events do
   A listener: the event class it listens to, the method, whether it runs
   in the publisher's thread before publishing returns, the transaction
   phase it runs in (lower case, such as `after_commit`) and the condition
-  as written. `callback` marks an entity callback of Spring Data, which
+  as written. `precedence` is its `@Order`, that of the method, or of the class of
+  an `ApplicationListener`, or what its `getOrder` gives. `callback` marks an entity callback of Spring Data, which
   hears an event but publishes nothing that it returns. `beans` are the
   classes of the beans the method runs on, where it is inherited.
   """
   @type listener :: %{
+          optional(:precedence) => integer() | nil,
           required(:event) => String.t(),
           required(:method) => SdmapSdk.Element.t(),
           required(:synchronous) => boolean(),
@@ -301,19 +304,66 @@ defmodule SdmapSpring.Events do
   end
 
   defp annotated_listener(java, class, m, {a, phase}) do
-    async? = phase != nil or Aspects.async?(java, class, m)
+    async? = Aspects.async?(java, class, m) or Java.has?(java, [a], @module_listener)
+    precedence = method_order(java, class, m)
 
     for event <- annotation_events(java, class, a, m) do
       %{
         event: event,
         method: m,
         synchronous: not async?,
+        precedence: precedence,
         phase: phase,
         condition: Java.string(a, "condition"),
         heuristic: false
       }
     end
   end
+
+  @order ~w(org.springframework.core.annotation.Order jakarta.annotation.Priority
+            javax.annotation.Priority)
+  @ordered ~w(org.springframework.core.Ordered org.springframework.core.PriorityOrdered
+              org.springframework.context.event.GenericApplicationListener
+              org.springframework.context.event.SmartApplicationListener)
+
+  # Which of several listeners of an event comes first: the smaller number. For the method
+  # of a bean, only its own `@Order` counts, or that of the method above.
+  defp method_order(java, class, m) do
+    signature = Java.signature(m)
+
+    Enum.find_value(Java.hierarchy(java, class), fn type ->
+      declared = Enum.find(Java.methods(java, type), &(Java.signature(&1) == signature))
+      declared && order(java, declared, Enum.take(@order, 1))
+    end)
+  end
+
+  defp class_order(java, class) do
+    types = Java.hierarchy(java, class)
+
+    ordered? =
+      Enum.any?(types, &Enum.any?(&1.attributes["interfaces"] || [], fn i -> i in @ordered end))
+
+    if ordered?,
+      do: java |> Classes.runs(class.key, "getOrder()I", :all) |> constant(),
+      else: Enum.find_value(types, &order(java, &1, @order))
+  end
+
+  defp order(java, element, annotations) do
+    annotations
+    |> Enum.flat_map(&Java.find(java, Java.annotations(element), &1))
+    |> Enum.take(1)
+    |> Enum.flat_map(&Java.values(&1, "value"))
+    |> Enum.find(&is_integer/1)
+  end
+
+  defp constant(%{attributes: %{"control_flow" => %{"nodes" => nodes}}}) do
+    with [%{"value" => %{"constant" => text}}] <- Enum.filter(nodes, &(&1["kind"] == "return")),
+         {order, ""} <- Integer.parse(text),
+         do: order,
+         else: (_ -> nil)
+  end
+
+  defp constant(_method), do: nil
 
   # The method a bridge method stands for: the only other method of the
   # class with its name and its number of parameters.
@@ -531,6 +581,7 @@ defmodule SdmapSpring.Events do
           event: event,
           method: m,
           synchronous: not Aspects.async?(java, class, m),
+          precedence: class_order(java, class),
           phase: nil,
           condition: nil,
           heuristic: false
@@ -650,6 +701,7 @@ defmodule SdmapSpring.Events do
           event: event,
           method: m,
           synchronous: not Aspects.async?(java, class, m),
+          precedence: class_order(java, class),
           phase: nil,
           condition: nil,
           heuristic: true

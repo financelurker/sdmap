@@ -455,6 +455,20 @@ defmodule SdmapWebmap.ActivityTest do
              shown.(%{"does" => "for_each", "elements" => "none"}, %{})
   end
 
+  test "a parallel stream has several elements at once, a publisher in another thread has not" do
+    flow = straight([call("l#source", 1), Map.put(call("l#each", 1), "parallel", true)])
+
+    header = fn more ->
+      steps = [chain([1, 2], [%{"node" => 2, "does" => "for_each"}], more)]
+      nodes = Activity.build(method(flow, %{"steps" => steps}), env(), 10)["nodes"]
+      Enum.find_value(nodes, &(match?(["pipeline" | _], &1) && Enum.at(&1, 2)))
+    end
+
+    item = %{"elements" => "many", "type" => "a.Item"}
+    assert header.(item) == "↻ for each Item · several at once"
+    assert header.(Map.put(item, "later", true)) == "↻ for each Item, as it arrives"
+  end
+
   test "a call of another bean among the arguments splits a chain" do
     flow =
       straight([

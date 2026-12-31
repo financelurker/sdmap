@@ -484,7 +484,8 @@ defmodule SdmapCli.Growth.Apps do
                  other.tell(x);
                }
                public void tell(int x) { events.publishEvent(new Done(x)); }
-               @TransactionalEventListener public void done(Done d) { System.out.println(d); }
+               @TransactionalEventListener @#{@spring}.core.annotation.Order(#{i})
+               public void done(Done d) { System.out.println(d); }
              }
              """},
             {"app.C#{i}",

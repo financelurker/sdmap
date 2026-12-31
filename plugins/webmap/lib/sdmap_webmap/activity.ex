@@ -3258,10 +3258,12 @@ defmodule SdmapWebmap.Activity do
     steps = Enum.map(chain["operators"], &pipeline_step(&1, raw, env, own))
     header = Pipeline.header(chain, type)
 
-    header =
-      if Enum.any?(chain["operators"], &(elem(raw, &1["node"])["parallel"] == true)),
-        do: Parallel.several(header),
-        else: header
+    # A publisher in another thread still hands on one element after the other.
+    several? =
+      not Map.get(chain, "later", false) and
+        Enum.any?(chain["operators"], &(elem(raw, &1["node"])["parallel"] == true))
+
+    header = if several?, do: Parallel.several(header), else: header
 
     {:pipeline, line, header, Pipeline.data(chain, type), steps}
   end

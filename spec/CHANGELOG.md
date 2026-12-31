@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `synchronous: false` on `listens`: the listener runs in a thread of its own. The attribute may
+  now stand next to `phase` and then says in which thread the listener runs once the phase
+  comes. A reader that took `synchronous: true` as "before sending returns" has to check that
+  the link has no `phase`.
+- `precedence` on `listens`: which of the listeners of a message in the same thread and phase
+  runs first, such as of Spring's `@Order`. It is optional.
 - `given` on the edges of a `control_flow` and in `choices`: for which constants of a caller the
   code goes that way or takes that text, and how a reader follows it
   ("What a call gives" in the data model). It is optional.

@@ -23,7 +23,7 @@ defmodule SdmapLifecycle do
   """
 
   alias SdmapLifecycle.{Code, Loose, Model, Plan, State, Table}
-  alias SdmapReach.{CalleesFirst, CallTargets, Given, Origins}
+  alias SdmapReach.{CalleesFirst, CallTargets, Concurrent, Given, Origins}
   alias SdmapSdk.{Element, Link, Parallel}
 
   @entries ~w(exposes listens handles offers)
@@ -275,7 +275,7 @@ defmodule SdmapLifecycle do
       end
 
     # What a listener writes before its sender goes on may be in a transaction of the sender.
-    own? = link.attributes["synchronous"] != true
+    own? = not Concurrent.at_once?(link)
 
     %{
       link: link,

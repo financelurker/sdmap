@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Every listener of an event says whether it runs in the thread of the sender or in its own
+  (`synchronous`), also with a `phase`, and which of several comes first (`precedence`), from
+  `@Order`, `@Priority` and a constant `getOrder()`.
 - The event of `publishEvent` is followed through a list that the code fills and what a future
   hands its callback. A listener that `ApplicationListener.forPayload` makes counts also if the
   bean method returns `ApplicationListener<?>`, and a method with `@DomainEvents` that returns

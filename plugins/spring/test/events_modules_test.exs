@@ -128,7 +128,7 @@ defmodule SdmapSpring.EventsModulesTest do
 
     # The module's listener of the base class is on the same channels.
     any = "io.sdmap.events.notify.Notifications#any(Lio/sdmap/events/order/OrderEvent;)V"
-    assert {any, {"boot", "OrderPlaced"}, %{}} in links(c, names, "listens")
+    assert {any, {"boot", "OrderPlaced"}, %{"synchronous" => false}} in links(c, names, "listens")
   end
 
   test "a module of two applications has its channels in each; listeners hear only their own" do

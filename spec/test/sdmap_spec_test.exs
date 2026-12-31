@@ -865,7 +865,10 @@ defmodule SdmapSpecTest do
       assert "synchronous" not in errors.(valid)
       assert "phase" not in errors.(valid)
       assert "condition" not in errors.(valid)
-      assert "synchronous" in errors.(%{"synchronous" => false})
+      assert "precedence" not in errors.(%{"precedence" => -5})
+      assert "synchronous" not in errors.(%{"synchronous" => false})
+      assert "synchronous" in errors.(%{"synchronous" => "no"})
+      assert "precedence" in errors.(%{"precedence" => "first"})
       assert "phase" in errors.(%{"phase" => "After Commit"})
       assert "condition" in errors.(%{"condition" => ""})
     end

@@ -22,11 +22,20 @@ defmodule SdmapJavaArchive.Conditional do
 
   A lambda that the method also uses in another way counts as run. One that a library outside
   the JDK gets may not run, unless it is known that it does
-  (`SdmapJavaArchive.Callbacks`). What a method of the source does with one is not asked
-  here: `inside?` tells which nodes call one.
+  (`SdmapJavaArchive.Callbacks`, for tasks `SdmapJavaArchive.Concurrent`). What a method of the
+  source does with one is not asked here: `inside?` tells which nodes call one.
   """
 
-  alias SdmapJavaArchive.{Callbacks, Fetched, Held, Lasting, Later, Publishers, Streams}
+  alias SdmapJavaArchive.{
+    Callbacks,
+    Concurrent,
+    Fetched,
+    Held,
+    Lasting,
+    Later,
+    Publishers,
+    Streams
+  }
 
   # What gives an object that calls the lambda when something else uses it.
   @holding ~r/^java\.util\.Comparator#|^java\.util\.stream\.Collectors#/
@@ -209,7 +218,7 @@ defmodule SdmapJavaArchive.Conditional do
       Publishers.publisher?(key) ->
         Publishers.runs(key, n, ctx.fetched[at], {ctx.held[on], on in ctx.safe})
 
-      ctx.inside?.(node) or Callbacks.runs?(key, n) ->
+      ctx.inside?.(node) or Callbacks.runs?(key, n) or Concurrent.runs?(key, n) ->
         :sure
 
       true ->

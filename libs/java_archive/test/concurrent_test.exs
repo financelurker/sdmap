@@ -35,6 +35,97 @@ defmodule SdmapJavaArchive.ConcurrentTest do
     assert marks([submit("org.lib.Form")]) == [%{}]
   end
 
+  @mono "reactor.core.publisher.Mono"
+  @schedulers "reactor.core.scheduler.Schedulers#"
+
+  # `Mono.fromRunnable(λ)`, then an operator that gets a scheduler, `doOnNext(λ)` and `last`.
+  defp chain(operator, scheduler, last) do
+    returns = ")Lreactor/core/publisher/Mono;"
+    lambda = call("o.A#lambda$0()V", %{"lambda" => true})
+
+    [
+      lambda,
+      call(@mono <> "#fromRunnable(Ljava/lang/Runnable;" <> returns, %{"from" => [at(0)]}),
+      call(@schedulers <> scheduler <> "()Lreactor/core/scheduler/Scheduler;", %{}),
+      call(@mono <> "##{operator}(Lreactor/core/scheduler/Scheduler;" <> returns, %{
+        "on" => at(1),
+        "from" => [at(2)]
+      }),
+      lambda,
+      call(@mono <> "#doOnNext(Ljava/util/function/Consumer;" <> returns, %{
+        "on" => at(3),
+        "from" => [at(4)]
+      }),
+      call(@mono <> "##{last}", %{"on" => at(5)})
+    ]
+  end
+
+  defp at(i), do: %{"node" => i}
+
+  test "a chain of Reactor runs in the thread that one of its operators names" do
+    marked = fn nodes ->
+      nodes = mark(nodes)
+      {Enum.at(nodes, 0)["runs"], Enum.at(nodes, 4)["runs"], hd(Enum.reverse(marks(nodes)))}
+    end
+
+    [subscribe, block] = ["subscribe()Lreactor/core/Disposable;", "block()Ljava/lang/Object;"]
+    beside = %{"parallel" => true}
+    waits = %{"parallel" => true, "waits_for" => [6]}
+
+    assert marked.(chain("subscribeOn", "boundedElastic", subscribe)) == {6, 6, beside}
+    assert marked.(chain("subscribeOn", "boundedElastic", block)) == {6, 6, waits}
+    # What comes before stays in the thread that subscribes.
+    assert marked.(chain("publishOn", "parallel", subscribe)) == {nil, 6, beside}
+    assert marked.(chain("subscribeOn", "immediate", subscribe)) == {nil, nil, %{}}
+    assert marked.(chain("log", "parallel", subscribe)) == {nil, nil, %{}}
+  end
+
+  test "schedulers, a publisher of the JDK and `completeAsync` start what they get" do
+    lambda = call("o.A#lambda$0()V", %{"lambda" => true})
+    starts = &(&1 |> call(%{"from" => [at(0)]}) |> then(fn n -> marks([lambda, n]) end))
+    beside = [%{}, %{"parallel" => true}]
+
+    for key <- [
+          "reactor.core.scheduler.Scheduler#schedule(Ljava/lang/Runnable;)L;",
+          "reactor.core.scheduler.Scheduler$Worker#schedule(Ljava/lang/Runnable;)L;",
+          "java.util.concurrent.SubmissionPublisher#consume(Ljava/util/function/Consumer;)L;",
+          "java.util.concurrent.CompletableFuture#completeAsync(Ljava/util/function/Supplier;)L;"
+        ],
+        do: assert(starts.(String.replace(key, ")L;", ")Lo/B;")) == beside)
+  end
+
+  test "an executor of the source that wraps its task before it starts it" do
+    runnable = "(Ljava/lang/Runnable;)V"
+    wrapped = "lambda$execute$0"
+    task = %{"parameter" => 0}
+
+    own = fn runs ->
+      nodes = [
+        call("o.Pool#" <> wrapped <> runnable, %{"lambda" => true, "from" => [task]}),
+        %{
+          "kind" => "create",
+          "class" => "java.lang.Thread",
+          "method" => "java.lang.Thread#<init>" <> runnable,
+          "from" => [at(0)]
+        },
+        call("java.lang.Thread#start()V", %{"on" => at(1)})
+      ]
+
+      methods =
+        for {name, nodes} <- [{"execute", nodes}, {wrapped, runs}],
+            do: %{name: name, descriptor: runnable, control_flow: %{"nodes" => nodes}}
+
+      class = %{name: "o.Pool", super: "java.lang.Object", interfaces: [], access: ["public"]}
+      known = read([Map.put(class, :methods, methods)])
+      lambda = call("o.A#lambda$0()V", %{"lambda" => true})
+      nodes = [lambda, call("o.Pool#execute" <> runnable, %{"from" => [at(0)]})]
+      List.last(Concurrent.mark(%{"nodes" => nodes}, known)["nodes"])["parallel"]
+    end
+
+    assert own.([call("java.lang.Runnable#run()V", %{"on" => task})])
+    refute own.([])
+  end
+
   test "a callback of a future that the method did not start stays in order" do
     accept = "java.util.concurrent.CompletableFuture#thenAccept"
     type = "(Ljava/util/function/Consumer;)Ljava/util/concurrent/CompletableFuture;"
@@ -177,6 +268,23 @@ defmodule SdmapJavaArchive.ConcurrentTest do
 
   test "a flow without nodes stays as it is" do
     assert Concurrent.mark(nil, read([])) == nil
+  end
+
+  test "marking a chain of Reactor grows with its operators" do
+    {start, [lambda, next, last]} =
+      "publishOn" |> chain("parallel", "subscribe()V") |> Enum.split(4)
+
+    count = fn n ->
+      steps =
+        for i <- 1..n,
+            step <- [lambda, %{next | "on" => at(2 * i + 1), "from" => [at(2 * i + 2)]}],
+            do: step
+
+      nodes = start ++ steps ++ [%{last | "on" => at(2 * n + 3)}]
+      SdmapTest.CallCount.total([Concurrent, MapSet, Enum], fn -> mark(nodes) end)
+    end
+
+    assert count.(200) < 2.5 * count.(100)
   end
 
   test "marking grows with the nodes" do
