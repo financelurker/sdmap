@@ -20,6 +20,8 @@ defmodule SdmapCore.OutputCache do
       cache/
         output-<id>.json   one per output, named by the output's place
                            in the configuration
+        output-<id>.state  what the output keeps for its next rendering, if it
+                           does (see `c:SdmapSdk.Output.render_after/3`)
 
   The next build with the same key checks the output directory: if it
   holds exactly these files (and the marker `.sdmap-output`) with these
@@ -31,6 +33,10 @@ defmodule SdmapCore.OutputCache do
   An entry is JSON written by SDMap; one that cannot be read or does not
   have the expected form counts as no entry. Nothing in it is ever loaded
   as code.
+
+  The state of an output is for any map, but only for the same code and options of the
+  output (`t:keys/0`, `state`). The file has this key, the SHA-256 of the state, and the
+  state.
   """
 
   alias SdmapCore.{Config, MapCache}
@@ -43,10 +49,10 @@ defmodule SdmapCore.OutputCache do
   @type file :: %{path: String.t(), size: non_neg_integer(), sha256: String.t()}
 
   @typedoc """
-  The key of an output (`all`), and its key without the snapshots of the
-  sources (`content`).
+  The key of an output (`all`), its key without the snapshots of the
+  sources (`content`), and without the map (`state`).
   """
-  @type keys :: %{all: Id.t(), content: Id.t()}
+  @type keys :: %{all: Id.t(), content: Id.t(), state: Id.t()}
 
   @doc """
   The keys of `output`. `all` is the digest of the canonical JSON of the entry
@@ -58,6 +64,8 @@ defmodule SdmapCore.OutputCache do
   @spec keys(Config.t(), Config.output(), String.t(), map(), module()) :: keys()
   def keys(config, output, map_key, head, module) do
     {snapshots, sources} = Enum.map(head["sources"], &Map.pop(&1, "snapshot")) |> Enum.unzip()
+
+    code = code(module)
 
     content =
       Id.value_id(%{
@@ -71,10 +79,14 @@ defmodule SdmapCore.OutputCache do
           }),
         "views" => views(config.views),
         "output" => %{"type" => output.type, "path" => output.path, "options" => output.options},
-        "code" => code(module)
+        "code" => code
       })
 
-    %{all: Id.value_id(%{"content" => content, "snapshots" => snapshots}), content: content}
+    state =
+      Id.value_id(%{"type" => output.type, "options" => output.options, "code" => code})
+
+    all = Id.value_id(%{"content" => content, "snapshots" => snapshots})
+    %{all: all, content: content, state: state}
   end
 
   defp views(nil), do: nil
@@ -116,9 +128,9 @@ defmodule SdmapCore.OutputCache do
   """
   @spec check(Path.t(), String.t(), keys(), Path.t()) :: :fresh | {:sources, [file()]} | :stale
   def check(cache_dir, pointer, %{content: content} = keys, dir) do
-    with {:ok, %{content: ^content} = found, files} <- read(cache_dir, pointer),
+    with {:ok, %{content: ^content, all: all}, files} <- read(cache_dir, pointer),
          true <- same_files?(dir, files) do
-      if found == keys, do: :fresh, else: {:sources, files}
+      if all == keys.all, do: :fresh, else: {:sources, files}
     else
       _ -> :stale
     end
@@ -131,9 +143,6 @@ defmodule SdmapCore.OutputCache do
   """
   @spec put(Path.t(), String.t(), keys(), [file()]) :: :ok
   def put(cache_dir, pointer, keys, files) do
-    path = entry_path(cache_dir, pointer)
-    tmp = path <> ".#{System.unique_integer([:positive])}.tmp"
-
     entry = %{
       "format" => @format,
       "key" => keys.all,
@@ -141,8 +150,35 @@ defmodule SdmapCore.OutputCache do
       "files" => for(f <- files, do: %{"path" => f.path, "size" => f.size, "sha256" => f.sha256})
     }
 
+    write(cache_dir, entry_path(cache_dir, pointer), CanonicalJson.encode!(entry))
+  end
+
+  @doc "The state that the output at `pointer` kept for the keys `keys`, `nil` if there is none."
+  @spec state(Path.t(), String.t(), keys()) :: binary() | nil
+  def state(cache_dir, pointer, %{state: key}) do
+    size = byte_size(key)
+
+    with {:ok, <<^key::binary-size(^size), sha256::binary-size(32), state::binary>>} <-
+           File.read(state_path(cache_dir, pointer)),
+         true <- :crypto.hash(:sha256, state) == sha256 do
+      state
+    else
+      _ -> nil
+    end
+  end
+
+  @doc "Keeps the state of the output at `pointer` for its next rendering, like `put/4`."
+  @spec put_state(Path.t(), String.t(), keys(), binary()) :: :ok
+  def put_state(cache_dir, pointer, keys, state) do
+    content = [keys.state, :crypto.hash(:sha256, state), state]
+    write(cache_dir, state_path(cache_dir, pointer), content)
+  end
+
+  defp write(cache_dir, path, content) do
+    tmp = path <> ".#{System.unique_integer([:positive])}.tmp"
+
     with :ok <- File.mkdir_p(cache_dir),
-         :ok <- File.write(tmp, CanonicalJson.encode!(entry)),
+         :ok <- File.write(tmp, content),
          :ok <- File.rename(tmp, path) do
       :ok
     else
@@ -161,10 +197,14 @@ defmodule SdmapCore.OutputCache do
 
   @doc "Whether `name` is the name of an entry file, for `sdmap clean`."
   @spec entry_file?(String.t()) :: boolean()
-  def entry_file?(name), do: Regex.match?(~r/\Aoutput-[0-9a-f]{64}\.json(\.\d+\.tmp)?\z/, name)
+  def entry_file?(name),
+    do: Regex.match?(~r/\Aoutput-[0-9a-f]{64}\.(json|state)(\.\d+\.tmp)?\z/, name)
 
-  defp entry_path(cache_dir, pointer),
-    do: Path.join(cache_dir, "output-#{Id.value_id(%{"output" => pointer})}.json")
+  defp entry_path(cache_dir, pointer), do: path(cache_dir, pointer, "json")
+  defp state_path(cache_dir, pointer), do: path(cache_dir, pointer, "state")
+
+  defp path(cache_dir, pointer, extension),
+    do: Path.join(cache_dir, "output-#{Id.value_id(%{"output" => pointer})}.#{extension}")
 
   defp read(cache_dir, pointer) do
     with {:ok, data} <- File.read(entry_path(cache_dir, pointer)),

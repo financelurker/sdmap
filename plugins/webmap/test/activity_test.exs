@@ -11,11 +11,23 @@ defmodule SdmapWebmap.ActivityTest do
   alias SdmapSdk.Element
   alias SdmapTest.CallCount
   alias SdmapWebmap.Activity
-  alias SdmapWebmap.Activity.Parallel
+  alias SdmapWebmap.Activity.{Kept, Parallel}
 
-  # `Activity.classes/3`, building one method after another.
-  defp classes(methods, env),
-    do: Activity.classes(methods, env, fn list, fun -> Enum.map(list, &fun.(&1, env)) end)
+  # `Activity.classes/3`, building one method after another: by file and key.
+  defp classes(methods, env, map \\ nil) do
+    map = map || fn list, fun -> Enum.map(list, &fun.(&1, env)) end
+
+    for {{file, key}, activity} <- methods |> Activity.classes(env, map) |> Kept.placed(),
+        reduce: %{} do
+      files -> Map.update(files, file, %{key => activity}, &Map.put(&1, key, activity))
+    end
+  end
+
+  # `Activity.bean/3` with the activities by their keys.
+  defp bean(methods, env, own) do
+    {kept, outside} = Activity.bean(methods, env, own)
+    {Kept.placed(kept), outside}
+  end
 
   # A bean Svc (number 10, class 1) with a helper (4) and a behaviour (5),
   # a bean Repo (11, class 2) with save() (3), a class Item (6) that is no
@@ -1263,7 +1275,7 @@ defmodule SdmapWebmap.ActivityTest do
       |> Enum.map(fn {:ok, built} -> built end)
     end
 
-    assert Activity.classes([flowing], varied, in_tasks) == classes
+    assert classes([flowing], varied, in_tasks) == classes
   end
 
   test "an abstract method that nothing in the map implements is a call like any other" do
@@ -1589,7 +1601,7 @@ defmodule SdmapWebmap.ActivityTest do
       end)
       |> Map.put(:files, %{e.ids[3] => "repofile"})
 
-    {all, _} = Activity.bean([run], e, 10)
+    {all, _} = bean([run], e, 10)
     deep_key = Activity.key(deep, e)
     lambda_key = Activity.key(lambda, e)
     assert deep_key =~ ~r/^~[0-9a-f]{12}$/
@@ -1617,8 +1629,8 @@ defmodule SdmapWebmap.ActivityTest do
              all[lambda_key]["nodes"]
 
     # The same in any order, and without a bean no helpers.
-    assert elem(Activity.bean([run, run], e, 10), 0) == all
-    assert Map.keys(elem(Activity.bean([run], e, nil), 0)) == ["5"]
+    assert elem(bean([run, run], e, 10), 0) == all
+    assert Map.keys(elem(bean([run], e, nil), 0)) == ["5"]
   end
 
   test "method references are calls of the methods they name; lambda bodies always open" do
@@ -1664,7 +1676,7 @@ defmodule SdmapWebmap.ActivityTest do
       ])
 
     run = %{e.by_key["com.x.Svc#run()V"] | attributes: %{"control_flow" => flow}}
-    {all, _} = Activity.bean([run], e, 10)
+    {all, _} = bean([run], e, 10)
     body_key = Activity.key(body, e)
     assert Map.has_key?(all, body_key)
 
@@ -1797,7 +1809,7 @@ defmodule SdmapWebmap.ActivityTest do
 
     {effects, e} = effects_of_save(45)
     {drawn, [46, {:listed, key, numbers}]} = Enum.split(effects, 6)
-    assert key == Activity.EffectSets.key(numbers)
+    assert key == Activity.EffectSets.key(numbers, e.effects.digests)
     listed = Enum.map(numbers, &Activity.effect_json(&1, e.effects.all, e.numbers))
     assert Enum.take(listed, 6) == drawn
     assert ["saved", "kafka", "channel", "out", 0 | _] = hd(listed)
@@ -1870,7 +1882,7 @@ defmodule SdmapWebmap.ActivityTest do
 
     # remote() is a helper, but a boundary: no activity of its own.
     run = %{e.by_key["com.x.Svc#run()V"] | attributes: %{"control_flow" => flow}}
-    {all, _} = Activity.bean([run], e, 10)
+    {all, _} = bean([run], e, 10)
     assert Map.keys(all) == ["5"]
 
     get = ["GET /owners", "http", "call", "out", 8, {:structure, "method:" <> remote.id}]
@@ -1951,7 +1963,7 @@ defmodule SdmapWebmap.ActivityTest do
           attributes: %{"control_flow" => flow}
       }
 
-      {all, _} = Activity.bean([run], e, 10)
+      {all, _} = bean([run], e, 10)
       [_, ["action", 1, "RepoBean.save()", 3, [], [], [nil, shown]], _] = all["5"]["nodes"]
       Enum.map(shown, &List.last/1)
     end
@@ -1998,7 +2010,7 @@ defmodule SdmapWebmap.ActivityTest do
       | attributes: %{"control_flow" => straight([call("com.x.Svc#remote()V", 1)])}
     }
 
-    {all, _} = Activity.bean([run], e, 10)
+    {all, _} = bean([run], e, 10)
     key = Activity.key(remote, e)
     assert Map.has_key?(all, key)
     # Its own effect stays on the node and in its activity.
@@ -2054,7 +2066,7 @@ defmodule SdmapWebmap.ActivityTest do
 
     flow = straight([call(find.key, 1), call(lone.key, 2)])
     run = %{e.by_key["com.x.Svc#run()V"] | attributes: %{"control_flow" => flow}}
-    {all, _} = Activity.bean([run], e, 10)
+    {all, _} = bean([run], e, 10)
 
     names = fn m ->
       for [name, "sql", "table", "in", 0 | rest] <- all[Activity.key(m, e)]["effects"],
@@ -2094,7 +2106,7 @@ defmodule SdmapWebmap.ActivityTest do
       e = Map.merge(e, %{by_id: by_id, effects: SdmapWebmap.Facts.effects(links, by_id)})
 
       {all, _} =
-        Activity.bean(
+        bean(
           [%{run | attributes: %{"control_flow" => straight([call(save.key, 1)])}}],
           e,
           10
@@ -2139,7 +2151,7 @@ defmodule SdmapWebmap.ActivityTest do
     run = %{e.by_key["com.x.Svc#run()V"] | attributes: %{"control_flow" => flow}}
 
     # Neither is built in Svc's file: both are in Repo's.
-    {all, []} = Activity.bean([run], e, 10)
+    {all, []} = bean([run], e, 10)
     assert Map.keys(all) == ["5"]
     key = Activity.key(prep, e)
 
@@ -2840,7 +2852,7 @@ defmodule SdmapWebmap.ActivityTest do
     run = %{e.by_key["com.x.Svc#run()V"] | attributes: %{"control_flow" => flow}}
 
     # The bean's file keeps its own activities; norm() is in Util's file.
-    {all, outside} = Activity.bean([run], e, 10)
+    {all, outside} = bean([run], e, 10)
     assert Map.keys(all) == ["5"]
     assert outside == [norm]
     norm_key = Activity.key(norm, e)
@@ -2976,7 +2988,7 @@ defmodule SdmapWebmap.ActivityTest do
     e =
       Map.merge(env(), %{by_id: by_id, by_key: Map.new(methods, &{&1.key, &1}), effects: effects})
 
-    {all, _} = Activity.bean([invoice], e, 10)
+    {all, _} = bean([invoice], e, 10)
     shown = inspect(all, limit: :infinity)
     assert shown =~ "invoice.pdf"
     refute shown =~ "orders.csv"

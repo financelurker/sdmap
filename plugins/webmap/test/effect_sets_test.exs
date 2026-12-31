@@ -10,7 +10,12 @@ defmodule SdmapWebmap.Activity.EffectSetsTest do
   alias SdmapTest.CallCount
   alias SdmapWebmap.Activity.EffectSets
 
-  defp by_key(sets), do: Map.new(sets, &{EffectSets.key(&1), &1})
+  # The effects by their places, which the lower half of a number has.
+  @digests List.to_tuple(for i <- 0..999, do: Integer.to_string(i))
+
+  defp by_key(sets), do: Map.new(sets, &{key(&1), &1})
+
+  defp key(set), do: set |> Enum.map(&(&1 * 0x10000)) |> EffectSets.key(@digests)
 
   # Each list again, from its difference to the one before it.
   defp whole(differences) do

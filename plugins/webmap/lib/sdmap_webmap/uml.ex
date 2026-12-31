@@ -58,7 +58,7 @@ defmodule SdmapWebmap.Uml do
   alias SdmapUml.{Frames, Layout}
   alias SdmapUml.Layout.{Box, Line, Path}
   alias SdmapWebmap.{Activity, Numbers, Structures}
-  alias SdmapWebmap.Activity.{EffectSets, Shared}
+  alias SdmapWebmap.Activity.{EffectSets, Kept, Known, Shared}
 
   # The steps of preparing the files, for the progress of the output;
   # making the files then reports one per file.
@@ -70,13 +70,41 @@ defmodule SdmapWebmap.Uml do
 
   @doc "The files of the UML view, as `{path, iodata}` pairs."
   @spec files(SdmapSdk.Output.Input.t()) :: [{String.t(), iodata()}]
-  def files(input) do
+  def files(input),
+    do: input |> made(nil, fn _records, _last, _digests -> fn -> nil end end) |> elem(0)
+
+  @doc """
+  The files of the UML view, and what to keep for the next rendering of a map, which takes
+  from it what is still the same: `last` is what the last rendering gave, or `nil`.
+  """
+  @spec files_after(SdmapSdk.Output.Input.t(), binary() | nil) ::
+          {[{String.t(), iodata()}], binary()}
+  def files_after(input, last) do
+    # This process holds `last` and its text, which is several times as long. Without room
+    # for them, the few binaries that it makes each lead to a garbage collection that
+    # frees nothing.
+    room = Process.flag(:min_bin_vheap_size, byte_size(last || ""))
+
+    try do
+      made(input, last, fn records, last, digests ->
+        text = records |> Kept.state(last, digests) |> Kept.encode()
+        beside(input.shared, fn -> Kept.packed(text) end)
+      end)
+    after
+      Process.flag(:min_bin_vheap_size, room)
+    end
+  end
+
+  defp made(input, last, keep) do
     {elements, links, shadows} =
       SdmapUml.View.project_with_shadows(input.elements, input.links, augmented(input))
 
     targets = input.call_targets || CallTargets.find(input.elements, input.links)
 
-    view_files(%{input | elements: elements, links: links}, %{
+    # Unpacked and packed while others work: neither needs anything of them.
+    last = beside(input.shared, fn -> Kept.unpacked(last) end)
+
+    view_files(%{input | elements: elements, links: links}, {last, keep}, %{
       shadows: shadows,
       similar: similar(input.inferences),
       full: {input.elements, input.links, targets}
@@ -149,7 +177,7 @@ defmodule SdmapWebmap.Uml do
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
-  defp view_files(input, others) do
+  defp view_files(input, {last, keep}, others) do
     {full_elements, full_links, targets} = others.full
     step = &input.progress.(&1, @steps, "steps")
     step.(0)
@@ -295,9 +323,11 @@ defmodule SdmapWebmap.Uml do
     # Nor is what led to the context needed any more.
     :erlang.garbage_collect()
 
-    {flows, classes, across, effects} =
-      Shared.keeping(&flows(boxes, ctx, beans, full_links, input.shared, &1))
+    {flows, classes, across, effects, kept} =
+      Shared.keeping(&flows(boxes, ctx, beans, full_links, {input.shared, last}, &1))
 
+    {records, last, digests} = kept
+    state = keep.(records, last, digests)
     with_activities = for {file, _} <- classes, into: MapSet.new(), do: file
 
     ctx = %{
@@ -370,7 +400,7 @@ defmodule SdmapWebmap.Uml do
     lists = file_list(hashes, parts)
     # What only led to the files is no longer needed.
     :erlang.garbage_collect()
-    with_data(data, input.shared, &make_files(lists, &1, input.progress))
+    {with_data(data, input.shared, &make_files(lists, &1, input.progress)), state.()}
   end
 
   # Each file as its path and what `content/2` makes it from, with what only
@@ -658,6 +688,8 @@ defmodule SdmapWebmap.Uml do
   # possible, when it runs if the sender does not wait, the place of the list of its
   # effects].
   defp effects_file(files, env) do
+    digests = env.effects.digests
+
     behind =
       for {id, receivers} <- env.effects.behind,
           n = env.numbers[id],
@@ -677,13 +709,15 @@ defmodule SdmapWebmap.Uml do
           into: %{},
           do: list
 
-    of_methods = for {_id, [_ | _] = set} <- methods, into: %{}, do: {EffectSets.key(set), set}
+    of_methods =
+      for {_id, [_ | _] = set} <- methods, into: %{}, do: {EffectSets.key(set, digests), set}
+
     [effects, keys, sets] = listed |> Map.merge(of_methods) |> lists(env)
     set = keys |> Enum.with_index() |> Map.new()
 
     methods =
       Map.new(methods, fn {id, effects} ->
-        {id, {label(id, env), set[EffectSets.key(effects)]}}
+        {id, {label(id, env), set[EffectSets.key(effects, digests)]}}
       end)
 
     behind = Map.new(behind, fn {n, of} -> {n, Enum.map(of, &received(&1, methods))} end)
@@ -733,7 +767,7 @@ defmodule SdmapWebmap.Uml do
   # methods that are no behaviours but that code outside the bean calls.
   # Beans without any are left out. And the activities of the methods of
   # classes that are no beans that they reach, by the file of each class.
-  defp flows(boxes, ctx, beans, full_links, shared?, kept) do
+  defp flows(boxes, ctx, beans, full_links, {shared?, last}, kept) do
     behaviours =
       for {%Box{behaviours: %{items: items}}, _} <- boxes,
           item <- items,
@@ -751,7 +785,6 @@ defmodule SdmapWebmap.Uml do
       |> Map.new(&{&1.key, &1})
 
     env = %{
-      kept: kept,
       by_key: by_key,
       by_id: ctx.by_id,
       fields: Activity.fields(by_key),
@@ -788,26 +821,19 @@ defmodule SdmapWebmap.Uml do
         {box.id, items, extra, own}
       end
 
-    # The activities of the beans, then those of the classes they reach.
-    with_data(env, shared?, fn map ->
-      found =
-        with_activities
-        |> Parallel.map_with(map, fn {id, items, extra, own}, env ->
-          {activities, outside} = activities(items, extra, own, env)
-          {id, Map.new(activities, &{elem(&1, 0), written(elem(&1, 1), env.kept)}), outside}
-        end)
-        |> Enum.reject(fn {_id, activities, _outside} -> activities == %{} end)
+    tables = Known.tables(env)
+    last = last.() |> Kept.decode() |> Kept.ready(tables)
+    asking = %{tables: tables, kept: kept}
 
-      outside =
-        found
-        |> Enum.flat_map(&elem(&1, 2))
-        |> Enum.concat(own_flows(env))
-        |> Enum.uniq_by(& &1.id)
-        |> Enum.sort_by(& &1.id)
+    with_data(asking, shared?, fn map ->
+      {found, classes} = kept(with_activities, own_flows(env), asking, last, map)
+      records = Enum.concat([classes | Enum.map(found, &elem(&1, 1))])
+      found = for {id, kept} <- found, placed = Kept.placed(kept), placed != %{}, do: {id, placed}
 
-      classes = Activity.classes(outside, env, class_mapper(map))
-
-      found = Enum.map(found, fn {id, activities, _} -> {id, activities} end)
+      classes =
+        for {{file, key}, activity} <- Kept.placed(classes), reduce: %{} do
+          files -> Map.update(files, file, %{key => activity}, &Map.put(&1, key, activity))
+        end
 
       provided =
         for {id, file} <- provided_files(ctx),
@@ -815,13 +841,46 @@ defmodule SdmapWebmap.Uml do
               {file,
                %{
                  Integer.to_string(ctx.numbers[id]) =>
-                   written(Activity.provided(id, env), env.kept)
+                   Shared.written(Activity.provided(id, asking), kept)
                }}
 
       classes = Enum.sort(Enum.to_list(classes) ++ provided)
       effects = effects_file(found ++ classes, env)
-      {found, classes, across(env), effects}
+      {found, classes, across(env), effects, {records, last, tables.digests}}
     end)
+  end
+
+  # The activities of the beans, by box, then those of the classes that they and `flows`
+  # reach: each made, or taken from `last` if it would be the same.
+  defp kept(beans, flows, asking, last, map) do
+    valid = Kept.valid(last, map)
+    of_beans = Enum.group_by(valid, fn {{_id, own, in_class?}, _} -> {own, in_class?} end)
+
+    found =
+      for {id, items, extra, own} <- beans do
+        {id, items, extra, own, Map.new(Map.get(of_beans, {own, false}, []))}
+      end
+      |> Parallel.map_with(map, fn {id, items, extra, own, valid}, env ->
+        {id, activities(items, extra, own, Map.put(env, :valid, valid))}
+      end)
+
+    classes =
+      found
+      |> Enum.flat_map(fn {_id, {_kept, outside}} -> outside end)
+      |> Enum.concat(flows)
+      |> Enum.uniq_by(& &1.id)
+      |> Enum.sort_by(& &1.id)
+      |> Activity.classes(asking, &classes(&1, &2, valid, map))
+
+    {for({id, {kept, _}} <- found, do: {id, Kept.completed(kept, last)}),
+     Kept.completed(classes, last)}
+  end
+
+  # Each process gets of `valid` only what it needs.
+  defp classes(methods, fun, valid, map) do
+    methods
+    |> Enum.map(&{&1, Map.take(valid, [{&1.id, nil, true}])})
+    |> Parallel.map_with(map, fn {m, valid}, env -> fun.(m, Map.put(env, :valid, valid)) end)
   end
 
   # The contracts of calls and messages that the map shows, by id: each
@@ -844,22 +903,6 @@ defmodule SdmapWebmap.Uml do
       {id, [n, offers]}
     end
   end
-
-  # Builds the methods of classes for `Activity.classes/3` (see `flows/5`).
-  defp class_mapper(map) do
-    fn methods, fun -> Parallel.map_with(methods, map, &written(fun.(&1, &2), &2.kept)) end
-  end
-
-  # An activity as it goes into its file (see `Shared.written/2`); or those of
-  # what `Activity.classes/3` builds for a method. Written where it is built, it
-  # is not copied between processes, and takes a fraction of the memory until
-  # all are there.
-  defp written(%{} = activity, kept), do: Shared.written(activity, kept)
-
-  defp written({placed, reached}, kept),
-    do: {for({place, activity} <- placed, do: {place, written(activity, kept)}), reached}
-
-  defp written(nil, _kept), do: nil
 
   # The methods with a control flow of the classes that no bean
   # represents, other than synthetic ones (a lambda's body opens from the
@@ -968,7 +1011,7 @@ defmodule SdmapWebmap.Uml do
 
   defp activities(items, extra, own, env) do
     items
-    |> Enum.flat_map(&shown_methods(&1, env))
+    |> Enum.flat_map(&shown_methods(&1, env.tables))
     |> Enum.concat(extra)
     |> Enum.uniq_by(& &1.id)
     |> Enum.sort_by(& &1.id)

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The cache keeps what an output with `render_after/3` gives for its next rendering, in
+  `output-<id>.state`. An output that fails with it is rendered without.
 - `impact/4`, `path/5` and `chain/4` say of each effect when it happens (`later`): in another
   thread that the code starts and does not wait for, in a phase of a transaction, or both.
   What lies behind it has that too, across contracts, and so has each entry that sets

@@ -40,6 +40,30 @@ defmodule SdmapCore.OutputCacheTest do
     end
   end
 
+  # An output that keeps the names of its elements, and tells the test what it gets.
+  defmodule Keeping do
+    @moduledoc false
+    @behaviour SdmapSdk.Output
+    alias SdmapCore.Test.Output
+
+    @impl true
+    def type, do: "keeping"
+    @impl true
+    defdelegate sdk_version, to: Output
+    @impl true
+    defdelegate validate_options(options), to: Output
+    @impl true
+    defdelegate render(input, options), to: Output
+
+    @impl true
+    def render_after(input, options, state) do
+      send(:keeping_test, {:state, state})
+      if options["fails"] && state, do: raise("cannot read it")
+      {:ok, files} = render(input, options)
+      {:ok, files, inspect(Enum.map(input.elements, & &1.name))}
+    end
+  end
+
   defp acquired(dir, overrides \\ %{}) do
     path = write_config(dir, overrides)
     {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
@@ -177,6 +201,44 @@ defmodule SdmapCore.OutputCacheTest do
     {:ok, _} = SdmapCore.acquire(path, plugins, now: fn -> ~U[2026-12-14 10:00:00Z] end)
     {:ok, _} = SdmapCore.build(path, plugins)
     assert File.read!(elements) == content
+  end
+
+  test "an output gets what it kept, for another map too, but not for other options",
+       %{tmp_dir: dir} do
+    Process.register(self(), :keeping_test)
+    plugins = [Keeping | plugins()]
+    out = Path.join(dir, "out/one")
+
+    build = fn items, options, opts ->
+      source = %{"id" => "a", "type" => "fake", "mode" => "refreshed"}
+      sources = [Map.put(source, "options", %{"items" => Map.new(items, &{&1, ""})})]
+      output = %{"type" => "keeping", "path" => "out/one", "options" => options}
+      path = write_config(dir, %{"sources" => sources, "outputs" => [output]})
+      {:ok, _} = SdmapCore.acquire(path, plugins, now: now())
+      assert {:ok, %{outputs: [^out]}} = SdmapCore.build(path, plugins, opts)
+      assert_received {:state, state}
+      {state, tree(out)}
+    end
+
+    assert {nil, first} = build.(["p.Q"], %{}, [])
+    File.write!(Path.join(out, "stray.txt"), "x")
+    assert {"[" <> _ = names, ^first} = build.(["p.Q"], %{}, [])
+    assert {^names, changed} = build.(["p.Q", "p.R"], %{}, [])
+    assert changed != first
+
+    # Without the cache, nothing of it is read.
+    assert {nil, ^changed} = build.(["p.Q", "p.R"], %{}, cache: false)
+    # Another state is not that of the last build.
+    [file] = Path.wildcard(Path.join(dir, "sdmap/cache/output-*.state"))
+    File.write!(file, File.read!(file) <> "x")
+    File.write!(Path.join(out, "stray.txt"), "x")
+    assert {nil, ^changed} = build.(["p.Q", "p.R"], %{}, [])
+
+    # One that fails with its state is asked again without.
+    assert {nil, _} = build.(["p.Q", "p.R"], %{"fails" => true}, [])
+    File.write!(Path.join(out, "stray.txt"), "x")
+    assert {_state, ^changed} = build.(["p.Q", "p.R"], %{"fails" => true}, [])
+    assert_received {:state, nil}
   end
 
   test "a broken entry counts as none, and clean removes the entries", %{tmp_dir: dir} do

@@ -49,7 +49,27 @@ defmodule SdmapSdk.Output do
               read :: (path :: String.t() -> {:ok, binary()} | :error)
             ) :: {:ok, [{path :: String.t(), iodata()}]} | :render
 
-  @optional_callbacks update_sources: 3
+  @doc """
+  Renders the map like `c:render/2`, and may take from `state` what is still the same.
+
+  `state` is what the last rendering returned with its files, kept by SDMap in its cache:
+  a binary that only the output itself knows how to read, or `nil` if there is none. It is of
+  the same code and `options`, but may be of any earlier map. The files MUST be the same as
+  those of `c:render/2`, whatever `state` is; so an output keeps in it what it has read of
+  the map for each part that it takes again.
+
+  Optional. SDMap calls it instead of `c:render/2` where it keeps a cache. If it fails with a
+  `state`, SDMap calls it again without.
+  """
+  @callback render_after(
+              SdmapSdk.Output.Input.t(),
+              options :: map(),
+              state :: binary() | nil
+            ) ::
+              {:ok, [{path :: String.t(), iodata()}], state :: binary()}
+              | {:error, SdmapSdk.Diagnostic.t()}
+
+  @optional_callbacks update_sources: 3, render_after: 3
 
   defmodule Input do
     @moduledoc """
