@@ -31,6 +31,16 @@ defmodule SdmapLifecycle.GrowthTest do
     grows(fn n -> %{main: Enum.flat_map(1..n, fn _ -> @steps end)} end, [50, 100])
   end
 
+  test "the work grows with the answers with an error, in the code and in what it calls" do
+    grows(
+      fn n ->
+        steps = [{:hidden, [:fail], []}, {:hidden, [{:call, :no, :a}], []}, {:save, :a}]
+        %{main: [{:find, :a} | Enum.flat_map(1..n, fn _ -> steps end)], no: [:fail]}
+      end,
+      [50, 100]
+    )
+  end
+
   test "the work grows with a chain of calls" do
     grows(
       fn n ->

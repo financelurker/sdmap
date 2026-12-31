@@ -396,6 +396,23 @@ has two fields. Java's `Optional.orElseThrow` and `Optional.get` have them:
 
 SDMap sets these for Java.
 
+##### Answers with an error
+
+A handler of a request can answer with an error without an exception, by an HTTP
+status of 400 or above. `outcome: "error"` marks where the code shows that:
+
+- a `call` that sets the status, such as `response.sendError(503)` or
+  `response.setStatus(404)`. The code goes on after it. A call after which the
+  code or its framework may set a status below 400, or one that is not known, has
+  no mark. So `setStatus` has none in a method that is no handler itself,
+- a `return` of an answer that is one, such as
+  `return ResponseEntity.notFound().build()`. For whoever calls that function in the
+  code, it is a value like any other: only what the handler returns is the answer.
+
+A status that the code does not show, such as one from a variable with different
+values, has no mark. SDMap sets it for servlets, Spring's `ResponseEntity` and the
+`Response` of JAX-RS.
+
 ##### Calls that aspects end otherwise
 
 Code that `intercepts` a function can change how a call of it ends: advice
@@ -2613,7 +2630,9 @@ request.
 ```
 
 An access or change with `runs: "possible"` may happen or not when the
-entry gets to its end. Where one thing is the cause, `reason` names it, and
+entry gets to its end. An entry that answers with an error
+(see [Answers with an error](#answers-with-an-error)) does not count as one
+that gets there. Where one thing is the cause, `reason` names it, and
 `at` the `function` and `line`:
 
 | `reason` | Cause |
@@ -2626,14 +2645,15 @@ entry gets to its end. Where one thing is the cause, `reason` names it, and
 | `object` | the map does not tell which object or record the code means |
 | `outside` | code outside the map gets the object, and may change it |
 | `recursion` | the function calls itself, by itself or through others |
-| `rejected` | an exception always follows, so an entry that gets to its end did not write this |
+| `rejected` | an exception or an error answer always follows, so an entry that ends without one did not write this |
 | `size` | the function is too large to follow, or touches too much |
 | `transaction` | the code writes in a transaction that only reads or that the code may roll back (`persists`, see [Links](#links)), so what it writes may not be stored |
 | `unsaved` | the code sets the value on the object, and nothing in the map saves it |
 
-An access with `stays` is a write after which the entry may end with an
-exception, at the `function` and `line` that `stays` names, and what it wrote
-stays then, for all that the map tells: the exception leaves no function round
+An access with `stays` is a write of an entry that may end with an exception or
+answer with an error, at the `function` and `line` that `stays` names, and what it
+wrote stays then, for all that the map tells. An error answer undoes nothing, also in
+a transaction. An exception only counts where it leaves no function round
 which a transaction (an aspect with the concern `transaction`) runs, and none
 that catches exceptions and calls something, such as a rollback, before it
 throws on. In code whose exceptions are caught, the map does not tell which comes

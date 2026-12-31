@@ -423,7 +423,7 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   can get to its end, with the entries that store it and what those need in
   turn, up to 20 needs and 5 entries for each. A line says `(possible: …)`
   with the reason where it may not happen although the entry gets to its
-  end, `(stays even if an exception follows, …)` of a write that no
+  end, `(stays even if an error follows, …)` of a write that no
   transaction undoes, and `no save of
   this value was found` where code sets a value that nothing stores. In
   JSON: `lifecycle`.

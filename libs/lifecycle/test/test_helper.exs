@@ -37,6 +37,7 @@ defmodule SdmapLifecycle.TestMap do
       at first and then has what the calls of `functions` give
     * `{:return, :null}`, `{:return, function}`: what that gave
     * `{:loop, steps}`: any number of times
+    * `:fail`: a call that answers with an error, `:refuse`: a return of such an answer
   """
 
   alias SdmapLifecycle
@@ -307,6 +308,13 @@ defmodule SdmapLifecycle.TestMap do
   end
 
   defp step(:throw, flow, vars), do: {%{node(flow, "throw") | open: []}, vars}
+
+  defp step(:refuse, flow, vars),
+    do: {%{node(flow, "return", %{"outcome" => "error"}) | open: []}, vars}
+
+  defp step(:fail, flow, vars),
+    do: {node(flow, "call", %{"method" => "lib.Answer#fail()", "outcome" => "error"}), vars}
+
   defp step(:return, flow, vars), do: {%{node(flow, "return") | open: []}, vars}
 
   defp step({:if, v, how, statuses, yes, no}, flow, vars) do

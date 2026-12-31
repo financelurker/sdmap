@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `control_flow` marks where code answers a request with an error: `sendError` and
+  `setStatus` of a servlet, and a returned `ResponseEntity` or JAX-RS `Response`.
 - An application and the JARs that only it bundles are analyzed as one, so that nothing
   depends on which class is in which JAR: lambdas, reflection, copied
   fields, references and the order of calls. A JAR that has a class that the application

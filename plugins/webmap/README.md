@@ -459,6 +459,10 @@ follows these rules:
   small margin (`LOD.T.shape.limit`). A circle or curve that large cannot
   be cut and is left out. A cut shape has the class `clipped`; a cut rect
   keeps its whole rect in `data-rect`, so tests still see where it is.
+- The gate does not paint (`display="none"`) what lies beside the drawn
+  area, such as the ports of a component far away. The browser makes one
+  picture of all that is painted: it was half a million pixels wide, and
+  Chromium at times never came to an end with its tiles.
 - The gate keeps dashes where they were: it moves the cut edges of a rect
   by whole dash periods and starts the dashes of a cut line where they
   stood.

@@ -55,7 +55,11 @@ defmodule SdmapLifecycle do
     from = entries |> Enum.map(& &1.from) |> Enum.concat(saving(links, by_id)) |> Enum.uniq()
 
     if from != [] do
-      model = Model.new(elements, links, targets, by_id, shared?)
+      model =
+        elements
+        |> Model.new(links, targets, by_id, shared?)
+        |> Model.answering(Enum.map(entries, & &1.from))
+
       {MapSet.new(entries, &Link.sort_key/1), base(from, model, shared?), model}
     end
   end
@@ -252,20 +256,23 @@ defmodule SdmapLifecycle do
   # What an entry does, by dataset: its accesses, and by field how it changes
   # the values, which it needs, and what is not known more closely.
   defp entry(link, result, loose, model) do
-    {state, kept} =
+    {state, failed, kept} =
       case result do
-        %{state: state, kept: kept} ->
-          {state && finished(state, model), kept}
+        %{answers: {state, failed}, kept: kept} ->
+          {state && finished(state, model), failed && finished(failed, model), kept}
 
         {:open, why} ->
-          {Code.loosely(%State{}, Loose.forget(loose, model), why, :entry, model), %{}}
+          {Code.loosely(%State{}, Loose.forget(loose, model), why, :entry, model), nil, %{}}
       end
+
+    # What a listener writes before its sender goes on may be in a transaction of the sender.
+    own? = link.attributes["synchronous"] != true
 
     %{
       link: link,
-      # What a listener writes before its sender goes on may be in a transaction of the sender.
-      accesses: accesses(state, kept, link.attributes["synchronous"] != true),
-      fields: state |> fields(model) |> maybe_lost(loose || %Loose{}),
+      accesses: accesses(state, kept, own?) ++ failed_accesses(failed, own?),
+      fields:
+        (fields(state, model) ++ failed_fields(failed, model)) |> maybe_lost(loose || %Loose{}),
       needs: needs(state, model)
     }
   end
@@ -326,6 +333,28 @@ defmodule SdmapLifecycle do
       for {{of, kinds}, {place, stays?, _saved}} <- kept,
           dataset = if(is_tuple(of), do: elem(of, 1), else: of),
           do: {dataset, kinds, {:kept, if(kinds != ["read"], do: place), stays? and own?}}
+  end
+
+  # What a way does that answers with an error: no exception undoes it.
+  defp failed_accesses(nil, _own?), do: []
+
+  defp failed_accesses(state, own?) do
+    for {{dataset, kinds}, _} <- state.accesses,
+        do:
+          {dataset, kinds,
+           {:kept, if(kinds != ["read"], do: state.failed),
+            own? and not is_map_key(state.unstored, dataset)}}
+  end
+
+  defp failed_fields(state, model) do
+    why = state && {:possible, {"rejected", state.failed}}
+
+    for {dataset, column, found} <- fields(state, model), elem(found, 0) != :need do
+      case found do
+        {:change, from, to, :sure} -> {dataset, column, {:change, from, to, why}}
+        _ -> {dataset, column, found}
+      end
+    end
   end
 
   # ---- The fields ----

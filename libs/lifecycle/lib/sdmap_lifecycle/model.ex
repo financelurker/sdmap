@@ -39,7 +39,7 @@ defmodule SdmapLifecycle.Model do
     :reading,
     :targets
   ]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [answering: MapSet.new()]
 
   @typedoc "A field: the class that declares it, and its name."
   @type field :: {String.t(), String.t()}
@@ -137,6 +137,23 @@ defmodule SdmapLifecycle.Model do
       reading: SdmapReach.unstored(Map.get(of, "calls", [])),
       targets: targets
     }
+  end
+
+  @doc """
+  The model with the functions that answer those outside the map (`answering`): of the
+  `entries` those that no code of the map calls, for which what they return is a value.
+  """
+  @spec answering(t(), [String.t()]) :: t()
+  def answering(model, entries) do
+    called =
+      for {_id, steps} <- model.steps, step <- steps, into: MapSet.new() do
+        case step do
+          {:outer, id, _gate} -> id
+          id -> id
+        end
+      end
+
+    %{model | answering: MapSet.difference(MapSet.new(entries), called)}
   end
 
   # What a call of a method shared by several interfaces does through one of

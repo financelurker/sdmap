@@ -560,6 +560,7 @@
   // Sets the text of an element, unless it has it already. Text replaces
   // the element's children, so it is set before any child (a title).
   function setText(node, text) {
+    if (node.__place) D.lettered(node, String(text).length);
     if (node.__text === text) return;
     node.__text = text;
     if (node.tagName !== "text" || !LAMBDA_CHIP.test(text)) { node.textContent = text; return; }

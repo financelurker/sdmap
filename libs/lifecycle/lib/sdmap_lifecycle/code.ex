@@ -81,7 +81,15 @@ defmodule SdmapLifecycle.Code do
           {state, if(returned == :unknown, do: last, else: returned)}
       end
 
-    result = %{state: state, value: value, rejects?: false, kept: %{}}
+    result = %{
+      state: state,
+      value: value,
+      rejects?: false,
+      kept: %{},
+      failed: nil,
+      answers: {state, nil}
+    }
+
     {beside(result, %{plan: plan, loose: loose, model: model}), %{}}
   end
 
@@ -108,6 +116,8 @@ defmodule SdmapLifecycle.Code do
       into: %{0 => [%State{}]},
       values: %{},
       returns: [],
+      failing: %{},
+      failed: [],
       rejected: [],
       kept: %{},
       saves: %{},
@@ -117,15 +127,26 @@ defmodule SdmapLifecycle.Code do
     walk =
       if Enum.any?(accesses, &(&1.nodes == [])), do: %{walk | wide: {"calls", nil}}, else: walk
 
-    walk =
-      Enum.reduce_while(plan.order, walk, fn i, walk ->
-        case walk.wide do
-          nil -> {:cont, visit(i, walk, ctx)}
-          _ -> {:halt, walk}
-        end
-      end)
-
+    walk = walk |> ways(ctx) |> failed_ways(ctx)
     {done(walk, ctx), if(walk.wide, do: %{}, else: walk.saves)}
+  end
+
+  defp ways(walk, ctx) do
+    Enum.reduce_while(ctx.plan.order, walk, fn i, walk ->
+      case walk.wide do
+        nil -> {:cont, visit(i, walk, ctx)}
+        _ -> {:halt, walk}
+      end
+    end)
+  end
+
+  # The code that runs on after an error answer, once more and apart from the
+  # ways without one: only these tell what surely runs.
+  defp failed_ways(%{failing: failing} = walk, _ctx) when failing == %{}, do: walk
+
+  defp failed_ways(walk, ctx) do
+    failed = ways(%{walk | into: walk.failing, failing: nil, returns: []}, ctx)
+    %{failed | returns: walk.returns, failed: failed.returns}
   end
 
   # What each block does, all found at once.
@@ -147,11 +168,29 @@ defmodule SdmapLifecycle.Code do
   defp done(%{wide: {reason, line}}, ctx), do: {:open, {reason, {ctx.plan.id, line}}}
 
   defp done(walk, ctx) do
-    state = State.join(for({_, state, _} <- walk.returns, do: state), :return, ctx.model)
+    states = for {_, state, _} <- walk.returns, do: state
+    {refused, ended} = Enum.split_with(states, & &1.failed)
+
+    [state, ended, refused, failed] =
+      for s <- [states, ended, refused, for({_, s, _} <- walk.failed, do: s)],
+          do: State.join(s, :return, ctx.model)
+
     value = returned(walk.returns, state, ctx)
-    state = state && limited(state, Enum.reverse(walk.rejected))
+    [state, ended] = for s <- [state, ended], do: s && limited(s, Enum.reverse(walk.rejected))
+    answers = {ended, State.join(for(s <- [refused, failed], s, do: s), :return, ctx.model)}
     kept = left(walk.kept, ctx)
-    beside(%{state: state, value: value, rejects?: walk.rejected != [], kept: kept}, ctx)
+
+    beside(
+      %{
+        state: state,
+        value: value,
+        rejects?: walk.rejected != [],
+        kept: kept,
+        failed: failed,
+        answers: answers
+      },
+      ctx
+    )
   end
 
   defp left(kept, _ctx) when kept == %{}, do: kept
@@ -187,8 +226,16 @@ defmodule SdmapLifecycle.Code do
         {:open, why}
 
       true ->
-        state = Enum.reduce(loose, result.state, &loosely(&2, &1, why, :beside, ctx.model))
-        %{result | state: state, rejects?: result.rejects? or Enum.any?(loose, & &1.rejects?)}
+        all = fn s -> s && Enum.reduce(loose, s, &loosely(&2, &1, why, :beside, ctx.model)) end
+        {ended, refused} = result.answers
+
+        %{
+          result
+          | state: all.(result.state),
+            failed: all.(result.failed),
+            answers: {all.(ended), all.(refused)},
+            rejects?: result.rejects? or Enum.any?(loose, & &1.rejects?)
+        }
     end
   end
 
@@ -345,8 +392,10 @@ defmodule SdmapLifecycle.Code do
   defp step(%{"kind" => "throw"} = node, _i, state, walk, ctx),
     do: reject(walk, state, place(node, ctx))
 
-  defp step(%{"kind" => "return"} = node, i, state, walk, ctx),
-    do: %{walk | returns: [{i, state, read(node["value"], state, walk, ctx)} | walk.returns]}
+  defp step(%{"kind" => "return"} = node, i, state, walk, ctx) do
+    state = if node["outcome"] == "error", do: %{state | failed: place(node, ctx)}, else: state
+    %{walk | returns: [{i, state, read(node["value"], state, walk, ctx)} | walk.returns]}
+  end
 
   defp step(node, i, state, walk, ctx) do
     {state, value, walk} = act(node, i, state, walk, ctx)
@@ -355,12 +404,29 @@ defmodule SdmapLifecycle.Code do
     walk = %{walk | values: Map.put(walk.values, i, value)}
     {state, walk} = passed(state, node["throws_if"], place(node, ctx), walk, ctx)
 
+    {state, walk} = answered(state, node, i, walk, ctx)
+
     for edge <- if(state, do: Map.get(ctx.plan.ways, i, []), else: []),
         now = state |> asked(edge["when"], walk, ctx) |> without(ctx.empty[edge] || [], ctx),
         reduce: walk do
       walk -> onward(walk, [edge], now)
     end
   end
+
+  # After an error answer, by the code itself, the code goes on apart.
+  defp answered(%State{} = state, %{"outcome" => "error"} = node, i, %{failing: %{}} = walk, ctx),
+    do: {nil, failing(walk, i, %{state | failed: place(node, ctx)}, ctx)}
+
+  defp answered(state, _node, _i, walk, _ctx), do: {state, walk}
+
+  # What a called function answers with an error, and goes on.
+  defp failing(%{failing: %{}} = walk, i, %State{} = state, ctx) do
+    for %{"to" => to} <- Map.get(ctx.plan.ways, i, []), reduce: walk do
+      walk -> %{walk | failing: Map.update(walk.failing, to, [state], &[state | &1])}
+    end
+  end
+
+  defp failing(walk, _i, _state, _ctx), do: walk
 
   defp named(%State{} = state, {:found, row, _}, node) when not is_map_key(node, "same_as"),
     do: State.name(state, row)
@@ -776,7 +842,7 @@ defmodule SdmapLifecycle.Code do
 
     walk =
       cond do
-        result.state == nil -> reject(walk, before, place)
+        result.state == nil and result.failed == nil -> reject(walk, before, place)
         result.rejects? -> rejected(walk, before, place)
         true -> walk
       end
@@ -791,6 +857,14 @@ defmodule SdmapLifecycle.Code do
     }
 
     walk = kept(walk, kept_here(result.kept, into, ctx.model))
+
+    failed =
+      with %State{} = after_ <- result.failed,
+           into = %{into | rows: rows(after_, given, i)},
+           %State{} = state <- combined(before, after_, into, ctx.model),
+           do: %{state | failed: after_.failed}
+
+    walk = failing(walk, i, failed, ctx)
 
     cond do
       result.state == nil ->

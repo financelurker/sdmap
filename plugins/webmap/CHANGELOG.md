@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A web map no longer stops at times in Chromium when one jumps to another element. What
+  lies far beside the screen is not painted any more: it made the picture that the browser
+  moves up to half a million pixels wide.
 - One sees at every zoom level where the selection is: where it is too small to be drawn,
   the smallest box drawn around it has a dashed blue frame, and the lines of its links
   begin there. A link to an element too small to be drawn ends at the box around that.
@@ -360,6 +363,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An answer with an error (`sendError`, `ResponseEntity.notFound()`) counts as an error:
+  a dataset says what surely happens without one, and what stays although one follows.
 - What the analyzer is not sure of says "(possible)", no longer "(heuristic)", in the lists
   as in the diagrams.
 - The web map is written with less memory and a little faster: each process gets less data,

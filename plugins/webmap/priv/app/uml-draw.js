@@ -71,6 +71,11 @@
     // env.limit times as wide or high as the drawn area to that area, and
     // leaves out a circle or curve that large, which cannot be cut.
     //
+    // A shape beside the drawn area is not painted. The browser makes a
+    // picture as large as all that is painted: of what lay far away it was
+    // half a million pixels wide, and Chromium at times never came to an
+    // end with its tiles, so that the page showed no further frame.
+    //
     // The drawn area of a parent comes from its nearest ancestor that has
     // one (uml.js gives the layers theirs at each redraw), through the
     // translate and scale of the groups between: { x, y, w, h, px, font },
@@ -103,6 +108,16 @@
     // Whether a shape w x h is too large to be drawn whole.
     function tooLarge(w, h, a) {
       return !!a && (w > env.limit * a.w || h > env.limit * a.h);
+    }
+
+    // The attributes `a` of a shape in the rect (x, y, w, h), which is not
+    // painted beside the drawn area `ar`; the margin is for its stroke and
+    // arrow heads.
+    function painted(a, x, y, w, h, ar) {
+      if (!ar) return a;
+      var m = Math.max(ar.w, ar.h) * 0.1;
+      if (!visible(x - m, y - m, w + 2 * m, h + 2 * m, ar)) a.display = "none";
+      return a;
     }
 
     // The period of the dashes of a class in `parent`, in the units of
@@ -175,7 +190,7 @@
         a["data-rect"] = [x, y, w, h].join(",");
       }
       a.x = b.x; a.y = b.y; a.width = b.w; a.height = b.h;
-      var node = el("rect", a, parent, key);
+      var node = el("rect", painted(a, x, y, w, h, ar), parent, key);
       if (own) border(parent, x, y, w, h, Math.min(attrs.rx || 0, w / 2, h / 2), { "class": cls });
       return node;
     }
@@ -237,10 +252,13 @@
       return d.q > 0 ? (len % d.q) * d.px : null;
     }
 
-    // Many rects [x, y, w, h] as one path, each cut like a rect.
+    // Many rects [x, y, w, h] as one path, each cut like a rect, without
+    // those beside the drawn area.
     function rects(parent, list, attrs, key) {
-      var a = copy(attrs);
-      a.d = list.map(function (r) {
+      var a = copy(attrs), ar = area(parent);
+      a.d = list.filter(function (r) {
+        return !ar || visible(r[0], r[1], r[2], r[3], ar);
+      }).map(function (r) {
         var b = bounds(parent, r[0], r[1], r[2], r[3], attrs["class"] || "");
         return rectPath(b.x, b.y, b.w, b.h);
       }).join("");
@@ -278,7 +296,7 @@
       var ar = area(parent);
       if (!tooLarge(x1 - x0, y1 - y0, ar)) {
         if (from) a["stroke-dashoffset"] = dashOffset(parent, attrs, ar, from);
-        return el(tag, geometry(tag, a, ins), parent, key);
+        return el(tag, painted(geometry(tag, a, ins), x0, y0, x1 - x0, y1 - y0, ar), parent, key);
       }
       var pad = ar.w * 0.02, box = [ar.x - pad, ar.y - pad, ar.x + ar.w + pad, ar.y + ar.h + pad];
       var runs = [], run, len = 0, first = null, start = false, end = false;
@@ -308,6 +326,7 @@
       a["class"] = cls + " clipped";
       if (first !== null) a["stroke-dashoffset"] = dashOffset(parent, attrs, ar, (from || 0) + first);
       if (runs.length > 1) tag = "path";
+      if (!runs.length) a.display = "none";
       return el(tag, geometry(tag, a, runs.length ? runs : [[]]), parent, key);
     }
 
@@ -323,18 +342,20 @@
 
     // A circle; left out (with no radius) when too large.
     function circle(parent, cx, cy, r, attrs, key) {
-      var a = copy(attrs);
+      var a = copy(attrs), ar = area(parent);
       a.cx = cx; a.cy = cy; a.r = r;
-      if (tooLarge(2 * r, 2 * r, area(parent))) { a.r = 0; a["class"] = (attrs["class"] || "") + " clipped"; }
+      painted(a, cx - r, cy - r, 2 * r, 2 * r, ar);
+      if (tooLarge(2 * r, 2 * r, ar)) { a.r = 0; a["class"] = (attrs["class"] || "") + " clipped"; }
       return el("circle", a, parent, key);
     }
 
     // A path `d` within the rect `box` [x, y, w, h] that cannot be cut (an
     // arc, a curve, a symbol); left out (empty) when too large.
     function curve(parent, d, box, attrs, key) {
-      var a = copy(attrs);
+      var a = copy(attrs), ar = area(parent);
       a.d = d;
-      if (tooLarge(box[2], box[3], area(parent))) { a.d = ""; a["class"] = (attrs["class"] || "") + " clipped"; }
+      painted(a, box[0], box[1], box[2], box[3], ar);
+      if (tooLarge(box[2], box[3], ar)) { a.d = ""; a["class"] = (attrs["class"] || "") + " clipped"; }
       return el("path", a, parent, key);
     }
 
@@ -343,11 +364,23 @@
     // A text element. One whose letters are taller than the screen (half
     // the drawn area) is hidden: no one reads a single letter that large,
     // and browsers painted such letters as smears or ran out of memory.
+    // One beside the drawn area is not painted either (see lettered).
     function label(parent, attrs, key) {
       var a = copy(attrs), ar = area(parent);
       var f = has(attrs["font-size"]) ? +attrs["font-size"] : ar && ar.font;
       if (ar && f > ar.h / 2) a.display = "none";
-      return el("text", a, parent, key);
+      var node = el("text", a, parent, key);
+      node.__place = { x: +attrs.x || 0, y: +attrs.y || 0, f: f, area: ar };
+      return node;
+    }
+
+    // Once a text element has its `chars` letters: whether it lies beside
+    // the drawn area, on whatever side of its place the letters stand.
+    function lettered(node, chars) {
+      var p = node.__place, wide = p && p.f * chars;
+      if (!p || !painted({}, p.x - wide, p.y - 2 * p.f, 2 * wide, 4 * p.f, p.area).display) return;
+      node.setAttribute("display", "none");
+      if (node.__attrs) node.__attrs.display = "none";
     }
 
     // A text cut to `cols` characters, with "…" where it is cut.
@@ -534,7 +567,7 @@
     return {
       points: points, pathOf: pathOf, flat: flat, rectPath: rectPath, unit: unit,
       visible: visible, covers: covers, inView: inView,
-      area: area, label: label, bounds: bounds, rect: rect, border: border, rects: rects, poly: poly, circle: circle, curve: curve,
+      area: area, label: label, lettered: lettered, bounds: bounds, rect: rect, border: border, rects: rects, poly: poly, circle: circle, curve: curve,
       cut: cut, text: text, bars: bars,
       line: line, path: path, segment: segment, head: head, markers: markers,
       port: port, dot: dot, shape: shape
