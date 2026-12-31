@@ -98,6 +98,29 @@ defmodule SdmapSpring.CodeValues do
     do: Map.merge(m, %{addresses: Texts.sites(context.texts, method, m), address_references: []})
 
   @doc """
+  The calls of `calls`, `{class, name}` each, in methods of one class, by the id of the
+  method, as `followed/3` gives them. The class is read once.
+  """
+  @spec sites(context(), [SdmapSdk.Element.t()], [{String.t(), String.t()}]) :: %{
+          String.t() => [SdmapJavaArchive.Addresses.site()]
+        }
+  def sites(_code, [], _calls), do: %{}
+
+  def sites(code, [%{parent: parent} | _] = methods, calls) do
+    with {:ok, bytes} <- code.read.(code.java.by_id[parent]),
+         {:ok, parsed} <- ClassFile.parse(bytes, addresses: calls) do
+      by_signature = Map.new(methods, &{Java.signature(&1), &1})
+
+      for %{addresses: [_ | _]} = m <- parsed.methods,
+          method = by_signature[m.name <> m.descriptor],
+          into: %{},
+          do: {method.id, followed(code, method, m).addresses}
+    else
+      _ -> %{}
+    end
+  end
+
+  @doc """
   The class of the entity that a call site asks for: the last class
   constant of its statement, else what the callers give (`classes/4`).
   """

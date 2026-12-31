@@ -26,6 +26,7 @@ that the code builds, each a `component` with `setup.kind`:
 |---|---|---|
 | `template` | A template that sends, such as a Spring `RabbitTemplate` bean | `name` (such as its bean name), `class` (its class) |
 | `listener_factory` | A factory of the containers that run listeners, such as a Spring `SimpleRabbitListenerContainerFactory` | `name` (such as its bean name), `class` (its class) |
+| `event_externalizer` | The framework where it sends an event of the application to an exchange, such as Spring Modulith for a class with `@Externalized`: a `listens` link leads from it to the channel of the event; the queues bound to an exchange are not part of the map | `class` (the class of the event) |
 | `interceptor` | Code that runs before each message is sent or handed to a listener, such as a Spring AMQP `MessagePostProcessor` before publish or after receive | `side` (`producer` or `consumer`) |
 
 A producer interceptor links with `intercepts` to the templates that

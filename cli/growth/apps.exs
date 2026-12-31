@@ -17,6 +17,7 @@ defmodule SdmapCli.Growth.Apps do
   @bean "@org.springframework.context.annotation.Bean"
   @autowired "@org.springframework.beans.factory.annotation.Autowired"
   @configuration "@org.springframework.context.annotation.Configuration"
+  @modulith "org.springframework.modulith.events"
 
   @grpc Path.expand("../../plugins/jar/test/fixtures/grpc-app", __DIR__)
   @api "com.example.orders.api"
@@ -41,7 +42,8 @@ defmodule SdmapCli.Growth.Apps do
       grpc: {20, 40},
       split: {:web, {40, 80}},
       split: {:queries, {100, 200}},
-      split: {:security, {50, 100}}
+      split: {:security, {50, 100}},
+      split: {:messaging, {50, 100}}
     ]
     |> Enum.map(fn
       {:split, {shape, sizes}} -> {{:split, shape}, sizes}
@@ -112,6 +114,9 @@ defmodule SdmapCli.Growth.Apps do
         {~c"BOOT-INF/lib/#{jar}.jar", bytes}
       end
 
+    # Its name says that Spring Modulith sends events to Kafka.
+    broker = {~c"BOOT-INF/lib/spring-modulith-events-kafka-1.4.3.jar", zip([{~c"none", ""}])}
+    libraries = [broker | libraries]
     rest = for {name, content} <- rest, do: {~c"BOOT-INF/classes/" ++ name, content}
     File.write!(app, zip(libraries ++ rest))
     config(dir, "split", ["app" | Map.keys(jars)])
@@ -709,7 +714,7 @@ defmodule SdmapCli.Growth.Apps do
   # a method that gets the stub from elsewhere.
   # Listeners that assign a topic, match topics or bind a queue themselves, and one
   # whose factory hands its failures to a bean and to a dead letter topic. Clients of
-  # Kafka itself.
+  # Kafka itself. Events that Spring Modulith sends to a topic and may send again.
   defp sources(:messaging, n) do
     kafka = "#{@spring}.kafka.annotation"
     rabbit = "#{@spring}.amqp.rabbit.annotation"
@@ -728,7 +733,19 @@ defmodule SdmapCli.Growth.Apps do
          public void failing(String m) { System.out.println(m); }
        }
        """}
-    end) ++ Enum.flat_map(1..n, &kafka/1)
+    end) ++
+      Enum.flat_map(1..n, &kafka/1) ++
+      [
+        {"app.Again",
+         "#{@service} public class Again { #{@modulith}.IncompleteEventPublications open; " <>
+           "public void again() { open.resubmitIncompletePublications(p -> true); } }"},
+        {"app.Routes",
+         "import #{@modulith}.*; #{@configuration} public class Routes { " <>
+           "#{@bean} public EventExternalizationConfiguration routes() { return " <>
+           "EventExternalizationConfiguration.externalizing()" <>
+           ".select(EventExternalizationConfiguration.annotatedAsExternalized())" <>
+           ".route(O1.Out.class, o -> RoutingTarget.forTarget(\"t1\").withoutKey()).build(); } }"}
+      ]
   end
 
   # Statements of plain JDBC, prepared in place and by a helper that all use.
@@ -945,6 +962,7 @@ defmodule SdmapCli.Growth.Apps do
 
   defp kafka(i) do
     listener = "#{@spring}.kafka.listener"
+    publisher = "#{@spring}.context.ApplicationEventPublisher"
     clients = "org.apache.kafka.clients"
 
     [
@@ -971,6 +989,14 @@ defmodule SdmapCli.Growth.Apps do
            consumer.subscribe(java.util.List.of("plain#{i}"));
            while (true) System.out.println(consumer.poll(1));
          }
+       }
+       """},
+      {"app.O#{i}",
+       ~s"""
+       #{@service} public class O#{i} {
+         @#{@modulith}.Externalized("t#{i}") public record Out(int x) { }
+         #{publisher} events;
+         public void run(int x) { events.publishEvent(new Out(x)); }
        }
        """}
     ]
@@ -1009,6 +1035,21 @@ defmodule SdmapCli.Growth.Apps do
         annotation("#{@spring}.beans.factory.annotation.Value", "String value();"),
         annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
         annotation("#{@spring}.core.annotation.Order", "int value();"),
+        annotation("#{@modulith}.Externalized", "String value();"),
+        {"#{@modulith}.RoutingTarget",
+         "public class RoutingTarget { public static To forTarget(String target) { return null; } " <>
+           "public static class To { public RoutingTarget withoutKey() { return null; } } }"},
+        {"#{@modulith}.EventExternalizationConfiguration",
+         "import java.util.function.*; public interface EventExternalizationConfiguration { " <>
+           "static Selector externalizing() { return null; } " <>
+           "static Predicate<Object> annotatedAsExternalized() { return null; } " <>
+           "class Selector { public Router select(Predicate<Object> events) { return null; } } " <>
+           "class Router { public EventExternalizationConfiguration build() { return null; } " <>
+           "public <T> Router route(Class<T> type, Function<T, RoutingTarget> to) " <>
+           "{ return this; } } }"},
+        {"#{@modulith}.IncompleteEventPublications",
+         "public interface IncompleteEventPublications { void resubmitIncompletePublications(" <>
+           "java.util.function.Predicate<Object> filter); }"},
         {"#{@spring}.context.ApplicationEventPublisher",
          "public interface ApplicationEventPublisher { void publishEvent(Object e); }"},
         {"#{@spring}.transaction.event.TransactionPhase",

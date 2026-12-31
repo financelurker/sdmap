@@ -99,7 +99,9 @@ defmodule SdmapSpring.Analyzer do
       class above it that is published as a declared type, also where
       another `jar` source of its application publishes. Warning
       `unresolved_event_type` for a `publishEvent` whose event class is
-      not known (see `SdmapSpring.Events`)
+      not known (see `SdmapSpring.Events`). An event that Spring Modulith
+      sends to Kafka or RabbitMQ also has a component of that setup as
+      listener, which publishes to the topic (see `SdmapSpring.Externalized`)
     * `operation` (technology `http`) for each service, HTTP method and
       path that a Feign client requests (see `SdmapSpring.Clients`), with
       `requests` links from the client's methods; its namespace is the
@@ -221,6 +223,7 @@ defmodule SdmapSpring.Analyzer do
     Environment,
     EventPhases,
     Events,
+    Externalized,
     FileTriggers,
     Fragments,
     Grpc,
@@ -870,7 +873,9 @@ defmodule SdmapSpring.Analyzer do
     archive.step.(3)
     {jobs, job_links} = jobs(java, classes)
     called = AnnotationCode.context(java, proxied, &class_bytes(archive, &1))
-    events_task = Parallel.async(fn -> events(java, classes, archive, called) end, beside?(java))
+
+    events_task =
+      Parallel.async(fn -> events(java, classes, archive, called, values) end, beside?(java))
 
     aop_task =
       Parallel.async(
@@ -929,8 +934,14 @@ defmodule SdmapSpring.Analyzer do
         Java.library_version(java, "spring-kafka")
       )
 
+    {events, event_links, event_warnings, event_facts, leaving} = Parallel.await(events_task)
+
     {unresolved_sends, senders} =
       senders(java, classes, annotated, code, kafka_templates, failures)
+
+    senders =
+      senders ++
+        for(%{system: "kafka", target: to} = e when is_binary(to) <- leaving, do: sent(e))
 
     {channels, listens, channel_problems} =
       channels(
@@ -948,8 +959,6 @@ defmodule SdmapSpring.Analyzer do
       )
 
     archive.step.(12)
-
-    {events, event_links, event_warnings, event_facts} = Parallel.await(events_task)
 
     archive.step.(13)
 
@@ -1079,7 +1088,7 @@ defmodule SdmapSpring.Analyzer do
         java,
         classes,
         {"kafka", {"kafka", "Kafka"}},
-        {kafka_templates, factories},
+        {kafka_templates, factories, Enum.filter(leaving, &(&1.system == "kafka"))},
         Map.new(components ++ grpc_elements ++ http_elements, &{&1.id, &1}),
         archive.links ++ represents
       )
@@ -1091,7 +1100,7 @@ defmodule SdmapSpring.Analyzer do
         java,
         classes,
         {"rabbitmq", {"amqp", "AMQP"}},
-        {rabbit_templates, rabbit_factories},
+        {rabbit_templates, rabbit_factories, Enum.filter(leaving, &(&1.system == "rabbitmq"))},
         Map.new(components ++ grpc_elements ++ http_elements ++ kafka_elements, &{&1.id, &1}),
         archive.links ++ represents
       )
@@ -1948,7 +1957,7 @@ defmodule SdmapSpring.Analyzer do
   # every class above that is published as a declared type.
   # `heard_across/1` does the same between the sources, with the last part
   # of the result.
-  defp events(java, classes, archive, called) do
+  defp events(java, classes, archive, called, values) do
     {read, packaging} = {&class_bytes(archive, &1), archive.packaging}
     {deciding, undecided} = Events.deciding_listeners(java, classes, read)
     listeners = Events.listeners(java, classes) ++ deciding
@@ -1976,8 +1985,16 @@ defmodule SdmapSpring.Analyzer do
         {event, l.method.id}
       end)
 
+    code = CodeValues.context(java, read)
+    {leaving, undecided_leaving} = Externalized.find(java, classes, published, code, values)
+    listened = listened ++ Enum.map(leaving, &{&1.event, externalizer(&1)})
+    resubmitted = Externalized.resubmitted(java, classes)
+    listened = listened ++ stored(listened, resubmitted)
+    supers = Map.put(supers, Externalized.again(), [])
     with_listener = MapSet.new(listened, &elem(&1, 0))
-    publishers = publishers ++ Enum.filter(lifecycle, &(&1.event in with_listener))
+
+    publishers =
+      publishers ++ Enum.filter(lifecycle, &(&1.event in with_listener)) ++ resubmitted
 
     {channels, listens, publishes} = event_links(java, listened, publishers, packaging)
 
@@ -2004,8 +2021,84 @@ defmodule SdmapSpring.Analyzer do
     elements = for {_key, channel} <- channels, channel.id in used, do: channel
     facts = event_facts(java, channels, publishes, listeners, publishers, supers)
     links = listens ++ publishes ++ Enum.concat(conditions)
-    {Enum.sort_by(elements, & &1.key), links, warnings ++ Enum.concat(missing), facts}
+
+    warnings =
+      warnings ++ Enum.concat(missing) ++ leaving_warnings(java, leaving, undecided_leaving)
+
+    {Enum.sort_by(elements, & &1.key), links, warnings, facts, leaving}
   end
+
+  # The listeners that Modulith may call again where the code asks for it: those
+  # that wait for the commit, each once, now without a transaction to wait for.
+  defp stored(_listened, []), do: []
+
+  defp stored(listened, _resubmitted) do
+    for {_event, %{phase: "after_commit"} = l} <- Enum.uniq_by(listened, &elem(&1, 1).method.id),
+        do: {Externalized.again(), Map.merge(l, %{phase: nil, runs: "possible"})}
+  end
+
+  # Spring Modulith as the listener of an event that it sends to a broker.
+  defp externalizer(leaving) do
+    %{
+      event: leaving.event,
+      method: leaving.component,
+      synchronous: false,
+      phase: "after_commit",
+      condition: nil,
+      heuristic: false,
+      runs: if(leaving.possible, do: "possible")
+    }
+  end
+
+  # The message that Modulith sends for it.
+  defp sent(leaving) do
+    %{
+      system: leaving.system,
+      channel: leaving.target,
+      method: leaving.component,
+      heuristic: false,
+      possible: false,
+      at: {nil, nil},
+      phase: nil,
+      sent: nil
+    }
+  end
+
+  defp leaving_warnings(java, leaving, undecided) do
+    loc = %{"source" => java.artifact.source, "item" => "artifact"}
+
+    for m <- undecided do
+      why =
+        if m.type == "function",
+          do: "which events Spring Modulith sends to a broker is decided in code",
+          else:
+            "Spring Modulith sends this event to a broker, but the artifact bundles neither " <>
+              "its library for Kafka nor that for RabbitMQ, so the channel is not known"
+
+      Diagnostic.warning(
+        :unresolved_channel,
+        "#{m.key}: #{why}",
+        Map.put(loc, "element", m.id)
+      )
+    end ++
+      for %{event: event, system: system, target: target} <- leaving,
+          why = lost(system, target) do
+        Diagnostic.warning(
+          :unresolved_channel,
+          "#{event}: Spring Modulith sends this event to #{why}",
+          Map.put(loc, "element", java.types[event].id)
+        )
+      end
+  end
+
+  defp lost("kafka", :unresolved), do: "a Kafka topic that is computed at run time"
+  defp lost("kafka", _topic), do: nil
+
+  defp lost("rabbitmq", :unresolved),
+    do: "a RabbitMQ exchange that is computed at run time"
+
+  defp lost("rabbitmq", exchange),
+    do: "the RabbitMQ exchange #{exchange}; the queues bound to an exchange are not read"
 
   # The channels of the events by namespace and event class, and the
   # links to them. A method of another source that passes its event to a
@@ -2122,7 +2215,8 @@ defmodule SdmapSpring.Analyzer do
       "phase" => listener.phase,
       "condition" => listener.condition,
       "heuristic" => if(listener.heuristic, do: true),
-      "beans" => listener[:beans]
+      "beans" => listener[:beans],
+      "runs" => listener[:runs]
     })
   end
 
@@ -2791,9 +2885,16 @@ defmodule SdmapSpring.Analyzer do
   # and listener container factory, which represents its @Bean method, if
   # any, and for each interceptor. A template's interceptors intercept it;
   # a factory's intercept each listener method that it runs.
-  defp messaging_setup(_java, _classes, _system, {[], []}, _beans, _existing), do: {[], []}
+  defp messaging_setup(_java, _classes, _system, {[], [], []}, _beans, _existing), do: {[], []}
 
-  defp messaging_setup(java, classes, {system, tech}, {templates, factories}, beans, existing) do
+  defp messaging_setup(
+         java,
+         classes,
+         {system, tech},
+         {templates, factories, leaving},
+         beans,
+         existing
+       ) do
     by_id = Map.merge(java.by_id, beans)
     components = SdmapSdk.Grpc.representatives(by_id, existing)
     key = &MessagingSetup.interceptor_key(system, &1)
@@ -2830,7 +2931,7 @@ defmodule SdmapSpring.Analyzer do
             factories,
             &bean_thing(MessagingSetup.factory_key(system, &1.bean), &1, "listener_factory")
           ) ++
-          interceptor_things,
+          interceptor_things ++ Enum.map(leaving, &externalizer_thing/1),
         by_id,
         existing
       )
@@ -2858,6 +2959,18 @@ defmodule SdmapSpring.Analyzer do
           do: messaging_intercepts(java, {key, i}, m.id, order)
 
     {elements, links ++ producer ++ consumer}
+  end
+
+  defp externalizer_thing(%{component: component, event: event}) do
+    %{
+      framework: "spring",
+      key: component.key,
+      name: component.name,
+      kind: "event_externalizer",
+      members: %{"class" => event},
+      resolved_from: [],
+      methods: []
+    }
   end
 
   defp bean_thing(key, bean, kind) do

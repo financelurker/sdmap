@@ -1590,8 +1590,8 @@ these.
 | `renders` | function → `template` |
 | `exposes` | function or `db_routine` → `operation` it serves (realization, role `in`) |
 | `requests` | function → `operation` it calls (realization, role `out`); also a `ui_element` or `screen` → the `operation` that the browser or toolkit calls for it, such as the HTTP request of a form or a link |
-| `listens` | function → `channel` it receives messages from (realization, role `in`) |
-| `publishes` | function → `channel` it sends messages to (realization, role `out`) |
+| `listens` | function → `channel` it receives messages from (realization, role `in`); also a `component` of the [setup](#setup) of a framework that takes messages of the application itself, such as to send them on |
+| `publishes` | function → `channel` it sends messages to (realization, role `out`); also a `component` as for `listens` |
 | `reads` | function or `db_routine` → `dataset` it reads (realization, role `in`); attribute `via` for a table that a query reaches through joins of associations: each root entity of the query (`entity`, its class name) with the path of fields from it (`path`, such as `availabilities.prices`), sorted by `entity`, then `path`; a table without `via` is one the query names itself; attribute `named` (`true`, only together with `via`) for a table that the query both names itself and reaches through joins |
 | `writes` | function or `db_routine` → `dataset` it writes (realization, role `out`); attribute `via`, as for `reads`, for data that saving or deleting an entity also writes through its associations, such as the related nodes and relationships of a graph |
 

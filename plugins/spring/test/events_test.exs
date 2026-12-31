@@ -14,6 +14,7 @@ defmodule SdmapSpring.EventsTest do
   @golden Path.expand("golden/events-app.jsonl", __DIR__)
   @o "io.sdmap.events.order."
   @n "io.sdmap.events.notify."
+  @stored "org.springframework.modulith.events.IncompleteEventPublications"
 
   defp analyze(elements \\ events_elements(), links \\ events_links()) do
     {:ok, c} = Analyzer.analyze(%{input(events(), elements) | links: links})
@@ -55,6 +56,13 @@ defmodule SdmapSpring.EventsTest do
                "Invoices.Billed",
                "Invoices.Drafted",
                "Invoices.Refused",
+               "Outside.Computed",
+               "Outside.Inside",
+               "Outside.Own",
+               "Outside.Placed",
+               "Outside.Special",
+               "Outside.Unnamed",
+               channel(@stored),
                channel(@o <> "OrderCancelled"),
                channel(@o <> "OrderEvent"),
                channel(@o <> "OrderPlaced"),
@@ -277,7 +285,7 @@ defmodule SdmapSpring.EventsTest do
     {c, n} = analyze()
 
     runs =
-      for {@n <> "InvoiceMails#" <> method, _to, a} <- links(c, n, "listens"),
+      for {@n <> "InvoiceMails#" <> method, _to, %{"phase" => _} = a} <- links(c, n, "listens"),
           into: %{},
           do: {method |> String.split("(") |> hd(), a["runs"] || "always"}
 
@@ -444,7 +452,8 @@ defmodule SdmapSpring.EventsTest do
     heard = fn name -> for {from, to, _} <- links(c, n, "listens"), from =~ name, do: to end
     published = for {_from, to, _} <- links(c, n, "publishes"), uniq: true, do: to
 
-    assert published -- heard.("EveryEvent#") == []
+    # What Spring Modulith has stored is no event of its own.
+    assert published -- heard.("EveryEvent#") == [channel(@stored)]
     assert channel(@o <> "OrderPlaced") in heard.("EveryPayload#")
     refute channel(@o <> "OrderShipped") in heard.("EveryPayload#")
     assert heard.("TypedPayload#") == [channel(payloads)]

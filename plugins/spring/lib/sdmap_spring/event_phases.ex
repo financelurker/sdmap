@@ -47,7 +47,11 @@ defmodule SdmapSpring.EventPhases do
       methods = Map.new(input.elements, &{&1.id, &1})
 
       anyway =
-        for l <- phased, anyway?(base.java, methods[l.from]), into: MapSet.new(), do: l.from
+        for l <- phased,
+            method = methods[l.from],
+            anyway?(base.java, method),
+            into: MapSet.new(),
+            do: l.from
 
       ends =
         for %{type: "publishes", from: from, to: to, attributes: %{"nodes" => nodes}} <- links,

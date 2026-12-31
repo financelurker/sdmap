@@ -36,4 +36,13 @@ runs in the thread of the publisher, before publishing returns: its
 `listens` link has `synchronous: true` (see
 [link attributes](../data-model.md#links)).
 
+**Stored events:** Spring Modulith stores an event for each listener that
+waits for the commit, until that has run. Code that asks for what is still
+stored (`resubmitIncompletePublications`) `publishes` to the channel with the
+address `org.springframework.modulith.events.IncompleteEventPublications`,
+and each of these listeners `listens` on it with `runs: possible` and no
+`phase`: which events are left is known only at run time. An event that Spring
+Modulith sends to a broker has a component of the setup of that broker as
+listener (see [`kafka`](kafka.md) and [`amqp`](amqp.md)).
+
 **Attribute `spring_event`:** `class`, the event class of the address.

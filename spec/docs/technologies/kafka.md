@@ -48,6 +48,7 @@ that the code builds, each a `component` with `setup.kind`:
 |---|---|---|
 | `template` | A template that sends, such as a Spring `KafkaTemplate` bean | `name` (such as its bean name), `class` (its class) |
 | `listener_factory` | A factory of the containers that run listeners, such as a Spring `ConcurrentKafkaListenerContainerFactory` | `name`, `class` |
+| `event_externalizer` | The framework where it sends an event of the application to a topic, such as Spring Modulith for a class with `@Externalized`: a `listens` link leads from it to the channel of the event and a `publishes` link to the topic, if that is known | `class` (the class of the event) |
 | `interceptor` | Code that runs before each record is sent or handed to a listener, such as a `ProducerInterceptor` or a Spring `RecordInterceptor` | `side` (`producer` or `consumer`) |
 
 A producer interceptor links with `intercepts` to the templates it

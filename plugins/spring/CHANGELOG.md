@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Events that Spring Modulith sends to Kafka or RabbitMQ (`@Externalized` or an
+  `EventExternalizationConfiguration` with constant targets): the chain goes on from the event to
+  the topic and its listeners, after the commit and in a thread of its own. For RabbitMQ a
+  warning names the exchange, since the queues bound to it are not read.
+- `resubmitIncompletePublications` leads to every listener whose events Spring Modulith stores,
+  as possible.
 - Every listener of an event says whether it runs in the thread of the sender or in its own
   (`synchronous`), also with a `phase`, and which of several comes first (`precedence`), from
   `@Order`, `@Priority` and a constant `getOrder()`.
