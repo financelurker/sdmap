@@ -81,7 +81,7 @@ defmodule SdmapSpringConfig do
   @doc ~S"""
   A `@Value` expression, or the text of one that is only a text in SpEL.
 
-      iex> SdmapSpringConfig.expression("#{'orders'}")
+      iex> SdmapSpringConfig.expression("\#{'orders'}")
       "orders"
       iex> SdmapSpringConfig.expression("${app.table}")
       "${app.table}"
