@@ -2616,10 +2616,10 @@ entry gets to its end. Where one thing is the cause, `reason` names it, and
 | `reason` | Cause |
 |---|---|
 | `calls` | the code runs at some time in or beside the function (a lambda, an aspect) |
-| `catch` | the function catches an exception and may go on, or uses stored data in the handler |
+| `catch` | the code runs where an exception is caught and the function may go on, or in such a handler |
 | `condition` | the entry may also end with an exception, by a condition that the map does not have as data |
 | `dispatch` | the map does not tell which method a dispatched call runs (see [Narrowing a dispatched call](#narrowing-a-dispatched-call)) |
-| `loop` | the function has a loop that reads, writes or changes stored data |
+| `loop` | the code runs in a loop |
 | `object` | the map does not tell which object or record the code means |
 | `outside` | code outside the map gets the object, and may change it |
 | `recursion` | the function calls itself, by itself or through others |
@@ -2633,7 +2633,8 @@ exception, at the `function` and `line` that `stays` names, and what it wrote
 stays then, for all that the map tells: the exception leaves no function round
 which a transaction (an aspect with the concern `transaction`) runs, and none
 that catches exceptions and calls something, such as a rollback, before it
-throws on. A listener
+throws on. In code whose exceptions are caught, the map does not tell which comes
+first, so what it writes has no `stays`. A listener
 that runs before its sender goes on (`synchronous: true`) has no `stays`, as the
 transaction of the sender may undo what it wrote. Nor has a write by a call if the
 exception only comes where the result of that call is `null`, unless its code shows

@@ -100,6 +100,25 @@ defmodule SdmapLifecycle.GrowthTest do
     grows(fn n -> %{main: [{:find, :a} | List.duplicate(step, n)]} end, [50, 100])
   end
 
+  test "the work grows with loops and with handlers that go on" do
+    write = [{:set, :a, "PAID"}, {:save, :a}]
+
+    for step <- [{:loop, write}, {:try, write, [{:find, :b}]}, {:loop, [{:hidden, [:throw], []}]}],
+        do: grows(fn n -> %{main: [{:find, :a} | List.duplicate(step, n)]} end, [50, 100])
+
+    # With many objects that each of them may store.
+    make = &for i <- 1..&1, do: {:make, :"o#{i}", "NEW", :no_id}
+    grows(fn n -> %{main: make.(n) ++ List.duplicate({:loop, [{:save, :o1}]}, n)} end, [100, 200])
+
+    # A single one that does much.
+    for kind <- [&{:loop, &1}, &{:try, &1, []}],
+        do:
+          grows(
+            fn n -> %{main: make.(n) ++ [kind.(for i <- 1..n, do: {:save, :"o#{i}"})]} end,
+            [100, 200]
+          )
+  end
+
   test "the work grows with changes of objects that the map does not know" do
     pay = Enum.take(@steps, 3)
     changes = &List.duplicate({:set_any, :a, "SHIPPED"}, &1)

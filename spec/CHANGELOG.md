@@ -97,6 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `reads_resource` link is described for what an analyzer sets it for: calls of
   code that may end without the access, such as a method that is given a query
   or a URL and uses it only on some ways.
+- The reasons `loop` and `catch` in `usage` only stand for what is in the loop, or where an
+  exception is caught, not for all that the function does.
 - `stays` of an access in `usage`: where an exception may follow the write, which stays
   then. The reason `rejected` now only stands for a write that an exception always follows.
   An exception does not count that only comes where the call that writes gives `null`.

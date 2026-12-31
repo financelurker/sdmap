@@ -127,38 +127,16 @@ defmodule SdmapLifecycle.Loose do
   @doc "What a function does by itself and with what it calls, of which `known` has what that does."
   @spec of(Plan.t(), %{term() => t()}, (String.t() -> Value.t() | nil), Model.t()) :: t()
   def of(plan, known, returned, model) do
-    start =
-      for step <- plan.rest, loose = known[step], reduce: %__MODULE__{} do
-        acc -> union(acc, forget(loose, model))
-      end
+    rest = for step <- plan.rest, loose = known[step], do: forget(loose, model)
 
-    accesses = Map.get(model.accesses, plan.id, [])
+    unplaced =
+      for %{nodes: []} = access <- Map.get(model.accesses, plan.id, []),
+          does <- access.does,
+          do: access(access, does, model)
 
-    start =
-      for access <- accesses, does <- access.does, reduce: start do
-        acc ->
-          add_access(acc, access, does, model)
-      end
-
-    {loose, values} =
-      Enum.reduce(plan.nodes, {start, %{}}, fn {i, node}, {loose, values} ->
-        {more, value} = node(node, i, values, plan, known, returned, model)
-        {union(loose, more), Map.put(values, i, value)}
-      end)
-
-    tests =
-      for({_, edges} <- plan.next, %{"when" => test} <- edges, do: test) ++
-        for {_, %{"throws_if" => test}} <- plan.nodes, do: test
-
-    touches =
-      for {_, %{"kind" => kind, "field" => name} = node} when kind in ["read", "write"] <-
-            plan.nodes,
-          dataset <- Map.get(model.parts, {node["class"] || plan.class, name}, []),
-          do: {dataset, if(node["of"] == @this, do: :this, else: :other)}
-
-    loose = union(loose, %__MODULE__{touches: :ordsets.from_list(touches)})
-    loose = Enum.reduce(tests, loose, &union(&2, asked(&1, values, plan, model)))
-    %{loose | nothing?: nothing?(plan, known, accesses)}
+    whole = parts(plan, known, returned, model, fn _ -> :whole end)
+    loose = Enum.reduce(rest ++ unplaced, whole[:whole] || %__MODULE__{}, &union(&2, &1))
+    %{loose | nothing?: nothing?(plan, known, Map.get(model.accesses, plan.id, []))}
   end
 
   # Whether the code shows that it may return null: it says so, has it from code that
@@ -186,18 +164,61 @@ defmodule SdmapLifecycle.Loose do
       end)
   end
 
-  defp add_access(loose, %{dataset: dataset} = access, does, model) do
+  @doc "The same for parts of its code: `part` tells to which one a node belongs, or nil."
+  @spec parts(
+          Plan.t(),
+          %{term() => t()},
+          (String.t() -> Value.t() | nil),
+          Model.t(),
+          (non_neg_integer() -> part | nil)
+        ) :: %{part => t()}
+        when part: term()
+  def parts(plan, known, returned, model, part) do
+    accesses =
+      for access <- Map.get(model.accesses, plan.id, []),
+          does <- access.does,
+          loose = access(access, does, model),
+          i <- access.nodes,
+          do: {i, loose}
+
+    {nodes, values} =
+      Enum.map_reduce(plan.nodes, %{}, fn {i, node}, values ->
+        {loose, value} = node(node, i, values, plan, known, returned, model)
+        {{i, loose}, Map.put(values, i, value)}
+      end)
+
+    tests =
+      for({i, edges} <- plan.next, %{"when" => test} <- edges, do: {i, test}) ++
+        for {i, %{"throws_if" => test}} <- plan.nodes, do: {i, test}
+
+    tests = for {i, test} <- tests, do: {i, asked(test, values, plan, model)}
+
+    touches =
+      for {i, %{"kind" => kind, "field" => name} = node} when kind in ["read", "write"] <-
+            plan.nodes,
+          dataset <- Map.get(model.parts, {node["class"] || plan.class, name}, []) do
+        touched = {dataset, if(node["of"] == @this, do: :this, else: :other)}
+        {i, %__MODULE__{touches: [touched]}}
+      end
+
+    for {i, loose} <- Enum.concat([accesses, nodes, tests, touches]),
+        name = part.(i),
+        reduce: %{},
+        do: (parts -> Map.update(parts, name, loose, &union(&1, loose)))
+  end
+
+  defp access(%{dataset: dataset} = access, does, model) do
     given = if i = does.object["parameter"], do: [{dataset, i}], else: []
 
     # All of it is only possible: one access, whatever of it is on its own, too.
     same = Enum.filter(access.does, &({&1.object, &1.where} == {does.object, does.where}))
     kinds = same |> Enum.flat_map(& &1.kinds) |> Enum.sort() |> Enum.uniq()
 
-    union(loose, %__MODULE__{
+    %__MODULE__{
       accesses: MapSet.new([{dataset, kinds}]),
       fields: stored(does, dataset, model),
       given: given
-    })
+    }
   end
 
   # The fields that an access gives values that only the framework or the

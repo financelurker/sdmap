@@ -20,6 +20,7 @@ defmodule SdmapLifecycle.Model do
   @enforce_keys [
     :by_id,
     :fields,
+    :holding,
     :columns,
     :stored_in,
     :followed,
@@ -98,9 +99,13 @@ defmodule SdmapLifecycle.Model do
     losing = losing(accesses)
     intercepting = Map.get(of, "intercepts", []) ++ Map.get(of, "represents", [])
 
+    fields = fields(mapped, followed)
+
     %__MODULE__{
       by_id: by_id,
-      fields: fields(mapped, followed),
+      fields: fields,
+      # The classes whose objects have one of them.
+      holding: for({class, _name} <- Map.keys(fields), into: MapSet.new(), do: class),
       columns: columns,
       stored_in:
         for(

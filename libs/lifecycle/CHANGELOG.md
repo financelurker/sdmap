@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A method round which a cache only stores or removes a value, such as one with `@CacheEvict`
+  or `@CachePut`, surely runs. One whose result the cache may have stays possible.
+- A loop, or code whose exceptions a `catch` handles and goes on, only makes what is in it
+  possible, not all that the function does. Its place is the line of the loop or the
+  `catch`.
+- Objects of classes that no dataset stores no longer count for the size of a function, so
+  fewer functions are too large to follow.
 - A write is sure if an entry cannot get to its end without it, also where a `catch` that
   always throws on is round it, or where an exception may follow it.
 - A write in a transaction no longer counts as one that stays after an exception.

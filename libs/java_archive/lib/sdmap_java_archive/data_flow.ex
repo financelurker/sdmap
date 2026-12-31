@@ -40,6 +40,7 @@ defmodule SdmapJavaArchive.DataFlow do
   """
 
   @max_set 6
+  @max_ways 32
   @max_rounds 40
   @max_depth 4
 
@@ -254,10 +255,11 @@ defmodule SdmapJavaArchive.DataFlow do
 
   defp bounded(kind, values) do
     values = values |> Enum.uniq() |> Enum.sort()
+    max = if kind == :one_of, do: @max_ways, else: @max_set
 
     cond do
       :unknown in values -> :unknown
-      length(values) > @max_set -> :unknown
+      length(values) > max -> :unknown
       true -> {kind, values}
     end
   end
@@ -276,7 +278,7 @@ defmodule SdmapJavaArchive.DataFlow do
 
   defp step({:load, slot}, pc, s, u) do
     v = Map.get(s.locals, slot, :unknown)
-    {push(s, v), if(pc in s.loads, do: Map.put(u, pc, %{loaded: given(v)}), else: u)}
+    {push(s, v), if(pc in s.loads, do: Map.put(u, pc, %{loaded: given(few(v))}), else: u)}
   end
 
   # An array that a variable keeps still tells its elements, as long as
@@ -293,7 +295,7 @@ defmodule SdmapJavaArchive.DataFlow do
   end
 
   defp step({:iinc, slot}, _pc, s, u) do
-    v = computed([Map.get(s.locals, slot, :unknown)])
+    v = computed([few(Map.get(s.locals, slot, :unknown))])
     {%{s | locals: Map.put(s.locals, slot, v)}, u}
   end
 
@@ -405,8 +407,9 @@ defmodule SdmapJavaArchive.DataFlow do
   end
 
   defp step({:if, n, _, _}, pc, s, u) do
-    {values, s} = pop_many(s, n)
-    {s, Map.put(u, pc, %{tests: Enum.map(values, &given/1)})}
+    {values, rest} = pop_many(s, n)
+    values = if match?([{:one_of, _} | _], s.stack) and n == 1, do: [hd(s.stack)], else: values
+    {rest, Map.put(u, pc, %{tests: Enum.map(values, &given/1)})}
   end
 
   defp step({:switch, _, _}, _pc, s, u), do: {elem(pop(s), 1), u}
@@ -475,8 +478,13 @@ defmodule SdmapJavaArchive.DataFlow do
   defp deep(v, _depth), do: v
 
   defp pop(%{stack: [:forgotten]} = s), do: {:unknown, s}
-  defp pop(%{stack: [v | rest]} = s), do: {v, %{s | stack: rest}}
+  defp pop(%{stack: [v | rest]} = s), do: {few(v), %{s | stack: rest}}
   defp pop(s), do: {:unknown, s}
+
+  # Only a test of a value for `null` gets more: code that follows values through
+  # several calls would meet each way of one with each of the next.
+  defp few({:one_of, values}) when length(values) > @max_set, do: :unknown
+  defp few(value), do: value
 
   # The top `n` values, the deepest first.
   defp pop_many(s, n) do

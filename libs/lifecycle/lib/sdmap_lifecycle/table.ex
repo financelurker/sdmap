@@ -27,7 +27,13 @@ defmodule SdmapLifecycle.Table do
   A value after: a constant, the parameter of the function, one that is not
   known, no record, or, in `:else`, the value before.
   """
-  @type value :: constant() | {:param, non_neg_integer()} | :unknown | :absent | :same
+  @type value ::
+          constant()
+          | {:param, non_neg_integer()}
+          | {:held, non_neg_integer()}
+          | :unknown
+          | :absent
+          | :same
 
   @type t :: %{optional(constant()) => [value()], optional(:else | :absent) => [value()]}
 
@@ -61,7 +67,7 @@ defmodule SdmapLifecycle.Table do
   defp passed(:absent, _test), do: []
   defp passed(:same, {kind, _}), do: if(kind == :in, do: [], else: [:same])
 
-  defp passed({kind, _} = constant, {how, constants}) when kind != :param,
+  defp passed({kind, _} = constant, {how, constants}) when kind not in [:param, :held],
     do: if(constant in constants == (how == :in), do: [constant], else: [])
 
   defp passed(_open, {:in, constants}), do: constants
@@ -90,7 +96,9 @@ defmodule SdmapLifecycle.Table do
 
   defp through(:same, next), do: next.else
   defp through(:absent, next), do: at(next, :absent)
-  defp through({kind, _} = constant, next) when kind != :param, do: at(next, constant)
+
+  defp through({kind, _} = constant, next) when kind not in [:param, :held],
+    do: at(next, constant)
 
   defp through(open, next) do
     for {key, values} <- next, key != :absent, v <- values, do: if(v == :same, do: open, else: v)

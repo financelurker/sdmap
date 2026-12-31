@@ -8,6 +8,11 @@ defmodule SdmapLifecycleTest do
   alias SdmapSdk.{Element, Link}
 
   @entry "POST /main"
+  @empty %{
+    "nodes" => [%{"kind" => "initial"}, %{"kind" => "return"}],
+    "edges" => [%{"from" => 0, "to" => 1}],
+    "regions" => []
+  }
   @pay [{:find, :a}, {:if, :a, :not_in, ["NEW"], [:throw], []}, {:set, :a, "PAID"}, {:save, :a}]
 
   defp usage(steps, opts \\ []), do: TestMap.usage(%{main: steps}, opts)
@@ -561,6 +566,11 @@ defmodule SdmapLifecycleTest do
       # It writes where the result is missing.
       assert stays?.([call, {:if_null, [:store], [{:save, :a}, :throw], []}], %{})
 
+      # The call wrote, and an exception that is caught kept its result back.
+      caught = {:try, [call], []}
+      throws = %{store: store ++ [{:hidden, [:throw], []}]}
+      assert stays?.([caught, missing], throws)
+
       # The code of the call may give null after the write.
       for {last, more} <- [
             {[{:return, :null}], %{}},
@@ -664,9 +674,11 @@ defmodule SdmapLifecycleTest do
     test "that may go on, or writes itself, makes it possible" do
       log = [{:make, :b, "NEW", :no_id}, {:save, :b}]
 
-      for handler <- [[], [{:hidden, [:throw], []}], [{:call, :log, :a}, :throw]],
-          access <- tried(handler, %{log: log}),
-          do: assert(%{"runs" => "possible", "reason" => "catch"} = access)
+      for handler <- [[], [{:hidden, [:throw], []}], [{:call, :log, :a}, :throw]] do
+        writes = for a <- tried(handler, %{log: log}), a["operations"] != ["read"], do: a
+        assert writes != []
+        for write <- writes, do: assert(%{"runs" => "possible", "reason" => "catch"} = write)
+      end
     end
   end
 
@@ -721,7 +733,62 @@ defmodule SdmapLifecycleTest do
   test "a loop that does nothing with the data does not matter" do
     [find | rest] = @pay
     {usage, _} = usage([find, {:loop, []} | rest])
-    assert Enum.all?(usage["accesses"], &(&1["runs"] == "possible"))
+    assert usage["accesses"] == [access(["read"]), access(["update"])]
+  end
+
+  test "only what is in a loop, or where exceptions are caught, is possible" do
+    save = [{:set, :a, "PAID"}, {:save, :a}]
+    deleted = {:delete, :a}
+    other = [{:make, :b, "NEW", :no_id}, {:save, :b}]
+
+    for {step, reason} <- [{{:loop, other}, "loop"}, {{:try, other, []}, "catch"}] do
+      {usage, _} = usage([{:find, :a}] ++ save ++ [step, deleted])
+
+      assert [%{"operations" => made, "runs" => "possible", "reason" => ^reason, "at" => at}] =
+               usage["accesses"] -- for(kind <- ~w(read update delete), do: access([kind]))
+
+      assert "create" in made and at["function"] == "main" and at["line"]
+    end
+  end
+
+  test "what a handler writes that goes on is possible, for the handler" do
+    {usage, _} = usage([{:find, :a}, {:try, [{:call, :work, :a}], [{:save, :a}]}])
+    assert [%{"runs" => "possible"} = write] = usage["accesses"] -- [access(["read"])]
+    assert write["operations"] == ["update"]
+  end
+
+  test "what a block writes before an exception is in the map; only a loop tells the order" do
+    steps = [{:save, :a}, {:hidden, [:throw], []}]
+
+    for {block, stays?} <- [{{:loop, steps}, true}, {{:try, steps, []}, false}] do
+      {usage, _} = usage([{:find, :a}, block])
+      assert [%{"runs" => "possible"} = write] = usage["accesses"] -- [access(["read"])]
+      assert is_map_key(write, "stays") == stays?
+    end
+  end
+
+  test "an exception that is caught may follow what was written before" do
+    {usage, _} = usage([{:find, :a}, {:save, :a}, {:try, [{:hidden, [:throw], []}], []}])
+    assert [write] = usage["accesses"] -- [access(["read"])]
+    assert %{"operations" => ["update"], "stays" => _} = write
+    refute write["runs"]
+  end
+
+  test "a handler that throws on goes on where another one catches that" do
+    {usage, _} = usage([{:find, :a}, {:try, [{:try, [{:save, :a}], [:throw]}], []}])
+    assert [write] = usage["accesses"] -- [access(["read"])]
+    assert %{"runs" => "possible", "reason" => "catch"} = write
+  end
+
+  test "an object that a called function may save has the values that its caller gave it" do
+    save = [{:save, :given}]
+
+    for block <- [{:loop, save}, {:try, save, []}] do
+      main = [{:make, :a, "NEW", :no_id}, {:call, :store, :a}]
+      {usage, _} = TestMap.usage(%{main: main, store: [block]})
+      assert %{"fields" => [%{"open" => [%{"sets" => sets}]}]} = usage
+      assert status("NEW") in sets
+    end
   end
 
   test "an access that the map does not tell more of only counts as such" do
@@ -739,7 +806,7 @@ defmodule SdmapLifecycleTest do
 
   describe "code that intercepts a call" do
     # Runs around `find`; it has no code in the map, or the given flow.
-    defp around(attributes) do
+    defp around(attributes, more \\ %{}) do
       fn find, _table ->
         aspect =
           Element.new("function", "app", "x.Aspect#around()",
@@ -748,17 +815,19 @@ defmodule SdmapLifecycleTest do
           )
 
         link =
-          Link.new("intercepts", aspect.id, find.id, %{
-            "mechanism" => "proxy",
-            "phase" => "around"
-          })
+          Link.new(
+            "intercepts",
+            aspect.id,
+            find.id,
+            Map.merge(%{"mechanism" => "proxy", "phase" => "around"}, more)
+          )
 
         {[aspect], [link]}
       end
     end
 
     test "that surely goes on does not matter" do
-      for concern <- ~w(transaction security),
+      for concern <- ~w(transaction security caching),
           do:
             assert(
               usage(@pay, more: around(%{"aspect" => %{"concerns" => [concern]}})) == usage(@pay)
@@ -766,10 +835,14 @@ defmodule SdmapLifecycleTest do
     end
 
     test "that may catch exceptions or answer itself leaves the order open" do
-      {usage, needs} = usage(@pay, more: around(%{"aspect" => %{"concerns" => ["caching"]}}))
-      assert needs == []
-      assert possible(["read"], "calls", "main", 1) in usage["accesses"]
-      refute Enum.any?(List.wrap(usage["fields"]), & &1["changes"])
+      for {concern, more} <- [{"retry", %{}}, {"caching", %{"proceeds" => "possible"}}] do
+        {usage, needs} =
+          usage(@pay, more: around(%{"aspect" => %{"concerns" => [concern]}}, more))
+
+        assert needs == []
+        assert possible(["read"], "calls", "main", 1) in usage["accesses"]
+        refute Enum.any?(List.wrap(usage["fields"]), & &1["changes"])
+      end
     end
   end
 
@@ -778,6 +851,18 @@ defmodule SdmapLifecycleTest do
     {usage, needs} = usage([{:find, :a}, {:if, :a, :not_in, many, [:throw], []}, {:delete, :a}])
     assert access(["delete"]) in usage["accesses"]
     assert needs == [%{"dataset" => "orders"}]
+  end
+
+  test "objects that no dataset stores do not make a function too large" do
+    made = fn _find, _table ->
+      function = &Element.new("function", "app", "x.#{&1}()", name: &1)
+      new = %{function.("First#new") | attributes: %{"control_flow" => @empty}}
+      {[new], [Link.new("calls", function.("App#main").id, new.id)]}
+    end
+
+    steps = [{:find, :a} | List.duplicate({:work, :first, :a}, 70)] ++ [{:save, :a}]
+    {usage, _} = TestMap.usage(%{main: steps, first: []}, more: made)
+    assert usage["accesses"] == [access(["read"]), access(["update"])]
   end
 
   test "a function that touches too many records says so" do
