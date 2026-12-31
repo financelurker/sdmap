@@ -479,6 +479,18 @@ $ sdmap query impact "POST /orders/{id}/pay" --map orders
     - request «http» GET /orders/{id}/state (no provider among the maps)
 ```
 
+`impact` also follows it backward: what sets an element off may lie in the map that
+sends to it.
+
+```text
+$ sdmap query impact orders.paid --map shipping
+...
+## triggered by
+
+- ← map orders: «kafka» orders.paid (possible)
+  - «http» POST /orders/{id}/pay
+```
+
 `diagram sequence` draws the same flow, with the lifelines of each map in
 a box named after it, and the maps that may answer one request in
 the branches of an `alt`:

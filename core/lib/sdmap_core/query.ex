@@ -228,7 +228,7 @@ defmodule SdmapCore.Query do
       hops =
         Walk.hops(start, opts, &links_of(index, &1, &2, opts[:types]), &Index.element(index, &1))
 
-      {:ok, start, page(hops, Keyword.get(opts, :limit, 50))}
+      {:ok, start, Walk.page(hops, Keyword.get(opts, :limit, 50))}
     end
   end
 
@@ -243,7 +243,8 @@ defmodule SdmapCore.Query do
   (stored `data` and `configuration`), `dispatch` for a method that a
   `calls` link with `dispatch: true` may reach instead of the method it
   leads to (`link` is then that `calls` link), `resumed` for code that
-  intercepts the steps before it, where it goes on behind them.
+  intercepts the steps before it, where it goes on behind them, `cut` where
+  the chain goes on deeper than asked for.
   """
   @type step :: %{
           depth: pos_integer(),
@@ -254,6 +255,7 @@ defmodule SdmapCore.Query do
           ends: boolean(),
           dispatch: boolean(),
           resumed: boolean(),
+          cut: boolean(),
           later: SdmapReach.Concurrent.later()
         }
 
@@ -275,7 +277,9 @@ defmodule SdmapCore.Query do
   A `configuration` contract ends the chain; so does a `data` contract,
   unless a `trigger` stands for data arriving there, and then the chain
   goes on to the code that handles it (`SdmapReach`). Each element is expanded once; a later step to it is marked
-  `seen`. Steps deeper than `depth` (default 8) are left out. Code of an
+  `seen`. Steps deeper than `depth` (default 8, `:all` for no bound) are left
+  out, and the step they follow is marked `cut`. Option `limit` (default 50, `:all` for
+  no bound): how many steps come back. Code of an
   artifact that several applications contain is followed in the
   application the chain is in (rule 9, `SdmapReach.own/3`), and expanded
   once for each.
@@ -340,7 +344,7 @@ defmodule SdmapCore.Query do
             Abstract.chain(start, access, max)
         end
 
-      {:ok, start, page(steps, Keyword.get(opts, :limit, 50))}
+      {:ok, start, Walk.page(steps, Keyword.get(opts, :limit, 50))}
     end
   end
 
@@ -588,7 +592,11 @@ defmodule SdmapCore.Query do
       places = index |> Index.elements(Index.places(index, element.id)) |> sort()
 
       {:ok,
-       %{element: element, interceptors: page(interceptors, limit), places: page(places, limit)}}
+       %{
+         element: element,
+         interceptors: Walk.page(interceptors, limit),
+         places: Walk.page(places, limit)
+       }}
     end
   end
 
@@ -815,7 +823,7 @@ defmodule SdmapCore.Query do
       |> Enum.filter(
         &((types == [] or &1.type in types) and (not exported_only? or exported?(&1)))
       )
-      |> page(limit)
+      |> Walk.page(limit)
 
     page
     |> Map.put(:items, page.items |> Enum.map(read) |> Enum.reject(&is_nil/1))
@@ -845,6 +853,4 @@ defmodule SdmapCore.Query do
   defp exported?(head), do: head.technology != "java" or head.exported
 
   defp sort(elements), do: Enum.sort_by(elements, &{&1.key, &1.id})
-
-  defp page(items, limit), do: %{items: Enum.take(items, limit), total: length(items)}
 end

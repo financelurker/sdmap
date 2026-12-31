@@ -353,7 +353,8 @@ defmodule SdmapCli.Help do
       options: [
         {"--depth N",
          "How many levels of calls to show, 1 to 20 (default: 1); in a view with " <>
-           "abstractions, how many contracts to follow further (sequence only)"},
+           "abstractions, how many contracts to follow further (default: to the end; " <>
+           "sequence only)"},
         {"--view NAME", "The view of the map, as in the web map (default: the first view)"},
         {"--structures",
          "Also print the class diagram of each data structure, as Markdown (sequence only)"},

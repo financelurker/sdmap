@@ -313,7 +313,8 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   unless a `trigger` stands for data arriving there (such as files in a
   folder that one system writes and another one is started by): then the
   chain goes on to the code that handles it. Each element is followed once; a later step to it is marked
-  `(shown above)`. Text output indents each step by its depth.
+  `(shown above)`, and one behind which `--depth` leaves out steps `(goes on, not
+  shown)` (`cut` in JSON). Text output indents each step by its depth.
 
   A JAR that several applications of the map contain is in the map once
   and uses the events and tables of each of them. `chain`, `impact` and
@@ -363,7 +364,12 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   stereotypes of a component, or the type) and its source. `triggered by` lists the entries of the map
   (those `entries` lists) from which the element can be reached, other
   than the element itself; a message channel that no code of the map
-  sends to says `(no publisher in the map)`. `effects` lists the
+  sends to says `(no publisher in the map)`. With other maps of the user, an
+  entry goes on in those that send to it (`← map orders: «kafka»
+  orders.paid`), with what triggers that there indented under it and when the
+  element runs, seen from there; one that no map sends to says `(no publisher
+  among the maps)`. In JSON, each entry of `upstream` has these maps as
+  `across`. `effects` lists the
   contracts that the element and the code it calls (also by dispatch, to
   the implementations that the web map's activity shows for the call)
   read, write, request and send to (`read «sql» customers`), and on the
@@ -557,7 +563,9 @@ sdmap diagram sequence "GET /owners/{id}" --depth 4 > owner.mmd
 
 `ENTRY` is the name, key or id of an entry element (an HTTP endpoint, a
 message channel, a scheduled job) or the key or id of a method. `--depth`
-(1 to 20, default 1) is how many levels of calls it shows. A request or a
+(1 to 20, default 1) is how many levels of calls it shows; a method that
+receives a request or a message has a note `goes on, not shown` where its
+own calls lie deeper. A request or a
 published message goes to the contract and on to the methods of the map
 that serve it or listen on it (asynchronous for messages), also in another
 source of the map. A call that takes one of several texts, such as
@@ -583,8 +591,10 @@ exception that the code catches, and a note where a branch ends the method
 or leaves a loop. What a method that is called again does is drawn again if
 it is short, else a note says `as above`. What a method
 starts in parallel stands in `par` beside what it does meanwhile, up to
-where it waits. There,
-`--depth` is how many contracts the diagram follows further. In a view
+where it waits. There, the diagram follows the chain to its end, or with
+`--depth` only so many contracts further: a note `goes on, not shown`
+stands where that cuts it. A diagram has at most 500 messages and as much text as
+Mermaid draws; a note `more steps not shown` says if there are more. In a view
 without abstractions (`--view code`), the diagram shows every call as
 above, in the same blocks of the code.
 

@@ -613,6 +613,26 @@ defmodule SdmapUml.SequenceTest do
        ]}
   end
 
+  test "a method behind a contract says that it goes on where the depth ends" do
+    {elements, links} = across()
+
+    text = fn depth ->
+      [text] =
+        for d <- SdmapUml.sequences(elements, links, depth), d.entry.name == "GET /a", do: d.text
+
+      text
+    end
+
+    note = ~r/-->?>?.*|: get#40;#41;\n  Note right of p\d+: goes on, not shown\n/
+
+    # Only get() of S calls something, on() does not.
+    cut = for depth <- 1..5, do: text.(depth) =~ "goes on, not shown"
+    assert true in cut and List.last(cut) == false
+    at = Enum.find_index(cut, & &1) + 1
+    assert text.(at) =~ note
+    assert text.(at) |> String.split("goes on, not shown") |> length() == 2
+  end
+
   test "names the contracts that the flow of an entry crosses, also deeper than it shows" do
     {elements, links} = small()
     by_name = Map.new(elements, &{&1.name, &1})

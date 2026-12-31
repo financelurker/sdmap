@@ -94,9 +94,10 @@ defmodule SdmapCore.Query.Abstract do
   The steps of the chain from `start`, depth first, at most `max` deep.
   Each step is a `t:SdmapCore.Query.step/0` with the fields `shown` (the
   element that shows the step's element in the view), `condition`,
-  `after`, `then`, `while`, `end` and `calls` in addition.
+  `after`, `then`, `while`, `end` and `calls` in addition, and `cut`: whether
+  the chain goes on there deeper than `max`.
   """
-  @spec chain(Element.t(), map_access(map()), pos_integer()) :: [map()]
+  @spec chain(Element.t(), map_access(map()), pos_integer() | :all) :: [map()]
   def chain(start, access, max) do
     state = {MapSet.new([{access.home, start.id}]), %{}}
 
@@ -110,29 +111,37 @@ defmodule SdmapCore.Query.Abstract do
   # The methods that offer a contract, each followed by its uses in the
   # application it runs in there (`access.home` below it). `state` has the
   # places expanded so far, and what the methods read so far do (`read/3`).
-  defp offerers(_contract, depth, max, _access, state) when depth > max, do: {[], state}
-
   defp offerers(contract, depth, max, access, state) do
-    access.next.(contract, access.home)
-    |> Aspects.running()
+    contract
+    |> offers(access)
     |> Enum.reduce({[], state}, fn {link, method, _dispatch}, {acc, {expanded, known} = state} ->
       above = access
       access = %{access | home: access.behind.(link, access.home)}
       access = Map.put(access, :later, later(access, link))
       at = {access.home, method.id}
 
-      if MapSet.member?(expanded, at) do
-        {[step(depth, link, contract, method, above, %{seen: true}) | acc], state}
-      else
-        {below, state, calls} =
-          uses(method, depth + 1, max, access, {MapSet.put(expanded, at), known})
+      cond do
+        MapSet.member?(expanded, at) ->
+          {[step(depth, link, contract, method, above, %{seen: true}) | acc], state}
 
-        step = step(depth, link, contract, method, above, %{calls: calls})
-        {Enum.reverse(below, [step | acc]), state}
+        # Not expanded: a shorter way to it may still show what follows.
+        depth == max ->
+          {uses, calls, known} = collect(method, access, known)
+          step = step(depth, link, contract, method, above, %{cut: uses != [], calls: calls})
+          {[step | acc], {expanded, known}}
+
+        true ->
+          {below, state, calls} =
+            uses(method, depth + 1, max, access, {MapSet.put(expanded, at), known})
+
+          step = step(depth, link, contract, method, above, %{calls: calls})
+          {Enum.reverse(below, [step | acc]), state}
       end
     end)
     |> then(fn {acc, state} -> {Enum.reverse(acc), state} end)
   end
+
+  defp offers(contract, access), do: access.next.(contract, access.home) |> Aspects.running()
 
   # When a step happens, behind those that lead to it (`access.later`).
   defp later(access, link),
@@ -140,9 +149,6 @@ defmodule SdmapCore.Query.Abstract do
 
   # The contracts a method's code uses, each followed by what offers it.
   # Also the method's calls that reach no contract.
-  defp uses(_method, depth, max, _access, state) when depth > max,
-    do: {[], state, []}
-
   defp uses(method, depth, max, access, {expanded, known}) do
     {collected, calls, known} = collect(method, access, known)
 
@@ -154,12 +160,14 @@ defmodule SdmapCore.Query.Abstract do
       seen = MapSet.member?(expanded, at)
       data = stops?(use, contract, access)
       ends = ending(use, seen, data, access)
+      cut = depth == max and not seen and ends == nil and offers(contract, access) != []
 
       step =
         step(depth, use.link, use.via, contract, access, %{
           seen: seen,
           ends: data,
           end: ends,
+          cut: cut,
           condition: use.condition,
           after: use.after,
           then: use.then,
@@ -170,7 +178,7 @@ defmodule SdmapCore.Query.Abstract do
           later: Concurrent.behind(Map.get(access, :later, []), use.later)
         })
 
-      if seen or ends != nil do
+      if seen or ends != nil or depth == max do
         {[step | acc], state}
       else
         state = {MapSet.put(expanded, at), known}
@@ -228,6 +236,7 @@ defmodule SdmapCore.Query.Abstract do
         any_order: false,
         later: later(access, link),
         end: nil,
+        cut: false,
         calls: []
       },
       extra

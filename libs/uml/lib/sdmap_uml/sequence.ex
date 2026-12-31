@@ -40,6 +40,8 @@ defmodule SdmapUml.Sequence do
 
   **Depth.** `depth` is how many levels of calls are shown below the entry
   method: 1 shows its own calls, 2 also the calls these make, and so on.
+  A method on the other side of a contract with calls below that says that
+  it goes on, so that a flow over contracts does not end without a word.
 
   **Dispatch.** A call marked `dispatch: true` (see the specification of
   `calls` links) may reach a method that overrides or implements the
@@ -176,6 +178,7 @@ defmodule SdmapUml.Sequence do
             required(:method) => SdmapSdk.Element.t(),
             required(:recursion) => boolean(),
             required(:calls) => [call()],
+            optional(:cut) => boolean(),
             optional(:frames) => [frame()],
             optional(:async) => boolean()
           }
@@ -1261,7 +1264,12 @@ defmodule SdmapUml.Sequence do
 
           {node, count2} =
             framed(
-              %{method: target, recursion: false, calls: below},
+              %{
+                method: target,
+                recursion: false,
+                calls: below,
+                cut: depth == 1 and goes_on?(target.id, inside)
+              },
               nil,
               depth,
               path,
@@ -1274,6 +1282,12 @@ defmodule SdmapUml.Sequence do
       end
     end)
     |> then(fn {acc, count} -> {Enum.reverse(acc), count} end)
+  end
+
+  # Whether a method calls something or uses a contract.
+  defp goes_on?(id, {calls, crossings, _, _, _, %{home: home}}) do
+    Map.get(calls, id, []) != [] or
+      Enum.any?(Map.get(crossings, id, []), &(home not in &1.others))
   end
 
   # The call of `to` from the method `id`, put before what is in acc
@@ -1906,6 +1920,7 @@ defmodule SdmapUml.Sequence do
             do: [line, "  Note right of #{ids[to]}: recursion"],
             else:
               [line | above(call, ids[to])] ++
+                deeper(call, ids[to]) ++
                 gaps(call, ids[to]) ++ messages(call.calls, to, ids, by_id)
 
         frame_lines(Map.get(call, :frames, []), ids[from], to, ids, by_id, inner)
@@ -1914,6 +1929,11 @@ defmodule SdmapUml.Sequence do
 
   defp above(%{above: true}, at), do: ["  Note right of #{at}: as above"]
   defp above(_call, _at), do: []
+
+  defp deeper(%{cut: true} = call, at) when not is_map_key(call, :above),
+    do: ["  Note right of #{at}: #{Words.deeper()}"]
+
+  defp deeper(_call, _at), do: []
 
   # What the map does not know of a method, where the diagram shows what it
   # does.

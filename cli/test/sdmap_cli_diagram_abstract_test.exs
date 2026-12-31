@@ -185,7 +185,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
 
   defp diagram(elements, links, owner) do
     {:ok, start, page} = Query.chain(elements, links, "http shop POST /orders", abstract: owner)
-    Abstract.mermaid(start, owner.(start.id) || start, page.items, page.total, [])
+    Abstract.mermaid(start, owner.(start.id) || start, page.items, [])
   end
 
   test "draws the chain from contract to contract, with conditions and notes" do
@@ -215,6 +215,50 @@ defmodule SdmapCli.Diagram.AbstractTest do
              end
              Note over p1: OrderController.conflict#40;#41;
            """
+  end
+
+  test "says where the depth ends a chain that goes on" do
+    {elements, links, owner} = shop()
+
+    drawn = fn depth ->
+      {:ok, start, page} =
+        Query.chain(elements, links, "http shop POST /orders", abstract: owner, depth: depth)
+
+      Abstract.mermaid(start, owner.(start.id), page.items, [])
+    end
+
+    assert drawn.(:all) == diagram(elements, links, owner)
+    refute drawn.(:all) =~ "not shown"
+    assert drawn.(1) =~ "p0->>p1: POST /orders\n  Note right of p1: goes on, not shown\n"
+    # At the contracts, and at the listener; the bean behind the request reads.
+    assert drawn.(2) =~ "p1-)p3: publish\n    Note right of p3: goes on, not shown\n"
+    assert drawn.(3) =~ ": message\n    Note right of p4: goes on, not shown\n"
+    assert drawn.(3) =~ ": GET /stock\n  Note right of p2: goes on, not shown\n"
+  end
+
+  test "draws what a diagram holds of a long chain, and says that there is more" do
+    start = method("shop", "a.S#go()V", "go()", straight([]))
+    event = &contract("channel", "message", "kafka", nil, "topic #{&1}", "shop")
+
+    drawn = fn n, name ->
+      events = for i <- 1..n, do: event.("#{name}#{i}")
+      links = for e <- events, do: Link.new("publishes", start.id, e.id)
+      opts = [abstract: fn _ -> nil end, depth: :all, limit: :all]
+      {:ok, _, page} = Query.chain([start | events], links, start.id, opts)
+      Abstract.mermaid(start, start, page.items, [])
+    end
+
+    sent = &(&1 |> String.split(": publish\n") |> length() |> Kernel.-(1))
+    assert sent.(drawn.(300, "")) == 300
+    refute drawn.(300, "") =~ "more steps not shown"
+
+    # Mermaid draws no longer text.
+    for {n, name, least} <- [{600, "", 350}, {300, String.duplicate("x", 200), 100}] do
+      long = drawn.(n, name)
+      assert byte_size(long) <= SdmapUml.Mermaid.max_text()
+      assert sent.(long) in least..500
+      assert long =~ "Note over p0: more steps not shown"
+    end
   end
 
   test "tells classes of the same name apart by their package" do
@@ -339,7 +383,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
 
     calls = Link.new("calls", run.id, port.id, %{"dispatch" => true, "order" => 0})
     {:ok, start, page} = Query.chain(elements, [calls | links], run.id, abstract: fn _ -> nil end)
-    text = Abstract.mermaid(start, start, page.items, page.total, [])
+    text = Abstract.mermaid(start, start, page.items, [])
 
     assert text =~ "opt if the call goes to CustomerPort\n"
     assert text =~ "opt if the call goes to OrderPort\n"

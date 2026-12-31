@@ -404,6 +404,28 @@ defmodule SdmapCliAcrossTest do
 
     assert then["map"] == "payments"
 
+    # Backward, too: what triggers it lies in the map that sends to it.
+    assert {0, paid, ""} = run(["query", "impact", "orders.paid", "--map", "shipping"])
+    assert paid =~ ~r/## triggered by\n\n- ← map orders: «\w+» orders.paid.*\n  - «http» POST/
+
+    assert {0, json, ""} =
+             run([
+               "query",
+               "impact",
+               "POST /payments/{id}",
+               "--map",
+               "payments",
+               "--format",
+               "json"
+             ])
+
+    %{"results" => [%{"upstream" => [%{"self" => true, "across" => [from]}]}]} =
+      JSON.decode!(json)
+
+    assert %{"map" => "orders", "certain" => true, "then" => %{"upstream" => upstream}} = from
+    assert [%{"self" => true}, %{"entry" => entry, "later" => nil}] = upstream
+    assert entry["name"] == "POST /orders/{id}/pay"
+
     # A contract names where it meets contracts of other maps, both ways.
     request = "operation:http payments POST /payments/{}"
     assert {0, shown, ""} = run(["query", "show", request, "--map", "orders"])

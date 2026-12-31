@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Words.deeper/0`: what a step says behind which a bound leaves out what follows.
 - `SdmapReach.Transaction`: where the transaction of a sender ends, and whether the listeners
   of an event have an order. `SdmapReach.offerers/2` gives listeners in the order in which
   they run, by phase and `precedence`.

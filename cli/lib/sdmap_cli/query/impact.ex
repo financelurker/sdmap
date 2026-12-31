@@ -73,6 +73,7 @@ defmodule SdmapCli.Query.Impact do
         repeated: Map.get(result, :repeated, []),
         lookup: Map.get(result, :lookup, fn _id -> nil end),
         across: Map.get(result, :across),
+        back: Map.get(result, :back),
         limit: limit
       })
 
@@ -170,23 +171,45 @@ defmodule SdmapCli.Query.Impact do
       end
   end
 
-  # The entries that set the element off, without the element itself.
+  # The entries that set the element off, without the element itself, each with
+  # where it comes from in other maps.
   defp trigger_lines(result, limit, st) do
     %{items: items, total: total} = result.upstream
     {self, triggers} = Enum.split_with(items, & &1.self)
 
+    own = for t <- self, line <- List.wrap(unsent(t, st)) ++ origin_lines(t, "", st), do: line
+    # What stands at the top is an item of the list.
+    own = for line <- own, do: if(String.starts_with?(line, " "), do: line, else: "- " <> line)
+
     lines =
       for t <- Enum.take(triggers, limit) do
-        note = if not t.called and message?(t.entry), do: ["no publisher in the map"], else: []
-        note = Words.later(t.later) ++ note
+        note = Words.later(t.later) ++ List.wrap(unsent(t, st))
 
         [
-          "- «#{stereotype(t.entry)}» #{display(t.entry)}#{notes(note)}"
-          | detail_lines(t, "  ", st)
+          "- «#{stereotype(t.entry)}» #{display(t.entry)}#{notes(note)}",
+          detail_lines(t, "  ", st) | origin_lines(t, "  ", st)
         ]
       end
 
-    List.flatten(lines) ++ more_line(total - length(self), limit, "- ")
+    own ++ List.flatten(lines) ++ more_line(total - length(self), limit, "- ")
+  end
+
+  defp origin_lines(_trigger, _indent, %{back: nil}), do: []
+
+  defp origin_lines(t, indent, st) do
+    for step <- Map.get(st.back.onward, t.entry.id, []),
+        line <-
+          step_lines(step, indent, st, {"←", &trigger_lines(&1, st.limit, %{&2 | back: &3})}),
+        do: line
+  end
+
+  defp unsent(t, st) do
+    cond do
+      t.called or not message?(t.entry) -> nil
+      st.back == nil -> "no publisher in the map"
+      Map.has_key?(st.back.onward, t.entry.id) -> nil
+      true -> "no publisher among the maps"
+    end
   end
 
   defp effect_lines(result, limit, st) do
@@ -287,7 +310,14 @@ defmodule SdmapCli.Query.Impact do
         do: ["#{indent}→ one of: " <> Enum.map_join(steps, " | ", &"map #{Query.text(&1.map)}")],
         else: []
 
-    one_of ++ Enum.flat_map(steps, &step_lines(&1, indent, st))
+    below = {"→", &effects_there/3}
+    one_of ++ Enum.flat_map(steps, &step_lines(&1, indent, st, below))
+  end
+
+  defp effects_there(answer, st, followed) do
+    st = Map.merge(st, %{repeated: Map.get(answer, :repeated, []), across: followed})
+    gaps = for "- " <> gap <- gap_lines(answer, st.limit, st), do: "- note: " <> gap
+    effect_lines(answer, st.limit, st) ++ gaps
   end
 
   @doc """
@@ -308,7 +338,8 @@ defmodule SdmapCli.Query.Impact do
     |> Enum.reject(&is_nil/1)
   end
 
-  defp step_lines(step, indent, st) do
+  # A step into another map, with the lines that `below` gives of the answer there.
+  defp step_lines(step, indent, st, {arrow, below}) do
     {target, then} =
       case step.then do
         %{answer: answer} = followed ->
@@ -319,19 +350,12 @@ defmodule SdmapCli.Query.Impact do
       end
 
     line =
-      "#{indent}#{paint(st, :dim, "→")} map #{Query.text(step.map)}: #{target}#{notes(step_notes(step))}"
+      "#{indent}#{paint(st, :dim, arrow)} map #{Query.text(step.map)}: #{target}#{notes(step_notes(step))}"
 
     case then do
       %{answer: answer} = followed ->
-        sub =
-          Map.merge(st, %{
-            repeated: Map.get(answer, :repeated, []),
-            lookup: Map.get(answer, :lookup, fn _id -> nil end),
-            across: followed
-          })
-
-        gaps = for "- " <> gap <- gap_lines(answer, st.limit, sub), do: "- note: " <> gap
-        [line | for(l <- effect_lines(answer, st.limit, sub) ++ gaps, do: indent <> "  " <> l)]
+        st = Map.put(st, :lookup, Map.get(answer, :lookup, fn _id -> nil end))
+        [line | for(l <- below.(answer, st, followed), do: indent <> "  " <> l)]
 
       _ ->
         [line]
@@ -997,6 +1021,7 @@ defmodule SdmapCli.Query.Impact do
           "via" => Enum.map(t.via, &Query.summary/1),
           "later" => later_json(t.later)
         }
+        |> Map.merge(onward_json(Map.get(result, :back), :back, t.entry, limit))
       end
 
     effect = fn e ->
@@ -1017,7 +1042,7 @@ defmodule SdmapCli.Query.Impact do
 
     down =
       for e <- Enum.take(result.downstream, limit) do
-        Map.merge(effect.(e), onward_json(across, e, limit))
+        Map.merge(effect.(e), onward_json(across, :across, e.element, limit))
       end
 
     repeated = Map.get(result, :repeated, [])
@@ -1035,7 +1060,9 @@ defmodule SdmapCli.Query.Impact do
         }
       end
 
-    Map.merge(if(across, do: %{"map" => across.map}, else: %{}), %{
+    followed = across || Map.get(result, :back)
+
+    Map.merge(if(followed, do: %{"map" => followed.map}, else: %{}), %{
       "element" => Query.summary(result.element),
       "starts" => Enum.map(Map.get(result, :starts, [result.element]), &Query.summary/1),
       "upstream" => up,
@@ -1063,30 +1090,31 @@ defmodule SdmapCli.Query.Impact do
   def later_json([]), do: nil
   def later_json(later), do: Enum.join(later, ", ")
 
-  # Where the flow goes on in other maps from the contract of an effect.
-  defp onward_json(nil, _e, _limit), do: %{}
+  # Where the flow goes on in other maps from the contract of an effect
+  # (`:across`), or comes from to that of a trigger (`:back`).
+  defp onward_json(nil, _way, _contract, _limit), do: %{}
 
-  defp onward_json(across, e, limit) do
+  defp onward_json(followed, way, contract, limit) do
     steps =
-      for step <- Map.get(across.onward, e.element.id, []) do
+      for step <- Map.get(followed.onward, contract.id, []) do
         %{
           "map" => step.map,
           "contract" => %{"id" => step.id, "name" => step.name, "technology" => step.technology},
           "certain" => step.certain,
           "basis" => step.basis,
-          "then" => then_json(step.then, limit)
+          "then" => then_json(step.then, way, limit)
         }
       end
 
     %{"across" => steps}
   end
 
-  defp then_json(%{answer: answer} = followed, limit),
-    do: impact_json(Map.put(answer, :across, followed), limit)
+  defp then_json(%{answer: answer} = followed, way, limit),
+    do: impact_json(Map.put(answer, way, followed), limit)
 
-  defp then_json(:above, _limit), do: "above"
-  defp then_json(:cut, _limit), do: "cut"
-  defp then_json({:error, _reason}, _limit), do: "not_built"
+  defp then_json(:above, _way, _limit), do: "above"
+  defp then_json(:cut, _way, _limit), do: "cut"
+  defp then_json({:error, _reason}, _way, _limit), do: "not_built"
 
   defp section_json(section, limit) do
     items = section.items |> Enum.take(limit) |> Enum.map(&report_json(&1, limit))

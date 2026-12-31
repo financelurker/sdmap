@@ -813,8 +813,19 @@ defmodule SdmapCli.Diagram do
     # the last level.
     called_uses = for l <- calls, u <- Index.followed(index, l.to), u.type in @uses, do: u
 
+    # What offers a contract at the last level says whether it goes on.
+    goes_on = for {_o, m} <- offers, budget == 1, l <- goes_on(index, m.id), do: l
+
     offers = Enum.map(offers, &elem(&1, 0)) ++ matches
-    walk(queue, read, budgets, calls ++ overrides ++ uses ++ called_uses ++ offers ++ acc)
+    links = calls ++ overrides ++ uses ++ called_uses ++ goes_on ++ offers
+    walk(queue, read, budgets, links ++ acc)
+  end
+
+  # The uses of a method, and one of its calls.
+  defp goes_on(index, id) do
+    links = Index.followed(index, id)
+    uses = Enum.filter(links, &(&1.type in @uses))
+    uses ++ Enum.take(Enum.filter(links, &(&1.type == "calls")), 1)
   end
 
   # The links that offer the contracts of `uses`, each with its method, and
@@ -989,17 +1000,16 @@ defmodule SdmapCli.Diagram do
   defp methods(start, depth, {by_id, calls, crossings, dispatches, builders, aspects}),
     do: Sequence.methods(start, depth, by_id, calls, crossings, dispatches, builders, aspects)
 
-  # The chain of `sdmap query chain` in the view, drawn: `depth` counts the
-  # contracts crossed, so the chain goes two steps (a use and what offers
-  # it) further for each.
+  # The chain of `sdmap query chain` in the view, drawn: to its end, or
+  # with `depth` as many contracts further, so two steps (a use and what offers
+  # it) for each (`steps/1`). What is more than a diagram holds is left out.
   defp draw_abstract(found, abstract, entry, diagram_opts) do
-    depth = Keyword.get(diagram_opts, :depth, 1)
     structures? = Keyword.get(diagram_opts, :structures, false)
     stale = SdmapCli.Query.stale_warning(found.stale)
 
     opts = [
-      depth: 2 * depth + 2,
-      limit: Sequence.max_messages(),
+      depth: steps(diagram_opts[:depth]),
+      limit: :all,
       abstract: abstract.owner,
       label: &Signature.label/1
     ]
@@ -1008,11 +1018,10 @@ defmodule SdmapCli.Diagram do
       {:ok, start, page} ->
         shown = abstract.owner.(start.id) || start
         steps = across_steps(diagram_opts, start, page.items, opts)
+        out = Abstract.mermaid(start, shown, steps, gaps(abstract, start))
 
-        total = page.total + length(steps) - length(page.items)
-        out = Abstract.mermaid(start, shown, steps, total, gaps(abstract, start))
-
-        elements = [start | Enum.flat_map(page.items, &[Map.get(&1, :via), &1.element])]
+        items = Enum.take(page.items, Sequence.max_messages())
+        elements = [start | Enum.flat_map(items, &[Map.get(&1, :via), &1.element])]
         diagnostics = reported(found, elements)
 
         out =
@@ -1044,6 +1053,9 @@ defmodule SdmapCli.Diagram do
         {2, [], [reported(found, []), stale, SdmapCli.Query.ambiguous_text(ref, candidates)]}
     end
   end
+
+  defp steps(nil), do: :all
+  defp steps(depth), do: 2 * depth + 2
 
   # What the analysis could not tell of the code behind the diagram.
   defp gaps(abstract, start) do

@@ -22,6 +22,11 @@ defmodule SdmapCore.Query.Walk do
     walk([start], 1, depth, directions, links_of, element, %{start.id => true}, [])
   end
 
+  # The first `limit` of the items, `:all` for each, and how many there are.
+  @spec page([item], non_neg_integer() | :all) :: Query.page(item) when item: term()
+  def page(items, :all), do: %{items: items, total: length(items)}
+  def page(items, limit), do: %{items: Enum.take(items, limit), total: length(items)}
+
   defp directions(:both), do: [:in, :out]
   defp directions(direction), do: [direction]
 

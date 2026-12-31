@@ -10,7 +10,8 @@ defmodule SdmapCore.Query.Chain do
 
   Code that intercepts a step and goes on to it is there twice if it does
   something afterwards: before the step with what it does until then, and
-  behind the step, marked `resumed`, with the rest.
+  behind the step, marked `resumed`, with the rest. A step that leads
+  deeper than asked for is marked `cut`.
   """
 
   alias SdmapCore.Query.{Aspects, Steps}
@@ -30,7 +31,7 @@ defmodule SdmapCore.Query.Chain do
         }
 
   @doc "The steps from `start` in the application `home`, at most `max` deep."
-  @spec steps(Element.t(), SdmapReach.home(), access(), pos_integer()) ::
+  @spec steps(Element.t(), SdmapReach.home(), access(), pos_integer() | :all) ::
           [SdmapCore.Query.step()]
   def steps(start, home, access, max) do
     at = %{
@@ -51,8 +52,6 @@ defmodule SdmapCore.Query.Chain do
   # The steps below an element up to where it goes on to what it
   # intercepts, what is left behind that (for `resume/2`), and the elements
   # expanded so far, each with the application.
-  defp expand(%{depth: depth, max: max}, expanded) when depth > max, do: {[], nil, expanded}
-
   defp expand(at, expanded) do
     trees =
       Enum.flat_map(at.access.out.(at.element, at.home), fn
@@ -118,16 +117,25 @@ defmodule SdmapCore.Query.Chain do
       ends: ends,
       dispatch: dispatch,
       resumed: false,
+      cut: false,
       later: elem(way, 0)
     }
 
-    if seen or ends or not goes_on? do
-      {step, [], nil, expanded}
-    else
-      below = %{at | element: target, home: home, depth: at.depth + 1, way: way}
-      below = %{below | start: SdmapSpec.Contract.concept(at.element.type) != nil}
-      {steps, rest, expanded} = expand(below, MapSet.put(expanded, {home, target.id}))
-      {step, steps, rest, expanded}
-    end
+    if seen or ends or not goes_on?,
+      do: {step, [], nil, expanded},
+      else: follow(step, %{at | home: home, way: way}, expanded)
+  end
+
+  # Not expanded where the depth ends: a shorter way to it may still show what follows.
+  defp follow(%{element: target} = step, %{depth: max, max: max} = at, expanded) do
+    cut = Enum.any?(at.access.out.(target, at.home), &match?({_link, [_ | _]}, &1))
+    {%{step | cut: cut}, [], nil, expanded}
+  end
+
+  defp follow(%{element: target} = step, at, expanded) do
+    start = SdmapSpec.Contract.concept(at.element.type) != nil
+    below = %{at | element: target, depth: at.depth + 1, start: start}
+    {steps, rest, expanded} = expand(below, MapSet.put(expanded, {at.home, target.id}))
+    {step, steps, rest, expanded}
   end
 end

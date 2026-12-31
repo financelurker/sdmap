@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `chain/4` marks a step behind which `depth` leaves out others (`cut`), and shows them where a
+  shorter way leads there. `depth` and `limit` take `:all`.
+- `impact/4` says of each entry when its receiver runs, seen from the sender (`received`), and
+  `SdmapCore.Query.Impact.back/1` joins what triggers it in other maps.
 - The cache keeps parts of what the analyzers find (`keep` of the input of an analyzer), in
   `part-<key>.bin`: after a change to one of several applications, an analyzer takes what
   the others gave from there. A build removes the parts that it did not use.
