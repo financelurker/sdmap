@@ -665,7 +665,7 @@ defmodule SdmapJar.AnalyzerTest do
 
     Map.merge(source, %{
       sources: [source.id],
-      kept: Kept.read([], none, []),
+      kept: Kept.read([], none, [], %{fields: %{}, parameters: %{}, named: %{}}),
       concurrent: Concurrent.read([], none, []),
       uses: []
     })
@@ -2018,16 +2018,17 @@ defmodule SdmapJar.AnalyzerTest do
   end
 
   property "the result does not depend on the order of entries in the JAR" do
-    jar = fixture()
-    {:ok, entries, _} = SdmapJavaArchive.Zip.entries(jar)
-    files = for e <- entries, do: {e.name, elem(SdmapJavaArchive.Zip.read(jar, e), 1)}
-    {:ok, expected} = Analyzer.analyze(input(zip(files)))
-    expected = canonical(%{expected | elements: Enum.map(expected.elements, &strip_digests/1)})
+    for jar <- [fixture(), File.read!(@mvc)] do
+      {:ok, entries, _} = SdmapJavaArchive.Zip.entries(jar)
+      files = for e <- entries, do: {e.name, elem(SdmapJavaArchive.Zip.read(jar, e), 1)}
+      {:ok, expected} = Analyzer.analyze(input(zip(files)))
+      expected = canonical(%{expected | elements: Enum.map(expected.elements, &strip_digests/1)})
 
-    check all(seed <- integer(), max_runs: 10) do
-      shuffled = Enum.sort_by(files, &:erlang.phash2({&1, seed}))
-      {:ok, c} = Analyzer.analyze(input(zip(shuffled)))
-      assert canonical(%{c | elements: Enum.map(c.elements, &strip_digests/1)}) == expected
+      check all(seed <- integer(), max_runs: 10) do
+        shuffled = Enum.sort_by(files, &:erlang.phash2({&1, seed}))
+        {:ok, c} = Analyzer.analyze(input(zip(shuffled)))
+        assert canonical(%{c | elements: Enum.map(c.elements, &strip_digests/1)}) == expected
+      end
     end
   end
 

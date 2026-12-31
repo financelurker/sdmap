@@ -20,7 +20,9 @@ defmodule SdmapJavaFlow.Texts do
     * the result of a method of the map is what it returns, with the
       arguments of the call in place of its parameters; of one without
       code, what the methods that implement it return;
-    * a field that the configuration does not set (`known?`) has what the
+    * a parameter that the configuration sets (`t:configured/0`), and what code
+      asks it for (`env.getProperty("app.dir")`), is that setting;
+    * a field that the configuration does not set has what the
       methods of its class and its super classes store there, as far as the
       code says what that is; else the field stays as it is. A text counts
       only for objects that can have it: `host.getName()` is not what
@@ -29,6 +31,8 @@ defmodule SdmapJavaFlow.Texts do
       fills it. If several methods make the statements of a field
       (`context/7`), it stays as it is, too: which object has which of them is
       not known;
+    * a field or parameter that Spring puts a bean into (`injected`) has what
+      the `@Bean` method returns;
     * what is read of a constant of an enum (`Status.PAID.sql`) is what that
       constant is created with, where the code names it; else it is that of
       each constant;
@@ -76,17 +80,29 @@ defmodule SdmapJavaFlow.Texts do
   @type gives :: (Addresses.member() -> :first | :same | :called | nil)
 
   @typedoc """
+  The setting that the configuration of the application has for a field or property,
+  for a parameter of a method, or for what a call of a library with some texts asks it
+  for: an expression such as `${app.dir}`, or nil.
+  """
+  @type configured ::
+          (Addresses.member()
+           | {Element.t(), non_neg_integer()}
+           | {:asked, Addresses.member(), [Addresses.value()]} ->
+             String.t() | nil)
+
+  @typedoc """
   What `trace/3` reads: the classes and their methods, the elements by id,
   the ids of the methods that call each method, a reader of class files,
-  whether the configuration says what a field holds, and what a framework puts
-  into fields.
+  what the configuration says, what a framework puts into fields, and the texts
+  that a setting stands for (`settled/2`).
   """
   @type context :: %{
           java: Classes.t(),
           by_id: %{String.t() => Element.t()},
           callers: %{String.t() => [String.t()]},
           read: (Element.t() -> {:ok, binary()} | term()),
-          known?: (Addresses.member() -> boolean()),
+          configured: configured(),
+          settled: (String.t() -> [String.t()]) | nil,
           in_fields: Classes.in_fields(),
           gives: gives(),
           cache: reference(),
@@ -102,7 +118,7 @@ defmodule SdmapJavaFlow.Texts do
           %{String.t() => Element.t()},
           %{String.t() => [String.t()]},
           (Element.t() -> {:ok, binary()} | term()),
-          (Addresses.member() -> boolean()),
+          configured(),
           Classes.in_fields(),
           gives()
         ) :: context()
@@ -111,7 +127,7 @@ defmodule SdmapJavaFlow.Texts do
         by_id,
         callers,
         read,
-        known? \\ fn _ -> false end,
+        configured \\ fn _ -> nil end,
         in_fields \\ %{},
         gives \\ fn _call -> nil end
       ) do
@@ -120,13 +136,25 @@ defmodule SdmapJavaFlow.Texts do
       by_id: by_id,
       callers: callers,
       read: read,
-      known?: known?,
+      configured: configured,
+      settled: nil,
       in_fields: in_fields,
       gives: gives,
       cache: make_ref(),
       shared: nil
     }
   end
+
+  @doc """
+  The context in which settings stand for the texts that `texts` gives for an expression,
+  one for each profile that has another one, or none if the configuration does not say.
+  A text with a setting of several values is one of several.
+
+      @Value("${app.table}") String table;                  // app.table=orders
+      void clear() { jdbc.update("delete from " + table); } // delete from orders
+  """
+  @spec settled(context(), (String.t() -> [String.t()])) :: context()
+  def settled(ctx, texts), do: %{ctx | settled: texts}
 
   @doc """
   What `fun` gives for the context whose processes read the code of each class
@@ -214,7 +242,38 @@ defmodule SdmapJavaFlow.Texts do
   end
 
   defp texts(ctx, value, at),
-    do: ctx |> expand(value, at) |> Enum.map(&plain/1) |> Enum.uniq() |> Enum.sort()
+    do:
+      ctx
+      |> expand(value, at)
+      |> Enum.map(&plain/1)
+      |> Enum.flat_map(&settle(ctx, &1))
+      |> Enum.uniq()
+      |> Enum.sort()
+
+  defp settle(%{settled: nil}, value), do: [value]
+
+  # Settings of one text are looked up together: they have their values in one profile.
+  defp settle(ctx, value) do
+    settings = for part <- value, text = setting(ctx, part), do: text
+
+    case settings != [] and ctx.settled.(Enum.join(settings, "\0")) do
+      [_ | _] = found -> Enum.map(found, &with_settings(ctx, value, String.split(&1, "\0")))
+      _ -> [value]
+    end
+  end
+
+  defp setting(_ctx, {:setting, text}), do: text
+  defp setting(ctx, {kind, member}) when kind in [:field, :property], do: configured(ctx, member)
+  defp setting(_ctx, _part), do: nil
+
+  defp with_settings(ctx, value, texts) do
+    {value, _} =
+      Enum.map_reduce(value, texts, fn part, texts ->
+        if setting(ctx, part), do: {{:text, hd(texts)}, tl(texts)}, else: {part, texts}
+      end)
+
+    Addresses.join([], value)
+  end
 
   @doc """
   What the texts say that calls take, each with the method that decides it and
@@ -673,7 +732,7 @@ defmodule SdmapJavaFlow.Texts do
   defp options(ctx, {:field, {class, _, _} = member} = field, at) do
     class = if member in Map.get(at, :others, []), do: class, else: at[:class] || class
     fixed? = created(ctx, member) != nil or configured?(ctx, member) or loaded?(ctx, member)
-    stored = if fixed?, do: [], else: stored(ctx, member, class)
+    stored = if fixed?, do: [], else: stored(ctx, member, class) ++ in_field(ctx, member)
     if stored == [], do: [[field]], else: stored
   end
 
@@ -681,7 +740,7 @@ defmodule SdmapJavaFlow.Texts do
     do: options(ctx, {:result, member, arguments, class}, at)
 
   defp options(ctx, {:result, member, arguments, class}, at),
-    do: result(ctx, member, Enum.map(arguments, &given(ctx, &1, at)), class)
+    do: asked(ctx, member, Enum.map(arguments, &given(ctx, &1, at)), class)
 
   defp options(ctx, {:of, object, part}, at) do
     # Which constant it is, the callers say.
@@ -759,6 +818,17 @@ defmodule SdmapJavaFlow.Texts do
 
   defp found(values) when values in [nil, []], do: [[:unknown]]
   defp found(values), do: values
+
+  # What the application asks its configuration for, or a result.
+  defp asked(ctx, {class, _, _} = member, arguments, on) do
+    texts = for [value] <- arguments, do: value
+
+    case is_map_key(ctx.java.types, class) or length(texts) != length(arguments) or
+           ctx.configured.({:asked, member, texts}) do
+      text when is_binary(text) -> [[{:setting, text}]]
+      _ -> result(ctx, member, arguments, on)
+    end
+  end
 
   ## Results
 
@@ -987,10 +1057,13 @@ defmodule SdmapJavaFlow.Texts do
     Enum.group_by(writes, fn {on, _} -> if ctx.java.types[on], do: on end, &elem(&1, 1))
   end
 
-  defp set(ctx, method, [{:parameter, index}], _on) do
-    for {caller, arguments, site} <- calls(ctx, method),
-        value = Enum.at(arguments, index),
-        do: {called_on(caller, site), {caller, value}}
+  defp set(ctx, method, [{:parameter, index}] = value, on) do
+    by_framework = if arriving(ctx, method, index) == [], do: [], else: [{on, {method, value}}]
+
+    by_framework ++
+      for {caller, arguments, site} <- calls(ctx, method),
+          value = Enum.at(arguments, index),
+          do: {called_on(caller, site), {caller, value}}
   end
 
   defp set(_ctx, method, value, on),
@@ -1032,11 +1105,45 @@ defmodule SdmapJavaFlow.Texts do
 
   defp passed(ctx, index, %{method: method}) do
     entry(ctx, {:passed, method.id, index}, fn ->
-      for {caller, value} <- by_callers(ctx, method, index),
-          found <- expand(ctx, value, %{method: caller, arguments: nil}),
-          uniq: true,
-          do: found
+      by_callers =
+        for {caller, value} <- by_callers(ctx, method, index),
+            found <- expand(ctx, value, %{method: caller, arguments: nil}),
+            uniq: true,
+            do: found
+
+      arriving(ctx, method, index) ++ by_callers
     end)
+  end
+
+  # What a framework passes for a parameter: a setting, or beans.
+  defp arriving(ctx, method, index) do
+    beans =
+      for %{"parameter" => ^index} = i <- method.attributes["injected"] || [], do: i["beans"]
+
+    case ctx.configured.({method, index}) do
+      nil -> returned_by(ctx, Enum.concat(beans))
+      text -> [[{:setting, text}]]
+    end
+  end
+
+  defp in_field(ctx, {class, name, _descriptor}) do
+    with %Element{attributes: %{"fields" => fields}} <- ctx.java.types[class],
+         %{"injected" => beans} <- Enum.find(fields, &(&1["name"] == name)) do
+      returned_by(ctx, beans)
+    else
+      _ -> []
+    end
+  end
+
+  # What the methods return that make these beans. A bean may be an object of a class.
+  defp returned_by(ctx, beans) do
+    for key <- beans,
+        [class, signature] <- [String.split(key, "#", parts: 2)],
+        [name, args] = String.split(signature, "(", parts: 2),
+        value <- result(ctx, {class, name, "(" <> args}, [], class),
+        value != [:unknown],
+        uniq: true,
+        do: value
   end
 
   # What each caller passes as that parameter.
@@ -1277,7 +1384,10 @@ defmodule SdmapJavaFlow.Texts do
     end
   end
 
-  defp configured?(ctx, member), do: cached(ctx, {:known, member}, fn -> ctx.known?.(member) end)
+  defp configured?(ctx, member), do: configured(ctx, member) != nil
+
+  defp configured(ctx, member),
+    do: cached(ctx, {:configured, member}, fn -> ctx.configured.(member) end)
 
   @doc """
   What `find` gives for `key`, worked out once per context and process: for

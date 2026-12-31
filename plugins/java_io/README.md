@@ -148,8 +148,9 @@ sink.asFlux().map(Order::id).subscribe(this::pack); // listens
 sink.tryEmitNext(order);                            // publishes
 ```
 
-Not found yet: a queue that Spring injects (`@Bean BlockingQueue<Mail> mails()`),
-and what a `catch` block puts in.
+A queue that Spring injects (`@Bean BlockingQueue<Mail> mails()`) is followed from
+the `@Bean` method into the fields and parameters it arrives at. Not found yet: what a
+`catch` block puts in.
 
 ## HTTP
 

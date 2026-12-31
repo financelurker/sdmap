@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapSpring.Injection do
+defmodule SdmapJavaFlow.Injection do
   @moduledoc """
   What Spring injects where: the beans an artifact declares, the injection
   points of its classes, and which beans arrive at each point.
@@ -10,7 +10,7 @@ defmodule SdmapSpring.Injection do
 
   A bean is declared by
 
-    * a class with a stereotype (`SdmapSpring.Beans.stereotypes/2`) that
+    * a class with a stereotype (`SdmapJavaFlow.Stereotypes`) that
       may have objects, or an interface with one (a proxy, such as a
       Spring Data repository), named by its stereotype annotation or else
       like the class with a small first letter;
@@ -25,7 +25,7 @@ defmodule SdmapSpring.Injection do
     * a `FactoryBean` among these: the bean is what its own `getObject()`
       returns, read in the same way.
 
-  `@Profile` and conditions are not evaluated (`SdmapSpring.Conditions`):
+  `@Profile` and conditions are not evaluated (`SdmapJavaFlow.Conditions`):
   every declared bean counts.
 
   ## Injection points
@@ -66,9 +66,9 @@ defmodule SdmapSpring.Injection do
   depend on the same condition, too.
   """
 
-  alias SdmapJavaFlow.Classes
+  alias SdmapJavaArchive.Jdk
+  alias SdmapJavaFlow.{Classes, Conditions, Stereotypes}
   alias SdmapSdk.{Element, Link}
-  alias SdmapSpring.{Beans, Conditions, Java}
 
   @autowired "org.springframework.beans.factory.annotation.Autowired"
   @inject ["jakarta.inject.Inject", "javax.inject.Inject"]
@@ -93,15 +93,38 @@ defmodule SdmapSpring.Injection do
   @typedoc """
   An injection point, shaped like a field of the map: `name` (of the field
   or parameter, if known), `type`, `generic_type` and `annotations`, and
-  the `field` it fills or the `method` (key) that is one (`@Lookup`).
+  the `field` it fills or the `method` (key) that is one (`@Lookup`). A field has
+  the class that declares it (`in`), a parameter the key of its method and its number
+  (`parameter`).
   """
   @type point :: %{String.t() => term()}
 
+  @typedoc """
+  The classes by name, own ones (`classes`) and all (`types`), with those of other sources (`others`), the beans that Spring XML
+  files declare by class (`xml_beans`), the classes of these by bean name
+  (`xml_ids`), and the names of the classes that the application does not surely
+  find (`absent`).
+  """
+  @type java :: %{
+          :classes => %{String.t() => Element.t()},
+          :types => %{String.t() => Element.t()},
+          :methods_of => %{String.t() => [Element.t()]},
+          :method_by_key => %{{String.t(), String.t()} => Element.t()},
+          :others => [Element.t()],
+          :xml_beans => %{String.t() => [map()]},
+          :xml_ids => %{String.t() => String.t()},
+          :absent => MapSet.t(String.t()),
+          optional(atom()) => term()
+        }
+
+  @typedoc "Whether Spring makes a bean of a class, by its annotations or otherwise."
+  @type bean? :: (Element.t() -> boolean())
+
   @doc """
-  What the links of `injects/2` put into the fields of a class and of those
+  What the links of `injects/3` put into the fields of a class and of those
   below it, whose fields its own methods read.
   """
-  @spec in_fields(Java.t(), [Link.t()]) :: Classes.in_fields()
+  @spec in_fields(java(), [Link.t()]) :: Classes.in_fields()
   def in_fields(java, injects) do
     by_id = Map.new(java.classes, fn {_key, c} -> {c.id, c} end)
 
@@ -110,7 +133,7 @@ defmodule SdmapSpring.Injection do
       class = by_id[l.from],
       class != nil,
       %{"field" => field} = point <- points,
-      holder <- [class.key | Enum.map(Java.lineage(java, class.key), fn {c, _} -> c.key end)],
+      holder <- [class.key | Enum.map(Classes.lineage(java, class.key), fn {c, _} -> c.key end)],
       do: {{holder, field}, point["beans"]}
     )
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -130,9 +153,9 @@ defmodule SdmapSpring.Injection do
   parameters of its only constructor and of its `@Bean` methods, and the
   beans its Spring XML definitions refer to.
   """
-  @spec injects(Java.t(), [Element.t()]) :: [Link.t()]
-  def injects(java, classes) do
-    beans = Enum.filter(classes, &(Beans.stereotypes(java, &1) != []))
+  @spec injects(java(), [Element.t()], bean?()) :: [Link.t()]
+  def injects(java, classes, bean?) do
+    beans = Enum.filter(classes, bean?)
     bean_ids = MapSet.new(beans, & &1.id)
 
     injected =
@@ -146,7 +169,7 @@ defmodule SdmapSpring.Injection do
     index =
       if injected == [],
         do: %{},
-        else: index(java, beans ++ Enum.filter(java.others, &(Beans.stereotypes(java, &1) != [])))
+        else: index(java, beans ++ Enum.filter(java.others, bean?))
 
     for {class, points, others} <- injected,
         {type, points} <- injected(index, class, points, others),
@@ -154,6 +177,88 @@ defmodule SdmapSpring.Injection do
         target != nil and (target.id != class.id or points != []),
         attributes = if(points == [], do: %{}, else: %{"points" => points}),
         do: Link.new("injects", class.id, target.id, attributes)
+  end
+
+  @typedoc """
+  A bean by what makes it: the key of the `@Bean` method, or of the `getObject()`,
+  that returns it, or of its class; and whether a place gets it `:itself` or in a
+  collection or a provider (`:element`).
+  """
+  @type source :: {String.t(), :itself | :element}
+
+  @doc """
+  The beans that Spring puts into fields and parameters whose type is one of a
+  library, such as `Runnable` or `BlockingQueue<Order>`, which no `injects` link
+  tells of: by class and field, and by the key of a method and the number of its
+  parameter; and the beans by name, for code that asks for them.
+
+      @Bean Runnable cleanUp(JdbcTemplate jdbc) { return () -> jdbc.update("…"); }
+      @Autowired Runnable cleanUp;                          // Config#cleanUp
+
+  The work grows with the beans and the places. Where every bean of a type arrives,
+  it grows with what arrives.
+  """
+  @spec beyond(java(), [Element.t()], bean?()) :: %{
+          fields: %{{String.t(), String.t()} => [source()]},
+          parameters: %{{String.t(), non_neg_integer()} => [source()]},
+          named: %{String.t() => [source()]}
+        }
+  def beyond(java, classes, bean?) do
+    beans = Enum.filter(classes, bean?)
+    index = index(java, beans)
+
+    if Enum.any?(index, fn {type, _} -> library?(java, type) end) do
+      bean_ids = MapSet.new(beans, & &1.id)
+
+      placed =
+        for class <- classes,
+            point <- filled(java, class, class.id in bean_ids),
+            not is_map_key(point, "method"),
+            {generic, mode} = wanted(generic(point)),
+            {type, arguments} = Classes.type_arguments(generic),
+            library?(java, type),
+            bean <- picked(index[type], class, {type, arguments}, point, mode),
+            do: {place(point), {bean.from, how(generic == generic(point))}}
+
+      {parameters, fields} = Enum.split_with(placed, &match?({{_, n}, _} when is_integer(n), &1))
+
+      named =
+        for {_, %{all: all}} <- index, b <- all, name <- b.names, do: {name, {b.from, :itself}}
+
+      %{fields: grouped(fields), parameters: grouped(parameters), named: grouped(named)}
+    else
+      %{fields: %{}, parameters: %{}, named: %{}}
+    end
+  end
+
+  defp filled(java, class, true), do: points(java, class, true) ++ made_with(java, class)
+  defp filled(java, class, false), do: points(java, class, false)
+
+  defp how(true), do: :itself
+  defp how(false), do: :element
+
+  # A type that the map knows at most by its name.
+  defp library?(java, type) do
+    case java.types[type] do
+      nil -> true
+      class -> not is_map_key(class.attributes, "major_version")
+    end
+  end
+
+  defp place(%{"parameter" => parameter}), do: parameter
+  defp place(%{"in" => class, "field" => field}), do: {class, field}
+
+  defp grouped(pairs) do
+    pairs |> Enum.uniq() |> Enum.sort() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  # The parameters of the `@Bean` methods of a class.
+  defp made_with(java, class) do
+    for m <- Classes.methods(java, class),
+        Stereotypes.has?(java, Classes.annotations(m), @bean),
+        {point, i} <- Enum.with_index(parameters(m)),
+        not Stereotypes.has?(java, point["annotations"], @value),
+        do: Map.put(point, "parameter", {m.key, i})
   end
 
   # Where a class gets beans injected: its points, and for a bean the
@@ -167,9 +272,9 @@ defmodule SdmapSpring.Injection do
     at_points =
       for point <- points,
           {generic, mode} = wanted(generic(point)),
-          {type, arguments} = Java.type_arguments(generic),
-          typed = fitting(Map.get(index, type, []), class, type, arguments),
-          do: {type, entry(point, arriving(typed, point, mode))}
+          {type, arguments} = Classes.type_arguments(generic),
+          chosen = picked(index[type], class, {type, arguments}, point, mode),
+          do: {type, entry(point, arriving(chosen))}
 
     others = for type <- others, do: {type, nil}
 
@@ -183,10 +288,7 @@ defmodule SdmapSpring.Injection do
   # the class's XML definitions refer to: injected, but held in no field.
   defp other_types(java, class) do
     params =
-      for m <- Java.methods(java, class),
-          Java.has?(java, Java.annotations(m), @bean),
-          point <- parameters(m),
-          not Java.has?(java, point["annotations"], @value),
+      for point <- made_with(java, class),
           do: point |> generic() |> wanted() |> elem(0) |> erased()
 
     xml =
@@ -217,22 +319,72 @@ defmodule SdmapSpring.Injection do
     end)
   end
 
+  # The beans of a type that arrive at a point of a class. Where the name or the
+  # qualifier of the point, or a primary bean, decides and that bean has no condition,
+  # the others of the type are not looked at: many beans may have the same type.
+  defp picked(nil, _class, _type, _point, _mode), do: []
+
+  defp picked(typed, class, type, point, mode) do
+    case decided(typed, &fits?(&1, class, type), point, mode) do
+      [_ | _] = beans ->
+        if Enum.all?(beans, &(conditions(&1) == [])),
+          do: beans,
+          else: choose(fitting(typed, class, type), point, mode)
+
+      [] ->
+        choose(fitting(typed, class, type), point, mode)
+    end
+  end
+
+  defp decided(typed, fits?, point, mode) do
+    annotations = point["annotations"] || []
+    labelled = fn labels, label -> labels |> Map.get(label, []) |> Enum.filter(fits?) end
+
+    case qualifier(annotations) do
+      nil when mode == :all ->
+        []
+
+      nil ->
+        named = labelled.(typed.names, point["name"])
+        preferred(named, Enum.filter(typed.primary, fits?), by_name?(annotations))
+
+      name ->
+        labelled.(typed.labels, name)
+    end
+  end
+
   # The beans of a type that fit a point of a class: not the class's own
   # bean where others fit, and none whose generic types give the type
   # other arguments than the point (`Handler<Order>`), unless none fits.
   # Type variables and wildcards fit anything.
-  defp fitting(typed, class, type, arguments) do
-    others = Enum.reject(typed, &(&1.classes == [class.key]))
-    typed = if others == [], do: typed, else: others
+  defp fitting(typed, class, {_name, arguments} = type) do
+    likely =
+      if arguments == [] or Enum.any?(arguments, &open?/1),
+        do: typed.all,
+        else: Map.get(typed.closed, arguments, []) ++ typed.open
 
-    case Enum.filter(typed, fn c -> Enum.all?(c.generics, &same?(&1, type, arguments)) end) do
-      [] -> typed
-      fitting -> fitting
+    case Enum.filter(likely, &fits?(&1, class, type)) do
+      [] ->
+        others = typed.all |> Enum.reject(&own?(&1, class)) |> unless_none(typed.all)
+        others |> Enum.filter(&same_type?(&1, type)) |> unless_none(others)
+
+      fitting ->
+        fitting
     end
   end
 
+  defp unless_none([], all), do: all
+  defp unless_none(some, _all), do: some
+
+  defp fits?(bean, class, type), do: not own?(bean, class) and same_type?(bean, type)
+
+  defp same_type?(bean, {type, arguments}),
+    do: Enum.all?(bean.generics, &same?(&1, type, arguments))
+
+  defp own?(bean, class), do: bean.classes == [class.key]
+
   defp same?(generic, type, arguments) do
-    case Java.type_arguments(generic) do
+    case Classes.type_arguments(generic) do
       {^type, theirs} when length(theirs) == length(arguments) ->
         theirs
         |> Enum.zip(arguments)
@@ -247,15 +399,11 @@ defmodule SdmapSpring.Injection do
 
   # The keys of the classes of the beans that arrive at a point, sorted,
   # or nil where none is chosen or a chosen one has no known class.
-  defp arriving(typed, point, mode) do
-    case choose(typed, point, mode) do
-      [] ->
-        nil
+  defp arriving([]), do: nil
 
-      chosen ->
-        if Enum.all?(chosen, &is_list(&1.classes)),
-          do: chosen |> Enum.flat_map(& &1.classes) |> Enum.uniq() |> Enum.sort()
-    end
+  defp arriving(chosen) do
+    if Enum.all?(chosen, &is_list(&1.classes)),
+      do: chosen |> Enum.flat_map(& &1.classes) |> Enum.uniq() |> Enum.sort()
   end
 
   @doc """
@@ -300,28 +448,29 @@ defmodule SdmapSpring.Injection do
 
   defp one(typed, name, by_name?) do
     primary = Enum.filter(typed, &Map.get(&1, :primary, false))
-    named = Enum.filter(typed, &(name in &1.names))
 
-    cond do
-      by_name? and named != [] -> named
-      match?([_], primary) -> primary
-      named != [] -> named
-      true -> typed
-    end
+    typed
+    |> Enum.filter(&(name in &1.names))
+    |> preferred(primary, by_name?)
+    |> unless_none(typed)
   end
+
+  defp preferred([_ | _] = named, _primary, true), do: named
+  defp preferred(_named, [_] = primary, _by_name?), do: primary
+  defp preferred(named, _primary, _by_name?), do: named
 
   # The bean name that the annotations of a point or a bean ask for.
   @doc "Whether a class or `@Bean` method is the primary one of its type."
-  @spec primary?(Java.t(), Element.t()) :: boolean()
-  def primary?(java, element), do: Java.has?(java, Java.annotations(element), @primary)
+  @spec primary?(java(), Element.t()) :: boolean()
+  def primary?(java, element), do: Stereotypes.has?(java, Classes.annotations(element), @primary)
 
   @doc "The name that the annotations of a point ask for, or nil."
   @spec qualifier([map()] | nil) :: String.t() | nil
   def qualifier(annotations) do
     Enum.find_value(annotations || [], fn a ->
       cond do
-        a["type"] == @qualifier or a["type"] in @named -> Java.string(a, "value")
-        a["type"] in @resource -> Java.string(a, "name")
+        a["type"] == @qualifier or a["type"] in @named -> Classes.string(a, "value")
+        a["type"] in @resource -> Classes.string(a, "name")
         true -> nil
       end
     end)
@@ -335,7 +484,7 @@ defmodule SdmapSpring.Injection do
     if String.ends_with?(type, "[]") do
       {String.trim_trailing(type, "[]"), :all}
     else
-      case Java.type_arguments(type) do
+      case Classes.type_arguments(type) do
         {raw, [_ | _] = args} when raw in @all -> {element(args), :all}
         {raw, [_ | _] = args} when raw in @one -> {element(args), :one}
         _ -> {type, :one}
@@ -346,7 +495,7 @@ defmodule SdmapSpring.Injection do
   defp element(arguments),
     do: arguments |> List.last() |> String.replace_prefix("? extends ", "")
 
-  defp erased(type), do: type |> Java.type_arguments() |> elem(0)
+  defp erased(type), do: type |> Classes.type_arguments() |> elem(0)
 
   ## Beans
 
@@ -363,6 +512,35 @@ defmodule SdmapSpring.Injection do
         reduce: %{} do
       acc -> Map.update(acc, type, [candidate], &[candidate | &1])
     end
+    |> Map.new(fn {type, beans} -> {type, typed(type, beans)} end)
+  end
+
+  # The beans of a type: all, by name, by name or qualifier, the primary ones, and by the
+  # type arguments they give the type (`closed`), beside those that may fit any (`open`).
+  defp typed(type, beans) do
+    by_arguments = Enum.group_by(beans, &closed(&1, type))
+
+    %{
+      all: beans,
+      names: by_label(beans, &Enum.uniq(&1.names)),
+      labels: by_label(beans, &Enum.uniq(&1.names ++ Map.get(&1, :qualifiers, []))),
+      primary: Enum.filter(beans, &Map.get(&1, :primary, false)),
+      closed: Map.delete(by_arguments, nil),
+      open: Map.get(by_arguments, nil, [])
+    }
+  end
+
+  defp by_label(beans, labels) do
+    for(bean <- beans, label <- labels.(bean), do: {label, bean})
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  defp closed(bean, type) do
+    with [arguments] <-
+           for(g <- bean.generics, {^type, args} <- [Classes.type_arguments(g)], do: args),
+         false <- arguments == [] or Enum.any?(arguments, &open?/1),
+         do: arguments,
+         else: (_ -> nil)
   end
 
   defp declared(java, class), do: itself(java, class) ++ by_methods(java, class)
@@ -371,19 +549,19 @@ defmodule SdmapSpring.Injection do
     if bean_class?(class) and not Map.has_key?(java.xml_beans, class.key),
       do: [
         java
-        |> candidate([Beans.bean_name(java, class)], class.key, [class.key], class)
-        |> Map.put(:conditions, Conditions.of(java, class))
+        |> candidate([Stereotypes.bean_name(java, class)], class.key, [class.key], class)
+        |> Map.merge(%{conditions: Conditions.of(java, class), from: class.key})
       ],
       else: []
   end
 
   defp by_methods(java, class) do
-    for m <- Java.methods(java, class),
-        [bean | _] <- [Java.find(java, Java.annotations(m), @bean)],
+    for m <- Classes.methods(java, class),
+        [bean | _] <- [Stereotypes.find(java, Classes.annotations(m), @bean)],
         do:
           java
           |> candidate(method_names(bean, m), m.attributes["returns"], returned(m), m)
-          |> Map.put(:conditions, Conditions.of_bean(java, class, m))
+          |> Map.merge(%{conditions: Conditions.of_bean(java, class, m), from: m.key})
   end
 
   @doc """
@@ -393,7 +571,7 @@ defmodule SdmapSpring.Injection do
   lambda (nil if unknown), its `conditions`, and the `class` whose `@Bean`
   method makes it, if one does.
   """
-  @spec made(Java.t(), [Element.t()]) :: [
+  @spec made(java(), [Element.t()], bean?()) :: [
           %{
             names: [String.t()],
             type: String.t(),
@@ -402,13 +580,13 @@ defmodule SdmapSpring.Injection do
             class: Element.t() | nil
           }
         ]
-  def made(java, classes) do
+  def made(java, classes, bean?) do
     by_methods =
       for class <- classes, bean <- by_methods(java, class), do: Map.put(bean, :class, class)
 
     factories =
       for class <- classes,
-          Beans.stereotypes(java, class) != [],
+          bean?.(class),
           bean <- itself(java, class),
           factory?(bean),
           do: Map.put(bean, :class, nil)
@@ -425,16 +603,16 @@ defmodule SdmapSpring.Injection do
         bean <- beans,
         names = Enum.filter([bean.id | bean.names], &is_binary/1),
         names = if(names == [], do: [key <> "#0"], else: names),
-        do: candidate(java, names, key, [key], class)
+        do: java |> candidate(names, key, [key], class) |> Map.put(:from, key)
   end
 
   defp candidate(java, names, type, classes, element) do
-    annotations = Java.annotations(element)
+    annotations = Classes.annotations(element)
 
     typed(java, type, element.attributes["generic_returns"], classes, %{
       names: names,
       conditions: [],
-      primary: Java.has?(java, annotations, @primary),
+      primary: Stereotypes.has?(java, annotations, @primary),
       qualifiers: annotations |> qualifier() |> List.wrap()
     })
   end
@@ -449,7 +627,7 @@ defmodule SdmapSpring.Injection do
       for key <- keys,
           class = java.types[key],
           class != nil,
-          c <- Java.hierarchy(java, class),
+          c <- Classes.hierarchy(java, class),
           do: c
 
     named =
@@ -458,19 +636,21 @@ defmodule SdmapSpring.Injection do
           is_binary(name),
           do: name
 
+    jdk = for name <- keys ++ named, %{supertypes: above} <- [Jdk.type(name)], up <- above, do: up
+
     generics =
       for key <- keys,
           class = java.types[key],
           class != nil,
           bounds = bounds(java, class),
-          %Element{key: at, attributes: a} <- Java.hierarchy(java, class),
+          %Element{key: at, attributes: a} <- Classes.hierarchy(java, class),
           name <- [a["generic_super"] | Map.get(a, "generic_interfaces") || []],
           is_binary(name),
           do: bind(name, bounds[at])
 
     Map.merge(candidate, %{
       type: type,
-      types: Enum.uniq(keys ++ named) -- [@object],
+      types: Enum.uniq(keys ++ named ++ jdk) -- [@object],
       generics: List.wrap(generic) ++ generics,
       classes: classes
     })
@@ -484,6 +664,7 @@ defmodule SdmapSpring.Injection do
 
       case factory && get_object(java, factory) do
         %Element{attributes: a} = m ->
+          candidate = %{candidate | from: m.key}
           [typed(java, a["returns"], a["generic_returns"], returned(m), candidate)]
 
         _ ->
@@ -498,10 +679,10 @@ defmodule SdmapSpring.Injection do
 
   defp get_object(java, factory) do
     java
-    |> Java.super_classes(factory)
+    |> Classes.super_classes(factory)
     |> Enum.find_value(fn class ->
-      Enum.find(Java.methods(java, class), fn m ->
-        Java.method_name(m) == "getObject" and m.attributes["parameters"] == [] and
+      Enum.find(Classes.methods(java, class), fn m ->
+        Classes.method_name(m) == "getObject" and m.attributes["parameters"] == [] and
           "bridge" not in Map.get(m.attributes, "access", [])
       end)
     end)
@@ -514,8 +695,8 @@ defmodule SdmapSpring.Injection do
   end
 
   defp method_names(bean, method) do
-    case Enum.filter(Java.values(bean, "name") ++ Java.values(bean, "value"), &is_binary/1) do
-      [] -> [Java.method_name(method)]
+    case Enum.filter(Classes.values(bean, "name") ++ Classes.values(bean, "value"), &is_binary/1) do
+      [] -> [Classes.method_name(method)]
       names -> names
     end
   end
@@ -526,7 +707,7 @@ defmodule SdmapSpring.Injection do
   # is not whole.
   defp returned(%Element{attributes: %{"control_flow" => %{"nodes" => nodes} = flow}})
        when is_list(nodes) do
-    made = for %{"kind" => "return"} = n <- nodes, key <- made(n["value"], nodes, 0), do: key
+    made = for %{"kind" => "return"} = n <- nodes, key <- created(n["value"], nodes, 0), do: key
 
     if flow["truncated"] != true and made != [] and :unknown not in made,
       do: made |> Enum.uniq() |> Enum.sort()
@@ -534,7 +715,7 @@ defmodule SdmapSpring.Injection do
 
   defp returned(_method), do: nil
 
-  defp made(%{"node" => i}, nodes, _depth) when is_integer(i) do
+  defp created(%{"node" => i}, nodes, _depth) when is_integer(i) do
     case Enum.at(nodes, i) do
       %{"kind" => "create", "class" => class} when is_binary(class) -> [class]
       %{"kind" => "call", "lambda" => true, "method" => key} when is_binary(key) -> [key]
@@ -542,10 +723,10 @@ defmodule SdmapSpring.Injection do
     end
   end
 
-  defp made(%{"one_of" => values}, nodes, depth) when is_list(values) and depth < 8,
-    do: Enum.flat_map(values, &made(&1, nodes, depth + 1))
+  defp created(%{"one_of" => values}, nodes, depth) when is_list(values) and depth < 8,
+    do: Enum.flat_map(values, &created(&1, nodes, depth + 1))
 
-  defp made(_value, _nodes, _depth), do: [:unknown]
+  defp created(_value, _nodes, _depth), do: [:unknown]
 
   ## Injection points
 
@@ -555,9 +736,9 @@ defmodule SdmapSpring.Injection do
   bean of its own: only what is annotated counts, not its only
   constructor.
   """
-  @spec points(Java.t(), Element.t(), boolean()) :: [point()]
+  @spec points(java(), Element.t(), boolean()) :: [point()]
   def points(java, class, bean? \\ true) do
-    line = Java.super_classes(java, class)
+    line = Classes.super_classes(java, class)
     bounds = bounds(java, class)
 
     fields =
@@ -565,7 +746,7 @@ defmodule SdmapSpring.Injection do
           f <- Map.get(c.attributes, "fields", []),
           "static" not in Map.get(f, "access", []),
           point?(java, f["annotations"] || [], true),
-          do: f |> Map.put("field", f["name"]) |> bound(bounds[c.key])
+          do: f |> Map.merge(%{"field" => f["name"], "in" => c.key}) |> bound(bounds[c.key])
 
     methods = for c <- line, p <- method_points(java, c), do: bound(p, bounds[c.key])
     Enum.uniq_by(fields, & &1["name"]) ++ constructor_points(java, class, bean?) ++ methods
@@ -573,7 +754,7 @@ defmodule SdmapSpring.Injection do
 
   # What each super class's type parameters stand for in a class, by key.
   defp bounds(java, class),
-    do: Map.new(Java.lineage(java, class.key), fn {base, bound} -> {base.key, bound} end)
+    do: Map.new(Classes.lineage(java, class.key), fn {base, bound} -> {base.key, bound} end)
 
   # A point of a super class with its type parameters replaced; one that
   # stands for nothing known leaves the type that the compiler kept.
@@ -595,40 +776,46 @@ defmodule SdmapSpring.Injection do
   defp point?(java, annotations, resource?) do
     names = if resource?, do: [@autowired | @inject] ++ @resource, else: [@autowired | @inject]
 
-    Enum.any?(names, &Java.has?(java, annotations, &1)) and
-      not Java.has?(java, annotations, @value)
+    Enum.any?(names, &Stereotypes.has?(java, annotations, &1)) and
+      not Stereotypes.has?(java, annotations, @value)
   end
 
   defp constructor_points(java, class, bean?) do
-    constructors = Enum.filter(Java.methods(java, class), &(Java.method_name(&1) == "<init>"))
+    constructors =
+      Enum.filter(Classes.methods(java, class), &(Classes.method_name(&1) == "<init>"))
 
     injecting =
       case constructors do
         [only] when bean? -> [only]
-        many -> Enum.filter(many, &point?(java, Java.annotations(&1), false))
+        many -> Enum.filter(many, &point?(java, Classes.annotations(&1), false))
       end
 
     for m <- injecting,
         {point, i} <- Enum.with_index(parameters(m)),
-        not Java.has?(java, point["annotations"], @value),
+        not Stereotypes.has?(java, point["annotations"], @value),
         field <- with([] <- Classes.stored(java, m, i), do: [nil]),
-        do: Map.put(point, "field", field)
+        do: Map.merge(point, %{"field" => field, "parameter" => {m.key, i}})
   end
 
   # The points among the methods a class declares: the parameters of
   # annotated methods (of a setter with its field) and `@Lookup` methods.
   defp method_points(java, class) do
-    for m <- Java.methods(java, class),
-        Java.method_name(m) != "<init>",
-        annotations = Java.annotations(m),
+    for m <- Classes.methods(java, class),
+        Classes.method_name(m) != "<init>",
+        annotations = Classes.annotations(m),
         point <- method_point(java, m, annotations),
         do: point
   end
 
   defp method_point(java, m, annotations) do
     cond do
-      Java.has?(java, annotations, @lookup) ->
-        name = Enum.find_value(Java.find(java, annotations, @lookup), &Java.string(&1, "value"))
+      Stereotypes.has?(java, annotations, @lookup) ->
+        name =
+          Enum.find_value(
+            Stereotypes.find(java, annotations, @lookup),
+            &Classes.string(&1, "value")
+          )
+
         named = if name, do: [%{"type" => @qualifier, "values" => %{"value" => name}}], else: []
 
         [
@@ -648,9 +835,11 @@ defmodule SdmapSpring.Injection do
             _ -> nil
           end
 
-        for point <- parameters(m), not Java.has?(java, point["annotations"], @value) do
+        for {point, i} <- Enum.with_index(parameters(m)),
+            not Stereotypes.has?(java, point["annotations"], @value) do
           point
-          |> Map.update!("annotations", &(&1 ++ annotations))
+          |> Map.put("parameter", {m.key, i})
+          |> Map.put("annotations", point["annotations"] ++ annotations)
           |> Map.put("field", field)
           |> Map.update!("name", &(&1 || field))
         end

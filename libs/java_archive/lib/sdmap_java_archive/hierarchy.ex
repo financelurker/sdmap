@@ -429,10 +429,15 @@ defmodule SdmapJavaArchive.Hierarchy do
     end
   end
 
+  # An interface declares no protected method, so only a library class can call one.
   defp handed(hierarchy, class) do
-    for type <- [class | super_classes(hierarchy, class)],
+    supers = super_classes(hierarchy, class)
+    extends? = Enum.any?(supers, &library?(hierarchy, &1)) or base(hierarchy, class) != nil
+    access = if extends?, do: ["public", "protected"], else: ["public"]
+
+    for type <- [class | supers],
         method <- hierarchy.classes[type].methods,
-        callable?(method),
+        callable?(method, access),
         reduce: %{} do
       nearest -> Map.put_new(nearest, {method.name, method.descriptor}, type)
     end
@@ -445,10 +450,10 @@ defmodule SdmapJavaArchive.Hierarchy do
   defp library?(hierarchy, type),
     do: not is_map_key(hierarchy.classes, type) or is_map_key(hierarchy.external, type)
 
-  defp callable?(method) do
+  defp callable?(method, access) do
     overrider?(method) and not is_map_key(method, :inherited) and
       "abstract" not in method.access and "bridge" not in method.access and
-      ("public" in method.access or "protected" in method.access) and
+      Enum.any?(access, &(&1 in method.access)) and
       {method.name, method.descriptor} not in @object_methods and
       Map.get(method, :property) == nil
   end

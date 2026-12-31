@@ -310,9 +310,14 @@ defmodule SdmapJavaArchive.HierarchyTest do
       ]
 
       # `list` implements a method of the application; `close` may come from
-      # the library as well as `run` and `step`: the hierarchy cannot tell.
-      all = [{"a.Base", "close", "()V"}, {"a.Task", "run", "()V"}, {"a.Task", "step", "()V"}]
+      # the library as well as `run`: the hierarchy cannot tell. `step` cannot, as an
+      # interface declares no protected method.
+      all = [{"a.Base", "close", "()V"}, {"a.Task", "run", "()V"}]
       assert handed(classes, "a.Task", "x.Lib") == all
+
+      [api, base, task] = classes
+      extended = [api, %{base | super: "x.Base"}, task]
+      assert handed(extended, "a.Task", "x.Lib") == all ++ [{"a.Task", "step", "()V"}]
 
       # What Runnable declares is known. A class without it inherits it from
       # a library, which may call what the class has instead.

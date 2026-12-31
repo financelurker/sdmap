@@ -7,9 +7,10 @@ defmodule SdmapSpring.PartsAcrossJarsTest do
   import SdmapSpring.TestHelper
 
   alias SdmapJavaArchive.{Applications, Others}
+  alias SdmapJavaFlow.Conditions
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
-  alias SdmapSpring.{Analyzer, Conditions, Java, Scans, WebAspects, WebParts}
+  alias SdmapSpring.{Analyzer, Java, Scans, WebAspects, WebParts}
 
   Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
 

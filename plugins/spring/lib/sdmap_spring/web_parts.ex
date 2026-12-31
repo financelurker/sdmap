@@ -21,8 +21,9 @@ defmodule SdmapSpring.WebParts do
   bundles is analyzed as a part of that application.
   """
 
+  alias SdmapJavaFlow.Conditions
   alias SdmapSdk.Element
-  alias SdmapSpring.{Beans, Conditions, Java, Scans, WebAspects}
+  alias SdmapSpring.{Beans, Java, Scans, WebAspects}
 
   @typedoc "By application and by source in it: the classes, each with whether it is surely there."
   @type t :: %{String.t() => %{String.t() => [{Element.t(), boolean()}]}}

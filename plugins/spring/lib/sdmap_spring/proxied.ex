@@ -9,7 +9,7 @@ defmodule SdmapSpring.Proxied do
     * the classes with a Spring stereotype or in an `@Import`, and those
       that Spring XML declares;
     * what a `@Bean` method, or the `getObject()` of a `FactoryBean`,
-      returns, as `SdmapSpring.Injection` reads it: the class that it
+      returns, as `SdmapJavaFlow.Injection` reads it: the class that it
       creates, also behind an interface, or the lambda. If it may be one of
       several, each is possible; so is each class of the declared type if
       the code does not tell. A bean whose class or interface the map does
@@ -19,8 +19,9 @@ defmodule SdmapSpring.Proxied do
       finds, which Spring makes a bean, too.
   """
 
+  alias SdmapJavaFlow.{Conditions, Injection, Stereotypes}
   alias SdmapSdk.Element
-  alias SdmapSpring.{Beans, Conditions, Data, Fragments, Injection, Java}
+  alias SdmapSpring.{Beans, Data, Fragments, Java}
 
   @import "org.springframework.context.annotation.Import"
 
@@ -43,7 +44,7 @@ defmodule SdmapSpring.Proxied do
 
   @typedoc """
   The beans of an artifact; `conditional`: the keys of the classes that are
-  beans only under a condition (`SdmapSpring.Conditions`), however they are
+  beans only under a condition (`SdmapJavaFlow.Conditions`), however they are
   declared.
   """
   @type t :: %{beans: [bean()], library: [library()], conditional: MapSet.t(String.t())}
@@ -69,7 +70,7 @@ defmodule SdmapSpring.Proxied do
     known = Map.new(classes, &{&1.key, &1})
     repositories = Enum.filter(classes, &Data.repository?(java, &1))
     fragments = Fragments.classes(java, repositories)
-    made = Injection.made(java, classes)
+    made = Injection.made(java, classes, &(Beans.stereotypes(java, &1) != []))
     below = if Enum.any?(made, &(&1.classes == nil)), do: below(java, classes), else: %{}
     made = Enum.map(made, &{&1, objects(java, {known, below}, &1)})
 
@@ -79,7 +80,7 @@ defmodule SdmapSpring.Proxied do
     imports = imports(java, classes)
     own = declared_classes(java, classes, imports)
     declared = own ++ (fragments |> Map.values() |> Enum.concat())
-    declared = for class <- declared, do: {class.key, {Beans.bean_name(java, class), true}}
+    declared = for class <- declared, do: {class.key, {Stereotypes.bean_name(java, class), true}}
 
     %{
       beans:
@@ -175,7 +176,7 @@ defmodule SdmapSpring.Proxied do
     %{
       class: repository,
       kind: :interface,
-      names: [{Beans.bean_name(java, repository), true}],
+      names: [{Stereotypes.bean_name(java, repository), true}],
       methods: repository_methods(java, repository, fragments)
     }
   end

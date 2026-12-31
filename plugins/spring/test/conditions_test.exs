@@ -1,13 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapSpring.ConditionsTest do
+defmodule SdmapJavaFlow.ConditionsTest do
   use ExUnit.Case, async: true
 
   import SdmapSpring.TestHelper
 
+  alias SdmapJavaFlow.{Conditions, Injection}
   alias SdmapSdk.Element
-  alias SdmapSpring.{Analyzer, Conditions, Events, Injection, Java, Proxied}
+  alias SdmapSpring.{Analyzer, Events, Java, Proxied}
 
   @context "org.springframework.context.annotation."
   @property "org.springframework.boot.autoconfigure.condition.ConditionalOnProperty"

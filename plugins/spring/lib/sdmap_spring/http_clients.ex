@@ -125,7 +125,7 @@ defmodule SdmapSpring.HttpClients do
   The requests of the HTTP clients among `classes`, the placeholders
   that could not be resolved, each with the class it is in, and the
   requests whose URL has no constant part. `injected` are the beans in the
-  fields (`SdmapSpring.Injection.in_fields/2`).
+  fields (`SdmapJavaFlow.Injection.in_fields/2`).
   """
   @spec requests(
           Java.t(),

@@ -34,7 +34,8 @@ defmodule SdmapSpring.GrpcBeans do
   """
 
   alias SdmapJavaArchive.ClassFile
-  alias SdmapSpring.{Beans, CodeValues, Injection, Java, Registrations}
+  alias SdmapJavaFlow.Injection
+  alias SdmapSpring.{Beans, CodeValues, Java, Registrations}
 
   @channel_types ["io.grpc.ManagedChannel", "io.grpc.Channel"]
   @channel_builders [

@@ -52,7 +52,8 @@ defmodule SdmapSpring.MessagingSetup do
   """
 
   alias SdmapJavaArchive.ClassFile
-  alias SdmapSpring.{Beans, Injection, Java, Registrations}
+  alias SdmapJavaFlow.Injection
+  alias SdmapSpring.{Beans, Java, Registrations}
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @kafka_template "org.springframework.kafka.core.KafkaTemplate"

@@ -46,6 +46,10 @@ method that the object gets into.
 method, still the one that the method got, or whether a node before or
 after it may change it.
 
+`SdmapJavaFlow.Injection` tells which beans Spring puts into a field or a
+parameter: by type, name, `@Qualifier`, `@Primary` and type arguments, and beside one with a
+condition the one that arrives without it (`SdmapJavaFlow.Conditions`).
+
 `SdmapJavaFlow.Queues` finds the queues over which threads hand objects to
 each other: which methods put something in, and which work with what is taken.
 It finds in the same way who works with the messages of a client such as a

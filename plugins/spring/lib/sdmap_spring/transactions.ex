@@ -104,7 +104,7 @@ defmodule SdmapSpring.Transactions do
   `settings` those of the transactional methods (`settings/2`), `in_code` what
   methods do themselves (`in_code/1`), `requested` the ids of the methods that
   requests run with `:request`, `injected` the beans in the fields
-  (`SdmapSpring.Injection.in_fields/2`). What the callers of a
+  (`SdmapJavaFlow.Injection.in_fields/2`). What the callers of a
   method, and theirs, hand down to it is passed on once for each of the five
   states, so this is linear in the calls and in what the called methods may run.
   """

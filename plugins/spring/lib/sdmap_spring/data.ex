@@ -182,8 +182,7 @@ defmodule SdmapSpring.Data do
   @doc """
   Finds the database access of the artifact's `classes`. `tables` are the
   datasets the `spring` analyzer creates itself, `links` the links of the
-  map so far (for `maps`), `injected` the beans in the fields,
-  `read` returns a class's bytes, `elements` are the elements of the map so
+  map so far (for `maps`), `values` what follows texts, `elements` are the elements of the map so
   far, and `named_file` is the content of the artifact's
   `META-INF/jpa-named-queries.properties`, if any.
 
@@ -196,12 +195,11 @@ defmodule SdmapSpring.Data do
           [Element.t()],
           [Element.t()],
           [Link.t()],
-          SdmapJavaFlow.Classes.in_fields(),
-          (Element.t() -> {:ok, binary()} | {:error, term()}),
+          CodeValues.context(),
           [Element.t()],
           binary() | nil
         ) :: {result(), found()}
-  def analyze(java, classes, tables, links, injected, read, elements, named_file \\ nil) do
+  def analyze(java, classes, tables, links, values, elements, named_file \\ nil) do
     class_by_id = for e <- elements, e.type == "unit", into: %{}, do: {e.id, e}
 
     named =
@@ -211,8 +209,7 @@ defmodule SdmapSpring.Data do
 
     entity_java = with_all_classes(java, class_by_id)
     projection_ctx = projection_context(entity_java, class_by_id, links)
-    values = CodeValues.context(java, read, injected)
-    bases = RepositoryBase.bases(java, read)
+    bases = RepositoryBase.bases(java, values.read)
     mapped = MapSet.new(entity_keys(class_by_id, links))
     objects = objects(class_by_id, links, entity_java)
 
@@ -255,7 +252,9 @@ defmodule SdmapSpring.Data do
             mapped: mapped
           }
 
-          found = ctx |> Map.merge(objects) |> Map.merge(stored) |> analyze_home(classes, read)
+          found =
+            ctx |> Map.merge(objects) |> Map.merge(stored) |> analyze_home(classes, values.read)
+
           Map.put(found, :stored, stored)
         end
       end)
@@ -309,7 +308,7 @@ defmodule SdmapSpring.Data do
   (`SdmapSpring.Java.together/2`).
   The generic class, the one that binds the entity and the caller may each be in
   another artifact, so what is known of all is found once, and a group adds only its
-  own classes. `found` has by source what `analyze/8` found in each artifact, and
+  own classes. `found` has by source what `analyze/7` found in each artifact, and
   `elements` those of the map with the tables of the `spring` analyzer.
   """
   @spec through_daos(

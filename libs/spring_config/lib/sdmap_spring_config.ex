@@ -56,6 +56,44 @@ defmodule SdmapSpringConfig do
     expression |> scan([]) |> Enum.reject(&(&1 == "")) |> Enum.uniq() |> Enum.sort()
   end
 
+  @doc ~S"""
+  The expression of the setting that code asks the `Environment` for: a call of
+  `getProperty` or `getRequiredProperty` by its class, name and descriptor, with the
+  values of its arguments; or nil.
+
+      iex> call = {"org.springframework.core.env.Environment", "getProperty", ""}
+      iex> SdmapSpringConfig.asked(call, [[{:text, "app.table"}]])
+      "${app.table}"
+      iex> SdmapSpringConfig.asked(call, [[{:text, "app.table"}], [{:text, "orders"}]])
+      "${app.table:orders}"
+  """
+  @spec asked({String.t(), String.t(), String.t()}, [[term()]]) :: String.t() | nil
+  def asked({"org.springframework.core.env." <> _, name, _}, [[{:text, key}] | rest])
+      when name in ["getProperty", "getRequiredProperty"] do
+    case List.last(rest) do
+      [{:text, default}] -> "${#{key}:#{default}}"
+      _ -> "${#{key}}"
+    end
+  end
+
+  def asked(_call, _arguments), do: nil
+
+  @doc ~S"""
+  A `@Value` expression, or the text of one that is only a text in SpEL.
+
+      iex> SdmapSpringConfig.expression("\#{'orders'}")
+      "orders"
+      iex> SdmapSpringConfig.expression("${app.table}")
+      "${app.table}"
+  """
+  @spec expression(String.t()) :: String.t()
+  def expression(text) do
+    case Regex.run(~r/\A#\{\s*'([^']*)'\s*\}\z/, text) do
+      [_, constant] -> constant
+      nil -> text
+    end
+  end
+
   defp scan(text, acc) do
     case next_placeholder(text) do
       {:ok, _before, key, default, after_} -> scan(after_, scan(default || "", [key | acc]))

@@ -141,10 +141,10 @@ defmodule SdmapSpring.Aspects do
   `rule_bean_not_found`; where several fit, each is possible.
   """
 
-  alias SdmapJavaFlow.Constraints
+  alias SdmapJavaFlow.{Conditions, Constraints}
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSdk.Aspect.Index
-  alias SdmapSpring.{AnnotationCode, Beans, Conditions, Data, Java, Proxied, XmlAop}
+  alias SdmapSpring.{AnnotationCode, Beans, Data, Java, Proxied, XmlAop}
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @spring_tx "org.springframework.transaction.annotation.Transactional"

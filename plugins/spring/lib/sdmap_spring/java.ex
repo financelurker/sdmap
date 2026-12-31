@@ -28,31 +28,8 @@ defmodule SdmapSpring.Java do
   services.
   """
 
-  alias SdmapJavaFlow.{CallPlaces, Classes, Constraints, Types}
+  alias SdmapJavaFlow.{CallPlaces, Classes, Constraints, Stereotypes, Types}
   alias SdmapSdk.Element
-
-  @configuration %{
-    "type" => "org.springframework.context.annotation.Configuration",
-    "values" => %{}
-  }
-  @component %{"type" => "org.springframework.stereotype.Component", "values" => %{}}
-  @service %{"type" => "org.springframework.stereotype.Service", "values" => %{}}
-
-  @spring_meta %{
-    "org.springframework.boot.autoconfigure.AutoConfiguration" => [@configuration],
-    "org.springframework.boot.SpringBootConfiguration" => [@configuration],
-    "org.springframework.boot.test.context.TestConfiguration" => [@configuration],
-    "jakarta.inject.Named" => [@component],
-    "javax.inject.Named" => [@component],
-    "jakarta.annotation.ManagedBean" => [@component],
-    "javax.annotation.ManagedBean" => [@component],
-    "org.springframework.boot.jackson.JsonComponent" => [@component],
-    "org.springframework.boot.jackson.JacksonComponent" => [@component],
-    "org.springframework.boot.test.context.TestComponent" => [@component],
-    "org.springframework.grpc.server.service.GrpcService" => [@service],
-    "net.devh.boot.grpc.server.service.GrpcService" => [@service],
-    "org.lognet.springboot.grpc.GRpcService" => [@service]
-  }
 
   @enforce_keys [:artifact, :classes, :types, :methods_of, :by_id]
   defstruct [
@@ -386,20 +363,9 @@ defmodule SdmapSpring.Java do
   @spec owner(t(), Element.t()) :: Element.t()
   def owner(java, method), do: java.types[method.key |> String.split("#", parts: 2) |> hd()]
 
-  @doc "The class and its super classes that belong to the artifact, nearest first."
+  @doc "See `SdmapJavaFlow.Classes.super_classes/2`."
   @spec super_classes(t(), Element.t()) :: [Element.t()]
-  def super_classes(java, class), do: super_classes(java, class, %{})
-
-  defp super_classes(java, class, seen) do
-    if Map.has_key?(seen, class.key) do
-      []
-    else
-      case java.types[class.attributes["super"]] do
-        nil -> [class]
-        parent -> [class | super_classes(java, parent, Map.put(seen, class.key, true))]
-      end
-    end
-  end
+  defdelegate super_classes(java, class), to: Classes
 
   @doc "See `SdmapJavaFlow.Classes.lineage/2`."
   @spec lineage(t(), String.t()) :: [{Element.t(), %{String.t() => String.t() | nil}}]
@@ -499,40 +465,13 @@ defmodule SdmapSpring.Java do
           [SdmapSdk.Link.place()]
   def call_places(method, call), do: method |> CallPlaces.read() |> CallPlaces.all(call)
 
-  @doc """
-  The annotations on `element` whose type is `type`, directly or through
-  meta-annotations of the artifact's own annotation classes and of Spring's
-  composed annotations. Each is returned as found on the element (for a
-  meta-annotation: the annotation as declared on the annotation class, or,
-  for Spring's own, without values).
-  """
+  @doc "See `SdmapJavaFlow.Stereotypes.find/3`."
   @spec find(t(), [map()], String.t()) :: [map()]
-  def find(java, annotations, type), do: find(java, annotations, type, %{})
+  defdelegate find(java, annotations, type), to: Stereotypes
 
-  defp find(java, annotations, type, seen) do
-    Enum.flat_map(annotations, fn a ->
-      cond do
-        a["type"] == type ->
-          [a]
-
-        Map.has_key?(seen, a["type"]) ->
-          []
-
-        class = java.types[a["type"]] ->
-          find(java, annotations(class), type, Map.put(seen, a["type"], true))
-
-        meta = @spring_meta[a["type"]] ->
-          find(java, meta, type, Map.put(seen, a["type"], true))
-
-        true ->
-          []
-      end
-    end)
-  end
-
-  @doc "Whether `annotations` include `type`, directly or as a meta-annotation."
+  @doc "See `SdmapJavaFlow.Stereotypes.has?/3`."
   @spec has?(t(), [map()], String.t()) :: boolean()
-  def has?(java, annotations, type), do: find(java, annotations, type) != []
+  defdelegate has?(java, annotations, type), to: Stereotypes
 
   @doc """
   The `@Value` expressions of a class's fields and of its methods'

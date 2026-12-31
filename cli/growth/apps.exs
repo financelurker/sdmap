@@ -15,6 +15,7 @@ defmodule SdmapCli.Growth.Apps do
   @simple "#{@spring}.data.jpa.repository.support.SimpleJpaRepository"
   @service "@org.springframework.stereotype.Service"
   @bean "@org.springframework.context.annotation.Bean"
+  @autowired "@org.springframework.beans.factory.annotation.Autowired"
   @configuration "@org.springframework.context.annotation.Configuration"
 
   @grpc Path.expand("../../plugins/jar/test/fixtures/grpc-app", __DIR__)
@@ -532,7 +533,27 @@ defmodule SdmapCli.Growth.Apps do
            "public void run(int x) { System.err.println(x); } }"},
         {"app.C#{i}",
          "#{@service} public class C#{i} { final I#{i} i; public C#{i}(I#{i} i) { this.i = i; } " <>
-           "public void go(int x) { i.run(x); } }"}
+           "public void go(int x) { i.run(x); } }"},
+        # Beans whose type is one of the JDK, chosen by name or by type arguments.
+        {"app.R#{i}",
+         ~s"""
+         import java.util.function.Function;
+         #{@configuration} public class R#{i} {
+           #{@bean} public Runnable job#{i}(#{@spring}.jdbc.core.JdbcTemplate jdbc) { return () -> jdbc.update("insert into j#{i} values (1)"); }
+           #{@bean} public Function<I#{i}, C#{i}> f#{i}() { return x -> new C#{i}(x); }
+         }
+         """},
+        {"app.U#{i}",
+         ~s"""
+         import java.util.function.Function;
+         #{@service} public class U#{i} {
+           #{@autowired} Runnable job#{i};
+           #{@autowired} Function<I#{i}, C#{i}> make;
+           #{@autowired} #{@spring}.jdbc.core.JdbcTemplate jdbc;
+           @#{@spring}.beans.factory.annotation.Value("${table#{i}:t#{i}}") String table;
+           public void go() { job#{i}.run(); make.apply(null); jdbc.update("insert into " + table + " values (1)"); }
+         }
+         """}
       ]
     end)
   end
@@ -886,6 +907,7 @@ defmodule SdmapCli.Growth.Apps do
       for {package, names} <- [
             {"#{@spring}.stereotype", ~w(Controller Service)},
             {"#{@spring}.context.annotation", ~w(Configuration Bean Primary)},
+            {"#{@spring}.beans.factory.annotation", ~w(Autowired)},
             {"#{@spring}.boot.autoconfigure", ~w(SpringBootApplication)},
             {"#{@spring}.scheduling.annotation", ~w(Async EnableAsync)},
             {"#{@spring}.transaction.annotation", ~w(Transactional EnableTransactionManagement)},
@@ -907,6 +929,7 @@ defmodule SdmapCli.Growth.Apps do
     simple ++
       web ++
       [
+        annotation("#{@spring}.beans.factory.annotation.Value", "String value();"),
         annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
         annotation("#{@spring}.core.annotation.Order", "int value();"),
         {"reactor.core.publisher.Sinks",

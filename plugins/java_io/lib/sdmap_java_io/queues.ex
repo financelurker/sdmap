@@ -55,7 +55,7 @@ defmodule SdmapJavaIo.Queues do
 
   @doc "Reads the methods, and what the other analyzers found that they use."
   @impl true
-  def reads, do: ["artifact", "calls", "function", "library" | @effects]
+  def reads, do: ["artifact", "calls", "function", "library", "unit" | @effects]
 
   @doc "Applies if a method makes or uses a queue made for several threads."
   @impl true
@@ -96,8 +96,8 @@ defmodule SdmapJavaIo.Queues do
   # The channels with the uses of their queues, what is open, and the methods.
   defp found(input) do
     methods = for %{type: "function"} = m <- input.elements, do: m
-    %{queues: queues, open: open} = Queues.find(methods, input.links)
-    sinks = Queues.sinks(methods, input.links)
+    %{queues: queues, open: open} = Queues.find(input.elements, input.links)
+    sinks = Queues.sinks(input.elements, input.links)
     used? = queues ++ sinks ++ open != []
     methods = if used?, do: Map.new(methods, &{&1.id, &1}), else: %{}
     homes = homes(queues ++ sinks, methods, input.elements)

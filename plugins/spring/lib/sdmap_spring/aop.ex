@@ -34,7 +34,7 @@ defmodule SdmapSpring.Aop do
   in the package of the interface only if that is not public. Where a bean
   may be of one of several classes, the links to each are heuristic.
   So are those of an aspect that is a bean only under a condition
-  (`SdmapSpring.Conditions`).
+  (`SdmapJavaFlow.Conditions`).
   `order` comes from `@Order` on the aspect. A selection that depends on
   the run (`this`, `target`, `args`, `@target`, `@args`, or a declaring
   type that only a super-type matches), or on something not known, gives

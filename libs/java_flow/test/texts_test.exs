@@ -53,6 +53,10 @@ defmodule SdmapJavaFlow.TextsTest do
       (supers[class] && called(ids, supers, {supers[class], name, descriptor}))
   end
 
+  # The expression of a setting that a method gives back.
+  defp configured({_, "configured", _}), do: "${configured}"
+  defp configured(_other), do: nil
+
   # The elements and calls of the classes, as the `jar` analyzer gives them.
   defp context(classes, order \\ & &1) do
     units =
@@ -104,7 +108,7 @@ defmodule SdmapJavaFlow.TextsTest do
         Map.new(elements, &{&1.id, &1}),
         callers,
         &Map.fetch(code, &1.id),
-        &match?({_, "configured", _}, &1),
+        &configured/1,
         @beans
       )
 

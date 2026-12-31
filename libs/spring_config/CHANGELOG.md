@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSpringConfig.asked/2`: the setting that a call such as `environment.getProperty("…")`
+  asks for, `expression/1`: the text or the setting that a `@Value` gives, and
+  `Values.texts/2`: a text with its settings filled in, one for each distinct value.
 - `SdmapSpringConfig.Http`: the requests that a followed URL and method stand for, with
   their placeholders resolved. The Spring and the Java analyzer both read them there.
 - `SdmapSpringConfig.Values` gives a module the configuration of the applications that

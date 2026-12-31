@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `injected` of a field and of a function says which methods or classes make the objects
+  that a framework puts into a field or a parameter of a library type, such as
+  `@Autowired Runnable cleanUp`. It is optional.
 - `outcome: "error"` on a `call` or `return` of a `control_flow`: there, the handler of
   a request answers with an error.
 - `unused: true` of a `calls` link says that the caller leaves alone what the method

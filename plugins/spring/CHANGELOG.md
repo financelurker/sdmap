@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- SQL of `JdbcTemplate`, `JdbcClient` and `EntityManager` with a part from the configuration
+  names its table: `"insert into " + table` with `@Value("${table}") String table`, a getter of
+  a `@ConfigurationProperties` class or `environment.getProperty("table")`. With several
+  profiles, each value is possible.
+- URLs, topics and paths take values of `environment.getProperty("…")` and of a
+  `String` bean.
 - Spring subscribes to the `Mono` or `Flux` that a request handler or an event listener
   returns, so what these do surely runs.
 - The interceptors and messages of Spring gRPC reach the services and calls in other JARs of
