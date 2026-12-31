@@ -89,6 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A line that runs straight on through several points counts as one when its label is
+  placed, so the label lies at the middle of all of it and fewer places are looked at.
+  On a long line the places near its ends are looked at too.
 - Placing the label of a line stops looking at a place once it cannot be better than
   the best so far, and so takes fewer steps where little room is left. The places are the same.
 - `SdmapUml.Effects.own/1` is now `SdmapReach.Effects.numbered/1`, and

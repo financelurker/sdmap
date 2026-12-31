@@ -47,7 +47,7 @@ defmodule SdmapUml.Layout.Labels do
   # Wider than any label (32 columns), so that one lies in at most two cells.
   @cell 512
   # Where along a segment, in 32nds, the best place first.
-  @along [16, 8, 24, 4, 12, 20, 28]
+  @along [16, 8, 24, 4, 12, 20, 28, 31, 1]
 
   @doc """
   The places of the labels of `lines` among `boxes` (`{x, y, width, height}`):
@@ -56,7 +56,7 @@ defmodule SdmapUml.Layout.Labels do
   @spec place([line()], [{integer(), integer(), integer(), integer()}], point() | nil) ::
           [point() | nil]
   def place(lines, boxes, bounds \\ nil) do
-    lines = Enum.map(lines, &Map.put(&1, :segments, segments(&1.points)))
+    lines = Enum.map(lines, &segmented/1)
 
     boxes =
       index(for {x, y, w, h} <- boxes, band <- stacked(y, y + h, @bands), do: {band, x, x + w})
@@ -93,8 +93,32 @@ defmodule SdmapUml.Layout.Labels do
   defp levels(%{levels: {first, last}}), do: Enum.to_list(first..last)
   defp levels(_), do: [0]
 
-  defp segments(points),
-    do: points |> Enum.chunk_every(2, 1, :discard) |> Enum.reject(fn [a, b] -> a == b end)
+  # A line with its segments: what runs straight on through several points is
+  # one, and `on` is the index of that which the given segment is part of.
+  defp segmented(line) do
+    segments =
+      line.points
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.with_index()
+      |> Enum.reject(fn {[a, b], _} -> a == b end)
+      |> Enum.reduce([], fn
+        {[b, c], _} = segment, [{[a, b], i} | before] = segments ->
+          if straight?(a, b, c), do: [{[a, c], i} | before], else: [segment | segments]
+
+        segment, [] ->
+          [segment]
+      end)
+      |> Enum.reverse()
+
+    on = max(Enum.count(segments, fn {_, i} -> i <= line.on end) - 1, 0)
+    Map.merge(line, %{segments: Enum.map(segments, &elem(&1, 0)), on: on})
+  end
+
+  # Whether a line that goes from `a` to `b` goes on to `c` in the same direction.
+  defp straight?({ax, ay}, {bx, by}, {cx, cy}) do
+    {dx, dy, ex, ey} = {bx - ax, by - ay, cx - bx, cy - by}
+    dx * ey == dy * ex and dx * ex + dy * ey > 0
+  end
 
   ## Choosing a place
 
