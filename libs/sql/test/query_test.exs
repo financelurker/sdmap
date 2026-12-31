@@ -79,6 +79,7 @@ defmodule SdmapSql.QueryTest do
              "delete from Order o where o.id in (select i.order from Item i join fetch i.tags)"
            ) ==
              [
+               %{from: [%{name: ["Order"], alias: "o"}], joins: []},
                %{
                  from: [%{name: ["Item"], alias: "i"}],
                  joins: [%{path: ["i", "tags"], alias: nil}]
@@ -91,11 +92,36 @@ defmodule SdmapSql.QueryTest do
     assert Query.sources("") == []
   end
 
+  test "paths that a statement uses outside its FROM clauses" do
+    paths = fn text -> Query.paths(text) end
+
+    assert paths.("select distinct o.a, o.b as x, o.c + 1, count(o.d), 'o.e' from Order o") ==
+             [{["o", "a"], true}, {["o", "b"], true}, {["o", "c"], false}, {["o", "d"], false}]
+
+    assert paths.("from Order o left join fetch o.items i where i.a = :p.q and o.b is null") ==
+             [{["i", "a"], false}, {["o", "b"], false}]
+
+    assert paths.(
+             "select o from Order o where exists (select i.a from o.items i where i.b = o.c)"
+           ) ==
+             [{["i", "a"], true}, {["i", "b"], false}, {["o", "c"], false}]
+
+    assert paths.("select extract(year from o.a) from Order o group by o.b having o.c > 1") ==
+             [{["o", "a"], false}, {["o", "b"], false}, {["o", "c"], false}]
+
+    assert paths.("update Order o set o.a = 1 where o.b.c = 2") ==
+             [{["o", "a"], false}, {["o", "b", "c"], false}]
+
+    assert paths.("delete from Order where customer.name = 2") == [{["customer", "name"], false}]
+    assert paths.("select o.a from Order o union select p.b from Part p") |> length() == 2
+  end
+
   property "never raises on arbitrary input" do
     check all(bin <- one_of([binary(), string(:printable)])) do
       for text <- [bin, "SELECT " <> bin, "select new x(" <> bin, "SELECT a FROM " <> bin] do
         assert Query.select(text) == nil or is_map(Query.select(text))
         assert is_list(Query.sources(text))
+        assert is_list(Query.paths(text))
       end
     end
   end

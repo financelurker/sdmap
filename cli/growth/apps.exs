@@ -162,6 +162,8 @@ defmodule SdmapCli.Growth.Apps do
          ~s"""
          public interface R#{i} extends #{@spring}.data.jpa.repository.JpaRepository<E#{i}, Long> {
            java.util.List<E#{i}> findByName(String name);
+           @#{@spring}.data.jpa.repository.EntityGraph(attributePaths = "other")
+           java.util.List<E#{i}> findByCount(int count, #{@spring}.data.domain.Sort sort);
          }
          """},
         {"#{p}.S#{i}",
@@ -190,6 +192,12 @@ defmodule SdmapCli.Growth.Apps do
              try { repo.save(e); } catch (RuntimeException ex) { repo.save(e); throw ex; }
            }
            public void mark(Long id) { one(id).setCount(0); }
+           public java.util.List<E#{i}> sorted() {
+             return repo.findByCount(1, #{@spring}.data.domain.Sort.by("other.name"));
+           }
+           #{@spring}.data.jpa.domain.Specification<E#{i}> of(String n) {
+             return (root, query, c) -> c.equal(root.get("other").get("name"), n);
+           }
            void check(E#{i} e, int x) {
              if (e.getName() == null) throw new IllegalArgumentException();
              #{if o != i, do: "other.touch(1L, x - 1);"}
@@ -1040,6 +1048,22 @@ defmodule SdmapCli.Growth.Apps do
         {"#{@spring}.web.servlet.config.annotation.WebMvcConfigurer",
          "public interface WebMvcConfigurer { void addArgumentResolvers(java.util.List<" <>
            "#{@spring}.web.method.support.HandlerMethodArgumentResolver> r); }"},
+        annotation(
+          "#{@spring}.data.jpa.repository.EntityGraph",
+          "String[] attributePaths() default {};"
+        ),
+        {"#{@spring}.data.domain.Sort",
+         "public class Sort { public static Sort by(String... p) { return null; } }"},
+        {"#{@spring}.data.jpa.domain.Specification",
+         "import jakarta.persistence.criteria.*; public interface Specification<T> { " <>
+           "Predicate toPredicate(Root<T> r, CriteriaQuery<?> q, CriteriaBuilder b); }"},
+        {"jakarta.persistence.criteria.Path",
+         "public interface Path<X> { <Y> Path<Y> get(String name); }"},
+        {"jakarta.persistence.criteria.Root", "public interface Root<X> extends Path<X> {}"},
+        {"jakarta.persistence.criteria.CriteriaQuery", "public interface CriteriaQuery<T> {}"},
+        {"jakarta.persistence.criteria.Predicate", "public interface Predicate {}"},
+        {"jakarta.persistence.criteria.CriteriaBuilder",
+         "public interface CriteriaBuilder { Predicate equal(Path<?> p, Object v); }"},
         {"jakarta.persistence.EntityManager",
          "public interface EntityManager { Query createNativeQuery(String sql); }"},
         {"jakarta.persistence.Query",

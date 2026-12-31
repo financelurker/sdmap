@@ -3,161 +3,206 @@
 
 defmodule SdmapSpring.Joins do
   @moduledoc """
-  The entities and collections that a JPQL or HQL query reaches through
-  the associations it joins: `join o.customer c` reaches the class of the
-  field `customer` of the entity behind `o`, and `join fetch o.lines` the
-  element type of the collection `lines` (for a map, its values) and the
-  collection itself, whose join or collection table it reads. A join
-  may follow an earlier join's alias (`join o.customer c join c.address
-  a`) and a path through embedded fields (`join o.billing.country`).
+  The entities and collections that a JPQL or HQL statement reaches through
+  associations, by its joins and by the paths that it uses: `join o.customer
+  c` and `where o.customer.name = …` reach the class of the field `customer`
+  of the entity behind `o`, `join fetch o.lines` the element type of the
+  collection `lines` (for a map, its values) and the collection itself, whose
+  join or collection table it reads. A path may follow the alias of a join
+  (`join o.customer c join c.address a`), go through embedded fields
+  (`o.billing.country`) or be the root of a sub-query (`from o.lines l`).
 
-  The roots are the entities of the `FROM` clauses of the query and its
+  A path reads the table of an association that it goes through. One that
+  ends at a to-one association, or at the key of its entity, needs only the
+  foreign key in the table before it (`o.customer = ?1`, `o.customer.id`),
+  unless the association is the inverse side (`mappedBy`), whose table has no
+  such key, or the value selected. One that ends at a collection (`size(o.lines)`)
+  reads its join or collection table, or else that of the elements.
+
+  The roots are the entities of the `FROM` clauses of the statement and its
   sub-queries (`SdmapSql.Query.sources/1`; a query without `SELECT`, such as
-  HQL's `from Order o join o.lines`, counts as one); a sub-query sees the
-  aliases of the query around it. Each table reached is reported with
-  the root entity and the path of fields it is reached by. A segment
-  whose field the index does not know ends the path.
+  HQL's `from Order o join o.lines`, counts as one), and what an `UPDATE` or
+  `DELETE` changes; a sub-query sees the aliases of the query around it. A path that
+  starts with no alias starts at the root if there is only one. Each table reached is
+  reported with the root entity and the path of fields it is reached by. A
+  segment whose field the index does not know ends the path.
   """
 
   alias SdmapSpring.Java
 
   @typedoc """
-  How a join reaches a table: the class name of the query's root entity
+  How a path reaches a table: the class name of the statement's root entity
   and the path of fields from it (`availabilities.prices`).
   """
   @type via :: {String.t(), String.t()}
 
   @typedoc """
-  What a join reaches: an entity by its class name, or a collection field
-  of an entity (`{:collection, class, field, via}`), whose join or
-  collection table the `maps` links of the class name; each with how.
+  What a path reaches: an entity by its class name; a collection field of an
+  entity (`{:collection, class, field, via}`), whose join or collection table
+  the `maps` links of the class name; or what tells the elements of one
+  (`{:elements, class, field, type, via}`), the table of the collection or
+  else of the class `type`; each with how.
   """
-  @type reached :: {:entity, String.t(), via()} | {:collection, String.t(), String.t(), via()}
+  @type reached ::
+          {:entity, String.t(), via()}
+          | {:collection, String.t(), String.t(), via()}
+          | {:elements, String.t(), String.t(), String.t(), via()}
+
+  @typedoc """
+  The classes (`java`), the class names of entities by their entity and class
+  names (`keys`), and what gives the key fields of an entity (`key_of`).
+  """
+  @type entities :: %{
+          java: Java.t(),
+          keys: %{String.t() => String.t()},
+          key_of: (String.t() -> [String.t()])
+        }
 
   @doc """
-  What the joins of the query and of its sub-queries reach through
-  associations, in the order of its joins, without duplicates. `keys` maps
-  entity names and class names of entities to their class names.
+  What the statement and its sub-queries reach through associations, first
+  by its joins, in their order, then by its other paths, without duplicates.
   """
-  @spec reached(Java.t(), %{String.t() => String.t()}, String.t()) :: [reached()]
-  def reached(java, keys, text) do
-    sources = SdmapSql.Query.sources(with_select(text))
+  @spec reached(entities(), String.t()) :: [reached()]
+  def reached(entities, text) do
+    text = plain(text)
+    sources = SdmapSql.Query.sources(text)
 
-    case Enum.flat_map(sources, & &1.joins) do
-      [] -> []
-      joins -> walk(java, keys, sources, joins)
-    end
+    roots =
+      for %{from: from} <- sources, %{name: name, alias: a} <- from do
+        {a || List.last(name), entities.keys[Enum.join(name, ".")], name}
+      end
+
+    aliases =
+      for {a, key, _name} <- roots,
+          key != nil,
+          reduce: %{},
+          do: (acc -> Map.put_new(acc, a, {key, key, []}))
+
+    joins =
+      for({a, nil, [_, _ | _] = path} <- roots, do: %{path: path, alias: a}) ++
+        Enum.flat_map(sources, & &1.joins)
+
+    {found, aliases} = Enum.reduce(joins, {[], aliases}, &join(entities, &1, &2))
+
+    only =
+      case roots do
+        [{_a, key, _name}] when key != nil -> {key, key, []}
+        _ -> nil
+      end
+
+    used =
+      for {[first | fields] = path, whole?} <- text |> SdmapSql.Query.paths() |> Enum.uniq(),
+          {start, fields} = if(aliases[first], do: {aliases[first], fields}, else: {only, path}),
+          start != nil,
+          do: through(entities, start, fields, whole?)
+
+    [Enum.reverse(found) | used] |> Enum.concat() |> Enum.uniq()
   end
 
   @doc """
   What a path of fields from the entity `root` (a class name) reaches,
-  as a join along it would: each association on the way, such as the
-  path of a property of a derived query (`customer.address.city`).
+  such as that of a property of a derived query (`customer.address.city`).
+  With `whole?`, it also reads the table of an association that it ends at.
   """
-  @spec along(Java.t(), %{String.t() => String.t()}, String.t(), [String.t()]) :: [reached()]
-  def along(java, keys, root, fields) do
-    for n <- 1..length(fields)//1,
-        prefix = Enum.take(fields, n),
-        {type, owner, field} <- List.wrap(follow(java, root, prefix)),
-        via = {root, Enum.join(prefix, ".")},
-        found <- [
-          {:collection, owner, field, via}
-          | List.wrap(if(Map.has_key?(keys, type), do: {:entity, type, via}))
-        ],
-        uniq: true,
-        do: found
-  end
+  @spec along(entities(), String.t(), [String.t()], boolean()) :: [reached()]
+  def along(entities, root, fields, whole? \\ false),
+    do: entities |> through({root, root, []}, fields, whole?) |> Enum.uniq()
 
-  # HQL allows a query to start with FROM.
-  defp with_select(text) do
+  # HQL allows a query to start with FROM. An expression of Spring (`:#{…}`) is a
+  # parameter.
+  defp plain(text) do
+    text = String.replace(text, ~r/[:?]?#\{[^}]*\}/, "?")
+
     if text |> String.trim_leading() |> String.downcase() |> String.starts_with?("from"),
       do: "select 1 " <> text,
       else: text
   end
 
-  # Aliases name {class, root class, path of fields from the root}. A
-  # sub-query sees the aliases of the query around it; an alias defined
-  # twice keeps its first meaning.
-  defp walk(java, keys, sources, joins) do
-    roots =
-      for %{from: from} <- sources,
-          %{name: name, alias: a} <- from,
-          key = keys[Enum.join(name, ".")],
-          key != nil,
-          reduce: %{},
-          do: (acc -> Map.put_new(acc, a || List.last(name), {key, key, []}))
-
-    {found, _aliases} =
-      Enum.reduce(joins, {[], roots}, fn join, {found, aliases} ->
-        case target(java, keys, aliases, join.path) do
-          nil ->
-            {found, aliases}
-
-          {:entity, key} ->
-            {found, put_alias(aliases, join.alias, {key, key, []})}
-
-          {:association, alias_value, uses} ->
-            {Enum.reverse(uses, found), put_alias(aliases, join.alias, alias_value)}
-        end
-      end)
-
-    found |> Enum.reverse() |> Enum.uniq()
-  end
-
   # An entity join (`join Category c on …`), which `SdmapSql.uses/1` already
-  # reads, or an association path from an alias: what the alias of the
-  # join then stands for and what it reaches (the collection the last
-  # field may be, and the entity).
-  defp target(java, keys, aliases, path) do
-    case {keys[Enum.join(path, ".")], path} do
-      {key, _} when key != nil ->
-        {:entity, key}
-
-      {nil, [first | [_ | _] = fields]} ->
-        association(java, keys, aliases[first], fields)
-
-      _ ->
-        nil
-    end
-  end
-
-  defp association(_java, _keys, nil, _fields), do: nil
-
-  defp association(java, keys, {key, root, prefix}, fields) do
-    case follow(java, key, fields) do
-      nil ->
-        nil
-
-      {type, owner, field} ->
-        path = prefix ++ fields
-        via = {root, Enum.join(path, ".")}
-        entity = if Map.has_key?(keys, type), do: [{:entity, type, via}], else: []
-        {:association, {type, root, path}, [{:collection, owner, field, via} | entity]}
+  # reads, or an association path from an alias. Aliases name {class, root
+  # class, path of fields from the root}; one defined twice keeps its first
+  # meaning.
+  defp join(entities, %{path: path} = join, {found, aliases}) do
+    with nil <- entities.keys[Enum.join(path, ".")],
+         [first | [_ | _] = fields] <- path,
+         {key, root, prefix} = start <- aliases[first],
+         type when type != nil <- type_at(entities.java, key, fields) do
+      uses = through(entities, start, fields, true)
+      {Enum.reverse(uses, found), put_alias(aliases, join.alias, {type, root, prefix ++ fields})}
+    else
+      key when is_binary(key) -> {found, put_alias(aliases, join.alias, {key, key, []})}
+      _ -> {found, aliases}
     end
   end
 
   defp put_alias(aliases, nil, _value), do: aliases
   defp put_alias(aliases, alias, value), do: Map.put_new(aliases, alias, value)
 
-  # The type at the end of the path, with the class and name of its last field.
-  defp follow(java, key, [name]) do
-    case field(java, key, name) do
-      nil -> nil
-      field -> {Java.element_type(field), key, name}
+  defp type_at(_java, key, []), do: key
+
+  defp type_at(java, key, [name | rest]) do
+    if field = field(java, key, name), do: type_at(java, Java.element_type(field), rest)
+  end
+
+  # What a path from an alias reads; with `whole?` also what it ends at.
+  defp through(_entities, _start, [], _whole?), do: []
+
+  defp through(entities, {key, root, prefix}, [name | rest], whole?) do
+    case field(entities.java, key, name) do
+      nil ->
+        []
+
+      field ->
+        type = Java.element_type(field)
+        path = prefix ++ [name]
+        via = {root, Enum.join(path, ".")}
+
+        step(entities, {key, field, type, via}, rest, whole?) ++
+          through(entities, {type, root, path}, rest, whole?)
     end
   end
 
-  defp follow(java, key, [name | rest]) do
-    case field(java, key, name) do
-      nil -> nil
-      field -> follow(java, Java.element_type(field), rest)
+  # What a path reads for one of its fields, with the rest of the path after it.
+  defp step(entities, {key, %{"name" => name} = field, type, via}, rest, whole?) do
+    many? = field["type"] != type
+    collection = {:collection, key, name, via}
+
+    cond do
+      many? and rest == [] and not whole? -> [{:elements, key, name, type, via}]
+      not is_map_key(entities.keys, type) -> [collection]
+      not many? and keeps?(entities, field, type, rest, whole?) -> []
+      true -> [collection, {:entity, type, via}]
     end
   end
 
+  # Whether the table with the association has all that the rest of a path reads: the
+  # key of the entity at its other end.
+  defp keeps?(entities, field, type, rest, whole?) do
+    not inverse?(field) and
+      case rest do
+        [] -> not whole?
+        [name] -> name in entities.key_of.(type)
+        _ -> false
+      end
+  end
+
+  defp inverse?(field) do
+    Enum.any?(field["annotations"] || [], fn a ->
+      String.ends_with?(a["type"], ".persistence.OneToOne") and a["values"]["mappedBy"] != nil
+    end)
+  end
+
+  # As `Java.fields/2` has it, which reads all fields of the class for each question.
   defp field(java, key, name) do
-    case java.types[key] do
-      nil -> nil
-      class -> Java.fields(java, class)[name]
+    with %{} = class <- java.types[key] do
+      java
+      |> Java.super_classes(class)
+      |> Enum.find_value(fn %{attributes: attributes} ->
+        Enum.find(
+          attributes["fields"] || [],
+          &(&1["name"] == name and "static" not in (&1["access"] || []))
+        )
+      end)
     end
   end
 end

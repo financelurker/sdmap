@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSql.Query.paths/1` gives the paths of a statement of JPQL outside of its `FROM`
+  clauses, and `SdmapSql.Query.sources/1` also gives what an `UPDATE` or `DELETE` changes.
 - `SdmapSql.homes_by_source/2` finds the applications that bundle each of many artifacts
   without going through all libraries for each.
 - `SdmapSql.Tables` finds the tables of the map that the names in SQL stand for.

@@ -2026,7 +2026,11 @@ defmodule SdmapSpring.AnalyzerTest do
       assert {repo <> "deleteById(Ljava/lang/Object;)V", "order_lines", possible.(["remove"])} in writes
 
       # Loading does not cascade, nor do a bulk update and a query.
-      refute Enum.any?(data_links(c, input, "reads"), &match?({_, "order_lines", _}, &1))
+      refute Enum.any?(
+               data_links(c, input, "reads"),
+               &match?({"OrderRepository#" <> _, "order_lines", _}, &1)
+             )
+
       refute {repo <> "closeAll()I", "order_lines", %{}} in writes
     end
 

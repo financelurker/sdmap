@@ -74,10 +74,10 @@ defmodule SdmapJavaFlow.Texts do
   @typedoc """
   What a call of a library gives: an object that stands for the first argument
   (`:first`), such as a statement for its text, the object that it is called on
-  (`:same`), what the lambda gives that it is passed (`:called`), or `nil` if
-  that is not known.
+  (`:same`), what the lambda gives that it is passed (`:called`), the call itself
+  with that object (`:of`, for `made_calls/2`), or `nil` if that is not known.
   """
-  @type gives :: (Addresses.member() -> :first | :same | :called | nil)
+  @type gives :: (Addresses.member() -> :first | :same | :called | :of | nil)
 
   @typedoc """
   The setting that the configuration of the application has for a field or property,
@@ -230,6 +230,16 @@ defmodule SdmapJavaFlow.Texts do
         elements: nones
       }
     end
+  end
+
+  @doc """
+  The calls that a method makes, with their receivers and arguments as the method
+  itself puts them together, for an analyzer that reads what a library builds from
+  them (`gives`), such as a path from `root.get("customer").get("name")`.
+  """
+  @spec made_calls(context(), Element.t()) :: [map()]
+  def made_calls(ctx, method) do
+    for %{occurrence: _} = call <- ctx |> flow(method) |> running(unreached(method)), do: call
   end
 
   @doc """

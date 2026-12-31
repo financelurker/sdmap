@@ -140,10 +140,11 @@ defmodule SdmapJavaArchive.TextFlow do
   @typedoc """
   What a call of a library gives: an object that stands for the first argument,
   with a text before it that tells which call made it; the object that it is
-  called on; what the lambda gives that it is passed; or `nil` if that is not
-  known.
+  called on; what the lambda gives that it is passed; the call itself with that
+  object (`{:of, object, {:result, member, arguments}}`), such as a step of a path;
+  or `nil` if that is not known.
   """
-  @type gives :: {:first, String.t()} | :same | :called | nil
+  @type gives :: {:first, String.t()} | :same | :called | :of | nil
 
   @doc """
   What a method does with texts, from its instructions with their pcs in
@@ -438,6 +439,11 @@ defmodule SdmapJavaArchive.TextFlow do
 
   defp given(:called, _member, _receiver, [passed | _], s),
     do: Addresses.push(s, {:value, [{:called, parts(s, passed)}]})
+
+  defp given(:of, {_, _, descriptor} = member, receiver, args, s) when receiver != nil do
+    arguments = args |> Enum.zip(Addresses.types(descriptor)) |> Enum.map(&argument(s, &1))
+    Addresses.push(s, {:value, [{:of, parts(s, receiver), {:result, member, arguments}}]})
+  end
 
   defp given(_unknown, member, receiver, args, s), do: invoke(member, receiver, args, s)
 

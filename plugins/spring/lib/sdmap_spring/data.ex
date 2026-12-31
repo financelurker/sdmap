@@ -35,7 +35,7 @@ defmodule SdmapSpring.Data do
       `remove…`, `save…`) the entity's table, and reads the tables that
       the associations of its properties reach (`findByCustomerName`,
       also in `OrderBy`; `SdmapSpring.DerivedQueries`).
-    * A table that joins of associations reach, rather than the query
+    * A table that joins or paths of associations reach, rather than the query
       naming it, has the attribute `via`: the root entity and the path
       of fields from it (`SdmapSpring.Joins`). A table that the query both
       names and joins has `via` and `named: true`.
@@ -53,9 +53,11 @@ defmodule SdmapSpring.Data do
       `HibernateTemplate` read and write the tables of what their calls
       use (`SdmapSpring.EntityManager`): the tables a query names,
       a named query's (by the `jpa.named_queries` of the
-      entities and the artifact) or its procedure, and the entity's tables. A JPQL query's joins of
-      associations also read the tables of the entities and collections
-      they reach (`SdmapSpring.Joins`).
+      entities and the artifact) or its procedure, and the entity's tables. A JPQL query's joins and
+      paths of associations also read the tables of the entities and
+      collections they reach (`SdmapSpring.Joins`), as do those that the code
+      builds: Criteria, a `Specification`, a `Sort` with constant names
+      (`SdmapSpring.CodePaths`) and `@EntityGraph(attributePaths = …)`.
     * The SQL or query of a call is what the code assembles
       (`SdmapJavaArchive.Addresses`: concatenation, `StringBuilder`,
       `String.format`), with unknown parts as `{}` and parameters
@@ -98,11 +100,13 @@ defmodule SdmapSpring.Data do
   alias SdmapSpec.Contract
 
   alias SdmapSpring.{
+    CodePaths,
     CodeValues,
     Daos,
     EntityManager,
     ForeignEntities,
     Java,
+    Joins,
     Lifecycle,
     RepositoryBase
   }
@@ -111,6 +115,7 @@ defmodule SdmapSpring.Data do
 
   @query "org.springframework.data.jpa.repository.Query"
   @modifying "org.springframework.data.jpa.repository.Modifying"
+  @entity_graph "org.springframework.data.jpa.repository.EntityGraph"
   @procedure "org.springframework.data.jpa.repository.query.Procedure"
   @jdbc_call "org.springframework.jdbc.core.simple.SimpleJdbcCall"
   @jdbc_templates [
@@ -249,7 +254,8 @@ defmodule SdmapSpring.Data do
             values: %{values | texts: texts},
             bases: bases,
             named: named,
-            mapped: mapped
+            mapped: mapped,
+            joins_keys?: joins_keys?(java)
           }
 
           found =
@@ -903,7 +909,15 @@ defmodule SdmapSpring.Data do
   ## Repositories
 
   defp repository_access(ctx, repo) do
-    Enum.flat_map(repo.methods, &method_access(ctx, repo, &1))
+    Enum.flat_map(repo.methods, &(method_access(ctx, repo, &1) ++ graph_reads(ctx, repo, &1)))
+  end
+
+  # What a method loads with its entities by `@EntityGraph(attributePaths = …)`.
+  defp graph_reads(ctx, repo, method) do
+    for %{} = graph <- [find(Java.annotations(method), @entity_graph)],
+        path <- Java.values(graph, "attributePaths"),
+        access <- along(ctx, joins(ctx), method, repo.entity, String.split(path, "."), true),
+        do: access
   end
 
   defp method_access(ctx, repo, method) do
@@ -991,15 +1005,30 @@ defmodule SdmapSpring.Data do
          do: {:partial, name, true}
   end
 
-  # Tables of the entities that the joins of a JPQL query reach through
-  # associations (`SdmapSpring.Joins`).
+  # Tables of the entities that the joins and paths of a JPQL query reach
+  # through associations (`SdmapSpring.Joins`).
   defp joined(_ctx, _text, true = _native?), do: []
+  defp joined(ctx, text, false), do: ctx |> joins() |> Joins.reached(text) |> reached_tables(ctx)
 
-  defp joined(ctx, text, false),
-    do: ctx.entity_java |> SdmapSpring.Joins.reached(ctx.keys, text) |> reached_tables(ctx)
+  defp joins(ctx),
+    do: %{java: ctx.entity_java, keys: ctx.keys, key_of: &keys_of(ctx, &1).key}
+
+  # The same for the names of properties that Spring Data makes joins of.
+  defp property_joins(%{joins_keys?: true} = ctx), do: %{joins(ctx) | key_of: fn _ -> [] end}
+  defp property_joins(ctx), do: joins(ctx)
+
+  # The tables that a path of fields from an entity reaches, read by `method`.
+  defp along(ctx, joins, method, root, fields, whole? \\ false) do
+    for {table, via} <- joins |> Joins.along(root, fields, whole?) |> reached_tables(ctx),
+        do: {"reads", method, table, via(%{}, [via])}
+  end
 
   defp reached_tables(found, ctx) do
     Enum.flat_map(found, fn
+      {:elements, key, field, type, via} ->
+        tables = ctx.collections[{key, field}] || Map.get(ctx.entities, type, [])
+        for t <- tables, do: {t, via}
+
       {:entity, key, via} ->
         for t <- Map.get(ctx.entities, key, []), do: {t, via}
 
@@ -1411,15 +1440,20 @@ defmodule SdmapSpring.Data do
     |> Enum.sort()
   end
 
+  # Until version 4, Spring Data JPA joins an association also for the key of its entity.
+  defp joins_keys?(java) do
+    case Java.library_version(java, "spring-data-jpa") do
+      nil -> true
+      version -> version < {4, 0}
+    end
+  end
+
   defp property_reads(ctx, repo, method, name) do
     for prop <- SdmapSpring.DerivedQueries.properties(name),
         fields = SdmapSpring.DerivedQueries.path(ctx.entity_java, repo.entity, prop),
         fields != nil,
-        {table, via} <-
-          ctx.entity_java
-          |> SdmapSpring.Joins.along(ctx.keys, repo.entity, fields)
-          |> reached_tables(ctx),
-        do: {"reads", method, table, via(%{}, [via])}
+        access <- along(ctx, property_joins(ctx), method, repo.entity, fields),
+        do: access
   end
 
   @doc "Whether a repository method `reads` or `writes` its entity, by its name, or nil."
@@ -1439,11 +1473,14 @@ defmodule SdmapSpring.Data do
          {:ok, bytes} <- read.(class),
          jpa? = EntityManager.candidate?(bytes),
          jdbc? = :binary.match(bytes, @jdbc_marker) != :nomatch,
+         paths? = CodePaths.candidate?(bytes),
          {:ok, parsed} <- ClassFile.parse(bytes, parse_options(jpa?, jdbc?)) do
       methods = Map.new(Java.methods(ctx.java, class), &{&1.key, &1})
+      element = &methods["#{class.key}##{&1.name}#{&1.descriptor}"]
+      roots = if paths?, do: specifications(ctx, parsed.methods, element)
 
       for m <- parsed.methods,
-          element = methods["#{class.key}##{m.name}#{m.descriptor}"],
+          element = element.(m),
           element != nil,
           m = CodeValues.followed(ctx.values, element, m),
           access <-
@@ -1452,11 +1489,35 @@ defmodule SdmapSpring.Data do
               jdbc_calls(m, element) ++
               jdbc_queries(m, element) ++
               jpa_access(jpa?, ctx, m, element) ++
+              path_reads(ctx, element, roots) ++
               dao_calls(ctx, m, element) ++ dynamic_projections(ctx, m),
           do: access
     else
       _ -> []
     end
+  end
+
+  # What the paths reach that the code of a method builds, by the call of each.
+  defp path_reads(_ctx, _element, nil), do: []
+
+  defp path_reads(ctx, element, roots) do
+    calls = Texts.made_calls(ctx.values.texts, element)
+
+    for {joins, paths} <- [
+          {joins(ctx), CodePaths.criteria(calls, element, roots[element.key])},
+          {property_joins(ctx), CodePaths.sorted(calls, &entity_at(ctx.java, &1))}
+        ],
+        {entity, fields, whole?, call} <- paths,
+        access <- along(ctx, joins, element, entity, fields, whole?),
+        do: at(access, call)
+  end
+
+  defp specifications(ctx, parsed, element),
+    do: CodePaths.specifications(parsed, element, &entity_at(ctx.java, &1))
+
+  # The entity of the repository that a call is made on, in any artifact.
+  defp entity_at(java, owner) do
+    with %Element{} = class <- java.types[owner], do: java |> repository_entity(class) |> elem(1)
   end
 
   # The EntityManager's calls need the types of their arguments, queries
