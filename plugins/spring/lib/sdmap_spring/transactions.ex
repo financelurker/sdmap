@@ -53,7 +53,7 @@ defmodule SdmapSpring.Transactions do
   # The propagations that leave the transaction of the caller.
   @apart ~w(requires_new not_supported never)
 
-  @enforce_keys [:settings, :calls, :states, :callers, :writing, :undone, :own]
+  @enforce_keys [:settings, :calls, :states, :callers, :writing, :undone, :begun, :own]
   defstruct @enforce_keys
 
   @typedoc """
@@ -62,6 +62,7 @@ defmodule SdmapSpring.Transactions do
   transaction, `callers` has by each method and call what leads to it, and
   `writing` the methods and the calls that lead to a transaction that writes.
   `undone` are the methods that may mark the transaction they run in to be rolled back.
+  `begun` are those that begin one in their code.
   Of the methods with a transaction of their own, `own` has where it is open, and by
   called method the states that this runs in, `:outer` for that of the caller, and whether
   an exception may undo what it writes.
@@ -73,6 +74,7 @@ defmodule SdmapSpring.Transactions do
           callers: %{(String.t() | call()) => [String.t() | call()]},
           writing: MapSet.t(String.t() | call()),
           undone: %{String.t() => true},
+          begun: MapSet.t(String.t()),
           own: %{
             String.t() => {Undoing.places(), %{String.t() => {[state() | :outer], boolean()}}}
           }
@@ -151,6 +153,7 @@ defmodule SdmapSpring.Transactions do
       callers: callers,
       writing: writing,
       undone: undone,
+      begun: for({id, _} <- in_code, begins?(in_code, id), into: MapSet.new(), do: id),
       own: own
     }
   end
@@ -244,6 +247,18 @@ defmodule SdmapSpring.Transactions do
   @doc "The states that a method runs in; none if only methods that never run call it."
   @spec of(t(), Element.t()) :: [state()]
   def of(transactions, method), do: Map.get(transactions.states, method.id, [])
+
+  @doc "The states that the node `i` of a method runs in (see `of/2`)."
+  @spec at(t(), Element.t(), non_neg_integer()) :: [state()]
+  def at(transactions, method, i) do
+    {places, _} = Map.get(transactions.own, method.id, {%{}, %{}})
+    open = if method.id in transactions.begun, do: :writes, else: :outer
+
+    case state(places[i], open) do
+      :outer -> of(transactions, method)
+      state -> [state]
+    end
+  end
 
   @doc "Whether a method never runs in the transaction of its caller."
   @spec own?(t(), Element.t()) :: boolean()

@@ -1361,6 +1361,34 @@ defmodule SdmapJar.AnalyzerTest do
       assert {_nodes, [:never]} = lambdas_of("addedAndNeverRead")
     end
 
+    test "a lambda runs only if it is still there where the code runs what it kept" do
+      kept = fn name -> name |> lambdas_of("io.sdmap.handed.Lasting#") |> elem(1) end
+
+      assert kept.("overwritten") == [:never, false]
+      assert kept.("cleared") == [:never, false, false]
+      assert kept.("removed") == [:never, false]
+      assert kept.("replaced") == [:never, false, false]
+      assert kept.("silenced") == [:never]
+
+      assert kept.("clearedAfter") == [false, false]
+      assert kept.("removedOnce") == [false, false]
+
+      # On some ways it is not there any more.
+      {:ok, c} = Analyzer.analyze(input(File.read!(@handed)))
+
+      runs =
+        for {"io.sdmap.handed.Lasting#" <> from, to, a} <- calls_by_key(c),
+            a["runs"] == "possible",
+            do: {from |> String.split("(") |> hd(), to =~ "$removedObject" or to =~ "Lasting#"}
+
+      assert runs |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort() ==
+               ["clearedMaybe", "overwrittenInTry"]
+
+      refute Enum.any?(calls_by_key(c), fn {from, to, _} ->
+               from =~ "Lasting#removedObject" and to =~ "Task#run"
+             end)
+    end
+
     test "a lambda counts as run where the method goes on with it, or in doubt" do
       assert {_nodes, [false, false]} = lambdas_of("storedAndRun")
       assert {_nodes, [false]} = lambdas_of("boxed")

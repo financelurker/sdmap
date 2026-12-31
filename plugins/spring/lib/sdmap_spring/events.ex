@@ -1005,27 +1005,25 @@ defmodule SdmapSpring.Events do
   @roots ~w(java.lang.Object java.lang.Record java.lang.Enum)
 
   @doc """
-  Whether a listener of the class `listener` hears an event with the
-  super types `above` (`super_types/2`): an event of its class or of a
-  class below it. Spring wraps an event that is no `ApplicationEvent` (a
-  payload) into a `PayloadApplicationEvent`, so a listener of
-  `ApplicationEvent` hears every event, as one of `Object` does, and a
-  listener of `PayloadApplicationEvent` without a payload class hears
+  What listeners hear an event by that has the super types `above`
+  (`super_types/2`), as `hearing/1` gives it: an event is heard by its class
+  and by every class above it. Spring wraps an event that is no
+  `ApplicationEvent` (a payload) into a `PayloadApplicationEvent`, so a
+  listener of `ApplicationEvent` hears every event, as one of `Object` does,
+  and a listener of `PayloadApplicationEvent` without a payload class hears
   every payload: a class whose super types the map knows up to `Object`,
-  with no `ApplicationEvent` among them. `listener` is what `hearing/1`
-  gives; one that is `{:only, class}` hears its class and those below.
+  with no `ApplicationEvent` among them. One that is `{:only, class}` hears
+  its class and those below.
   """
-  @spec heard?(String.t() | {:only, String.t()}, [String.t()]) :: boolean()
-  def heard?({:only, class}, above), do: class in above
-
-  def heard?(listener, above) do
-    listener in above or listener in @every or
-      (listener == @payload and @application_event not in above and
-         Enum.any?(above, &(&1 in @roots)))
+  @spec heard_by([String.t()]) :: [String.t() | {:only, String.t()}]
+  def heard_by(above) do
+    only = for class <- above, class in [@application_event, @payload], do: {:only, class}
+    payload? = @application_event not in above and Enum.any?(above, &(&1 in @roots))
+    Enum.uniq(above ++ only ++ @every ++ if(payload?, do: [@payload], else: []))
   end
 
   @doc """
-  What a listener hears by (`heard?/2`): its event class. Where that
+  What a listener hears by (`heard_by/1`): its event class. Where that
   class is only what is left of a type parameter (`E` or
   `PayloadApplicationEvent<E>` that no class below binds), Spring hands
   the listener what its bean is declared for, which the map does not

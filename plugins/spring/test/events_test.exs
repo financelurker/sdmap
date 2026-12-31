@@ -52,6 +52,9 @@ defmodule SdmapSpring.EventsTest do
 
     assert Enum.map(channels, & &1.name) |> Enum.sort() ==
              Enum.sort([
+               "Invoices.Billed",
+               "Invoices.Drafted",
+               "Invoices.Refused",
                channel(@o <> "OrderCancelled"),
                channel(@o <> "OrderEvent"),
                channel(@o <> "OrderPlaced"),
@@ -249,9 +252,9 @@ defmodule SdmapSpring.EventsTest do
       {@n <> "Notifications#cancelled()V", channel(@o <> "OrderCancelled"),
        %{"synchronous" => true, "condition" => "#root.event.id > 0"}},
       {@n <> "Notifications#rolledBack(Lio/sdmap/events/order/OrderPlaced;)V",
-       channel(@o <> "OrderPlaced"), %{"phase" => "after_rollback"}},
+       channel(@o <> "OrderPlaced"), %{"phase" => "after_rollback", "runs" => "possible"}},
       {@n <> "Notifications#inModule(Lio/sdmap/events/order/OrderPlaced;)V",
-       channel(@o <> "OrderPlaced"), %{"phase" => "after_commit"}},
+       channel(@o <> "OrderPlaced"), %{"phase" => "after_commit", "runs" => "possible"}},
       {@n <>
          "Notifications#ready(Lorg/springframework/boot/context/event/ApplicationReadyEvent;)V",
        channel("org.springframework.boot.context.event.ApplicationReadyEvent"),
@@ -266,6 +269,24 @@ defmodule SdmapSpring.EventsTest do
       @n <> "ShippingListener#onApplicationEvent(Lorg/springframework/context/ApplicationEvent;)V"
 
     refute Enum.any?(listens, fn {from, _, _} -> from == bridge end)
+  end
+
+  test "a listener with a phase surely runs only for events of a transaction that ends so" do
+    {c, n} = analyze()
+
+    runs =
+      for {@n <> "InvoiceMails#" <> method, _to, a} <- links(c, n, "listens"),
+          into: %{},
+          do: {method |> String.split("(") |> hd(), a["runs"] || "always"}
+
+    assert runs == %{
+             "billed" => "always",
+             "notBilled" => "possible",
+             "drafted" => "possible",
+             "draftedAnyway" => "always",
+             "refused" => "possible",
+             "refusedOrNot" => "always"
+           }
   end
 
   test "a listener of a super class listens on the channels of its published subclasses" do
@@ -360,20 +381,21 @@ defmodule SdmapSpring.EventsTest do
     plain = [@o <> "Paid", @o <> "Base", "java.lang.Object"]
     own = [@o <> "Sent", every]
     library = ["x.Library"]
+    heard? = &(&1 in Events.heard_by(&2))
 
-    assert Events.heard?(@o <> "Base", plain)
-    refute Events.heard?(@o <> "Base", record)
-    for above <- [record, plain, own, library], do: assert(Events.heard?(every, above))
+    assert heard?.(@o <> "Base", plain)
+    refute heard?.(@o <> "Base", record)
+    for above <- [record, plain, own, library], do: assert(heard?.(every, above))
 
     for above <- [record, plain, own, library],
-        do: assert(Events.heard?("java.lang.Object", above))
+        do: assert(heard?.("java.lang.Object", above))
 
-    for above <- [record, plain], do: assert(Events.heard?(payloads, above))
-    for above <- [own, library], do: refute(Events.heard?(payloads, above))
+    for above <- [record, plain], do: assert(heard?.(payloads, above))
+    for above <- [own, library], do: refute(heard?.(payloads, above))
 
-    assert Events.heard?({:only, every}, own)
-    for above <- [record, plain], do: refute(Events.heard?({:only, every}, above))
-    for above <- [record, plain], do: refute(Events.heard?({:only, payloads}, above))
+    assert heard?.({:only, every}, own)
+    for above <- [record, plain], do: refute(heard?.({:only, every}, above))
+    for above <- [record, plain], do: refute(heard?.({:only, payloads}, above))
   end
 
   test "a listener of a type parameter that nothing binds is no listener of every event" do

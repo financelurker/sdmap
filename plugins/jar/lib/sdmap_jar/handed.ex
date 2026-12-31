@@ -60,7 +60,7 @@ defmodule SdmapJar.Handed do
   """
 
   alias SdmapJar.Kept
-  alias SdmapJavaArchive.{Descriptor, Hierarchy, Hooks}
+  alias SdmapJavaArchive.{Descriptor, Hierarchy, Hooks, Lasting}
 
   # Calls by whose names an object of a library runs none of its code.
   @still ~r/^(add|await|bind|cancel|clear|close|contains|equals|has|install|interrupt|is[A-Z]|join|listen|on[A-Z]|register|remove|set|shutdown|size|subscribe|toString|unregister|unsubscribe|with)/
@@ -92,6 +92,7 @@ defmodule SdmapJar.Handed do
       calls: MapSet.new(calls),
       hierarchy: hierarchy,
       kept: kept,
+      lasting: Lasting.read(flow),
       starts: starts(nodes)
     }
 

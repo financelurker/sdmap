@@ -34,6 +34,7 @@ defmodule SdmapJavaArchive.Fetched do
   @type t :: %{
           optional(:inside?) => (map() -> boolean()),
           optional(:fetched) => %{non_neg_integer() => fetched()},
+          optional(:lasting) => map(),
           nodes: [{map(), non_neg_integer()}],
           held: %{non_neg_integer() => Held.held()},
           safe: MapSet.t(non_neg_integer()),

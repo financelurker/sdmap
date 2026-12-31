@@ -94,6 +94,13 @@ defmodule SdmapJavaFlow.Undoing do
   # An exception leaves the transaction as it was before the node.
   defp thrown(flow), do: for(r <- flow["regions"] || [], i <- r["nodes"], do: {i, r["handler"]})
 
+  @doc "Whether a method may still return, and without an error, after it was at a node."
+  @spec returns?(map(), non_neg_integer()) :: boolean()
+  def returns?(%{"nodes" => nodes, "edges" => edges} = flow, i) do
+    edges = for(%{"from" => from, "to" => to} <- edges, do: {from, to}) ++ thrown(flow)
+    nodes |> Enum.with_index(&{&2, &1}) |> returning(edges) |> is_map_key(i)
+  end
+
   # The nodes from which the code gets to a normal return.
   defp returning(nodes, edges) do
     failed = for {i, %{"outcome" => "error"}} <- nodes, into: %{}, do: {i, true}

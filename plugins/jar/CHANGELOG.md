@@ -335,6 +335,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A lambda, a method reference or an object of the application no longer counts as run where
+  the code took it back before: in a variable that got another value, in a list that was
+  cleared or from which it was removed, under a key of a map that got another value, or as a
+  listener that was removed. Where that happens on some ways only, or where a variable may hold
+  one of several lambdas, each is possible.
 - A library that gets an object is no longer said to call its protected methods if the class
   extends no class of a library: an interface declares none.
 - A lambda or method reference that runs only for a value or an element

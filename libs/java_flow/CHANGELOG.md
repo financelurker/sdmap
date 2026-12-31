@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Undoing.returns?/2`: whether a method may still return after a node.
 - `SdmapJavaFlow.Changes` tells which calls load what a field of an object from a source
   holds, by what the analyzer says of the calls that need it (`uses`) and of the fields
   (`loads`).

@@ -125,6 +125,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `@TransactionalEventListener` surely runs only if its phase comes: not for an event that is
+  published without a transaction (unless it has `fallbackExecution`), before the method fails,
+  or in a transaction that may be rolled back. Otherwise `listens` has `runs: possible`. One
+  that runs after a rollback is always possible.
 - `getReference` of JPA and `load` of Hibernate only may read the table, as `getReferenceById`
   of Spring Data does.
 - What a method does to a customer no longer counts for the order that a generic service
@@ -227,6 +231,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The listeners of an event are looked up by its class instead of comparing every event with
+  every listener.
 - An `@ExceptionHandler` for an exception of Spring MVC counts only for methods that take what
   causes it, such as a `@RequestBody` for `HttpMessageNotReadableException` or an upload for
   `MaxUploadSizeExceededException` (`SdmapSpring.FrameworkErrors`).

@@ -36,7 +36,9 @@ defmodule SdmapJar.Lambdas do
       collection there or in an object, or gives to code that does no more:
       its node has `kept: true`, and the link to its code `handed: true`.
     * **Never run.** One that the control flow shows to go nowhere: to a
-      method of the source that does not use it, into a field that no code
+      method of the source that does not use it, into a variable that gets another
+      value before the code reads it (`SdmapJavaArchive.Overwritten`), into a list that
+      is empty again before it runs (`SdmapJavaArchive.Lasting`), into a field that no code
       reads (see `SdmapJar.Unread`), to `hashCode()`, or into a stream that
       no call ends. Its node has `kept: true`, and there is no link.
     * **Only for a value or an element.** `orders.forEach(λ)` and
@@ -155,16 +157,22 @@ defmodule SdmapJar.Lambdas do
           into: MapSet.new(),
           do: {key(target), name <> descriptor}
 
+    {nodes, unused} = without_unused(nodes)
     ctx = Map.merge(known, %{nodes: List.to_tuple(nodes), signatures: signatures})
     nodes = Enum.map(nodes, &called(&1, ctx))
     static = for write <- flow["static_writes"] || [], do: Map.put(write, "kind", "write")
     ctx = within(ctx, nodes ++ static)
 
-    nodes =
-      for {node, i} <- Enum.with_index(nodes),
-          do: if(node["lambda"] == true, do: placed(node, i, ctx), else: node)
+    nodes = for {node, i} <- Enum.with_index(nodes), do: placed(node, i, ctx)
 
-    runs = Conditional.read(nodes, &(target(&1, ctx) != nil), &ctx.returned[returning(&1, ctx)])
+    runs =
+      Conditional.read(
+        %{flow | "nodes" => nodes},
+        &(target(&1, ctx) != nil),
+        &ctx.returned[returning(&1, ctx)]
+      )
+
+    runs = %{runs | lambdas: Map.merge(runs.lambdas, unused)}
     nodes = if flow["truncated"], do: nodes, else: without_never(nodes, runs.lambdas)
 
     ranks = ranks(nodes, runs.lambdas, flow, ctx)
@@ -175,8 +183,14 @@ defmodule SdmapJar.Lambdas do
   end
 
   def flow(flow, _lambdas, known) do
-    {flow && with_results(flow, Conditional.read(flow["nodes"], fn _node -> false end), known),
+    {flow && with_results(flow, Conditional.read(flow, fn _node -> false end), known),
      %{never: MapSet.new(), kept: MapSet.new(), possible: MapSet.new()}}
+  end
+
+  # The nodes, and by number the lambdas that a variable loses unread, which never run.
+  defp without_unused(nodes) do
+    unused = for {%{"unused" => true}, i} <- Enum.with_index(nodes), into: %{}, do: {i, :never}
+    {if(unused == %{}, do: nodes, else: Enum.map(nodes, &Map.delete(&1, "unused"))), unused}
   end
 
   defp not_sure(lambdas),
@@ -260,7 +274,7 @@ defmodule SdmapJar.Lambdas do
     |> Map.merge(if(from == [], do: %{}, else: %{"from" => from}))
   end
 
-  defp placed(node, i, ctx) do
+  defp placed(%{"lambda" => true} = node, i, ctx) do
     cond do
       not shown_run?(i, ctx, @max_depth) -> Map.put(node, "kept", true)
       at = ends(i, ctx) -> Map.put(node, "runs", at)
@@ -268,6 +282,8 @@ defmodule SdmapJar.Lambdas do
       true -> node
     end
   end
+
+  defp placed(node, _i, _ctx), do: node
 
   # Whether only a call gets the lambda that returns after it has run.
   defp awaited?(i, ctx) do
