@@ -164,6 +164,8 @@ defmodule SdmapSpring.TransactionsTest do
   @begin @manager <> "#getTransaction()V"
   @commit @manager <> "#commit()V"
   @rollback @manager <> "#rollback()V"
+  @template "org.springframework.transaction.support.TransactionTemplate#execute()V"
+  @undo "org.springframework.transaction.TransactionStatus#setRollbackOnly()V"
 
   # The `persists` of what methods write and call, where each runs these calls in turn, the
   # last one returns, and `if` goes on or returns at once.
@@ -179,7 +181,9 @@ defmodule SdmapSpring.TransactionsTest do
     names = Keyword.keys(methods)
 
     links =
-      for {name, steps} <- methods, to <- Enum.uniq(steps), to in names do
+      for {name, steps} <- methods,
+          to <- steps |> Enum.map(&with({:lambda, to} <- &1, do: to)) |> Enum.uniq(),
+          to in names do
         link("calls", "C##{name}()V", "C##{to}()V")
       end
 
@@ -215,9 +219,15 @@ defmodule SdmapSpring.TransactionsTest do
           step != :throw,
           do: %{"from" => i, "to" => to}
 
-    %{"nodes" => Enum.map(steps, &call/1) ++ [%{"kind" => "return"}], "edges" => edges}
+    nodes = for {step, i} <- Enum.with_index(steps), do: step |> call() |> given(i)
+    %{"nodes" => nodes ++ [%{"kind" => "return"}], "edges" => edges}
   end
 
+  # A template gets the lambda before it.
+  defp given(%{"method" => @template} = call, i), do: Map.put(call, "from", [%{"node" => i - 1}])
+  defp given(node, _i), do: node
+
+  defp call({:lambda, name}), do: name |> call() |> Map.put("lambda", true)
   defp call(:if), do: %{"kind" => "decision"}
   defp call(:throw), do: %{"kind" => "throw"}
   defp call(:save), do: %{"kind" => "call", "method" => "Store#save()V"}
@@ -245,6 +255,18 @@ defmodule SdmapSpring.TransactionsTest do
     # A method that other code calls elsewhere, too, stores what it writes there.
     assert stored([a: [@begin, :b, @rollback], c: [@begin, :b, @commit]] ++ write) ==
              %{{"a", "b"} => "possible", {"c", "b"} => "unless_error"}
+  end
+
+  test "what a template runs is undone by its rollback, or by an exception on the way" do
+    template = [a: [{:lambda, :b}, @template]]
+    # The template commits only once the lambda has returned.
+    assert stored(template ++ [b: [:save]]) == %{"b" => "unless_error"}
+    assert %{"b" => "possible"} = stored(template ++ [b: [:save, @undo]])
+
+    assert stored(template ++ [b: [:c], c: [:save]]) == %{{"b", "c"} => "unless_error"}
+
+    # Not what comes after it.
+    assert stored([a: [{:lambda, :b}, @template, :save]] ++ [b: []]) == %{}
   end
 
   test "a rollback in a method that is called undoes what its caller wrote" do

@@ -35,7 +35,9 @@ Where that is not possible, the results say less instead of something wrong:
 | A recursion, a call that may run several functions, or one on an object that the map does not know | which values are asked for and set, not which leads to which |
 | A value that is set on an object that the map does not know | that any object with this field may have it, and any record of it, as the object may be stored later: the map does not tell where no framework does that, such as Spring Data JDBC |
 | An access without `operations` | that the entry writes, not what |
-| More than 32 values of a field, or 32 fields or 256 accesses in one function | the same, with the reason `size` |
+| More than 32 values of a field, or 32 fields in one function | the same, with the reason `size`; what surely reads or writes stays sure |
+| An object that a function gets and saves before it accesses the same table again | that it is saved, and any record of the table may then have its values |
+| A handler that writes and then throws on | what comes before the exception stays sure; the write of the handler has the reason `rejected` |
 
 ## In words
 

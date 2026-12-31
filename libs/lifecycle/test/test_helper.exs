@@ -29,6 +29,8 @@ defmodule SdmapLifecycle.TestMap do
       the function gets as its parameter 2
     * `{:hand, function, v}`: calls it with an object that the map does not know,
       which may be `v`
+    * `{:run, function, v}`: hands a lambda with this code to a library, which returns
+      after it has run it; with `:maybe` as a fourth part, the map does not say so
     * `{:work, object, v}`: calls `Port.work()`, which has no code, on an
       `object`: `:first` or `:second` (new ones, whose classes have the
       functions `first` and `second` as `work()`), `:below` (of a class that
@@ -277,6 +279,17 @@ defmodule SdmapLifecycle.TestMap do
 
   defp step({:call, name, v}, flow, vars),
     do: {call(flow, "x.App##{name}()", [@id, vars[v]]), vars}
+
+  defp step({:run, name, v}, flow, vars),
+    do: step({:run, name, v, %{"awaited" => true}}, flow, vars)
+
+  defp step({:run, name, v, :maybe}, flow, vars), do: step({:run, name, v, %{}}, flow, vars)
+
+  defp step({:run, name, v, more}, flow, vars) do
+    lambda = %{"method" => "x.App##{name}()", "from" => [@id, vars[v]], "lambda" => true}
+    flow = node(flow, "call", Map.merge(lambda, more))
+    {call(flow, "lib.Tx#run()", [last(flow)]), vars}
+  end
 
   defp step({:hand, name, _v}, flow, vars),
     do: {call(flow, "x.App##{name}()", [@id, @any]), vars}

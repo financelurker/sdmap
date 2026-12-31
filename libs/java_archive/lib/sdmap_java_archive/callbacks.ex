@@ -24,12 +24,20 @@ defmodule SdmapJavaArchive.Callbacks do
       |web\.client\.Rest(Template|Operations)\#execute\(
       |security\.config\.
     )
+    |org\.springframework\.retry\.(support\.RetryTemplate|RetryOperations)\#execute\(
+      Lorg/springframework/retry/RetryCallback;(Lorg/springframework/retry/RetryState;)?\)
+    |org\.springframework\.core\.retry\.Retry(Template|Operations)\#execute\(
+    |io\.github\.resilience4j\.(retry\.Retry|circuitbreaker\.CircuitBreaker|bulkhead\.Bulkhead
+      |ratelimiter\.RateLimiter)\#execute(Checked)?(Callable|Runnable|Supplier)\(
     |org\.hibernate\.(\w+\.)*(Session|SharedSessionContract|StatelessSession)\#do(Returning)?Work\(
     |org\.neo4j\.driver\.(\w+\.)*Session\#(execute(Read|Write)|(read|write)Transaction)\(
     |org\.apache\.http\.(\w+\.)*\w*HttpClient\#execute\(
     |org\.apache\.hc\.client5\.http\.(\w+\.)*\w*HttpClient\#execute\(
   )
   """x
+
+  # What only starts it, or keeps it to run it at another time.
+  @later ~r/^org\.springframework\.(transaction\.reactive|security\.config)\./
 
   # Of a call that also gets others, the types that it surely runs.
   @types [
@@ -55,6 +63,17 @@ defmodule SdmapJavaArchive.Callbacks do
     key =~ @runs or
       Enum.any?(@types, fn {methods, types} -> key =~ methods and type(key, n) in types end)
   end
+
+  @doc """
+  Whether such a call returns only after the function has run without an exception.
+
+      iex> SdmapJavaArchive.Callbacks.awaits?("io.github.resilience4j.retry.Retry#executeSupplier(Ljava/util/function/Supplier;)Ljava/lang/Object;", 0)
+      true
+      iex> SdmapJavaArchive.Callbacks.awaits?("org.springframework.retry.support.RetryTemplate#execute(Lorg/springframework/retry/RetryCallback;Lorg/springframework/retry/RecoveryCallback;)Ljava/lang/Object;", 0)
+      false
+  """
+  @spec awaits?(String.t(), non_neg_integer()) :: boolean()
+  def awaits?(key, n), do: runs?(key, n) and not (key =~ @later)
 
   defp type(key, n) do
     [_, descriptor] = String.split(key, "(", parts: 2)

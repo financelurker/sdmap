@@ -175,7 +175,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
       for f <- functions do
         case f do
           {:work, object} -> {1, tuple({constant(:work), constant(object), v})}
-          _ -> {3, tuple({member_of([:call, :call, :hand]), constant(f), v})}
+          _ -> {3, tuple({member_of([:call, :call, :hand, :run]), constant(f), v})}
         end
       end
 
@@ -292,7 +292,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
     end)
   end
 
-  defp broken_at({call, function, v}, worlds, program) when call in [:call, :hand] do
+  defp broken_at({call, function, v}, worlds, program) when call in [:call, :hand, :run] do
     worlds ++
       inside(worlds, fn worlds ->
         worlds = for w <- worlds, do: %{w | vars: %{given: w.vars[v]}}
@@ -375,7 +375,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
       end
   end
 
-  defp play_all({:call, function, v}, worlds, program),
+  defp play_all({call, function, v}, worlds, program) when call in [:call, :run],
     do: called(function, worlds, & &1.vars[v], program)
 
   defp play_all(step, worlds, _program),
@@ -425,7 +425,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
         first ++ during(handler, Enum.map(first, &caught/1), program)
       end)
 
-  defp within({:call, function, v}, worlds, program) do
+  defp within({call, function, v}, worlds, program) when call in [:call, :run] do
     inside(worlds, fn worlds ->
       worlds = for w <- worlds, do: %{w | vars: %{given: w.vars[v]}}
       during(program[function], worlds, program)

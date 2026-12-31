@@ -8,16 +8,17 @@ defmodule SdmapLifecycle.Plan do
   exceptions the code catches and goes on, are one block: what they do is only
   possible (`loop`, `catch`), but not what comes before and after. A handler
   that always ends with an exception itself does not count: where the function
-  gets to its end, nothing was caught. `hinders` says why the values cannot be
+  gets to its end, nothing was caught. A lambda that a call surely runs (`awaited`)
+  is a call in its place. `hinders` says why the values cannot be
   followed from the beginning to the end, and where:
 
-    * `catch`: a handler that throws on uses stored data;
+    * `catch`: a handler catches exceptions of code that the map does not name;
     * `size`: the map does not have all of the code;
     * `no_code`: it has none.
   """
 
   alias SdmapLifecycle.Model
-  alias SdmapReach.{CalleesFirst, CallTargets, Origins, Passing}
+  alias SdmapReach.{CalleesFirst, CallTargets, Order, Origins, Passing}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
 
@@ -33,7 +34,7 @@ defmodule SdmapLifecycle.Plan do
     :calls,
     :rest,
     :hinders,
-    :handled,
+    :thrown_on,
     :handlers,
     :followed,
     :undone,
@@ -45,8 +46,8 @@ defmodule SdmapLifecycle.Plan do
   What a call runs: one function, or whatever the step leads to
   (`SdmapReach.CallTargets.steps/4`), with the reason: `dispatch` where the
   map does not tell which function runs, `calls` where code round it may keep
-  it from running or catch its exceptions. `handled` are the steps, with their
-  lines, that run only after an exception which the function throws on.
+  it from running or catch its exceptions. `thrown_on` are the nodes at which
+  handlers begin that always throw on: only an exception leads there.
   `undoes?` says whether a handler calls something that may undo what was
   written, such as by a rollback. `handlers` are the nodes at which those begin that go
   on, `followed` the nodes of blocks after which another one of the block may throw,
@@ -69,7 +70,7 @@ defmodule SdmapLifecycle.Plan do
           calls: %{non_neg_integer() => call()},
           rest: [String.t() | tuple()],
           hinders: why() | nil,
-          handled: [{String.t() | tuple(), non_neg_integer() | nil}],
+          thrown_on: [non_neg_integer()],
           handlers: %{non_neg_integer() => true},
           followed: %{non_neg_integer() => true},
           undone: [String.t() | tuple()],
@@ -83,7 +84,7 @@ defmodule SdmapLifecycle.Plan do
   @spec new(Element.t(), Model.t()) :: t()
   def new(%Element{id: id} = function, model) do
     flow = answering(function.attributes["control_flow"] || %{"nodes" => [], "edges" => []})
-    nodes = Enum.with_index(flow["nodes"], &{&2, &1})
+    nodes = flow["nodes"] |> with_awaited(flow) |> Enum.with_index(&{&2, &1})
     next = Enum.group_by(flow["edges"], & &1["from"])
     steps = Map.get(model.steps, id, [])
     by_called = for step <- steps, to = called(step), into: %{}, do: {to, step}
@@ -112,9 +113,11 @@ defmodule SdmapLifecycle.Plan do
     {caught, thrown_on} = Enum.split_with(regions, going_on(regions, nodes, next, id, model))
     lines = Map.new(nodes, fn {i, node} -> {i, node["line"]} end)
     {ranges, whole} = caught |> ranges(nodes) |> Enum.split_with(&(elem(&1, 0) != []))
-    {order, blocks, first, joined} = in_order(next, ranges, lines)
+    # One in code whose exceptions are caught is part of that block.
+    caught_too = for {range, _} <- ranges, i <- range, into: %{}, do: {i, true}
+    thrown_on = for r <- thrown_on, i = r["handler"], not is_map_key(caught_too, i), do: i
+    {order, blocks, first, joined} = in_order([0 | thrown_on], next, ranges, lines)
     handlers = regions |> Enum.map(& &1["handler"]) |> Origins.leading(then)
-    handling = thrown_on |> Enum.map(& &1["handler"]) |> Origins.leading(then)
 
     %__MODULE__{
       id: id,
@@ -128,17 +131,34 @@ defmodule SdmapLifecycle.Plan do
       calls: Map.new(called, fn {i, _step, call} -> {i, call} end),
       rest: Enum.reject(steps, &(&1 in used)) ++ round,
       hinders: hinders(flow, whole, lines),
-      handled:
-        for(
-          {i, step, _} <- called,
-          is_map_key(handling, i) and not is_map_key(first, i),
-          do: {step, lines[i]}
-        ),
+      thrown_on: thrown_on |> Enum.uniq() |> Enum.map(&Map.get(first, &1, &1)),
       handlers: Map.new(caught, &{&1["handler"], true}),
       followed: followed(blocks, next, Map.new(nodes)),
       undone: undone(called, id, model),
       undoes?: undoes?(for({i, node} <- nodes, is_map_key(handlers, i), do: node), id, model)
     }
+  end
+
+  # A lambda that a call runs before it returns, as a call of the lambda there.
+  defp with_awaited(nodes, flow) do
+    if Enum.any?(nodes, &(&1["awaited"] == true)), do: awaited(nodes, flow), else: nodes
+  end
+
+  defp awaited(nodes, flow) do
+    at = List.to_tuple(nodes)
+    runs = Order.runs(flow)
+
+    at_calls =
+      for {%{"awaited" => true} = lambda, i} <- Enum.with_index(nodes),
+          call = elem(at, runs[i]),
+          others = List.wrap(call["from"]) -- [%{"node" => i}],
+          Enum.all?(others, &is_map_key(&1, "constant")),
+          there = lambda |> Map.delete("lambda") |> Map.put("line", call["line"]),
+          step <- [{i, %{"kind" => "update"}}, {runs[i], there}],
+          into: %{},
+          do: step
+
+    for {node, i} <- Enum.with_index(nodes), do: Map.get(at_calls, i, node)
   end
 
   defp undone(called, id, model),
@@ -304,7 +324,7 @@ defmodule SdmapLifecycle.Plan do
 
     thrown = for r <- regions, i <- r["nodes"] || [], do: {r["handler"], i}
     ways = Enum.group_by(thrown ++ back, &elem(&1, 0), &elem(&1, 1))
-    on = Origins.leading(Enum.flat_map(accesses, & &1.nodes) ++ ends, ways)
+    on = Origins.leading(ends, ways)
     # Where an access is not known, it may be there.
     unplaced? = Enum.any?(accesses, &(&1.nodes == []))
     &(unplaced? or is_map_key(on, &1["handler"]))
@@ -334,9 +354,9 @@ defmodule SdmapLifecycle.Plan do
   # The nodes that the flow reaches, each after all that come before it. Nodes
   # that lead back to each other are one block, and so are those of a range:
   # an exception may come at any of them. A block goes by its first node.
-  defp in_order(next, ranges, lines) do
+  defp in_order(from, next, ranges, lines) do
     steps = Enum.reduce(ranges, targets(next), &tied/2)
-    groups = [0] |> CalleesFirst.order(steps) |> Enum.reverse()
+    groups = from |> CalleesFirst.order(steps) |> Enum.reverse()
     first = for {[first | _] = group, true} <- groups, i <- group, into: %{}, do: {i, first}
 
     caught =

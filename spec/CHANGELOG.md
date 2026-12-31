@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `awaited: true` on a lambda of a `control_flow`: the call that gets it returns only after
+  the lambda has run without an exception, such as `transactionTemplate.execute(…)`. It is
+  optional.
 - `injected` of a field and of a function says which methods or classes make the objects
   that a framework puts into a field or a parameter of a library type, such as
   `@Autowired Runnable cleanUp`. It is optional.
