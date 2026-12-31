@@ -18,7 +18,8 @@ defmodule SdmapCli.Diagram.Abstract do
     * a message goes to its channel, and from there to each listener:
       asynchronously (an open arrow), but synchronously to a listener whose
       `listens` link has `synchronous: true` (such as a Spring event
-      listener), and then also to the channel;
+      listener), and then also to the channel; a listener that does not run
+      just as the message comes says when it does (`after commit`);
     * reading, writing or requiring a stored contract goes to it, also
       where a method further in does it.
 
@@ -50,8 +51,7 @@ defmodule SdmapCli.Diagram.Abstract do
 
   alias SdmapCli.Query.Impact
   alias SdmapCore.Query.Aspects, as: Runs
-  alias SdmapCore.Query.Flow
-  alias SdmapReach.{Blocks, Concurrent}
+  alias SdmapReach.{Blocks, Concurrent, Flow}
   alias SdmapSdk.Element
   alias SdmapUml.{Aspects, Choices, Frames, Mermaid, Names, Sequence, Signature}
 
@@ -567,10 +567,10 @@ defmodule SdmapCli.Diagram.Abstract do
     do: if(SdmapReach.Concurrent.at_once?(listener.link), do: "->>", else: "-)")
 
   # As in the diagrams of `SdmapUml.Sequence`.
-  defp received(%{possible: true} = listener),
-    do: received(Map.delete(listener, :possible)) <> " (possible)"
-
-  defp received(%{link: link}), do: "message" <> Aspects.mark(Runs.runs(link))
+  defp received(%{link: link} = listener) do
+    runs = if listener[:possible], do: :possible, else: Runs.runs(link)
+    "message" <> Aspects.mark(runs, SdmapReach.Words.received(link))
+  end
 
   @verbs %{"reads" => "read", "writes" => "write", "requires" => "require"}
 

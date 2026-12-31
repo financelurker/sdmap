@@ -29,8 +29,7 @@ defmodule SdmapCore.Query.Aspects do
   whether that runs behind the place.
   """
 
-  alias SdmapCore.Query.Flow
-  alias SdmapReach.Interceptions
+  alias SdmapReach.{Flow, Interceptions}
   alias SdmapSdk.Aspect
   alias SdmapSdk.Aspect.Index, as: Resolver
   alias SdmapSdk.{Element, Link}
@@ -75,7 +74,7 @@ defmodule SdmapCore.Query.Aspects do
   are scoped to entities (`unscoped/1`), each with the code that
   intercepts it (`around/3`) and the callbacks of its data
   (`lifecycle/3`, with `scoped`), in the order of the code of `from`
-  (`SdmapCore.Query.Flow.in_order/3`). `reads` are sorted in with them:
+  (`SdmapReach.Flow.in_order/3`). `reads` are sorted in with them:
   for each read of stored data, its step with what belongs to it.
   """
   @spec woven([step()], Element.t(), access(), (String.t() -> [step()]), [[step()]]) :: [step()]
@@ -365,7 +364,7 @@ defmodule SdmapCore.Query.Aspects do
 
   @doc """
   The links out of `from` in the order of its code
-  (`SdmapCore.Query.Flow.in_order/3`, with `key`), and where among them it
+  (`SdmapReach.Flow.in_order/3`, with `key`), and where among them it
   goes on to what it intercepts, or `nil` if it does not.
   """
   @spec in_order([Link.t()], Element.t(), (String.t() -> String.t() | nil)) ::

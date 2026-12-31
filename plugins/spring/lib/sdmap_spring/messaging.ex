@@ -251,7 +251,8 @@ defmodule SdmapSpring.Messaging do
   A sender: messaging system, channel name as written (a `${…}`
   placeholder for the default topic) or `:unresolved`, the method that
   decides it, whether it was found by a heuristic, the source line of its
-  call (`nil` for a reply by `@SendTo`, or where the line is not known),
+  call (`nil` where the framework sends, or where the line is not known),
+  the `phase` of the method after which the framework sends, if it does,
   whether it only may send (`possible`),
   and as `sent` the id of a method that sends it on this template, and the
   place there.
@@ -263,6 +264,7 @@ defmodule SdmapSpring.Messaging do
           heuristic: boolean(),
           possible: boolean(),
           at: SdmapJavaFlow.Texts.place(),
+          phase: String.t() | nil,
           sent: {String.t(), pos_integer() | nil} | nil
         }
 
@@ -291,6 +293,7 @@ defmodule SdmapSpring.Messaging do
             heuristic: false,
             possible: false,
             at: {nil, nil},
+            phase: "after_returning",
             sent: nil
           }
 
@@ -330,6 +333,7 @@ defmodule SdmapSpring.Messaging do
             heuristic: heuristic,
             possible: false,
             at: at,
+            phase: nil,
             sent: sent[kind]
           }
 
@@ -350,6 +354,7 @@ defmodule SdmapSpring.Messaging do
       heuristic: false,
       possible: true,
       at: {nil, nil},
+      phase: "after_throwing",
       sent: nil
     }
   end

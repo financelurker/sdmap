@@ -148,11 +148,19 @@ defmodule SdmapUml.Aspects do
     {Enum.concat(codes), place}
   end
 
-  @doc "What a diagram adds to the name of something that does not surely run."
-  @spec mark(Index.runs()) :: String.t()
-  def mark(:always), do: ""
-  def mark(:possible), do: " (possible)"
-  def mark(:never), do: " (never runs)"
+  @doc """
+  What a diagram adds to the name of something that does not surely run, or only
+  then (`SdmapReach.Words.received/1`).
+
+      iex> SdmapUml.Aspects.mark(:possible, ["after commit"])
+      " (possible, after commit)"
+  """
+  @spec mark(Index.runs(), [String.t()]) :: String.t()
+  def mark(runs, received \\ [])
+  def mark(:always, []), do: ""
+  def mark(:always, received), do: " (#{Enum.join(received, ", ")})"
+  def mark(:possible, received), do: mark(:always, ["possible" | received])
+  def mark(:never, received), do: mark(:always, ["never runs" | received])
 
   @doc "The same for an entry: that one of two callbacks runs, its note says (`note/1`)."
   @spec said(entry()) :: String.t()

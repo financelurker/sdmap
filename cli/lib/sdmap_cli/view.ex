@@ -44,7 +44,7 @@ defmodule SdmapCli.View do
   links, with their attributes, unless it has the same link itself. Their
   `lines` are those of the call of the hidden function too, not those of
   the hidden function's code, so that they stand at the place of that
-  call (`SdmapCore.Query.Flow.in_order/3`). The
+  call (`SdmapReach.Flow.in_order/3`). The
   result is sorted like the projection, so it does not depend on the
   order of the input.
   """

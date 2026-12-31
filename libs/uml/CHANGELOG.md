@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sequence diagrams say when a listener runs that does not just as the message comes, such as
+  `(after commit)` or `(possible, if #order.paid)`. What the framework sends once a method is
+  over stands behind its other steps, and in `opt if it fails` if only then.
 - `Gaps.brief/1` words the gaps of several elements by weight: first what hides one
   effect, then all libraries with unknown effects in one line, with each place.
   `Gaps.at_elements/2` gives them so, `Gaps.all/1` each for itself.

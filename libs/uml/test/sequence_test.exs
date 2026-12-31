@@ -717,6 +717,41 @@ defmodule SdmapUml.SequenceTest do
     assert heard.text =~ "  participant p0 as Placed #40;bus#41;\n  participant p1 as L\n"
   end
 
+  test "says when a listener runs, and what is only sent if the method fails" do
+    {elements, links} = across()
+    name = Map.new(elements, &{&1.id, &1.name})
+
+    text = fn sent, heard ->
+      links =
+        for l <- links do
+          case l.type do
+            "publishes" -> Link.new(l.type, l.from, l.to, sent)
+            "listens" -> Link.new(l.type, l.from, l.to, heard)
+            _ -> l
+          end
+        end
+
+      [d | _] = SdmapUml.sequences(elements, links, 5)
+      assert name[d.entry.id] == "GET /a"
+      d.text
+    end
+
+    heard = text.(%{}, %{"phase" => "after_commit", "condition" => "#order.paid"})
+    assert heard =~ "-)p4: on#40;#41; #40;possible, after commit, if #35;order.paid#41;\n"
+
+    # What the framework sends is behind the steps of the method, not at a node of it.
+    returned = text.(%{"phase" => "after_returning"}, %{})
+    assert returned == text.(%{}, %{})
+
+    # As for a message that surely comes, in a frame of its own.
+    dead = text.(%{"phase" => "after_throwing"}, %{})
+
+    assert dead =~
+             ~r/  opt if it fails\n    p1-\)p3: orders\n    p3-\)p4: on#40;#41;\n(.*\n)*?  end\n/
+
+    refute returned =~ "if it fails"
+  end
+
   test "crosses contracts to the methods on the other side" do
     {elements, links} = across()
     [d | _] = SdmapUml.sequences(elements, links, 5)

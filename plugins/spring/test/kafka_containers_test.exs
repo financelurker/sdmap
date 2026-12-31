@@ -45,6 +45,14 @@ defmodule SdmapSpring.KafkaContainersTest do
              {"RetriedListener#onParcel", "parcels-dlt", "possible"}
            ]
 
+    c = found()
+
+    assert for(
+             %{type: "publishes"} = l <- c.links,
+             c.names[l.to] in ["invoices-dlt", "payments.failed", "parcels-dlt"],
+             do: l.attributes["phase"]
+           ) == List.duplicate("after_throwing", 3)
+
     assert {"RetriedListener#onDeadParcel", "parcels-dlt", nil} in links(
              found(),
              "listens",

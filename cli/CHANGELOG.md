@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `query chain` and `diagram sequence` say when a listener runs: after the commit, after the
+  rollback, or under its condition. An event that a listener returns, a reply by `@SendTo`, a
+  forward and a dead letter say when they are sent instead of `condition unknown`.
 - Queries and diagrams follow beans whose type is one of a library, such as a `Runnable`, a
   `Function` or a `BlockingQueue`, to what their code does, and name tables whose names come
   from the configuration.

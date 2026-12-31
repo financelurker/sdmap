@@ -604,7 +604,7 @@ defmodule SdmapCore.Query.Index do
 
   @doc """
   The links along which a question goes on from the code `id`, in the
-  order of its code (`SdmapCore.Query.Flow.in_order/3`): its `calls`, its
+  order of its code (`SdmapReach.Flow.in_order/3`): its `calls`, its
   realization links with role `out` without those for some `entities`
   alone, its `reads`, and the code that intercepts its other steps
   (`SdmapCore.Query.Aspects.apart/3`). A link that the code follows only under a

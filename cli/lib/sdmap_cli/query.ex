@@ -90,7 +90,8 @@ defmodule SdmapCli.Query do
 
   alias SdmapCli.Query.Impact, as: ImpactOutput
   alias SdmapCore.Query
-  alias SdmapCore.Query.{Aspects, Dispatched, Flow, Index, Maps}
+  alias SdmapCore.Query.{Aspects, Dispatched, Index, Maps}
+  alias SdmapReach.Flow
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
   alias SdmapUml.Gaps
@@ -2092,7 +2093,8 @@ defmodule SdmapCli.Query do
 
   defp offer_notes(step) do
     method = if step.shown.id != step.element.id, do: ["(#{text(step.element.name)})"], else: []
-    method ++ runs_note(step.link) ++ if(step.seen, do: ["(shown above)"], else: [])
+    received = for word <- SdmapReach.Words.received(step.link), do: "(#{text(word)})"
+    method ++ runs_note(step.link) ++ received ++ if(step.seen, do: ["(shown above)"], else: [])
   end
 
   defp use_notes(step) do

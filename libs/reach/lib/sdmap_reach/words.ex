@@ -8,6 +8,7 @@ defmodule SdmapReach.Words do
   """
 
   alias SdmapReach.Condition
+  alias SdmapSdk.Link
 
   # How many decisions the text of a condition names.
   @words 4
@@ -107,6 +108,25 @@ defmodule SdmapReach.Words do
       {text, _line} -> text
     end
   end
+
+  @doc """
+  When the listener of a `listens` link runs, if not just as the message comes: after
+  which step of the sender's transaction, and under which condition as the code has it.
+
+      iex> attributes = %{"phase" => "after_commit", "condition" => "#order.paid"}
+      iex> SdmapReach.Words.received(SdmapSdk.Link.new("listens", "a", "b", attributes))
+      ["after commit", "if #order.paid"]
+  """
+  @spec received(Link.t()) :: [String.t()]
+  def received(%Link{type: "listens", attributes: attributes}) do
+    phase = attributes["phase"]
+    condition = attributes["condition"]
+
+    if(phase, do: [String.replace(phase, "_", " ")], else: []) ++
+      if(condition, do: ["if #{condition}"], else: [])
+  end
+
+  def received(_link), do: []
 
   @doc "The exceptions that a `catch` names in words; `any` is any."
   @spec caught([String.t()]) :: String.t()

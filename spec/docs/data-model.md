@@ -1747,6 +1747,21 @@ manager.commit(s);
 On a `calls` link it says so of all that the called code writes to such tables. Where an
 aspect runs the transaction, its `intercepts` link says it instead.
 
+A `requests` or `publishes` link has a `phase` if not the code of the method
+sends, but the framework once the method is over:
+
+- `after_returning`: with what the method returns, such as the event that a
+  Spring `@EventListener` returns, a reply by `@SendTo` or the `forward:` of a
+  handler. `lines` names the `return`s then, if only some of them send.
+  Where the method returns a result that is still to come, such as a
+  `CompletableFuture`, the framework sends once that is there: later than the return.
+- `after_throwing`: because the method failed, such as the record that goes to a
+  dead letter topic. The link has `runs: possible` too.
+
+Without the attribute, the code of the method sends. If both do, the link has no
+`phase` and the `lines` and `nodes` of the code. Nor has it one if the framework
+sends in both of these phases.
+
 A `requests` link has `synchronous: false` if the method goes on before
 the answer is there, at every call the link stands for: with an asynchronous
 stub of gRPC, or one that returns a future. What serves the request then
@@ -2646,6 +2661,9 @@ has one:
   the first `call` node that is not the node of one of the method's
   `calls` links: the call that does it, not one in its arguments. If
   every node of the line is such a node, it is the first one;
+- a link with a [`phase`](#links) behind the end of the method: behind the
+  `return` nodes on its `lines`, if it has some, else whichever way the
+  method returns, or throws;
 - a `calls` link without a node behind the `calls` link before it by
   `order`, and any other link without `lines` at the end.
 

@@ -6,7 +6,8 @@ defmodule SdmapCore.QueryImpactTest do
   use ExUnitProperties
 
   alias SdmapCore.Query
-  alias SdmapCore.Query.{Flow, Index}
+  alias SdmapCore.Query.Index
+  alias SdmapReach.Flow
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
 

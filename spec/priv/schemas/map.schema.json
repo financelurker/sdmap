@@ -1173,6 +1173,7 @@
             "properties": {
               "attributes": {
                 "properties": {
+                  "phase": {"enum": ["after_returning", "after_throwing"]},
                   "clients": {
                     "type": "array",
                     "minItems": 1,

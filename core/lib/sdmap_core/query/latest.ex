@@ -4,7 +4,7 @@
 defmodule SdmapCore.Query.Latest do
   @moduledoc """
   The value put last for a number, where values are put for ranges of
-  numbers: with the numbers of `SdmapCore.Query.Flow.span/2`, the last of
+  numbers: with the numbers of `SdmapReach.Flow.span/2`, the last of
   the steps that always run before a node.
 
   A segment tree: a range is made of O(log n) parts, each number lies in

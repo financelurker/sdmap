@@ -340,7 +340,11 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   not waited for yet; and `(no
   provider in the map)` for a request or message that no source of the map
   serves. A listener that may not receive the message, such as one
-  with a condition, has `(possible)`. `--view code` keeps the chain of every call.
+  with a condition, has `(possible)`, and says when it runs if not just as the
+  message comes: `(after commit)`, `(after rollback)`, `(if #order.paid)`. What
+  the framework sends once the method is over stands behind its other steps, such
+  as an event that a listener returns, or under `if it fails`, such as a dead
+  letter. `--view code` keeps the chain of every call.
 
   Before a method or a contract, the chain passes the code that
   intercepts it (filters, interceptors, aspects, framework behaviour

@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapCore.Query.FlowTest do
+defmodule SdmapReach.FlowTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmapCore.Query.Flow
-  alias SdmapSdk.Link
+  alias SdmapReach.Flow
+  alias SdmapSdk.{Element, Link}
 
   defp call(method, line), do: %{"kind" => "call", "method" => method, "line" => line}
 
@@ -248,6 +248,50 @@ defmodule SdmapCore.Query.FlowTest do
     flow = Flow.read(flow)
     assert Flow.condition(flow, [2]) == ["if ok()"]
     assert Flow.condition(flow, [3]) == :always
+  end
+
+  # if (ok()) return a(); return b();
+  defp returning do
+    %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        %{"kind" => "decision", "condition" => "ok()", "line" => 1},
+        call("X#a()V", 2),
+        %{"kind" => "return", "line" => 2},
+        call("X#b()V", 3),
+        %{"kind" => "return", "line" => 3},
+        %{"kind" => "final"}
+      ],
+      "edges" =>
+        [edge(0, 1), edge(1, 2, "true"), edge(1, 4, "false")] ++
+          [edge(2, 3), edge(3, 6), edge(4, 5), edge(5, 6)],
+      "regions" => [],
+      "truncated" => false
+    }
+  end
+
+  test "what the framework does after a method is behind it, or behind the returns it names" do
+    method = Element.new("function", "app", "X#go()V", name: "go()")
+    declared = put_in(method.attributes["access"], ["abstract"])
+    flow = Flow.read(returning())
+    use = fn type, attributes -> Link.new(type, method.id, "contract", attributes) end
+
+    after_return = use.("publishes", %{"phase" => "after_returning"})
+    assert Flow.use(flow, after_return, method) == {[6], :always}
+    assert Flow.use(Flow.read(nil), after_return, method) == {[], :always}
+
+    forward = use.("requests", %{"phase" => "after_returning", "lines" => [2]})
+    assert Flow.use(flow, forward, method) == {[3], ["if ok()"]}
+
+    # The nodes of the method have no part in what follows an exception.
+    dead = use.("publishes", %{"phase" => "after_throwing"})
+    assert Flow.use(flow, dead, method) == {[], ["if it fails"]}
+
+    # The calls of the method itself, and what belongs to it as a whole.
+    assert Flow.use(flow, use.("publishes", %{"lines" => [2]}), method) == {[2], ["if ok()"]}
+    assert Flow.use(flow, use.("publishes", %{}), method) == {[], nil}
+    assert Flow.use(flow, use.("writes", %{}), method) == {[], :always}
+    assert Flow.use(flow, use.("requests", %{}), declared) == {[], :always}
   end
 
   # 1 if (express) { try { 2 check(); 3 if (paid) 4 save(); } catch (E) { 5 log(); } } 6

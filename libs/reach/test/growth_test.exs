@@ -7,8 +7,8 @@ defmodule SdmapReach.GrowthTest do
   # Counts the calls of the functions of a module, in every process.
   use ExUnit.Case, async: false
 
-  alias SdmapReach.{CallTargets, Chains, Dispatch, Entries}
-  alias SdmapReach.{Interceptions, Origins, Passing, Returns}
+  alias SdmapReach.{CallTargets, Chains, Dispatch, Entries, Flow}
+  alias SdmapReach.{Interceptions, Order, Origins, Passing, Returns}
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapTest.CallCount
 
@@ -87,6 +87,53 @@ defmodule SdmapReach.GrowthTest do
       end
 
     assert large / small < 2.5
+  end
+
+  test "when a method uses n contracts at n places, also after its returns, grows with n" do
+    method = Element.new("function", "app", "x.A#go()V", name: "go()")
+
+    [small, large] =
+      for n <- [100, 200] do
+        # if (a) { b(); return x; } n times: a request at each call, a forward at each return.
+        nodes = [%{"kind" => "initial"}] ++ Enum.flat_map(1..n, &returned/1)
+        edges = Enum.flat_map(0..(n - 1), &returned(&1, 3 * n + 1))
+        edges = [%{"from" => 0, "to" => 1} | edges]
+        flow = %{"nodes" => nodes ++ [%{"kind" => "final"}], "edges" => edges, "regions" => []}
+
+        uses =
+          for i <- 1..n, phase <- [%{}, %{"phase" => "after_returning"}] do
+            Link.new("requests", method.id, "#{i}", Map.put(phase, "lines", [i]))
+          end
+
+        CallCount.total([Flow, Order], fn ->
+          read = Flow.read(flow)
+          for use <- uses, do: assert({[_], [_ | _]} = Flow.use(read, use, method))
+          Order.in_order(Enum.map(uses, &{&1}), flow, & &1)
+        end)
+      end
+
+    assert large / small < 2.5
+  end
+
+  defp returned(i) do
+    for {kind, more} <- [
+          {"decision", %{"condition" => "a"}},
+          {"call", %{"method" => "x.B#b()V"}},
+          {"return", %{}}
+        ],
+        do: Map.merge(%{"kind" => kind, "line" => i}, more)
+  end
+
+  defp returned(i, final) do
+    at = 3 * i + 1
+    edge = &Map.merge(%{"from" => at + &1, "to" => &2}, &3)
+
+    [
+      edge.(0, at + 1, %{"guard" => "true"}),
+      edge.(0, at + 3, %{"guard" => "false"}),
+      edge.(1, at + 2, %{}),
+      edge.(2, final, %{})
+    ]
   end
 
   test "where n callers go on after calls that an aspect ends grows with n" do

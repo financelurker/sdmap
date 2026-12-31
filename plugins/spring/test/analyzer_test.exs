@@ -839,6 +839,18 @@ defmodule SdmapSpring.AnalyzerTest do
               "kafka kafka-1,kafka-2 order-fallback", false} in u
     end
 
+    test "Spring sends a reply once the listener has returned", %{c: c} do
+      names = Map.new(shop_elements() ++ c.elements, &{&1.id, &1.key})
+
+      phases =
+        for l <- c.links,
+            l.type == "publishes",
+            uniq: true,
+            do: {names[l.from] =~ "#onOrder(", l.attributes["phase"]}
+
+      assert Enum.sort(phases) == [{false, nil}, {true, "after_returning"}]
+    end
+
     test "the channel records the configuration values it came from", %{c: c} do
       orders = Enum.find(c.elements, &(&1.key == "kafka localhost orders"))
 
