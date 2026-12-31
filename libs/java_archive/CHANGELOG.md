@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaArchive.Endings` keeps what each `throw` throws (`thrown`) in a control flow.
 - `SdmapJavaArchive.Outside` no longer names opening a `URLConnection`: it is known which
   request the connection sends.
 - `SdmapJavaArchive.Constants.only_final/1` no longer keeps comparisons with static

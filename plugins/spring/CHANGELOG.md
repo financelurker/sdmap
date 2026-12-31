@@ -191,6 +191,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An `@ExceptionHandler` for an exception of Spring MVC counts only for methods that take what
+  causes it, such as a `@RequestBody` for `HttpMessageNotReadableException` or an upload for
+  `MaxUploadSizeExceededException` (`SdmapSpring.FrameworkErrors`).
 - What a transaction stores is found in about a quarter less time, and with many security
   filter chains only those are asked whose patterns meet the endpoint.
 - What the code hands to a database is found with each class read once, not again in each

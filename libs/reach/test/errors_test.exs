@@ -149,6 +149,189 @@ defmodule SdmapReach.ErrorsTest do
     assert handlers(app, []) == %{"get" => ["missing", "other"], "all" => ["other"]}
   end
 
+  ## Code with throws and handlers
+
+  # A flow of `nodes` in a row, from 1 on, between start and end.
+  defp flow(nodes, regions \\ [], more \\ %{}) do
+    nodes = [%{"kind" => "initial"} | nodes] ++ [%{"kind" => "final"}]
+
+    edges =
+      for {%{"kind" => kind}, i} <- Enum.with_index(Enum.drop(nodes, -1)), kind != "throw" do
+        %{"from" => i, "to" => i + 1}
+      end
+
+    regions =
+      for {exception, nodes, handler} <- regions,
+          do: %{"exception" => exception, "nodes" => nodes, "handler" => handler}
+
+    Map.merge(
+      %{"nodes" => nodes, "edges" => edges, "regions" => regions, "truncated" => false},
+      more
+    )
+  end
+
+  defp call(to), do: %{"kind" => "call", "method" => to.key}
+  defp create(new), do: %{"kind" => "create", "class" => "o.X", "method" => new.key}
+  defp throws(values), do: for({i, value} <- values, do: %{"node" => i, "value" => value})
+  @throw %{"kind" => "throw"}
+  @return %{"kind" => "return"}
+
+  # Whether o.Gone, which `down` creates with this flow, may come out of `get`
+  # with that one.
+  defp comes_out?(get, down) do
+    app = app()
+    deep = method(app.web, "deep")
+    app = put_in(app.get.attributes["control_flow"], get.(deep))
+    deep = put_in(deep.attributes["control_flow"], down.(app.gone_new))
+    handlers = handlers(app, [deep], [calls(app.get, deep), calls(deep, app.gone_new)])
+    "missing" in handlers["get"]
+  end
+
+  defp thrown(new),
+    do: flow([create(new), @throw], [], %{"thrown" => throws([{2, %{"node" => 1}}])})
+
+  defp returned(new), do: flow([create(new), @return])
+
+  test "a catch stops the errors of its class and those below" do
+    catching = fn exception -> &flow([call(&1), @return, @return], [{exception, [1], 3}]) end
+
+    assert comes_out?(&flow([call(&1), @return]), &thrown/1)
+    refute comes_out?(catching.("o.Gone"), &thrown/1)
+    refute comes_out?(catching.("o.Missing"), &thrown/1)
+    refute comes_out?(catching.("java.lang.RuntimeException"), &thrown/1)
+    assert comes_out?(catching.("o.Other"), &thrown/1)
+    # It names the class of a library that no class here is known to extend.
+    assert comes_out?(catching.("lib.Other"), &thrown/1)
+    # The call is not in the `try`.
+    assert comes_out?(&flow([call(&1), @return, @return], [{"any", [2], 3}]), &thrown/1)
+  end
+
+  test "a handler that throws the error again leaves it to the next one" do
+    again = fn regions -> &flow([call(&1), @return, @throw, @return], regions) end
+
+    assert comes_out?(again.([{"any", [1], 3}]), &thrown/1)
+    refute comes_out?(again.([{"any", [1], 3}, {"o.Gone", [1, 2, 3], 4}]), &thrown/1)
+  end
+
+  test "an error that the code creates leaves where the code throws it" do
+    own = fn regions, thrown ->
+      app = app()
+      code = flow([create(app.gone_new), @throw, @return], regions, %{"thrown" => throws(thrown)})
+      app = put_in(app.get.attributes["control_flow"], code)
+      "missing" in handlers(app, [calls(app.get, app.gone_new)])["get"]
+    end
+
+    assert own.([], [{2, %{"node" => 1}}])
+    refute own.([{"o.Gone", [2], 3}], [{2, %{"node" => 1}}])
+    # Only the creation is in the `try`.
+    assert own.([{"o.Gone", [1], 3}], [{2, %{"node" => 1}}])
+  end
+
+  test "in doubt an error comes out: returned, kept or thrown by who gets it" do
+    assert comes_out?(&flow([call(&1), @return]), &returned/1)
+
+    # try { throw deep(); } catch (Gone e) { … } catches it, but the call could also throw one.
+    throwing =
+      &flow([call(&1), @throw, @return], [{"o.Gone", [1], 3}], %{
+        "thrown" => throws([{2, %{"node" => 1}}])
+      })
+
+    assert comes_out?(throwing, &returned/1)
+
+    # It keeps one in a field, and the caller throws what the field holds.
+    app = app()
+    keep = method(app.web, "keep", %{"control_flow" => returned(app.gone_new)})
+
+    field =
+      flow([call(keep), @return, @throw], [{"any", [1], 2}], %{
+        "thrown" => throws([{3, %{"static" => "o.Web#last"}}])
+      })
+
+    app = put_in(app.all.attributes["control_flow"], field)
+
+    assert %{"all" => ["missing", "other"]} =
+             handlers(app, [keep], [calls(app.all, keep), calls(keep, app.gone_new)])
+  end
+
+  test "a lambda throws where the code uses it" do
+    used = fn regions ->
+      &flow(
+        [
+          &1 |> call() |> Map.put("lambda", true),
+          %{"kind" => "call", "method" => "lib.X#run()V", "from" => [%{"node" => 1}]},
+          @return,
+          @return
+        ],
+        regions
+      )
+    end
+
+    refute comes_out?(used.([{"o.Gone", [1, 2], 4}]), &thrown/1)
+    assert comes_out?(used.([{"o.Gone", [1], 4}]), &thrown/1)
+  end
+
+  ## What code outside the map may cause
+
+  test "an error that only some code causes counts where the method leads to such code" do
+    from = %{
+      "library" => ["lib.Other"],
+      "calls" => ["std.Error"],
+      "created" => ["lib.Own"]
+    }
+
+    # What the methods that `get` leads to call, and the errors that count for it.
+    counted = fn nodes, platform ->
+      app = app()
+      deep = method(app.handlers, "deep", %{"control_flow" => flow(nodes, [], platform)})
+      code = %{"control_flow" => flow([call(deep), @return]), "errors_from" => from}
+      get = %{app.get | attributes: Map.merge(app.get.attributes, code)}
+      app = put_in(app.all.attributes["errors_from"], from)
+      app = %{app | get: get}
+      links = [handles(app.on_other, app.web, ["std.Error", "lib.Own", "lib.Any"])]
+      elements = settle([deep | Map.values(app)], links(app) ++ [calls(app.get, deep) | links])
+
+      refute Enum.any?(elements, &is_map_key(&1.attributes, "errors_from"))
+      refute Enum.any?(elements, &(&1.attributes["control_flow"]["platform"] != nil))
+      settled = by_id(elements)
+      # No code of it is known, so it may do anything but create one.
+      assert settled[app.all.id].attributes["errors"]["possible"] ==
+               ["lib.Any", "lib.Other", "std.Error"]
+
+      settled[app.get.id].attributes["errors"]["possible"]
+    end
+
+    call = &%{"kind" => "call", "method" => &1}
+    new = &%{"kind" => "create", "class" => &1, "method" => &1 <> "#<init>()V"}
+
+    assert counted.([@return], %{}) == ["lib.Any"]
+    standard = Map.put(call.("std.X#x()V"), "standard_library", true)
+    assert counted.([standard], %{}) == ["lib.Any", "std.Error"]
+    assert counted.([call.("lib.X#x()V")], %{}) == ["lib.Any", "lib.Other", "std.Error"]
+
+    assert counted.([new.("lib.Own")], %{}) ==
+             ["lib.Any", "lib.Other", "lib.Own", "std.Error"]
+
+    # Objects of the standard library, one of an error: that causes only itself.
+    assert counted.([new.("std.List")], %{"platform" => %{"std.List" => []}}) ==
+             ["lib.Any", "std.Error"]
+
+    sub = %{"platform" => %{"std.Sub" => ["std.Error"]}}
+    assert counted.([new.("std.Sub")], sub) == ["lib.Any", "std.Error"]
+
+    assert counted.([new.("std.Else")], %{"platform" => %{"std.Else" => ["std.Top"]}}) == [
+             "lib.Any"
+           ]
+  end
+
+  test "constructors and lambdas get no handler" do
+    app = app()
+    lambda = method(app.web, "lambda$get$0", %{"access" => ["synthetic"]})
+    new = constructor(app.web)
+    settled = by_id(settle([lambda, new | Map.values(app)], links(app)))
+    assert settled[new.id].attributes["errors"] == %{"possible" => []}
+    assert settled[lambda.id].attributes["errors"] == %{"possible" => []}
+  end
+
   test "a handler does not handle the errors of another one" do
     app = app()
     own = method(app.web, "own")
@@ -211,12 +394,16 @@ defmodule SdmapReach.ErrorsTest do
     for i <- 1..n, reduce: {[], []} do
       {elements, links} ->
         [web, handlers, error] = for c <- ~w(Web Handlers Error), do: class("#{c}#{i}")
-        [get, one, two] = for m <- ~w(get one two), do: method(web, m)
         {handler, new} = {method(handlers, "handle"), constructor(error)}
+        two = method(web, "two", %{"control_flow" => thrown(new)})
+        caught = &flow([call(&1), @return, @return], [{"lib.Other", [1], 3}])
+        one = method(web, "one", %{"control_flow" => caught.(two)})
+        from = %{"library" => ["lib.Other"]}
+        get = method(web, "get", %{"control_flow" => caught.(one), "errors_from" => from})
 
         {[web, handlers, error, get, one, two, handler, new | elements],
          [
-           handles(handler, web, [error.key]),
+           handles(handler, web, [error.key, "lib.Other"]),
            calls(get, one),
            calls(one, two),
            calls(two, new) | links
@@ -230,7 +417,7 @@ defmodule SdmapReach.ErrorsTest do
       targets = CallTargets.find(elements, links)
       by_id = by_id(elements)
 
-      SdmapTest.CallCount.total([Errors, SdmapReach.Effects, Index], fn ->
+      SdmapTest.CallCount.total([Errors, SdmapReach.Escapes, SdmapReach.Effects, Index], fn ->
         Errors.settle(elements, links, targets, by_id)
       end)
     end

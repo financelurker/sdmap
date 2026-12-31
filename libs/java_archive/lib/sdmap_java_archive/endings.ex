@@ -460,12 +460,23 @@ defmodule SdmapJavaArchive.Endings do
         "edges" => edges |> Enum.map(&renumbered(&1, at)) |> sorted(),
         "regions" => regions
     }
-    |> Map.drop(["thrown", "tested"])
+    |> Map.delete("tested")
     |> Map.merge(if returning == [], do: %{}, else: %{"returning" => sorted(returning)})
     |> cleanups(at)
     |> static_writes(at)
     |> statics(at)
+    |> thrown_at(at)
   end
+
+  # What the throws that are left throw, with the numbers that the nodes have now.
+  defp thrown_at(%{"thrown" => thrown} = flow, at) do
+    thrown =
+      for %{"node" => i} = t <- thrown, at[i] != nil, do: %{renumbered(t, at) | "node" => at[i]}
+
+    %{flow | "thrown" => thrown}
+  end
+
+  defp thrown_at(flow, _at), do: flow
 
   defp sorted(edges),
     do: edges |> Enum.uniq() |> Enum.sort_by(&{&1["from"], &1["to"], &1["guard"] || ""})

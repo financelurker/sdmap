@@ -107,6 +107,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapReach.Errors` leaves out an error that a `catch` on the way stops
+  (`SdmapReach.Escapes`), one that needs a library where a method leads to none, and those of
+  constructors and lambdas. Before, each error that some code below a method created
+  counted for it, and each of a library everywhere.
 - `others/2` takes the uses of a method that `uses/1` gives once for all methods, so a method
   with many uses no longer takes the square of their number.
 - `unsure?/1` and `runs/1` take a link with `heuristic` as only possible, whatever its type.

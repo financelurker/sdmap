@@ -168,6 +168,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `runs`, `stays`, `needs` and the reason `rejected` of the data lifecycle.
 - `heuristic: true` says that the analyzer is not sure of a link, since the input does
   not tell it. A link that the code tells, however it is assembled, does not carry it.
+- `errors.possible` of a `function` leaves out errors that a handler in the code stops on the
+  way and those that an analyzer knows nothing there to cause, and is empty for
+  constructors and lambdas. The schema does not change.
 - A `listens` link may have `runs: possible`, where the framework gives each message to
   one of several methods.
 - `when` no longer names static fields of the JDK that hold a number, a date or the like,

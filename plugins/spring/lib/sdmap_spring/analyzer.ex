@@ -301,6 +301,7 @@ defmodule SdmapSpring.Analyzer do
       "maps:neo4j",
       "maps:sql",
       "function.errors",
+      "function.errors_from",
       "function.spring",
       "function.steps",
       "operation:grpc",

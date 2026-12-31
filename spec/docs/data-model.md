@@ -175,10 +175,15 @@ method, where handlers of errors [intercept](#cross-cutting-behaviour) it
 - `possible`: of the classes that these handlers name (`exceptions` of their
   `error_handling`), sorted, those whose errors may come out of the method. A
   class that the map has with a constructor is among them only if code that
-  the method leads to creates an error of it or of a class below it, hands on
-  one of these classes, or if a static initializer creates one. Any other
-  class always is, since a library may throw its errors at any time. For a
-  method that handles errors itself, it is empty: they get to no other handler.
+  the method leads to creates an error of it or of a class below it, or hands on
+  one of these classes, and no handler in the code on the way surely stops
+  it, or if a static initializer creates one. An error that the code does
+  not throw where it creates it, such as one that a method returns, counts
+  where it may be thrown later. Any other class is among them unless an
+  analyzer knows that nothing there causes it: neither the framework for what
+  the method takes, nor a library that it leads to. It is empty for a method
+  that handles errors itself, whose errors get to no other handler, and for a
+  constructor or a lambda, whose errors get to its caller.
 - `handled_by`: the key of the handler that surely gets the one error that the
   method always ends with.
 
