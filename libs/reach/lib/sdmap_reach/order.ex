@@ -43,27 +43,58 @@ defmodule SdmapReach.Order do
 
   def calls(_flow), do: %{}
 
-  @doc "The call nodes on each line of `control_flow`, for `uses/2`."
-  @spec lines(map() | nil) :: %{integer() => [non_neg_integer()]}
+  @typedoc "What `uses/2` needs of a `control_flow`."
+  @opaque lines :: %{
+            calls: %{integer() => [non_neg_integer()]},
+            returns: %{integer() => [non_neg_integer()]}
+          }
+
+  @doc "The nodes of `control_flow` for `uses/2`."
+  @spec lines(map() | nil) :: lines()
   def lines(%{"nodes" => nodes}) when is_list(nodes) do
-    calls = for {%{"kind" => "call", "line" => line}, i} <- Enum.with_index(nodes), do: {line, i}
-    Enum.group_by(calls, &elem(&1, 0), &elem(&1, 1))
+    on_line =
+      for {%{"kind" => kind, "line" => line}, i} when kind in ["call", "return"] <-
+            Enum.with_index(nodes),
+          do: {kind, line, i}
+
+    {calls, returns} = Enum.split_with(on_line, &(elem(&1, 0) == "call"))
+    by_line = fn nodes -> Enum.group_by(nodes, &elem(&1, 1), &elem(&1, 2)) end
+    %{calls: by_line.(calls), returns: by_line.(returns)}
   end
 
-  def lines(_flow), do: %{}
+  def lines(_flow), do: %{calls: %{}, returns: %{}}
 
   @doc """
-  The call nodes that a use of a contract stands for, in the order of the
-  code: each of its `nodes` by itself, or else the calls on each of its
-  `lines`.
+  The nodes that a use of a contract stands for, in the order of the code: each of its
+  `nodes` by itself, or else the calls on each of its `lines`, or the `return`s there
+  for what the framework does once the method has returned (`phase`).
   """
-  @spec uses(%{integer() => [non_neg_integer()]}, Link.t()) :: [[non_neg_integer()]]
+  @spec uses(lines(), Link.t()) :: [[non_neg_integer()]]
   def uses(_lines, %{attributes: %{"nodes" => nodes}}), do: Enum.map(nodes, &[&1])
 
-  def uses(by_line, %{attributes: %{"lines" => lines}}) when is_list(lines),
+  def uses(lines, link) do
+    case after_method(link) do
+      nil -> stated(lines.calls, link)
+      "after_returning" -> stated(lines.returns, link)
+      _failed -> []
+    end
+  end
+
+  defp stated(by_line, %{attributes: %{"lines" => lines}}) when is_list(lines),
     do: Enum.map(lines, &Map.get(by_line, &1, []))
 
-  def uses(_lines, _link), do: []
+  defp stated(_by_line, _link), do: []
+
+  @doc """
+  The `phase` of a request or message that the framework sends once the method is over,
+  nil for what the method itself does.
+  """
+  @spec after_method(Link.t()) :: String.t() | nil
+  def after_method(%{type: type, attributes: %{"phase" => phase}})
+      when type in ["requests", "publishes"],
+      do: phase
+
+  def after_method(_link), do: nil
 
   @doc "As `calls/1`, with the nodes that create an object as calls of its constructor."
   @spec calls_and_creates(map() | nil) :: %{String.t() => [non_neg_integer()]}
@@ -77,16 +108,6 @@ defmodule SdmapReach.Order do
   end
 
   def calls_and_creates(_flow), do: %{}
-
-  @doc "The last call of each line of `control_flow`: the one that uses the others."
-  @spec last_calls(map() | nil) :: %{integer() => non_neg_integer()}
-  def last_calls(%{"nodes" => nodes}) when is_list(nodes) do
-    for {%{"kind" => "call", "line" => line}, i} when is_integer(line) <- Enum.with_index(nodes),
-        into: %{},
-        do: {line, i}
-  end
-
-  def last_calls(_flow), do: %{}
 
   @doc """
   The first place (as `calls_to/2` counts) of each method that
@@ -381,7 +402,9 @@ defmodule SdmapReach.Order do
   defp place(%{type: "intercepts", attributes: %{"at" => i} = a}, _by_method, _lines, _key, _),
     do: if((a["phase"] || "around") in ["before", "around"], do: i - 0.2, else: i + 0.78)
 
-  defp place(link, _by_method, uses, _key, _last), do: at_calls(link, uses, -1)
+  # What the framework does once the method is over stands behind all of it.
+  defp place(link, _by_method, uses, _key, _last),
+    do: if(after_method(link), do: nil, else: at_calls(link, uses, -1))
 
   # At the first of the nodes that a link names, or else of its lines.
   defp at_calls(%{attributes: %{"nodes" => [_ | _] = nodes}} = link, {by_node, by_line}, from) do

@@ -9,7 +9,8 @@ defmodule SdmapCore.QueryWholeChainTest do
   use ExUnitProperties
 
   alias SdmapCore.Query
-  alias SdmapCore.Query.{Abstract, Aspects, Flow, Index, Steps, Ways}
+  alias SdmapCore.Query.{Abstract, Aspects, Index, Steps, Ways}
+  alias SdmapReach.Flow
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapSpec.Contract
 

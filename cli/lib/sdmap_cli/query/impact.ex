@@ -36,9 +36,9 @@ defmodule SdmapCli.Query.Impact do
   """
 
   alias SdmapCli.Query
-  alias SdmapCore.Query.{Aspects, Flow}
+  alias SdmapCore.Query.Aspects
   alias SdmapLifecycle.Report
-  alias SdmapReach.Concurrent
+  alias SdmapReach.{Concurrent, Flow}
   alias SdmapSdk.Element
   alias SdmapUml.Gaps
 

@@ -1825,7 +1825,9 @@ defmodule SdmapSpring.Analyzer do
            {nil, nil}}
       ) ++
         for s <- senders,
-            do: {s.system, s.channel, s.method, type("publishes", s.possible), s.heuristic, s.at}
+            do:
+              {s.system, s.channel, s.method, type("publishes", s.possible), s.heuristic,
+               place(s)}
 
     class_of = Map.new(classes, &{&1.key, &1})
 
@@ -1991,7 +1993,7 @@ defmodule SdmapSpring.Analyzer do
           {type, m, heuristic, places} <-
             group
             |> Enum.filter(&(namespace in reach[&1.method.source]))
-            |> Enum.map(&{"publishes", &1.method, &1.heuristic, {&1.line, &1.node}})
+            |> Enum.map(&{"publishes", &1.method, &1.heuristic, place(&1)})
             |> merge_heuristic(),
           do:
             Link.new(
@@ -2089,9 +2091,31 @@ defmodule SdmapSpring.Analyzer do
   end
 
   # The attributes of a link from a method to a contract it uses: whether
-  # it was found by a heuristic, and the places of the calls that use it.
-  defp use_attributes(heuristic, places, method),
-    do: Texts.put_places(heuristic_attribute(heuristic), places, method)
+  # it was found by a heuristic, the places of the calls that use it, and the phase
+  # of the method after which the framework does, if none of its calls does.
+  defp use_attributes(heuristic, places, method) do
+    phases = for place <- places, uniq: true, do: phase(place)
+    places = for place <- places, do: with({:after_method, _phase, at} <- place, do: at)
+    attributes = Texts.put_places(heuristic_attribute(heuristic), places, method)
+
+    case phases do
+      [phase] when is_binary(phase) -> Map.put(attributes, "phase", phase)
+      _ -> attributes
+    end
+  end
+
+  defp phase({:after_method, phase, _at}), do: phase
+  defp phase(_place), do: nil
+
+  # Where a method uses a contract, or the framework after it.
+  defp place(%{phase: phase} = use) when is_binary(phase),
+    do: {:after_method, phase, at(use)}
+
+  defp place(use), do: at(use)
+
+  defp at(%{at: at}), do: at
+  defp at(%{line: line, node: node}), do: {line, node}
+  defp at(_use), do: {nil, nil}
 
   defp heuristic_attribute(true), do: %{"heuristic" => true}
   defp heuristic_attribute(_exact), do: %{}
@@ -2450,7 +2474,8 @@ defmodule SdmapSpring.Analyzer do
          http: %{"method" => http, "path" => path},
          method: method,
          heuristic: false,
-         at: if(one?, do: {line, nil}, else: {line, nil, :unsure})
+         at: if(one?, do: {line, nil}, else: {line, nil, :unsure}),
+         phase: "after_returning"
        }}
     end
   end
@@ -2461,7 +2486,7 @@ defmodule SdmapSpring.Analyzer do
     for {_, [r | _] = rs} <- group |> Enum.group_by(& &1.method.id) |> Enum.sort() do
       heuristic = Enum.all?(rs, & &1.heuristic)
       clients = for r <- rs, bean <- Map.get(r, :clients, []), do: client_id(element, bean)
-      places = Enum.map(rs, &Map.get(&1, :at, {nil, nil}))
+      places = Enum.map(rs, &place/1)
       attributes = use_attributes(heuristic, places, r.method)
 
       attributes =

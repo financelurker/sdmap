@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `chain/4` and `impact/4` place what the framework sends once a method is over (`phase`)
+  behind its other steps, and tell when it does instead of an unknown condition.
 - `impact/4`, `path/5` and `chain/4` follow the attribute `uses` of the link of an entry.
 - `impact/4`, `path/5` and `chain/4` say of a write that it is only possible if the
   code makes it in a transaction that only reads or may be rolled back (`persists`).

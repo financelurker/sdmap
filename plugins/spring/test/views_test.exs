@@ -113,10 +113,10 @@ defmodule SdmapSpring.ViewsTest do
     {:ok, c} = Analyzer.analyze(input)
     keys = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
 
-    assert [{@welcome <> "home()Ljava/lang/String;", "http - GET /", [line]}] =
+    assert [{@welcome <> "home()Ljava/lang/String;", "http - GET /", [line], "after_returning"}] =
              for(
                %{type: "requests"} = l <- c.links,
-               do: {keys[l.from], keys[l.to], l.attributes["lines"]}
+               do: {keys[l.from], keys[l.to], l.attributes["lines"], l.attributes["phase"]}
              )
 
     assert is_integer(line)

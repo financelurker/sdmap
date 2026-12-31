@@ -9,8 +9,8 @@ defmodule SdmapCore.QueryLongMethodTest do
   use ExUnitProperties
 
   alias SdmapCore.Query
-  alias SdmapCore.Query.{Abstract, Aspects, Flow, Impact, Index, Latest}
-  alias SdmapReach.{Concurrent, Dominators, Order}
+  alias SdmapCore.Query.{Abstract, Aspects, Impact, Index, Latest}
+  alias SdmapReach.{Concurrent, Dominators, Flow, Order}
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapSpec.Contract
 

@@ -264,7 +264,7 @@ defmodule SdmapCore.Query do
   one, directly or further down (following `overrides` and `implements`
   links backwards, by key), and
   the contracts it realizes with role `out`, all in the order of the
-  code (`SdmapCore.Query.Flow.in_order/3`; where the control flow does
+  code (`SdmapReach.Flow.in_order/3`; where the control flow does
   not place them, calls in their `order`, then by key, then the
   contracts by link type and key); from a contract, the code that
   realizes a contract with the same contract id, or one that a `matches`

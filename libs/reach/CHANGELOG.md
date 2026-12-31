@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Flow`, from `sdmap_core`: when the steps of a method run, in words.
+  `Flow.use/3` says at which nodes a method uses a contract and when, also of what the
+  framework does once the method is over (`Order.after_method/1`), which `Order` places
+  behind its other steps. `Words.received/1` says when the listener of a link runs.
 - `Chains.receivers/3`: the code that receives each contract that code sends to, and
   `Concurrent.later/1`: when it runs if the sender does not wait.
 - `SdmapReach.Places`: sets of places in a list, in blocks with a bit for each place.

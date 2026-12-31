@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What Spring does once a method is over has a `phase`: events that a listener returns, replies
+  by `@SendTo` and forwards to another path have `after_returning`, a dead letter
+  `after_throwing`. Diagrams and queries place it behind the steps of the method, and a dead
+  letter under "if it fails".
 - What a `TransactionTemplate` runs is told to be undone by an exception only before the
   template commits (`persists`), so a write in it stays if an error follows later.
 - Queries through JPA read all tables that their paths go through, not only those of joins:

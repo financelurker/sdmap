@@ -389,9 +389,15 @@ defmodule SdmapCore.QueryAspectsTest do
           # The change runs, but the end of the transaction may not write it.
           {"writes", orders, %{"deferred" => "transaction"}, "if it is stored"},
           {"requests", contract("operation", "http", "pay", "POST /pay"), %{}, run},
-          {"publishes", contract("channel", "kafka", "app", "orders"), %{}, run}
+          {"publishes", contract("channel", "kafka", "app", "orders"), %{}, run},
+          # What the framework sends once the method is over is at no call of it.
+          {"publishes", contract("channel", "kafka", "app", "orders-dlt"),
+           %{"phase" => "after_throwing"}, "if it fails"},
+          {"publishes", contract("channel", "spring_event", "app", "Placed"),
+           %{"phase" => "after_returning"}, run}
         ] do
-      attributes = Map.merge(attributes, %{"runs" => "possible", "nodes" => [1]})
+      attributes = Map.put(attributes, "runs", "possible")
+      attributes = if attributes["phase"], do: attributes, else: Map.put(attributes, "nodes", [1])
       link = Link.new(type, place.id, contract.id, attributes)
       elements = [contract, place | List.delete(m.elements, m.place)]
       m = %{m | elements: elements, links: [link | m.links]}

@@ -330,6 +330,21 @@ defmodule SdmapReach.OrderTest do
       assert Order.apart(flow, at_steps, MapSet.new()) == Enum.sort(at_steps)
     end
 
+    test "what the framework does after the method stands at the end, whatever its line" do
+      flow = flow([call("a", 1), call("b", 2)])
+      sent = &link("publishes", &1, Map.put(&2, "phase", &3))
+
+      links = [
+        sent.("dead", %{}, "after_throwing"),
+        sent.("reply", %{"lines" => [1]}, "after_returning"),
+        link("publishes", "own", %{"lines" => [1]}),
+        link("calls", "b", %{"order" => 1})
+      ]
+
+      assert [{_, "own"}, {_, "b"} | rest] = ordered(links, flow)
+      assert Enum.sort(rest) == [{"publishes", "dead"}, {"publishes", "reply"}]
+    end
+
     test "stands before its node, or behind what runs there" do
       flow = flow([call("a", 1), call("b", 2)])
       at = fn link, node -> put_in(link.attributes["at"], node) end

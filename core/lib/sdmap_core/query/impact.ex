@@ -43,8 +43,8 @@ defmodule SdmapCore.Query.Impact do
   and id, so the result does not depend on the order of the map.
   """
 
-  alias SdmapCore.Query.{Aspects, Flow, Index, Steps, Ways}
-  alias SdmapReach.Concurrent
+  alias SdmapCore.Query.{Aspects, Index, Steps, Ways}
+  alias SdmapReach.{Concurrent, Flow}
   alias SdmapSdk.{Element, Link}
 
   @max_expansions 100_000
@@ -904,8 +904,13 @@ defmodule SdmapCore.Query.Impact do
   end
 
   defp placed(items, nodes, whole?, rank, here) do
-    dependence = if whole?, do: [], else: Flow.dependence(here.analysis, nodes)
-    pos = if whole?, do: -1, else: first(nodes)
+    {dependence, pos} =
+      case whole? do
+        true -> {[], -1}
+        false -> {Flow.dependence(here.analysis, nodes), first(nodes)}
+        "after_returning" -> {[], nil}
+        "after_throwing" -> {[{:catch, "an exception"}], nil}
+      end
 
     for {item, i} <- Enum.with_index(items),
         do: %{dependence: dependence, pos: pos, rank: {rank, i}, item: item}
@@ -1019,7 +1024,8 @@ defmodule SdmapCore.Query.Impact do
   # The nodes of a use: the calls that make it. Reading or writing without
   # such belongs to the method as a whole (a repository method and its
   # table), so it happens when the method runs. Where the method goes on to
-  # what it intercepts, it uses nothing itself.
+  # what it intercepts, it uses nothing itself. What the framework does once the method
+  # is over comes behind it, however the method returns if no `return` is named.
   defp use_nodes(%{type: "intercepts", attributes: %{"at" => []}}, _here), do: {[], true}
   defp use_nodes(%{type: "intercepts", attributes: %{"at" => node}}, _here), do: {[node], false}
 
@@ -1028,7 +1034,11 @@ defmodule SdmapCore.Query.Impact do
     nodes = here.analysis |> Flow.uses(link) |> Enum.concat() |> Enum.sort()
     nodes = if nodes == [at], do: nodes, else: nodes -- [at]
 
-    {nodes, nodes == [] and link.type in ["reads", "writes"]}
+    case {nodes, SdmapReach.Order.after_method(link)} do
+      {[], nil} -> {[], link.type in ["reads", "writes"]}
+      {[], phase} -> {[], phase}
+      _ -> {nodes, false}
+    end
   end
 
   defp first([]), do: nil

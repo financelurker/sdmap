@@ -116,15 +116,15 @@ $ sdmap query impact POST /ship --format json
 
 $ sdmap query chain POST /ship
 exposes       component  io.sdmap.effects.Shop                   Shop           bb1750044c00  (ship(String))
-  writes      dataset    sql io.sdmap:effects-app shipments      shipments      54b122789f62  always  (ends the chain)
-  writes      dataset    sql io.sdmap:effects-app outbox         outbox         fc3112cf1e41  always  then, after shipments  (ends the chain)
-  publishes   channel    spring_event io.sdmap:effects-app io.sdmap.effects.Shipped  Shipped        0d12755274c1  always  then, after shipments
-    listens   component  io.sdmap.effects.Listeners              Listeners      0a72c25d9ff7  (afterShipped(Shipped))
-      writes  dataset    sql io.sdmap:effects-app mails          mails          9e488ce8771f  always  (ends the chain)
+  writes      dataset    sql io.sdmap:effects-app shipments      shipments      54b122789f62  always                   (ends the chain)
+  writes      dataset    sql io.sdmap:effects-app outbox         outbox         fc3112cf1e41  always                   then, after shipments  (ends the chain)
+  publishes   channel    spring_event io.sdmap:effects-app io.sdmap.effects.Shipped  Shipped        0d12755274c1  always                   then, after shipments
+    listens   component  io.sdmap.effects.Listeners              Listeners      0a72c25d9ff7  (afterShipped(Shipped))  (after commit)
+      writes  dataset    sql io.sdmap:effects-app mails          mails          9e488ce8771f  always                   (ends the chain)
     listens   component  io.sdmap.effects.Listeners              Listeners      0a72c25d9ff7  (onShipped(Shipped))
-      writes  dataset    sql io.sdmap:effects-app notifications  notifications  368efa0b4f54  always  (ends the chain)
-  reads       dataset    sql io.sdmap:effects-app counts         counts         b16ce6fd3b68  always  then, after shipments  (ends the chain)
-  writes      dataset    sql io.sdmap:effects-app labels         labels         d6f48b015718  always  then, after counts     (ends the chain)
+      writes  dataset    sql io.sdmap:effects-app notifications  notifications  368efa0b4f54  always                   (ends the chain)
+  reads       dataset    sql io.sdmap:effects-app counts         counts         b16ce6fd3b68  always                   then, after shipments  (ends the chain)
+  writes      dataset    sql io.sdmap:effects-app labels         labels         d6f48b015718  always                   then, after counts     (ends the chain)
 
 $ sdmap query chain function:io.sdmap.effects.Shop#ship(Ljava/lang/String;)Ljava/lang/String; --view code --depth 2
 writes     dataset   sql io.sdmap:effects-app shipments  shipments              54b122789f62  (ends the chain)

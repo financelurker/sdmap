@@ -22,7 +22,10 @@ defmodule SdmapUml.Sequence do
   listener whose `listens` link has `synchronous: true` (it runs before
   sending returns, such as a Spring event listener); the message to the
   channel is synchronous if any of its listeners is. Contracts are
-  lifelines of their own.
+  lifelines of their own. A listener that does not run just as the message comes
+  says when it does: `(after commit)`, `(possible, if #order.paid)`. What the
+  framework sends once the method is over (`phase`) comes behind its steps,
+  in `opt if it fails` if only then.
 
   **Order.** The calls of a method stand in the blocks of its control flow
   (`SdmapReach.Blocks`, drawn by `SdmapUml.Frames`): in its branches,
@@ -133,7 +136,7 @@ defmodule SdmapUml.Sequence do
   map does not contain is not shown.
   """
 
-  alias SdmapReach.{Blocks, CallTargets, Concurrent, Interceptions, Order, Passing}
+  alias SdmapReach.{Blocks, CallTargets, Concurrent, Interceptions, Order, Passing, Words}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
   alias SdmapUml.{Aspects, Choices, Frames, Gaps, Mermaid, Names, Signature}
@@ -149,13 +152,15 @@ defmodule SdmapUml.Sequence do
 
   @typedoc """
   An entry point: the element reached from outside and the method that
-  serves it, with what its link names of what methods call and use for it.
+  serves it, with what its link names of what methods call and use for it, and when a
+  listener runs (`SdmapReach.Words.received/1`).
   """
   @type entry :: %{
           required(:element) => SdmapSdk.Element.t(),
           required(:method) => SdmapSdk.Element.t(),
           optional(:calls) => SdmapReach.named() | nil,
-          optional(:beans) => [String.t()] | nil
+          optional(:beans) => [String.t()] | nil,
+          optional(:received) => [String.t()]
         }
 
   @typedoc """
@@ -300,7 +305,9 @@ defmodule SdmapUml.Sequence do
   are asynchronous, the methods that offer it, with what each of their
   links names (`named`), and the ids of those that
   receive a message synchronously (all of them for a request) and of
-  those that may not receive it (`possible`), the
+  those that may not receive it (`possible`), when those run that do not
+  just as the message comes (`received`), whether the framework sends it
+  because the method failed (`fails`), the
   clients the calls go through (`clients` of the links, sorted), the
   applications in which the method uses another contract instead
   (`others`, see `SdmapReach.others/2`), and where the use stands in the
@@ -318,6 +325,8 @@ defmodule SdmapUml.Sequence do
               named: %{String.t() => SdmapReach.named()},
               synchronous: MapSet.t(String.t()),
               possible: MapSet.t(String.t()),
+              received: %{String.t() => [String.t()]},
+              fails: boolean(),
               clients: [String.t()],
               others: [String.t()],
               at: non_neg_integer(),
@@ -435,7 +444,8 @@ defmodule SdmapUml.Sequence do
         element: element,
         method: method,
         calls: SdmapReach.named(l),
-        beans: Map.get(l.attributes, "beans")
+        beans: Map.get(l.attributes, "beans"),
+        received: Words.received(l)
       }
     end
     |> Enum.uniq_by(&{&1.element.id, &1.method.id})
@@ -532,7 +542,7 @@ defmodule SdmapUml.Sequence do
         uses = Enum.sort_by(uses, fn {_l, contract} -> {contract.name, contract.id} end)
 
         flow = by_id[from].attributes["control_flow"]
-        on_line = Order.last_calls(flow)
+        lines = Order.lines(flow)
 
         (Enum.map(calls, &{&1}) ++ Enum.map(uses, fn {l, _contract} -> {l} end))
         |> Order.in_order(flow, key)
@@ -541,9 +551,7 @@ defmodule SdmapUml.Sequence do
             {places, max(at, rank[l])}
 
           {l}, {places, at} ->
-            nodes =
-              l.attributes["nodes"] ||
-                l.attributes["lines"] |> List.wrap() |> Enum.flat_map(&List.wrap(on_line[&1]))
+            nodes = lines |> Order.uses(l) |> Enum.flat_map(&Enum.take(&1, -1))
 
             {Map.put(places, l, %{at: at, nodes: nodes}), at}
         end)
@@ -566,6 +574,15 @@ defmodule SdmapUml.Sequence do
       named:
         for({l, m, _} <- offerers, named = SdmapReach.named(l), into: %{}, do: {m.id, named}),
       synchronous: MapSet.new(sync),
+      received:
+        for(
+          {l, m, _} <- offerers,
+          said = Words.received(l),
+          said != [],
+          into: %{},
+          do: {m.id, said}
+        ),
+      fails: Order.after_method(use) == "after_throwing",
       possible: for({_, m, true} <- offerers, into: MapSet.new(), do: m.id)
     }
   end
@@ -1173,7 +1190,8 @@ defmodule SdmapUml.Sequence do
         contract: use.contract,
         async: use.async,
         synchronous: use.synchronous,
-        calls: for(h <- handlers, do: likely(h, use))
+        fails: use.fails,
+        calls: for(h <- handlers, do: h |> likely(use) |> received(use))
       }
       |> with_frames(frames)
       |> Map.merge(Map.take(use, [:choices]))
@@ -1189,6 +1207,12 @@ defmodule SdmapUml.Sequence do
   end
 
   defp likely(call, _use), do: call
+
+  # When a handler runs, if not just as the message comes.
+  defp received(%{method: %{id: id}} = call, %{received: said}) when is_map_key(said, id),
+    do: Map.put(call, :received, said[id])
+
+  defp received(call, _use), do: call
 
   # The frames round a call that leaves code (see `outgoing/2`).
   defp leaving(_use, _depth, _path, _by_id, {_, _, _, _, nil, _}, count), do: {[], count}
@@ -1613,6 +1637,8 @@ defmodule SdmapUml.Sequence do
     ids = lifelines |> Enum.with_index() |> Map.new(fn {c, i} -> {c, "p#{i + 1}"} end)
     by_id = told_apart(by_id, lifelines)
 
+    mark = Aspects.mark(runs, Map.get(entry, :received, []))
+
     lines =
       [
         "sequenceDiagram",
@@ -1627,7 +1653,7 @@ defmodule SdmapUml.Sequence do
           ids,
           by_id,
           [
-            "  p0->>#{ids[first]}: #{label(Signature.label(method) <> Aspects.mark(runs))}"
+            "  p0->>#{ids[first]}: #{label(Signature.label(method) <> mark)}"
             | gap_notes(method, ids[first]) ++ messages(tree, first, ids, by_id)
           ]
         ) ++
@@ -1834,12 +1860,14 @@ defmodule SdmapUml.Sequence do
         arrow = if use.async, do: "-)", else: "->>"
         line = "  #{ids[from]}#{arrow}#{ids[contract.id]}: #{label(contract.name)}"
         inner = [line | above(use, ids[contract.id])] ++ handled(use, contract, ids, by_id)
-        frame_lines(Map.get(use, :frames, []), ids[from], contract.id, ids, by_id, inner)
+        lines = frame_lines(Map.get(use, :frames, []), ids[from], contract.id, ids, by_id, inner)
+        if use.fails, do: ["  opt if it fails"] ++ Frames.indent(lines) ++ ["  end"], else: lines
 
       call ->
         to = class_of(call.method, by_id)
         arrow = if Map.get(call, :async), do: "-)", else: arrow
-        text = Signature.label(call.method) <> Aspects.mark(Map.get(call, :runs, :always))
+        mark = Aspects.mark(Map.get(call, :runs, :always), Map.get(call, :received, []))
+        text = Signature.label(call.method) <> mark
         line = "  #{ids[from]}#{arrow}#{ids[to]}: #{label(text)}"
 
         inner =

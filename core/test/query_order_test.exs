@@ -112,6 +112,37 @@ defmodule SdmapCore.QueryOrderTest do
     end
   end
 
+  test "impact: what the framework sends once the method is over comes last" do
+    {elements, links} = map()
+
+    names =
+      &for %{link: %{type: "publishes"}} = e <- &1.downstream, do: {e.element.name, e.possible}
+
+    # `K` is sent at no known place, `E` on line 13.
+    for {phase, expected} <- [
+          {nil, [{"E", false}, {"K", false}]},
+          {"after_returning", [{"K", false}, {"E", false}]},
+          {"after_throwing", [{"K", false}, {"E", false}]}
+        ] do
+      links =
+        for l <- links do
+          case {l, Enum.find(elements, &(&1.id == l.to))} do
+            {%{type: "publishes"}, %{name: "E"}} when phase != nil ->
+              Link.new(l.type, l.from, l.to, %{"phase" => phase})
+
+            {%{type: "publishes"}, %{name: "K"}} when phase != nil ->
+              Link.new(l.type, l.from, l.to, %{"lines" => [13]})
+
+            _ ->
+              l
+          end
+        end
+
+      {:ok, r} = Query.impact(elements, links, "POST /orders", [])
+      assert names.(r) == expected
+    end
+  end
+
   test "impact: effects in the order of the code, each at its nearest place, with when it runs" do
     {elements, links} = map()
     {:ok, r} = Query.impact(elements, links, "POST /orders", [])

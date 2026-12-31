@@ -193,16 +193,17 @@ defmodule SdmapSpring.Events do
   A publisher: the event class, the publishing method, whether the class
   was found by a heuristic, whether it is a declared type, so that the
   event may be of a class below it, and the source line of the call and its
-  node in the `control_flow` (`nil` for a listener's return value, or where
-  they are not known).
+  node in the `control_flow` (`nil` for a listener's return value, which
+  has the `phase` after which it is published, or where they are not known).
   """
   @type publisher :: %{
-          event: String.t(),
-          method: SdmapSdk.Element.t(),
-          heuristic: boolean(),
-          below: boolean(),
-          line: pos_integer() | nil,
-          node: non_neg_integer() | nil
+          required(:event) => String.t(),
+          required(:method) => SdmapSdk.Element.t(),
+          required(:heuristic) => boolean(),
+          required(:below) => boolean(),
+          required(:line) => pos_integer() | nil,
+          required(:node) => non_neg_integer() | nil,
+          optional(:phase) => String.t()
         }
 
   @typedoc "A call of `publishEvent` whose event class is not known: the method and the line."
@@ -894,12 +895,17 @@ defmodule SdmapSpring.Events do
   # What a listener publishes by what it returns: its declared type as a
   # heuristic, or the classes of the objects or elements its code returns.
   defp returned_events(_flow, {m, {:event, event}}),
-    do: [{:ok, %{event: event, method: m, heuristic: true, below: true, line: nil, node: nil}}]
+    do: [returned_event(m, event, true, true)]
 
   defp returned_events(flow, {m, {:open, elements?}}) do
     for {class, sure} <- SdmapJavaFlow.returned(flow, m, elements?), class not in @unspecific do
-      {:ok, %{event: class, method: m, heuristic: not sure, below: false, line: nil, node: nil}}
+      returned_event(m, class, not sure, false)
     end
+  end
+
+  defp returned_event(m, event, heuristic, below) do
+    found = %{event: event, method: m, heuristic: heuristic, below: below, line: nil, node: nil}
+    {:ok, Map.put(found, :phase, "after_returning")}
   end
 
   # The class a type argument names: `X`, `X<...>` or `? extends X`;

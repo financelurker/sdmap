@@ -863,6 +863,22 @@ defmodule SdmapSpecTest do
       assert "condition" in errors.(%{"condition" => ""})
     end
 
+    test "check after what of a method the framework sends" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+
+      wrong? = fn type, phase ->
+        link = %{calls | "type" => type, "attributes" => %{"phase" => phase}}
+        {:error, errors} = SdmapSpec.validate(:map, %{map | "links" => [link, link | rest]})
+        List.keymember?(errors, "/links/0/attributes/phase", 0)
+      end
+
+      for type <- ["requests", "publishes"] do
+        for phase <- ["after_returning", "after_throwing"], do: refute(wrong?.(type, phase))
+        assert wrong?.(type, "after_commit")
+      end
+    end
+
     test "say that a request does not wait, and that a write comes later" do
       map = example(:map)
       [calls | rest] = map["links"]

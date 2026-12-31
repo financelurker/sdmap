@@ -17,7 +17,7 @@ defmodule SdmapCore.Query.Abstract do
   `"…"`). Each use carries:
 
     * `condition`: when it happens, from the `control_flow` of the methods
-      on the way (`SdmapCore.Query.Flow`): `:always`, the conditions, or
+      on the way (`SdmapReach.Flow`): `:always`, the conditions, or
       `nil` where the map cannot tell. Where a call may run one of several
       methods and the map does not know that it runs this one, `if the call
       goes to` its class is one of them;
@@ -48,7 +48,7 @@ defmodule SdmapCore.Query.Abstract do
   The functions passed in give the map: `next` the next steps of an
   element as the plain chain follows them, for a method with the steps
   along its `reads` links, in the order of its code
-  (`SdmapCore.Query.Flow.in_order/3`), `ends?` whether the chain ends
+  (`SdmapReach.Flow.in_order/3`), `ends?` whether the chain ends
   at a contract (`SdmapReach.ends?/2`), `element` an element by id, and
   `owner` the element that shows an element in the view (a bean for the
   methods of its class), and `label` the text that names a method in
@@ -61,13 +61,12 @@ defmodule SdmapCore.Query.Abstract do
   map.
   """
 
-  alias SdmapCore.Query.{Aspects, Flow, Latest, Needs, Steps}
-  alias SdmapReach.Concurrent
+  alias SdmapCore.Query.{Aspects, Latest, Needs, Steps}
+  alias SdmapReach.{Concurrent, Flow}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{Element, Link}
 
   @max_after 5
-  @whole_method ["reads", "writes", "requires"]
 
   @typedoc """
   What the chain needs of the map; see the module documentation. `home`
@@ -546,6 +545,10 @@ defmodule SdmapCore.Query.Abstract do
 
   defp may(%Link{attributes: %{"choices" => _}}), do: :texts
 
+  # The words of `Flow.use/3`, so that they are said once.
+  defp may(%Link{type: "publishes", attributes: %{"phase" => "after_throwing"}}),
+    do: ["if it fails"]
+
   # The analyzer is not sure of the step itself.
   defp may(%Link{attributes: %{"heuristic" => true} = a}) when not is_map_key(a, "runs"),
     do: ["possible"]
@@ -619,8 +622,7 @@ defmodule SdmapCore.Query.Abstract do
 
   defp direct_use(method, ats, %{flow: flow}, link, contract, prefix) do
     calls = Flow.uses(flow, link)
-    nodes = calls |> List.flatten() |> Enum.sort()
-    condition = use_condition(link, method, flow, nodes)
+    {nodes, condition} = Flow.use(flow, link, method)
 
     %{
       link: link,
@@ -654,20 +656,6 @@ defmodule SdmapCore.Query.Abstract do
   defp with_text(condition, texts), do: texts ++ (List.wrap(condition) -- [:always | texts])
 
   defp last_calls(uses), do: for([_ | _] = calls <- uses, uniq: true, do: List.last(calls))
-
-  # A use found at calls has their condition. Reading, writing or requiring
-  # a contract without lines belongs to the method as a whole (a
-  # repository method and its table), so it happens when the method runs,
-  # and so does any use of an abstract method (a declarative client such
-  # as a Feign method); a request or message without lines may happen
-  # anywhere in it.
-  defp use_condition(link, method, flow, []) do
-    if link.type in @whole_method or "abstract" in List.wrap(method.attributes["access"]),
-      do: :always,
-      else: Flow.condition(flow, [])
-  end
-
-  defp use_condition(_link, _method, flow, nodes), do: Flow.condition(flow, nodes)
 
   defp before?(a, b) when is_integer(a) and is_integer(b), do: a < b
   defp before?(_a, _b), do: false
