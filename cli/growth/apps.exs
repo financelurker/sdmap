@@ -439,6 +439,7 @@ defmodule SdmapCli.Growth.Apps do
   # hands to the next, and events that wait for the end of a transaction.
   defp sources(:async, n) do
     [
+      {"app.About", "public class About<T> { }"},
       {"app.Main",
        "#{@configuration} @#{@spring}.scheduling.annotation.EnableAsync " <>
          "@#{@spring}.transaction.annotation.EnableTransactionManagement public class Main {}"}
@@ -492,9 +493,11 @@ defmodule SdmapCli.Growth.Apps do
                  steps.forEach(Runnable::run);
                  other.tell(x);
                }
-               public void tell(int x) { events.publishEvent(new Done(x)); }
+               public static class Told extends app.About<Done> { }
+               public void tell(int x) { events.publishEvent(new Done(x)); events.publishEvent(new Told()); }
                @TransactionalEventListener @#{@spring}.core.annotation.Order(#{i})
                public void done(Done d) { System.out.println(d); }
+               @TransactionalEventListener public void told(app.About<Done> d) { System.out.println(d); }
              }
              """},
             {"app.C#{i}",

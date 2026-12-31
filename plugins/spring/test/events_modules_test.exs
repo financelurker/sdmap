@@ -29,8 +29,26 @@ defmodule SdmapSpring.EventsModulesTest do
         attributes: %{"kind" => "class", "access" => [], "annotations" => [], "interfaces" => []}
       )
 
-    [class | Enum.map(events, &method(class, "on", &1, %{"annotations" => [@listener]}))]
+    [class | Enum.map(events, &listener(class, &1))]
   end
+
+  # A listener named `name` of an event with a type argument.
+  defp listener(class, {name, event, argument}) do
+    Element.new(
+      "function",
+      class.source,
+      "#{class.key}##{name}(L#{String.replace(event, ".", "/")};)V",
+      parent: class.id,
+      attributes: %{
+        "kind" => "method",
+        "access" => [],
+        "annotations" => [@listener],
+        "generic_parameters" => ["#{event}<#{argument}>"]
+      }
+    )
+  end
+
+  defp listener(class, event), do: method(class, "on", event, %{"annotations" => [@listener]})
 
   defp method(class, name, event, attributes) do
     key = "#{class.key}##{name}(L#{String.replace(@o <> event, ".", "/")};)V"
@@ -129,6 +147,30 @@ defmodule SdmapSpring.EventsModulesTest do
     # The module's listener of the base class is on the same channels.
     any = "io.sdmap.events.notify.Notifications#any(Lio/sdmap/events/order/OrderEvent;)V"
     assert {any, {"boot", "OrderPlaced"}, %{"synchronous" => false}} in links(c, names, "listens")
+  end
+
+  test "a listener of the application hears what a module publishes if the type arguments fit" do
+    changes = &("io.sdmap.events.change.Changes$" <> &1)
+    names = for type <- ~w(Item Invoice), do: {"on" <> type, changes.("Changed"), changes.(type)}
+    created = {"created", changes.("Created"), changes.("Item")}
+    {input, _boot} = bundled([created | names])
+    {c, _channels, names} = analyze(input)
+
+    heard =
+      for {"boot.Audit#" <> from, {"boot", to}, a} <- links(c, names, "listens"),
+          do:
+            {from |> String.split("(") |> hd(),
+             to |> String.split("Changes$", parts: 2) |> List.last(), a["heuristic"]}
+
+    item = "<io.sdmap.events.change.Changes$Item>"
+
+    assert Enum.sort(heard) == [
+             {"created", "Created", true},
+             {"created", "Created" <> item, nil},
+             {"onInvoice", "Changed<io.sdmap.events.change.Changes$Invoice>", nil},
+             {"onItem", "Changed" <> item, nil},
+             {"onItem", "ItemChanged", nil}
+           ]
   end
 
   test "a module of two applications has its channels in each; listeners hear only their own" do

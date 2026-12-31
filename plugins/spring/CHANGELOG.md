@@ -165,6 +165,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - What a listener writes in a transaction that one of the publishers loses may not be stored
   (`persists` on `listens`), nor what a publisher writes if a listener before the commit always
   throws.
+- A listener hears only events whose type arguments fit those that it declares: one of
+  `Created<Invoice>` no longer hears `OrderCreated extends Created<Order>`, nor an object of
+  `new Created<>(invoice)`, which has forgotten its type argument. A listener of
+  `PayloadApplicationEvent<X>` no longer hears the classes below `X`. An event that tells
+  its type arguments (`ResolvableTypeProvider`) has a channel for each, such as `Created<Order>`.
 - What a transactional method writes may not be stored if it publishes an event with a
   synchronous listener that always throws.
 - A transaction belongs to its thread: what runs in one of its own (`@Async`, `new Thread`,

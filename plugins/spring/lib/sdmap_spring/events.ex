@@ -121,8 +121,18 @@ defmodule SdmapSpring.Events do
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
-  alias SdmapJavaFlow.Classes
-  alias SdmapSpring.{AnnotationCode, Aspects, Beans, Data, Java, Libraries, Registrations}
+  alias SdmapJavaFlow.{Classes, Generics}
+
+  alias SdmapSpring.{
+    AnnotationCode,
+    Aspects,
+    Beans,
+    Data,
+    Java,
+    Libraries,
+    Registrations,
+    ToldTypes
+  }
 
   @event_listener "org.springframework.context.event.EventListener"
   @transactional "org.springframework.transaction.event.TransactionalEventListener"
@@ -180,15 +190,36 @@ defmodule SdmapSpring.Events do
   @deleting ~w(delete deleteById deleteAll deleteAllById)
 
   @typedoc """
+  What a listener asks of an event beside its class: the `type` with type arguments that it
+  declares (`Placed<Order>`), or the `payload` that it declares (`PayloadApplicationEvent<Order>`).
+  With `by: :method`, an annotated method declares it, not an `ApplicationListener`.
+  """
+  @type takes :: %{optional(:type | :payload) => String.t(), optional(:by) => :method} | nil
+
+  @typedoc """
+  What `hears/2` needs to know of an event: its class, the type arguments that it gives the
+  types above it, whether those that are open are surely forgotten at run time, and whether
+  it is an `ApplicationEvent`.
+  """
+  @type heard :: %{
+          class: String.t(),
+          generic: %{String.t() => [Generics.given()]},
+          forgotten?: boolean(),
+          application?: boolean()
+        }
+
+  @typedoc """
   A listener: the event class it listens to, the method, whether it runs
   in the publisher's thread before publishing returns, the transaction
   phase it runs in (lower case, such as `after_commit`) and the condition
   as written. `precedence` is its `@Order`, that of the method, or of the class of
   an `ApplicationListener`, or what its `getOrder` gives. `callback` marks an entity callback of Spring Data, which
   hears an event but publishes nothing that it returns. `beans` are the
-  classes of the beans the method runs on, where it is inherited.
+  classes of the beans the method runs on, where it is inherited. `takes` is what it asks of
+  an event beside its class (`hears/2`).
   """
   @type listener :: %{
+          optional(:takes) => takes(),
           optional(:precedence) => integer() | nil,
           required(:event) => String.t(),
           required(:method) => SdmapSdk.Element.t(),
@@ -254,8 +285,8 @@ defmodule SdmapSpring.Events do
         uniq: true do
       listener
     end
-    |> Enum.uniq_by(&{&1.event, &1.method.id})
-    |> Enum.sort_by(&{&1.event, &1.method.key})
+    |> Enum.uniq_by(&{&1.event, &1[:takes], &1.method.id})
+    |> Enum.sort_by(&{&1.event, &1.method.key, &1[:takes]})
     |> Enum.map(fn l ->
       beans = beans(java, below, l.method)
       classes = beans || [java.by_id[l.method.parent].key]
@@ -348,9 +379,10 @@ defmodule SdmapSpring.Events do
     async? = Aspects.async?(java, class, m) or Java.has?(java, [a], @module_listener)
     precedence = method_order(java, class, m)
 
-    for event <- annotation_events(java, class, a, m) do
+    for {event, takes} <- annotation_events(java, class, a, m) do
       %{
         event: event,
+        takes: takes && Map.put(takes, :by, :method),
         method: m,
         synchronous: not async?,
         precedence: precedence,
@@ -476,19 +508,47 @@ defmodule SdmapSpring.Events do
 
     case named do
       [] -> parameter_events(java, class, m)
-      named -> Enum.uniq(named)
+      named -> for class <- Enum.uniq(named), do: {class, nil}
     end
   end
 
   # The event of a listener's only parameter: its type; for a
   # `PayloadApplicationEvent<X>`, the payload class `X`; for a type
   # parameter of the listener's class, also as the payload, what binds it.
+  # Each with the type arguments that it asks for.
   defp parameter_events(java, class, m) do
     with [generic] when is_binary(generic) <- m.attributes["generic_parameters"],
-         [_ | _] = events <- List.wrap(payload(generic)) ++ bound_events(java, class, generic) do
+         [_ | _] = events <- List.wrap(asked_for(generic)) ++ bound_events(java, class, generic) do
       events
     else
-      _ -> plain_event(m)
+      _ -> for event <- plain_event(m), do: {event, nil}
+    end
+  end
+
+  # The event class of a type as written with type arguments, and what it asks of an
+  # event beside that class: these arguments, or to be the payload itself.
+  defp asked_for(generic) do
+    case Java.type_arguments(generic) do
+      {_raw, []} ->
+        nil
+
+      {@payload, [argument]} ->
+        with(class when class != nil <- payload(generic), do: {class, %{payload: argument}})
+
+      {@relational <> _, [_]} ->
+        with(class when class != nil <- payload(generic), do: {class, nil})
+
+      {raw, _arguments} ->
+        {raw, %{type: generic}}
+    end
+  end
+
+  # The same for the type that binds the type parameter in `generic`.
+  defp bound_event(argument, generic) do
+    with class when class != nil <- class_argument(argument) do
+      if String.starts_with?(generic, @payload),
+        do: {class, %{payload: argument}},
+        else: asked_for(argument) || {class, nil}
     end
   end
 
@@ -508,11 +568,11 @@ defmodule SdmapSpring.Events do
           {%{key: key}, bound} <- Java.lineage(java, sub.key),
           key == class.key,
           is_binary(bound[variable]),
-          event = class_argument(bound[variable]),
+          event = bound_event(bound[variable], generic),
           uniq: true do
         event
       end
-      |> Enum.concat(bean_events(java, class, variable))
+      |> Enum.concat(bean_events(java, class, variable, generic))
       |> Enum.uniq()
       |> Enum.sort()
     else
@@ -524,31 +584,31 @@ defmodule SdmapSpring.Events do
   # parameter: `Adapter<X>` as the return type binds the parameter to `X`,
   # and a method that returns `ApplicationListener<X>` and creates the
   # class there makes it a listener of `X`.
-  defp bean_events(java, class, variable) do
+  defp bean_events(java, class, variable, generic) do
     index = Enum.find_index(class.attributes["type_parameters"], &(&1 == variable))
 
     for {_key, type} <- java.types,
         m <- Java.methods(java, type),
         Java.has?(java, Java.annotations(m), @bean),
-        event =
-          bean_event(Java.type_arguments(m.attributes["generic_returns"] || ""), class, index, m),
+        returned = Java.type_arguments(m.attributes["generic_returns"] || ""),
+        event = bean_event(returned, class, {index, generic}, m),
         do: event
   end
 
-  defp bean_event({raw, arguments}, %{key: raw}, index, _m),
-    do: class_argument(Enum.at(arguments, index) || "?")
+  defp bean_event({raw, arguments}, %{key: raw}, {index, generic}, _m),
+    do: bound_event(Enum.at(arguments, index) || "?", generic)
 
-  defp bean_event({@application_listener, [argument]}, class, _index, m) do
+  defp bean_event({@application_listener, [argument]}, class, _bound, m) do
     nodes = get_in(m.attributes, ["control_flow", "nodes"]) || []
 
     created =
       for %{"kind" => "return", "value" => %{"node" => i}} <- nodes,
           do: Enum.at(nodes, i)["class"]
 
-    if class.key in created, do: payload(argument) || class_argument(argument)
+    if class.key in created, do: asked_for(argument) || bound_event(argument, "")
   end
 
-  defp bean_event(_returned, _class, _index, _m), do: nil
+  defp bean_event(_returned, _class, _bound, _m), do: nil
 
   defp plain_event(m) do
     case parameters(m) do
@@ -593,7 +653,7 @@ defmodule SdmapSpring.Events do
         [m |> called(event, kind =~ "Delete") |> Map.put(:callback, true)]
 
       class.attributes["super"] == @relational_listener and first =~ @relational ->
-        Enum.map(parameter_events(java, class, m), &called(m, &1, false))
+        for({event, _takes} <- parameter_events(java, class, m), do: called(m, event, false))
 
       true ->
         []
@@ -617,9 +677,10 @@ defmodule SdmapSpring.Events do
   defp implemented(java, class, m) do
     if Java.method_name(m) == "onApplicationEvent" and "bridge" not in access(m) and
          application_listener?(java, class) do
-      for event <- parameter_events(java, class, m) do
+      for {event, takes} <- parameter_events(java, class, m) do
         %{
           event: event,
+          takes: takes,
           method: m,
           synchronous: not Aspects.async?(java, class, m),
           precedence: class_order(java, class),
@@ -642,14 +703,14 @@ defmodule SdmapSpring.Events do
     with true <- Java.has?(java, Java.annotations(m), @bean),
          {@application_listener, arguments} <- Java.type_arguments(returns),
          %{"nodes" => nodes} <- m.attributes["control_flow"] do
-      named = Enum.find_value(arguments, &(payload(&1) || class_argument(&1)))
+      named = Enum.find_value(arguments, &(asked_for(&1) || bound_event(&1, "")))
 
       for %{"kind" => "return", "value" => %{"node" => i} = value} <- nodes,
           node = Enum.at(nodes, i),
           target <- behind(java, nodes, unwrapped(node, value)),
-          event <- List.wrap(named || payload_of(node, target)),
+          {event, takes} <- List.wrap(named || payload_of(node, target)),
           uniq: true,
-          do: lambda_listener(event, target)
+          do: event |> lambda_listener(target) |> Map.put(:takes, takes)
     else
       _ -> []
     end
@@ -664,7 +725,9 @@ defmodule SdmapSpring.Events do
   defp unwrapped(_node, value), do: [value]
 
   # `ApplicationListener<?>` names no event, but the function given to `forPayload` takes it.
-  defp payload_of(%{"method" => @for_payload <> _}, target), do: taken(target)
+  defp payload_of(%{"method" => @for_payload <> _}, target),
+    do: for(event <- taken(target), do: {event, nil})
+
   defp payload_of(_node, _target), do: []
 
   # The methods of the map behind the lambdas among `values`.
@@ -825,7 +888,7 @@ defmodule SdmapSpring.Events do
         domain_events(flow, aggregates)
 
     publishers =
-      for({:ok, p} <- found, do: p)
+      for({:ok, p} <- found, do: %{p | event: ToldTypes.event(flow, p.event, p.method, p.node)})
       |> Enum.uniq_by(&{&1.event, &1.method.id, &1.heuristic, &1.below, &1.line, &1.node})
       |> Enum.sort_by(&{&1.event, &1.method.key, &1.heuristic, &1.below, &1.line || 0, &1.node})
 
@@ -1125,10 +1188,12 @@ defmodule SdmapSpring.Events do
   @application_event "org.springframework.context.ApplicationEvent"
   @every [@application_event, "java.lang.Object"]
   @roots ~w(java.lang.Object java.lang.Record java.lang.Enum)
+  # Types outside the map that say nothing about the type arguments of an event.
+  @plain @roots ++ [@application_event, "java.util.EventObject", "java.io.Serializable"]
 
   @doc """
   What listeners hear an event by that has the super types `above`
-  (`super_types/2`), as `hearing/1` gives it: an event is heard by its class
+  (`super_types/2`), as `asking/1` gives it: an event is heard by its class
   and by every class above it. Spring wraps an event that is no
   `ApplicationEvent` (a payload) into a `PayloadApplicationEvent`, so a
   listener of `ApplicationEvent` hears every event, as one of `Object` does,
@@ -1144,24 +1209,135 @@ defmodule SdmapSpring.Events do
     Enum.uniq(above ++ only ++ @every ++ if(payload?, do: [@payload], else: []))
   end
 
-  @doc """
-  What a listener hears by (`heard_by/1`): its event class. Where that
-  class is only what is left of a type parameter (`E` or
-  `PayloadApplicationEvent<E>` that no class below binds), Spring hands
-  the listener what its bean is declared for, which the map does not
-  know: `{:only, class}`, so that it is no listener of every event.
-  """
-  @spec hearing(map()) :: String.t() | {:only, String.t()}
-  def hearing(%{event: event, method: m}) when event in [@application_event, @payload] do
+  # What a listener hears by (`heard_by/1`): its event class. Where that
+  # class is only what is left of a type parameter (`E` or
+  # `PayloadApplicationEvent<E>` that no class below binds), Spring hands
+  # the listener what its bean is declared for, which the map does not
+  # know: `{:only, class}`, so that it is no listener of every event.
+  defp hearing(%{event: event, method: m}) when event in [@application_event, @payload] do
     {raw, arguments} =
       Java.type_arguments(List.last(m.attributes["generic_parameters"] || []) || "")
 
     if Enum.any?([raw | arguments], &variable?/1), do: {:only, event}, else: event
   end
 
-  def hearing(l), do: l.event
+  defp hearing(l), do: l.event
 
   defp variable?(type), do: type != "" and not String.contains?(type, ".") and type != "?"
+
+  @doc """
+  The event of a listener as it declares it: its class, with the type arguments that it
+  asks for, if any.
+  """
+  @spec own_event(listener()) :: String.t()
+  def own_event(%{takes: %{} = takes, event: event}) do
+    type = takes[:type] || takes[:payload]
+    {_raw, arguments} = Java.type_arguments(type)
+    named? = Enum.any?(arguments, &(&1 != "?" and not Generics.variable?(&1)))
+    if named? and not String.starts_with?(type, "?"), do: type, else: event
+  end
+
+  def own_event(listener), do: listener.event
+
+  @doc """
+  What `hears/2` needs to know of a published event with the super types `above`; `open?`
+  tells that its class is only a declared type, so that the object may be one of a class below.
+  """
+  @spec heard(Java.t(), String.t(), [String.t()], boolean()) :: heard()
+  def heard(java, event, above, open?) do
+    {raw, _} = Java.type_arguments(event)
+
+    # A class of a library may tell its type arguments at run time.
+    known? = &(java.types[&1] != nil or &1 in @plain or &1 == event)
+
+    %{
+      class: raw,
+      generic: Generics.above(java, event),
+      forgotten?: not open? and Enum.all?(above, known?),
+      application?: @application_event in above
+    }
+  end
+
+  @doc """
+  What listeners that ask for type arguments, or for the payload itself, find an event by
+  (`asking/1`), beside `heard_by/1`. So a listener is only compared with events that it may hear.
+  """
+  @spec typed(heard()) :: [tuple()]
+  def typed(event) do
+    told = for {raw, [_ | _] = given} <- event.generic, do: told(event, raw, given)
+    lost = if forgotten?(event), do: Enum.map(event.generic, &{:forgotten, elem(&1, 0)}), else: []
+    [{:payload, event.class} | told ++ lost]
+  end
+
+  defp told(event, raw, given) do
+    if nil in given and (event.application? or not event.forgotten?),
+      do: {:untold, raw},
+      else: {:typed, raw, Enum.map(given, &raw(elem(&1 || Generics.object(), 0)))}
+  end
+
+  @doc "What a listener finds the events by that it may hear (`heard_by/1`, `typed/1`)."
+  @spec asking(listener()) :: [String.t() | tuple()]
+  def asking(%{takes: %{payload: type} = takes}) when binary_part(type, 0, 1) != "?" do
+    raw = raw(type)
+    [{:payload, raw} | if(takes[:by] == :method, do: [{:forgotten, raw}], else: [])]
+  end
+
+  def asking(%{takes: %{type: type}} = listener) do
+    {raw, arguments} = Java.type_arguments(type)
+
+    if Enum.any?(arguments, &(String.starts_with?(&1, "?") or Generics.variable?(&1))),
+      do: [hearing(listener)],
+      else: [{:typed, raw, Enum.map(arguments, &raw/1)}, {:untold, raw}]
+  end
+
+  def asking(listener), do: [hearing(listener)]
+
+  defp raw(type), do: type |> Java.type_arguments() |> elem(0)
+
+  @doc """
+  Whether a listener that asks for `takes` hears an event, one of its class or of a class below it.
+  Spring compares the type arguments of both. An object of `new Placed<>(order)` has forgotten
+  its own, which counts as `Placed<Object>`, unless it tells them (`ResolvableTypeProvider`).
+  An annotated method hears an `ApplicationEvent` that has forgotten them in any case. A
+  listener of `PayloadApplicationEvent<X>` hears `X`, but no class below it.
+  """
+  @spec hears(takes(), heard()) :: Generics.holds()
+  def hears(nil, _event), do: :sure
+  def hears(%{payload: "?" <> _}, _event), do: :sure
+
+  def hears(%{payload: type} = takes, event) do
+    {raw, arguments} = Java.type_arguments(type)
+
+    # Newer versions of Spring do not look at the payload of such an event.
+    forgotten? = takes[:by] == :method and forgotten?(event)
+
+    cond do
+      forgotten? and (raw != event.class or arguments != []) -> :possible
+      raw != event.class -> :never
+      true -> fit(arguments, event, raw)
+    end
+  end
+
+  def hears(%{type: type} = takes, event) do
+    {raw, arguments} = Java.type_arguments(type)
+
+    if takes[:by] == :method and event.application? and event.forgotten? and forgotten?(event),
+      do: :sure,
+      else: fit(arguments, event, raw)
+  end
+
+  # Spring looks at the type arguments of all types above the class at once.
+  defp forgotten?(event), do: Enum.any?(event.generic, fn {_type, given} -> nil in given end)
+
+  defp fit(arguments, event, raw) do
+    given = event.generic[raw] || []
+    forgotten = if event.forgotten?, do: Generics.object()
+
+    Generics.all_fit(
+      arguments,
+      for({_, i} <- Enum.with_index(arguments), do: Enum.at(given, i) || forgotten)
+    )
+  end
 
   @doc """
   The super types of an event class as far as the map knows them: the
