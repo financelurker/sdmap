@@ -53,7 +53,7 @@ defmodule SdmapJar.Lambdas do
   """
 
   alias SdmapJar.Unread
-  alias SdmapJavaArchive.{Conditional, Descriptor, Held, Hierarchy, Holders, Later}
+  alias SdmapJavaArchive.{Callbacks, Conditional, Descriptor, Held, Hierarchy, Holders, Later}
   alias SdmapJavaFlow.Reaching
 
   @typedoc "The methods of the source, the methods that stand in for each, and the fields."
@@ -261,13 +261,24 @@ defmodule SdmapJar.Lambdas do
   end
 
   defp placed(node, i, ctx) do
-    if shown_run?(i, ctx, @max_depth) do
-      case ends(i, ctx) do
-        nil -> node
-        at -> Map.put(node, "runs", at)
-      end
-    else
-      Map.put(node, "kept", true)
+    cond do
+      not shown_run?(i, ctx, @max_depth) -> Map.put(node, "kept", true)
+      at = ends(i, ctx) -> Map.put(node, "runs", at)
+      awaited?(i, ctx) -> Map.put(node, "awaited", true)
+      true -> node
+    end
+  end
+
+  # Whether only a call gets the lambda that returns after it has run.
+  defp awaited?(i, ctx) do
+    case uses(%{"node" => i}, ctx) do
+      [{%{"kind" => "call", "method" => key, "from" => from} = call, _}]
+      when not is_map_key(call, "lambda") ->
+        n = Enum.find_index(from, &(&1 == %{"node" => i}))
+        n != nil and Callbacks.awaits?(key, n)
+
+      _ ->
+        false
     end
   end
 

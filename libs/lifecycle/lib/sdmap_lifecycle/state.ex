@@ -32,7 +32,8 @@ defmodule SdmapLifecycle.State do
   # `limits`, more is asked for before than the tables say. `stirred` has what
   # any record of a dataset may have got, by column, `strayed` what any object
   # may have got, by field, with a tag and place as in `memory`. `wrote` has the calls
-  # that wrote to each dataset, without those known to have given nothing.
+  # that wrote to each dataset, without those known to have given nothing. `forgotten`
+  # says that the values were too many, and all that the function may set is `strayed`.
   defstruct memory: %{},
             data: %{},
             loaded: MapSet.new(),
@@ -49,7 +50,8 @@ defmodule SdmapLifecycle.State do
             open: nil,
             unstored: %{},
             wrote: %{},
-            failed: nil
+            failed: nil,
+            forgotten: false
 
   @type t :: %__MODULE__{}
 
@@ -363,7 +365,7 @@ defmodule SdmapLifecycle.State do
           into: %{},
           do: {i, Table.union(argument(one, i), argument(other, i))}
         ),
-      accesses: either_access(one.accesses, other.accesses),
+      accesses: either_access(with_later(one, other), with_later(other, one)),
       stirred: stirred_by(one.stirred, other.stirred),
       strayed:
         Map.merge(one.strayed, other.strayed, fn field, {_, tag1, _} = a, {_, tag2, _} = b ->
@@ -374,7 +376,8 @@ defmodule SdmapLifecycle.State do
       open: one.open || other.open,
       unstored: Map.merge(one.unstored, other.unstored),
       wrote: Map.merge(one.wrote, other.wrote, fn _, a, b -> MapSet.union(a, b) end),
-      failed: one.failed || other.failed
+      failed: one.failed || other.failed,
+      forgotten: one.forgotten and other.forgotten
     }
   end
 
@@ -430,6 +433,14 @@ defmodule SdmapLifecycle.State do
     access = %{a.access | kinds: :ordsets.union(a.access.kinds, b.access.kinds)}
 
     %{access: access, fields: fields, sure?: a.sure? and b.sure?}
+  end
+
+  # What one way has left to the caller and the other has done, both do.
+  defp with_later(state, other) do
+    for {{_, dataset}, %{sure?: true, access: %{kinds: kinds}}} <- state.later,
+        other.accesses[{dataset, kinds}] == :sure,
+        into: state.accesses,
+        do: {{dataset, kinds}, :sure}
   end
 
   defp either_access(one, other) do

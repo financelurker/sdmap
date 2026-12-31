@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `control_flow` marks a lambda that surely has run when the call that gets it returns
+  (`awaited`), such as that of a `TransactionTemplate`, a `RetryTemplate` or a `CircuitBreaker`.
 - Calls of a bean whose type is one of a library lead to its code: `cleanUp.run()` of an
   `@Autowired Runnable cleanUp` to the lambda that the `@Bean` method returns. So do beans
   in constructors, setters, maps and other beans, and those that `getBean("name", …)` gives.

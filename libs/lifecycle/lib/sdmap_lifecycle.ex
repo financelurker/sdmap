@@ -19,7 +19,7 @@ defmodule SdmapLifecycle do
   the calls. Where an entry calls less than others do (`calls` of its link),
   the functions that lead there are evaluated again for it. Up to 32 values
   of a field and 32 fields of a function are told apart; past that, the
-  results say less, and why.
+  results say less of the values, and why, but not of the accesses.
   """
 
   alias SdmapLifecycle.{Code, Loose, Model, Plan, State, Table}

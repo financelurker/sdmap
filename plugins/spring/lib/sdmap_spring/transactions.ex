@@ -155,35 +155,39 @@ defmodule SdmapSpring.Transactions do
     }
   end
 
-  # What the methods do that begin a transaction, or that lead to code which rolls one
-  # back that others began.
+  # What the methods do that begin a transaction, that lead to code which rolls one back
+  # that others began, or that a template runs in one.
   defp own(methods, calls, in_code, {undone, rolled}) do
     begun = for {id, _} <- in_code, begins?(in_code, id), do: id
 
-    for id <- Enum.uniq(begun ++ Map.keys(rolled)), method = methods[id], into: %{} do
-      %{"nodes" => nodes} = flow = method.attributes["control_flow"]
+    for id <- Enum.uniq(begun ++ Map.keys(rolled) ++ in_templates(calls)),
+        %{"nodes" => nodes} = flow <- [methods[id] && methods[id].attributes["control_flow"]],
+        into: %{} do
       nodes = Enum.with_index(nodes)
       at = Enum.group_by(nodes, &elem(&1, 0)["method"], &elem(&1, 1))
       called = for {to, {run, _}} <- calls[id] || %{}, do: {to, at[methods[to].key] || [], run}
-
-      steps =
-        for {_to, nodes, run} <- called,
-            step = step(run, methods, undone, rolled),
-            i <- nodes,
-            into: %{},
-            do: {i, step}
-
-      places = Undoing.places(flow, Map.merge(steps, in_code[id] || %{}))
-
-      {id, {places, for({to, nodes, _} <- called, into: %{}, do: {to, at(nodes, places, steps)})}}
+      # One that others began may only read.
+      open = if begins?(in_code, id), do: :writes, else: :outer
+      {id, places(flow, called, in_code[id] || %{}, open, &step(&1, methods, undone, rolled))}
     end
+  end
+
+  defp in_templates(calls),
+    do: for({_, called} <- calls, {_, {run, {:template, _}}} <- called, id <- run, do: id)
+
+  defp places(flow, called, in_code, open, step) do
+    steps =
+      for {_to, nodes, run} <- called, step = step.(run), i <- nodes, into: %{}, do: {i, step}
+
+    places = Undoing.places(flow, Map.merge(steps, in_code))
+    {places, for({to, nodes, _} <- called, into: %{}, do: {to, at(nodes, places, steps, open)})}
   end
 
   # The states in which code runs that is called at these nodes, and whether an exception, also
   # one of its own, may undo what it writes.
-  defp at(nodes, places, steps) do
+  defp at(nodes, places, steps, open) do
     undone? = &(places[&1] == :unless_error or (is_map_key(places, &1) and is_map_key(steps, &1)))
-    {nodes |> Enum.map(&state(places[&1])) |> Enum.uniq(), Enum.any?(nodes, undone?)}
+    {nodes |> Enum.map(&state(places[&1], open)) |> Enum.uniq(), Enum.any?(nodes, undone?)}
   end
 
   # What the methods that a call may run do with the transaction round it.
@@ -196,9 +200,9 @@ defmodule SdmapSpring.Transactions do
     end
   end
 
-  defp state(nil), do: :outer
-  defp state(:undone), do: :undone
-  defp state(_open), do: :writes
+  defp state(nil, _open), do: :outer
+  defp state(:undone, _open), do: :undone
+  defp state(_place, open), do: open
 
   # The states in which a method calls another one, by those that it runs in.
   defp calling(own, from, to, states) do

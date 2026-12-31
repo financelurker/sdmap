@@ -830,14 +830,34 @@ defmodule SdmapLifecycleTest do
       assert tried([{:hidden, [:throw], [{:call, :log, :a}, :throw]}], %{log: []}) == sure
     end
 
-    test "that may go on, or writes itself, makes it possible" do
+    test "that may go on makes it possible" do
+      for handler <- [[], [{:hidden, [:throw], []}]] do
+        writes = for a <- tried(handler), a["operations"] != ["read"], do: a
+        assert [%{"runs" => "possible", "reason" => "catch"}] = writes
+      end
+    end
+
+    test "that writes itself and then throws leaves what comes before it sure" do
       log = [{:make, :b, "NEW", :no_id}, {:save, :b}]
 
-      for handler <- [[], [{:hidden, [:throw], []}], [{:call, :log, :a}, :throw]] do
-        writes = for a <- tried(handler, %{log: log}), a["operations"] != ["read"], do: a
-        assert writes != []
-        for write <- writes, do: assert(%{"runs" => "possible", "reason" => "catch"} = write)
+      for handler <- [
+            [{:call, :log, :a}, :throw],
+            [{:hidden, log, []}, :throw],
+            log ++ [:throw]
+          ] do
+        assert [create, read, update] =
+                 Enum.sort_by(tried(handler, %{log: log}), & &1["operations"])
+
+        assert [read, update] == [access(["read"]), access(["update"])]
+        assert %{"operations" => ["create"], "reason" => "rejected"} = create
       end
+
+      # Another handler catches that: then nothing of it is sure.
+      steps = [{:try, [{:try, [{:save, :a}], log ++ [:throw]}], []}]
+      {usage, _} = usage([{:find, :a} | steps])
+      writes = for a <- usage["accesses"], a["operations"] != ["read"], do: a
+      assert writes != []
+      for write <- writes, do: assert(%{"runs" => "possible", "reason" => "catch"} = write)
     end
   end
 
@@ -1028,7 +1048,83 @@ defmodule SdmapLifecycleTest do
     calls = for i <- 1..40, do: {:make, :"o#{i}", "NEW"}
     saves = for i <- 1..40, do: {:save, :"o#{i}"}
     {usage, _} = usage(calls ++ saves)
-    assert [%{"reason" => "size"}] = usage["accesses"]
+    assert usage["accesses"] == [access(["create", "update"])]
+    assert [%{"changes" => [_ | _] = changes}] = usage["fields"]
+    for change <- changes, do: assert(%{"runs" => "possible", "reason" => "size"} = change)
+
+    # An exception before the first write leaves nothing of it.
+    {usage, _} = usage(calls ++ [{:find, :a}, {:find, :c}] ++ saves)
+    assert usage["accesses"] == [access(["create", "update"]), access(["read"])]
+  end
+
+  describe "an object of the caller" do
+    # What a function does to the order that it gets, and what the entry then does.
+    defp stored(steps, before \\ [{:make, :a, "NEW"}]) do
+      {usage, _} = TestMap.usage(%{main: before ++ [{:call, :store, :a}], store: steps})
+      usage["accesses"]
+    end
+
+    test "that is saved twice is surely saved" do
+      assert stored([{:save, :given}, {:save, :given}]) == [access(["create", "update"])]
+
+      assert stored([{:save, :given}, {:set, :given, "PAID"}, {:save, :given}]) == [
+               access(["create", "update"])
+             ]
+
+      # Without an id, the first save is that of a new record.
+      new = [{:make, :a, "NEW", :no_id}]
+      assert access(["create"]) in stored([{:save, :given}, {:save, :given}], new)
+    end
+
+    test "that is saved before another access of the table is surely saved" do
+      for next <- [{:find, :x}, {:loop, [{:find, :x}]}] do
+        writes = for a <- stored([{:save, :given}, next]), a["operations"] != ["read"], do: a
+        assert [%{"operations" => ["create", "update"]} = write] = writes
+        refute write["runs"]
+      end
+    end
+
+    test "that one way saves, and the other another one, is a sure write" do
+      other = [{:make, :b, "NEW"}, {:save, :b}]
+      assert stored([{:hidden, [{:save, :given}], other}]) == [access(["create", "update"])]
+      assert [%{"runs" => "possible"}] = stored([{:hidden, [{:save, :given}], []}])
+    end
+  end
+
+  describe "a lambda that a library gets" do
+    defp ran(steps, more \\ %{}) do
+      {usage, _} =
+        TestMap.usage(Map.merge(%{main: [{:find, :a} | steps], work: [{:save, :given}]}, more))
+
+      for a <- usage["accesses"], a["operations"] != ["read"], do: a
+    end
+
+    test "surely writes where the call returns after it has run, and else may" do
+      assert ran([{:run, :work, :a}]) == [access(["update"])]
+      assert [%{"runs" => "possible", "reason" => "calls"}] = ran([{:run, :work, :a, :maybe}])
+    end
+
+    test "tells which value leads to which" do
+      program = %{
+        main: [{:find, :a}, {:run, :work, :a}],
+        work: [{:set, :given, "PAID"}, {:save, :given}]
+      }
+
+      called = %{program | main: [{:find, :a}, {:call, :work, :a}]}
+      assert TestMap.usage(program) == TestMap.usage(called)
+    end
+
+    test "is possible in a loop and where its exceptions are caught" do
+      assert [%{"runs" => "possible", "reason" => "loop"}] = ran([{:loop, [{:run, :work, :a}]}])
+
+      assert [%{"runs" => "possible", "reason" => "catch"}] =
+               ran([{:try, [{:run, :work, :a}], []}])
+    end
+
+    test "that always throws leaves nothing behind it" do
+      assert [%{"reason" => "rejected"}] =
+               ran([{:run, :work, :a}], %{work: [{:save, :given}, :throw]})
+    end
   end
 
   describe "code that may run and reaches many datasets" do

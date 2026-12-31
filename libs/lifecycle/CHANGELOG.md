@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- More writes that always happen are sure and no longer possible: those in a lambda that a call
+  surely runs (`awaited`), of an object that is saved before other accesses of its table, those
+  before an exception that a handler answers with a write of its own and throws on, and those of a
+  function with more fields or records than are told apart.
 - `evaluated/5` finds what functions do for any entry, and `usage/4` adds what entries do
   to stored data. Functions that do not depend on each other are evaluated in several
   processes, if these need no copy of the map. Functions that lead back to themselves are

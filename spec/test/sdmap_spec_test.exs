@@ -213,6 +213,9 @@ defmodule SdmapSpecTest do
       end
 
       lambda = %{"kind" => "call", "method" => "x", "lambda" => true}
+      awaited = &with_flow.(update.(Map.put(lambda, "awaited", &1)))
+      assert SdmapSpec.validate(:map, awaited.(true)) == :ok
+      assert {:error, _} = SdmapSpec.validate(:map, awaited.(false))
       receives = &with_flow.(update.(Map.put(lambda, "receives", &1)))
       assert SdmapSpec.validate(:map, receives.([%{"parameter" => 0}, nil])) == :ok
       assert {:error, _} = SdmapSpec.validate(:map, receives.([]))

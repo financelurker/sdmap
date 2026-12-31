@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What a `TransactionTemplate` runs is told to be undone by an exception only before the
+  template commits (`persists`), so a write in it stays if an error follows later.
 - SQL of `JdbcTemplate`, `JdbcClient` and `EntityManager` with a part from the configuration
   names its table: `"insert into " + table` with `@Value("${table}") String table`, a getter of
   a `@ConfigurationProperties` class or `environment.getProperty("table")`. With several

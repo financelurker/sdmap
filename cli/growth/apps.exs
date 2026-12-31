@@ -168,6 +168,7 @@ defmodule SdmapCli.Growth.Apps do
          ~s"""
          #{@service} public class S#{i} {
            final R#{i} repo; final #{q}.S#{o} other;
+           static #{@spring}.transaction.support.TransactionTemplate tx;
            public S#{i}(R#{i} r, #{q}.S#{o} o) { repo = r; other = o; }
            public E#{i} one(Long id) { return repo.findById(id).orElseThrow(); }
            public java.util.List<E#{i}> all(String n) {
@@ -185,7 +186,8 @@ defmodule SdmapCli.Growth.Apps do
            public void pay(Long id) {
              E#{i} e = one(id);
              if (e.getState() != E#{i}.State.NEW) throw new IllegalStateException();
-             e.setState(E#{i}.State.PAID); repo.save(e);
+             tx.executeWithoutResult(t -> { e.setState(E#{i}.State.PAID); repo.save(e); });
+             try { repo.save(e); } catch (RuntimeException ex) { repo.save(e); throw ex; }
            }
            public void mark(Long id) { one(id).setCount(0); }
            void check(E#{i} e, int x) {
@@ -937,6 +939,9 @@ defmodule SdmapCli.Growth.Apps do
         annotation("#{@spring}.beans.factory.annotation.Value", "String value();"),
         annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
         annotation("#{@spring}.core.annotation.Order", "int value();"),
+        {"#{@spring}.transaction.support.TransactionTemplate",
+         "public class TransactionTemplate { " <>
+           "public void executeWithoutResult(java.util.function.Consumer<Object> c) {} }"},
         {"reactor.core.publisher.Sinks",
          "public abstract class Sinks { public static ManySpec many() { return null; } " <>
            "public interface ManySpec { MulticastSpec multicast(); } " <>
