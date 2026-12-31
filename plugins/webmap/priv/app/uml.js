@@ -56,7 +56,7 @@
   var frame = 0;
   // What a selection shows, kept while it is selected even if the diagram
   // it came from is dropped.
-  var kept = { element: null, name: null, mermaid: null, crumbs: [] };
+  var kept = { element: null, name: null, mermaid: null, crumbs: [], paths: null };
   // The folder of the map's files.
   var base = "uml/";
   var started = false;
@@ -894,7 +894,7 @@
     // What the drawing gate cuts to, in the units of each layer: the world
     // in the map, screen pixels from the camera in the deep layer.
     var font = metrics.font_size;
-    viewport.__drawn = { x: view.x, y: view.y, w: view.w, h: view.h, px: cam.k, font: font };
+    viewport.__drawn = overlay.__drawn = { x: view.x, y: view.y, w: view.w, h: view.h, px: cam.k, font: font };
     deep.__drawn = { x: (view.x - cam.x) * cam.k, y: (view.y - cam.y) * cam.k, w: view.w * cam.k, h: view.h * cam.k, px: 1, font: font };
     near = [];
     fitZoom = fitRect(0, 0, Math.max(data.world[0], 1), Math.max(data.world[1], 1), 24).k;
@@ -6689,7 +6689,7 @@
     picking++;
     selected = s;
     picked = s && has(node) ? node : null;
-    kept = { element: null, name: null, mermaid: null, crumbs: [] };
+    kept = { element: null, name: null, mermaid: null, crumbs: [], paths: null };
     if (s) kept.crumbs = s.path.map(function (h) {
       var b = boxOf(h);
       return b ? nameOf(b) : null;
@@ -6771,32 +6771,63 @@
     return { x: c.x + dx * t, y: c.y + dy * t };
   }
 
-  // Links of the selected element to elements drawn now, as lines.
+  // Where the element `n` at the end of `path` is drawn: itself, else the
+  // smallest drawn box around it, at any zoom level.
+  function standsAt(path, n) {
+    if (has(n) && positions["e:" + n]) return positions["e:" + n];
+    for (var i = path.length - 1; i >= 0; i--) if (positions[path[i]]) return positions[path[i]];
+    return null;
+  }
+
+  // A dashed frame round the box that stands for the selection where the
+  // selection itself is too small to be drawn.
+  function drawHolder() {
+    if (viewport.querySelector(".selected") || deep.querySelector(".selected")) return;
+    var p = standsAt(selected.path, null);
+    if (!p) return;
+    // A little outside of the box's own frame.
+    var o = 4 / cam.k, x = p.x - o, y = p.y - o, x2 = p.x + p.w + o, y2 = p.y + p.h + o;
+    D.rect(overlay, x, y, x2 - x, y2 - y, { "class": "holds-selection" });
+    var at = [{ x: x, y: y }, { x: x2, y: y }, { x: x2, y: y2 }, { x: x, y: y2 }];
+    at.forEach(function (c, i) { overlayLine(c, at[(i + 1) % 4], "holds-selection", null, 4); });
+  }
+
+  // Links of the selected element as lines to where the others stand; several
+  // to one place are one line.
   function drawSelection() {
     while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
     drawRelations();
-    if (!selected || !has(selected.element) || selected.map) return;
+    if (!selected || selected.map) return;
+    drawHolder();
     var e = kept.element;
-    var from = positions["e:" + selected.element];
+    var from = has(selected.element) && standsAt(selected.path, selected.element);
     if (!e || !from) return;
-    e.links.forEach(function (l) {
-      var to = positions["e:" + l[1]];
-      if (!to) return;
-      var ends = from.lineOf && from.lineOf === to.lineOf ? beside(from, to) : between(from, to);
+    if (!kept.paths && searchIndex) kept.paths = e.links.map(function (l) { return entryOf(searchIndex, l[1]) ? place(l[1])[0] : []; });
+    var seen = new Map();
+    e.links.forEach(function (l, k) {
+      var to = standsAt(kept.paths ? kept.paths[k] : [], l[1]);
+      if (!to || to === from) return;
+      // Within the box that stands for the other end, no line shows more.
+      var exact = positions["e:" + selected.element] === from && positions["e:" + l[1]] === to;
+      if (!exact && (inside(from, to) || inside(to, from))) return;
       var cls = "xref " + l[0] + (l[3] ? " heuristic" : "");
+      if (!seen.has(to)) seen.set(to, {});
+      if (seen.get(to)[cls]) return;
+      seen.get(to)[cls] = true;
+      var ends = from.lineOf && from.lineOf === to.lineOf ? beside(from, to) : between(from, to);
       for (var i = 1; i < ends.length; i++) overlayLine(ends[i - 1], ends[i], cls, null);
     });
   }
 
   // A line of the selection, cut to the drawn area like the edges (see
   // drawPath); its stroke and dashes keep their size on screen.
-  function overlayLine(a, b, cls, marker) {
+  function overlayLine(a, b, cls, marker, width) {
     var rect = [drawn.x, drawn.y, drawn.x + drawn.w, drawn.y + drawn.h];
     var dx = b.x - a.x, dy = b.y - a.y;
     var t = clipSegment(a.x, a.y, dx, dy, rect);
     if (!t) return;
-    var dash = cls.indexOf("heuristic") >= 0 ? 6 / cam.k + " " + 6 / cam.k : null;
-    D.poly("line", overlay, [a.x + t[0] * dx, a.y + t[0] * dy, a.x + t[1] * dx, a.y + t[1] * dy], { "class": cls, "stroke-width": 2 / cam.k, "stroke-dasharray": dash, "stroke-dashoffset": dash && t[0] > 0 ? t[0] * Math.sqrt(dx * dx + dy * dy) : null, "marker-end": marker && t[1] === 1 ? marker : null });
+    var dash = /heuristic|holds/.test(cls) ? 6 / cam.k + " " + 6 / cam.k : null;
+    D.poly("line", overlay, [a.x + t[0] * dx, a.y + t[0] * dy, a.x + t[1] * dx, a.y + t[1] * dy], { "class": cls, "stroke-width": (width || 2) / cam.k, "stroke-dasharray": dash, "stroke-dashoffset": dash && t[0] > 0 ? t[0] * Math.sqrt(dx * dx + dy * dy) : null, "marker-end": marker && t[1] === 1 ? marker : null });
   }
 
   function value(v) {

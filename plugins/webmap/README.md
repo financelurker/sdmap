@@ -55,7 +55,9 @@ its tables with their columns, types and primary keys.
   jump to its box. A line between a behaviour and a contract selects the
   contract. The details panel
   shows where it sits, its details and its links in and out; links to
-  what is on screen are drawn as lines. A click only selects; a double
+  what is on screen are drawn as lines. Where the selection is too small to be
+  drawn, a dashed frame marks the smallest box around it, at every zoom level,
+  and the lines begin there; they end the same way. A click only selects; a double
   click goes there: it zooms to a box or member, follows a call, or zooms
   into a step. Following a link or a search result flies to that element.
 - **Large package diagrams:** more than 40 packages are laid out as a

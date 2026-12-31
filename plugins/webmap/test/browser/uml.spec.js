@@ -303,6 +303,7 @@ for (const name of maps) {
   test.describe(name + " selection", () => {
     test("selects what is shown at every zoom level with a click", async ({ page }) => {
       const errors = await open(page, name);
+      const fit = await zoomOf(page);
       await loadSearch(page);
       // Into a point off the middle, where the diagrams differ from the
       // middle's, step by step.
@@ -317,10 +318,45 @@ for (const name of maps) {
         await settle(page);
       }
       expect(clicked, "clicks").toBeGreaterThan(10);
+      await expectMarkedOut(page, fit, "the last click");
+      expect(errors).toEqual([]);
+    });
+
+    test("shows at every zoom level where the selection is", async ({ page }) => {
+      const errors = await open(page, name);
+      const fit = await zoomOf(page);
+      await loadSearch(page);
+      const numbers = await page.evaluate(() => SDMAP_UML.searchIndex().numbers);
+      for (const n of sample(4, numbers)) {
+        if (!(await flyTo(page, n))) continue;
+        // Beside the selection, inside the box that holds it.
+        await page.evaluate(() => { const c = SDMAP_UML.stats().camera; SDMAP_UML.zoomTo(c.x + 3000 / c.k, c.y, c.k); });
+        await settle(page);
+        await expectClean(page, "beside element " + n);
+        await flyTo(page, n);
+        await expectMarkedOut(page, fit, "element " + n);
+      }
       expect(errors).toEqual([]);
     });
   });
 }
+
+// Zooms out from the selection until the whole map fits (`fit`, its zoom): at
+// each step the selection is marked, or the box drawn that holds it; beside the
+// map, where nothing is drawn, neither is.
+async function expectMarkedOut(page, fit, what) {
+  for (let k = await zoomOf(page); k > fit; k = await zoomOf(page)) {
+    const [boxes, marks, holders] = await page.evaluate(() => [
+      SDMAP_UML.stats().boxes,
+      document.querySelectorAll("#uml .selected, #uml-deep .selected").length,
+      document.querySelectorAll("#uml rect.holds-selection").length,
+    ]);
+    expect([marks > 0, holders], what + " at zoom " + k / fit).toEqual(marks > 0 ? [true, 0] : [false, boxes > 0 ? 1 : 0]);
+    await zoomIn(page, 0.3);
+  }
+}
+
+const zoomOf = (page) => page.evaluate(() => SDMAP_UML.stats().camera.k);
 
 // Whether each box fully on screen shows a readable name: its small label
 // fully there, or its text fully there and at least READABLE_PX high. A box
