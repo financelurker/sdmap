@@ -8,7 +8,9 @@ defmodule SdmapLifecycle.GrowthTest do
   use ExUnit.Case, async: false
 
   alias SdmapLifecycle.{
+    Answer,
     Code,
+    Coded,
     Loose,
     Model,
     Plan,
@@ -24,7 +26,8 @@ defmodule SdmapLifecycle.GrowthTest do
   alias SdmapSdk.{Element, Link}
   alias SdmapTest.CallCount
 
-  @modules [SdmapLifecycle, CalleesFirst, Code, Loose, Model, Plan, Saving, State, Table, Value]
+  @modules [SdmapLifecycle, CalleesFirst, Answer, Code, Coded, Loose, Model, Plan, Saving] ++
+             [State, Table, Value]
   @steps [{:find, :a}, {:if, :a, :not_in, ["NEW"], [:throw], []}, {:set, :a, "PAID"}, {:save, :a}]
 
   test "the work grows with the steps of a function" do
@@ -50,6 +53,40 @@ defmodule SdmapLifecycle.GrowthTest do
         end
       end,
       [100, 200]
+    )
+  end
+
+  test "the work grows with the methods that tell the status, each by the one before" do
+    grows(
+      fn n ->
+        main = for i <- 1..n, do: {:check, :this, :a, ["NEW"], [{:call, :"f#{i}", :a}], []}
+
+        for i <- 1..n, into: %{main: [{:find, :a} | main]} do
+          {:"f#{i}", [{:check, :partly, :given, ["PAID"], [:throw], []}, {:save, :given}]}
+        end
+      end,
+      [50, 100]
+    )
+  end
+
+  test "the work grows with the parameters that a number is handed through" do
+    number = &%{"field" => "code", "of" => TestMap.constant(&1)}
+    handed = %{"parameter" => 2}
+
+    grows(
+      fn n ->
+        main = [{:find, :a}, {:call, :f1, :a, number.("PAID")}, {:save, :a}]
+
+        for i <- 1..n, into: %{main: main} do
+          next = if i < n, do: {:call, :"f#{i + 1}", :given, handed}, else: {:set, :given, handed}
+          {:"f#{i}", [next, {:call, :"f#{i}x", :given, number.("NEW")}]}
+        end
+        |> Map.merge(for i <- 1..n, into: %{}, do: {:"f#{i}x", [{:set, :given, handed}]})
+      end,
+      [50, 100],
+      fn map, _n -> map end,
+      type: "int",
+      status: %{"values" => nil}
     )
   end
 
@@ -307,10 +344,10 @@ defmodule SdmapLifecycle.GrowthTest do
     {[orders, code | entries], links}
   end
 
-  defp grows(program, sizes, change \\ fn map, _n -> map end) do
+  defp grows(program, sizes, change \\ fn map, _n -> map end, opts \\ []) do
     [small, large] =
       for n <- sizes do
-        map = n |> program.() |> TestMap.map() |> change.(n)
+        map = n |> program.() |> TestMap.map(opts) |> change.(n)
         {calls(map, false), calls(map, true)}
       end
 

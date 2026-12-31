@@ -10,6 +10,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
   alias SdmapLifecycle.TestMap
 
   @statuses ~w(NEW PAID SHIPPED)
+  @checks [:whole, :apart, :value, :this, :partly, :code]
 
   property "every run of a program is one that the map tells" do
     on = member_of([nil, nil, ["create"], ["update"], []])
@@ -17,7 +18,8 @@ defmodule SdmapLifecycle.RandomProgramsTest do
     check all(program <- program(), on <- on, max_runs: 1_500) do
       opts = [status: if(on, do: %{"written_on" => on}), cascades: true]
       {usage, needs} = TestMap.usage(program, opts)
-      runs = for start <- [:absent | @statuses], run <- runs(program, start, on), do: {start, run}
+      plain = Map.new(program, fn {name, steps} -> {name, plain(steps)} end)
+      runs = for start <- [:absent | @statuses], run <- runs(plain, start, on), do: {start, run}
 
       for {start, run} <- runs, do: assert_told(start, run, usage || %{}, needs)
       if usage, do: assert_sure(runs, usage)
@@ -27,7 +29,9 @@ defmodule SdmapLifecycle.RandomProgramsTest do
   property "what surely runs and stays though an error follows is in a run that ends so" do
     check all(program <- program([:undo]), max_runs: 1_500) do
       # Which values lead to an exception is not what this asks.
-      program = Map.new(program, fn {name, steps} -> {name, unknown(steps, name)} end)
+      program =
+        Map.new(program, fn {name, steps} -> {name, steps |> plain() |> unknown(name)} end)
+
       {usage, _} = TestMap.usage(program)
 
       accesses = if usage, do: usage["accesses"], else: []
@@ -186,7 +190,9 @@ defmodule SdmapLifecycle.RandomProgramsTest do
 
         [
           {4, tuple({constant(:if), v, member_of([:in, :not_in]), tested, inner, inner})},
+          {4, tuple({constant(:check), member_of(@checks), v, tested, inner, inner})},
           {1, tuple({constant(:hidden), inner, inner})},
+          {1, tuple({constant(:maybe), inner, inner})},
           {1, tuple({constant(:loop), inner})},
           {2, tuple({constant(:try), inner, inner})}
           | for(step <- more, do: {4, tuple({constant(:try), inner, constant([step, :throw])})})
@@ -240,6 +246,25 @@ defmodule SdmapLifecycle.RandomProgramsTest do
       session?: session?,
       on: on || ["create", "update"]
     }
+
+  # What asks another function asks for the status, and maybe for more.
+  defp plain(steps) when is_list(steps), do: Enum.map(steps, &plain/1)
+
+  defp plain({:check, how, v, statuses, yes, no}) do
+    {yes, no} = {plain(yes), plain(no)}
+    {:if, v, :in, statuses, if(how == :partly, do: [{:hidden, yes, no}], else: yes), no}
+  end
+
+  defp plain({:maybe, yes, no}), do: {:hidden, plain(yes), plain(no)}
+
+  defp plain(step) when is_tuple(step),
+    do:
+      step
+      |> Tuple.to_list()
+      |> Enum.map(&if(is_list(&1), do: plain(&1), else: &1))
+      |> List.to_tuple()
+
+  defp plain(step), do: step
 
   # The steps with only conditions that the map does not tell. A `try` has something that
   # throws, and another function than `main` may always return.

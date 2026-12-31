@@ -144,6 +144,31 @@ defmodule SdmapLifecycle.ReportTest do
            ]
   end
 
+  test "a value that several constants stand for names them, one that no code names is left out" do
+    paid = %{"static" => "x.Status#PAID", "same" => ["x.Status#SETTLED"]}
+
+    fields = [
+      %{"field" => "status", "changes" => [change("POST", %{"absent" => true}, paid)]},
+      %{
+        "field" => "type",
+        "open" => [%{"entry" => id("POST"), "sets" => [%{"unknown" => true}]}]
+      },
+      %{"field" => "kind", "more" => true}
+    ]
+
+    orders = dataset([access("POST", ["create"])], fields)
+
+    assert [
+             _,
+             {"values of status", ["- (new) → PAID or SETTLED: POST"]},
+             {"values of kind", _},
+             others
+           ] =
+             report(orders, orders, ["POST"])
+
+    assert others == {"other values", ["- not listed, as the code names none: type"]}
+  end
+
   test "many entries of which the same holds are one line" do
     many = for n <- 1..7, do: "E#{n}"
     in_loop = &because("loop", %{"entry" => id(&1), "sets" => [status("PAID")]})

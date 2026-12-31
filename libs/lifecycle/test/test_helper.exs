@@ -24,7 +24,12 @@ defmodule SdmapLifecycle.TestMap do
       status may be `%{"parameter" => 2}`
     * `{:merge, v}`: saves `v` too, but the map does not say what is saved
     * `{:if, v, :in | :not_in, [status], steps, steps}`: by the status of `v`
-    * `{:hidden, steps, steps}`: by something that the map does not tell
+    * `{:check, how, v, [status], steps, steps}`: the same, but by what another function or
+      value tells: `:whole` returns whether it is one of them, `:apart` too, by two returns,
+      `:value` gets the status itself, `:this` runs on it, `:partly` also asks for something
+      that the map does not tell, as does `:cut`, which was too long, and `:code` compares the number of the constant
+    * `{:hidden, steps, steps}`: by something that the map does not tell, and
+      `{:maybe, steps, steps}`: by whether a function gave null, which may as well be unknown
     * `{:call, function, v}`, `:throw`, `:return`; a fourth part is a status that
       the function gets as its parameter 2
     * `{:hand, function, v}`: calls it with an object that the map does not know,
@@ -36,8 +41,10 @@ defmodule SdmapLifecycle.TestMap do
       functions `first` and `second` as `work()`), `:below` (of a class that
       extends that of `:first`), `:either` of the first two, or `:unknown`
     * `{:if_null, functions, steps, steps}`: by whether a variable is null that is so
-      at first and then has what the calls of `functions` give
-    * `{:return, :null}`, `{:return, function}`: what that gave
+      at first and then has what the calls of `functions` give; or by what the call of one
+      function gave
+    * `{:return, :null}`, `{:return, :unknown}`, `{:return, function}`: what that gave,
+      and `{:return, {:there, v}}`: whether `v` is not null
     * `{:loop, steps}`: any number of times
     * `:undo`: a call that may undo what was written, `:outside`: one of a library that does not
     * `:fail`: a call that answers with an error, `:refuse`: a return of such an answer
@@ -51,10 +58,12 @@ defmodule SdmapLifecycle.TestMap do
   @id %{"parameter" => 0}
   @null %{"constant" => "null"}
   @interface %{"kind" => "interface"}
+  @codes %{"NEW" => "1", "PAID" => "2", "SHIPPED" => "3"}
   # A value of which the map does not tell what it is.
   @any %{"field" => "last", "of" => %{"this" => true}}
 
   def constant(%{} = value), do: value
+  def constant(:unknown), do: nil
   def constant(status), do: %{"static" => "x.Status##{status}"}
 
   @doc """
@@ -97,7 +106,8 @@ defmodule SdmapLifecycle.TestMap do
   @doc "The elements and links of a program."
   def map(program, opts \\ []) do
     field = &%{"fields" => [%{"name" => &1, "type" => &2}]}
-    order = unit("x.Order", Map.put(field.("status", "x.Status"), "super", "x.Base"))
+    type = opts[:type] || "x.Status"
+    order = unit("x.Order", Map.put(field.("status", type), "super", "x.Base"))
     base = unit("x.Base", field.("items", "x.Set"))
     [store, app, port] = [unit("x.Orders"), unit("x.App"), unit("x.Port", @interface)]
     work = method(port, "work", %{"access" => ["abstract"]})
@@ -148,7 +158,7 @@ defmodule SdmapLifecycle.TestMap do
         implements ++ calls(Map.values(main), [made, work | stored] ++ Map.values(main))
 
     elements =
-      [order, base, store, app, port, work, table, entry, made] ++
+      [order, base, statuses(), store, app, port, work, table, entry, made] ++
         workers ++ stored ++ Map.values(main)
 
     {elements ++ more, links ++ more_links}
@@ -168,6 +178,20 @@ defmodule SdmapLifecycle.TestMap do
         {name, function(class, method, flow(steps, app))}
       end)
 
+    maybe = flow([{:hidden, [{:return, :null}], [{:return, :unknown}]}], app)
+    functions = Map.put(functions, :maybe, function(app, "maybe", maybe))
+
+    checks =
+      for {how, statuses} <- program |> Map.values() |> checks(),
+          how != :code,
+          uniq: true,
+          do: {how, statuses}
+
+    functions =
+      for {how, statuses} = check <- checks,
+          into: functions,
+          do: {check, function(app, check(how, statuses), checking(how, statuses))}
+
     implements = for {n, _} <- workers, do: Link.new("implements", functions[n].id, work.id)
     below = unit("x.Below", %{"super" => "x.First"})
     {functions, [below | Keyword.values(workers)], implements}
@@ -181,6 +205,65 @@ defmodule SdmapLifecycle.TestMap do
         uniq: true,
         do: Link.new("calls", f.id, callee.id, Map.take(node, ["dispatch"]))
   end
+
+  # An enum whose constants have a number.
+  defp statuses do
+    fields =
+      for {status, code} <- @codes,
+          do: %{"name" => status, "holds" => %{"code" => %{"constant" => code}}}
+
+    unit("x.Status", %{"kind" => "enum", "fields" => fields})
+  end
+
+  defp checks({:check, how, _v, statuses, yes, no}),
+    do: [{how, statuses} | checks([yes, no])]
+
+  defp checks(steps) when is_list(steps), do: Enum.flat_map(steps, &checks/1)
+  defp checks(step) when is_tuple(step), do: step |> Tuple.to_list() |> checks()
+  defp checks(_step), do: []
+
+  defp check(how, statuses), do: "#{how}#{:erlang.phash2(statuses)}"
+
+  # The code of a function that tells whether a status is one of some.
+  defp checking(how, statuses) do
+    values = Enum.map(statuses, &constant/1)
+
+    read = %{
+      "kind" => "read",
+      "class" => "x.Order",
+      "field" => "status",
+      "of" => %{"parameter" => 1}
+    }
+
+    {nodes, tested} =
+      case how do
+        :value -> {[], %{"parameter" => 0}}
+        :this -> {[], %{"this" => true}}
+        _ -> {[read], %{"node" => 1}}
+      end
+
+    [yes, no] = for how <- ["in", "not_in"], do: %{"tests" => tested, how => values}
+    [true_, false_] = for text <- ["1", "0"], do: %{"constant" => text}
+
+    ways = [%{"value" => false_, "when" => [no]}, %{"value" => true_, "when" => [yes]}]
+
+    {nodes, edges} =
+      if how == :apart,
+        do:
+          {nodes ++
+             [%{"kind" => "decision"}] ++
+             for(v <- [true_, false_], do: %{"kind" => "return", "value" => v}),
+           [edge(0, 1, nil), edge(1, 2, nil), edge(2, 3, yes), edge(2, 4, no)]},
+        else:
+          {nodes ++ [%{"kind" => "return", "by_way" => ways ++ unsaid(how, false_)}],
+           for(i <- 0..length(nodes), do: edge(i, i + 1, nil))}
+
+    %{"nodes" => [%{"kind" => "initial"} | nodes], "edges" => edges, "regions" => []}
+  end
+
+  defp unsaid(:partly, value), do: [%{"value" => value, "when" => []}]
+  defp unsaid(:cut, value), do: [%{"value" => value, "when" => [], "cut" => true}]
+  defp unsaid(_how, _value), do: []
 
   defp values,
     do: for(s <- ~w(NEW PAID SHIPPED), do: %{"value" => constant(s), "stored" => s})
@@ -345,17 +428,56 @@ defmodule SdmapLifecycle.TestMap do
     branch(flow, vars, {asked.(how), yes}, {asked.(other), no})
   end
 
+  defp step({:check, how, v, statuses, yes, no}, flow, vars) do
+    flow = node(flow, "read", %{"class" => "x.Order", "field" => "status", "of" => vars[v]})
+    status = last(flow)
+    call = &%{"method" => "x.App##{check(how, statuses)}()", "from" => &1}
+
+    flow =
+      case how do
+        :code -> node(flow, "read", %{"class" => "x.Status", "field" => "code", "of" => status})
+        :value -> node(flow, "call", call.([status]))
+        :this -> node(flow, "call", Map.put(call.([]), "on", status))
+        _ -> node(flow, "call", call.([@id, vars[v]]))
+      end
+
+    wanted = if how == :code, do: Enum.map(statuses, &@codes[&1]), else: ["1"]
+    asked = &%{"tests" => last(flow), &1 => for(w <- wanted, do: %{"constant" => w})}
+    branch(flow, vars, {asked.("in"), yes}, {asked.("not_in"), no})
+  end
+
+  defp step({:return, {:there, v}}, flow, vars) do
+    ways =
+      for {answer, how} <- [{"1", "not_in"}, {"0", "in"}],
+          test = %{"tests" => vars[v], how => [@null]},
+          do: %{"value" => %{"constant" => answer}, "when" => [test]}
+
+    {%{node(flow, "return", %{"by_way" => ways}) | open: []}, vars}
+  end
+
   defp step({:return, value}, flow, vars) do
-    value = if value == :null, do: @null, else: hd(results(flow, [value]))
+    value =
+      case value do
+        :null -> @null
+        :unknown -> nil
+        function -> hd(results(flow, [function]))
+      end
 
     {%{node(flow, "return", %{"value" => value}) | open: []}, vars}
   end
 
   defp step({:if_null, functions, yes, no}, flow, vars) do
-    result = %{"one_of" => [@null | results(flow, functions)]}
+    result =
+      if is_atom(functions),
+        do: hd(results(flow, [functions])),
+        else: %{"one_of" => [@null | results(flow, functions)]}
+
     asked = &%{"tests" => result, &1 => [@null]}
     branch(flow, vars, {asked.("in"), yes}, {asked.("not_in"), no})
   end
+
+  defp step({:maybe, yes, no}, flow, vars),
+    do: flow |> call("x.App#maybe()", [@id]) |> then(&step({:if_null, :maybe, yes, no}, &1, vars))
 
   defp step({:hidden, yes, no}, flow, vars), do: branch(flow, vars, {nil, yes}, {nil, no})
 
@@ -399,12 +521,17 @@ defmodule SdmapLifecycle.TestMap do
 
   defp write(flow, object, field, value, class \\ "x.Order"),
     do:
-      node(flow, "write", %{
-        "class" => class,
-        "field" => field,
-        "of" => object,
-        "value" => value
-      })
+      node(
+        flow,
+        "write",
+        # As a map leaves out what is not known.
+        for(
+          {key, held} <- %{"class" => class, "field" => field, "of" => object, "value" => value},
+          held != nil,
+          into: %{},
+          do: {key, held}
+        )
+      )
 
   defp call(flow, key, from), do: node(flow, "call", %{"method" => key, "from" => from})
 

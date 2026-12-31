@@ -7,7 +7,7 @@ defmodule SdmapLifecycle.Value do
   flow of calls"), as far as stored data is concerned.
   """
 
-  alias SdmapLifecycle.{Model, State, Table}
+  alias SdmapLifecycle.{Answer, Model, State, Table}
 
   @typedoc """
     * `{:constant, …}` and `{:static, …}`: a constant,
@@ -17,6 +17,7 @@ defmodule SdmapLifecycle.Value do
       record, by what was known of that when it was read,
     * `{:field, object, field, tag}`: what a field held when `tag` was its last
       change; the object is nil if it is not known,
+    * `{:answer, entries}`: one of some, by what others are (`SdmapLifecycle.Answer`),
     * `:unknown`.
   """
   @type t ::
@@ -25,6 +26,8 @@ defmodule SdmapLifecycle.Value do
           | {:obj, State.object() | :made}
           | {:found, State.row(), Table.t()}
           | {:field, State.object() | nil, Model.field(), term()}
+          | {:answer, [Answer.entry()]}
+          | :cut
           | :unknown
 
   @doc "The value that a value of the map stands for; `values` are those of the nodes."
@@ -39,10 +42,13 @@ defmodule SdmapLifecycle.Value do
   # The field of the object that runs the code; it may have changed since.
   def read(%{"field" => name, "of" => %{"this" => true}} = value, _values, class, model) do
     case model.fields[{value["in"] || class, name}] do
-      nil -> :unknown
+      nil -> Answer.held(class, name, {:obj, :this}, model)
       field -> {:field, :this, field, 0}
     end
   end
+
+  def read(%{"field" => name, "of" => %{"static" => constant}}, _values, _class, model),
+    do: Answer.held(Model.class_of(constant), name, {:static, constant}, model)
 
   def read(_value, _values, _class, _model), do: :unknown
 
@@ -50,7 +56,7 @@ defmodule SdmapLifecycle.Value do
   @spec field(map(), %{non_neg_integer() => t()}, String.t(), Model.t()) :: t()
   def field(%{"class" => owner, "field" => name} = node, values, class, model) do
     case model.fields[{owner, name}] do
-      nil -> :unknown
+      nil -> Answer.held(owner, name, read(node["of"], values, class, model), model)
       field -> {:field, node["of"] |> read(values, class, model) |> object(), field, 0}
     end
   end
@@ -72,26 +78,48 @@ defmodule SdmapLifecycle.Value do
     fn i -> if i < tuple_size(given), do: elem(given, i), else: :unknown end
   end
 
+  @doc "What a call of code outside the map gives on a constant, such as its name."
+  @spec named(map(), t(), Model.t()) :: t()
+  def named(%{"method" => key}, {:static, constant} = on, model) do
+    [_, method] = String.split(key, "#", parts: 2)
+    name = method |> String.split(")", parts: 2) |> hd()
+    Answer.held(Model.class_of(constant), name <> ")", on, model)
+  end
+
+  def named(_node, _on, _model), do: :unknown
+
   @doc "What a field may hold once it is set to a value."
   @spec stored(t(), Model.field(), Model.t()) :: [Table.value()]
   def stored({kind, _} = constant, field, model) when kind in [:static, :constant],
     do: [canonical(constant, field, model)]
 
   def stored({:param, _} = parameter, _field, _model), do: [parameter]
+
+  def stored({:answer, entries}, field, model),
+    do: for({value, _} <- entries, to <- stored(value, field, model), uniq: true, do: to)
+
   def stored(_value, _field, _model), do: [:unknown]
 
-  # Of constants that a column stores the same way, one stands for all.
-  defp canonical({:static, name}, field, %{stored: stored}),
-    do: {:static, get_in(stored, [field, name]) || name}
+  # Of constants that a column stores the same way, one stands for all, and for the number
+  # or text that they stand for. Such a field holds no other constants.
+  defp canonical(constant, field, %{stored: stored}) do
+    case stored do
+      %{^field => %{^constant => first}} -> {:static, first}
+      %{^field => %{plain: true}} when elem(constant, 0) == :static -> :unknown
+      _ -> constant
+    end
+  end
 
-  defp canonical(constant, _field, _model), do: constant
+  @doc "What a test asks of a field, with the constants as the field holds them, or nil."
+  @spec asked(Table.test(), Model.field(), Model.t()) :: Table.test() | nil
+  def asked({how, constants}, field, model) do
+    {unknown, held} =
+      constants
+      |> Enum.map(&canonical(&1, field, model))
+      |> Enum.uniq()
+      |> Enum.split_with(&(&1 == :unknown))
 
-  @doc "The constants of a test, as a field holds them."
-  @spec constants([map() | nil], Model.field() | nil, Model.t()) :: [Table.constant()]
-  def constants(tested, field, model) do
-    for value <- tested,
-        {kind, _} = constant when kind in [:static, :constant] <- [read(value, %{}, "", model)],
-        do: canonical(constant, field, model)
+    if held != [] and (how == :not_in or unknown == []), do: {how, held}
   end
 
   @doc "What a called function returns, for the caller, where nothing else is known of its run."
@@ -100,6 +128,11 @@ defmodule SdmapLifecycle.Value do
     do: constant
 
   def returned({:param, i}, _on, argument), do: argument.(i)
+  def returned(:cut, _on, _argument), do: :cut
+
+  def returned({:answer, entries}, on, argument),
+    do: Answer.new(entries, &returned(&1, on, argument))
+
   def returned({:obj, :this}, on, _argument), do: on
   def returned({:obj, {:param, i}}, _on, argument), do: argument.(i)
 

@@ -155,6 +155,13 @@ defmodule SdmapLifecycle.Table do
   @spec single?(t()) :: boolean()
   def single?(table), do: Enum.all?(table, fn {_, values} -> length(values) < 2 end)
 
+  @doc "The values before from which the code gets on, of what was there."
+  @spec passes(t()) :: test()
+  def passes(table) do
+    {gone, passing} = table |> constants() |> Enum.split_with(&(at(table, &1) == []))
+    if at(table, :else) == [], do: {:in, passing}, else: {:not_in, gone}
+  end
+
   @doc "The constants that the table tells apart, sorted."
   @spec constants(t()) :: [constant()]
   def constants(table), do: Enum.sort(Map.keys(table) -- [:else, :absent])

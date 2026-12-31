@@ -75,16 +75,17 @@ defmodule SdmapLifecycle.Report do
   @spec sections(Element.t(), access()) :: [section()]
   def sections(%Element{attributes: %{"usage" => usage}}, access) do
     fields = Map.get(usage, "fields", [])
+    {named, others} = Enum.split_with(fields, &named?/1)
 
     accesses = accesses(Map.get(usage, "accesses", []), fields, access)
 
     [
       section("accesses", accesses, if(usage["more"], do: @more_accesses))
-      | for f <- fields do
+      | for f <- named do
           note = if f["more"], do: @more_values
           section("values of #{f["field"]}", values(f, access), note)
         end
-    ]
+    ] ++ unnamed(others)
   end
 
   def sections(element, access) do
@@ -97,6 +98,24 @@ defmodule SdmapLifecycle.Report do
         [section("runs after", items, @assumed)]
     end
   end
+
+  # Settings that the code only copies, such as from a request: many lines that say nothing.
+  defp unnamed([]), do: []
+
+  defp unnamed(fields) do
+    names = Enum.map_join(fields, ", ", & &1["field"])
+    [section("other values", [item("not listed, as the code names none: #{names}")], nil)]
+  end
+
+  # Whether something in the code names a value of the field, or may.
+  defp named?(%{"more" => true}), do: true
+  defp named?(field), do: value?(Map.delete(field, "field"))
+
+  defp value?(%{"static" => _}), do: true
+  defp value?(%{"constant" => _}), do: true
+  defp value?(%{} = found), do: Enum.any?(found, fn {_, value} -> value?(value) end)
+  defp value?(found) when is_list(found), do: Enum.any?(found, &value?/1)
+  defp value?(_found), do: false
 
   @doc """
   Items with only the first #{@shown_equal} entries of each group; `command` says how to
@@ -405,6 +424,9 @@ defmodule SdmapLifecycle.Report do
   defp wanted(%{"not_in" => values}), do: "any but #{any_of(values)}"
 
   defp any_of(values), do: Enum.map_join(values, " or ", &value/1)
+
+  defp value(%{"static" => name, "same" => others}),
+    do: Enum.map_join([name | others], " or ", &value(%{"static" => &1}))
 
   defp value(%{"static" => name}), do: name |> String.split("#") |> List.last()
   defp value(%{"constant" => text}), do: text

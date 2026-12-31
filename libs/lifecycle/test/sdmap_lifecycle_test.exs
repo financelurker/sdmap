@@ -878,14 +878,99 @@ defmodule SdmapLifecycleTest do
   test "a field of an enum is followed, however it is stored and whether code asks for it or not" do
     steps = [{:find, :a}, {:set, :a, "PAID"}, {:save, :a}]
 
-    fields = fn kind ->
-      type = Element.new("unit", "app", "x.Status", name: "Status", attributes: %{"kind" => kind})
-      {usage, _} = usage(steps, status: %{"values" => nil}, more: fn _, _ -> {[type], []} end)
+    fields = fn type ->
+      {usage, _} = usage(steps, status: %{"values" => nil}, type: type)
       for f <- usage["fields"] || [], do: f["field"]
     end
 
-    assert fields.("enum") == ["status"]
-    assert fields.("class") == []
+    assert fields.("x.Status") == ["status"]
+    assert fields.("x.Class") == []
+  end
+
+  describe "a status that is stored as a number or text" do
+    @number [type: "int", status: %{"values" => nil}]
+
+    defp code(status, class \\ "x.Status"),
+      do: %{"field" => "code", "of" => %{"static" => "#{class}##{status}"}}
+
+    test "is that of the constant" do
+      pay = [
+        {:find, :a},
+        {:check, :whole, :a, [code("NEW")], [], [:throw]},
+        {:call, :store, :a, code("PAID")}
+      ]
+
+      # Another function makes it NEW.
+      store = [{:set, :given, %{"parameter" => 2}}, {:save, :given}]
+      program = %{main: pay, store: store, other: [{:set, :given, code("NEW")}]}
+      assert TestMap.usage(program, @number) == usage(@pay)
+    end
+
+    test "names all constants with the same number" do
+      old = %{"name" => "OPEN", "holds" => %{"code" => %{"constant" => "1"}}}
+      attributes = %{"kind" => "enum", "fields" => [old]}
+      old = Element.new("unit", "app", "x.Old", name: "Old", attributes: attributes)
+
+      steps = [
+        {:find, :a},
+        {:hidden, [{:set, :a, code("NEW")}], [{:set, :a, code("OPEN", "x.Old")}]},
+        {:save, :a}
+      ]
+
+      {usage, _} = usage(steps, [more: fn _, _ -> {[old], []} end] ++ @number)
+      assert [%{"changes" => [%{"to" => to}]}] = usage["fields"]
+      assert to == %{"static" => "x.Old#OPEN", "same" => ["x.Status#NEW"]}
+    end
+
+    test "is only one if the code names two values" do
+      set = &[{:find, :a} | for(v <- &1, do: {:set, :a, v})]
+      names = &(usage(set.(&1) ++ [{:save, :a}], @number) |> elem(0) |> Map.get("fields"))
+      text = &%{"constant" => inspect(&1)}
+
+      assert names.([code("PAID")]) == nil
+      assert names.([code("PAID"), code("PAID")]) == nil
+      assert names.([text.("a")]) == nil
+      assert names.([%{"constant" => "1"}, %{"constant" => "2"}]) == nil
+      assert [_] = names.([code("NEW"), code("PAID")])
+      assert [%{"changes" => [%{"to" => to}]}] = names.([text.("a"), text.("b")])
+      assert to == text.("b")
+      # A name with defaults.
+      for unknown <- [%{"node" => 0}, :unknown],
+          do: assert(names.([text.("a"), text.("b"), unknown]) == nil)
+    end
+  end
+
+  test "a function that returns null or something that is not known may return either" do
+    maybe = [{:hidden, [{:return, :null}], [{:return, :unknown}]}]
+
+    on = fn yes, no ->
+      [{:find, :a}, {:call, :maybe, :a}, {:if_null, :maybe, yes, no}, {:save, :a}]
+    end
+
+    set = [{:set, :a, "PAID"}]
+
+    for steps <- [on.([:throw], set), on.(set, [:throw])] do
+      {usage, _} = TestMap.usage(%{main: steps, maybe: maybe})
+      assert [%{"changes" => [%{"to" => to}]}] = usage["fields"]
+      assert to == status("PAID")
+    end
+  end
+
+  test "a condition of which the map leaves out a part only makes possible, and says why" do
+    changes = fn how ->
+      check = {:check, how, :a, ["NEW"], [:throw], []}
+      {usage, _} = usage([{:find, :a}, check, {:set, :a, "PAID"}, {:save, :a}])
+      assert [%{"changes" => changes}] = usage["fields"]
+      for c <- changes, do: {c["from"], c["runs"], c["reason"]}
+    end
+
+    assert changes.(:whole) == [{%{"any" => true, "except" => [status("NEW")]}, nil, nil}]
+
+    # It is NEW where the method says so. That it is NEW does not tell that it says so.
+    for {how, reason} <- [partly: "condition", cut: "size"] do
+      assert [_ | _] = found = changes.(how)
+      assert Enum.all?(found, &match?({_, "possible", ^reason}, &1))
+    end
   end
 
   test "what cannot be followed names the values and why" do
@@ -1052,6 +1137,12 @@ defmodule SdmapLifecycleTest do
     assert [%{"changes" => [_ | _] = changes}] = usage["fields"]
     for change <- changes, do: assert(%{"runs" => "possible", "reason" => "size"} = change)
 
+    # Nor does it know whether it had found a record, which it tells its caller.
+    help = [{:find, :b} | calls] ++ [{:return, {:there, :b}}]
+    program = %{main: [{:find, :a}, {:call, :help, :a}, {:delete, :a}], help: help}
+    {usage, _} = TestMap.usage(program)
+    assert usage["accesses"] == [access(["delete"]), access(["read"])]
+
     # An exception before the first write leaves nothing of it.
     {usage, _} = usage(calls ++ [{:find, :a}, {:find, :c}] ++ saves)
     assert usage["accesses"] == [access(["create", "update"]), access(["read"])]
@@ -1159,7 +1250,7 @@ defmodule SdmapLifecycleTest do
 
       more = fn find, _ ->
         parts =
-          for i <- 1..40 do
+          for i <- 1..80 do
             unit = Element.new("unit", "app", "x.C#{i}", name: "C#{i}")
             table = Element.new("dataset", "app", "c#{i}", name: "c#{i}")
 
@@ -1170,11 +1261,11 @@ defmodule SdmapLifecycleTest do
         {Enum.flat_map(parts, &elem(&1, 0)), Enum.flat_map(parts, &elem(&1, 1))}
       end
 
-      sets = for i <- 1..40, do: {:set_any, :a, "NEW", "x.C#{i}"}
+      sets = for i <- 1..80, do: {:set_any, :a, "NEW", "x.C#{i}"}
       {elements, links} = TestMap.map(%{main: [{:loop, sets ++ [{:find, :a}]}]}, more: more)
       {elements, _} = TestMap.evaluate({elements, links})
       usages = for %{attributes: %{"usage" => usage}} <- elements, do: usage
-      assert Enum.count(usages, &match?(%{"fields" => [%{"more" => true}]}, &1)) == 8
+      assert Enum.count(usages, &match?(%{"fields" => [%{"more" => true}]}, &1)) == 16
       refute Enum.any?(usages, & &1["more"])
     end
   end

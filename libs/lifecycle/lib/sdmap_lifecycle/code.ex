@@ -12,13 +12,14 @@ defmodule SdmapLifecycle.Code do
   (`SdmapLifecycle.Plan`), and what `SdmapLifecycle.Loose` has found counts.
   """
 
-  alias SdmapLifecycle.{Loose, Model, Plan, Saving, State, Table, Value}
+  alias SdmapLifecycle.{Answer, Loose, Model, Plan, Saving, State, Table, Value}
   alias SdmapReach.Origins
 
   # The fields and records that a function may touch before it is too much.
   @max_fields 32
   @few_fields 8
   @none MapSet.new()
+  @null {:constant, "null"}
 
   @typep access :: {String.t(), [String.t()]}
   @typep place :: {String.t(), non_neg_integer() | nil}
@@ -223,7 +224,8 @@ defmodule SdmapLifecycle.Code do
   # what was before, it asks for something that the map does not tell.
   defp limited(state, rejected) do
     place = Enum.find_value(rejected, fn {before, at} -> State.meet?(before, state) && at end)
-    if place, do: %{state | limits: state.limits || {"condition", place}}, else: state
+    reason = if state.cut, do: "size", else: "condition"
+    if place, do: %{state | limits: state.limits || {reason, place}}, else: state
   end
 
   # With the code that runs in or round the function at some time, such as a
@@ -268,7 +270,8 @@ defmodule SdmapLifecycle.Code do
       end)
   end
 
-  # The one value that the function returns on each way, as the state has it.
+  # The one value that the function returns on each way, as the state has it, or which one
+  # it returns when.
   defp returned(returns, state, ctx) do
     case returns |> Enum.map(&elem(&1, 2)) |> Enum.uniq() do
       [{:field, object, field, tag} = value] when state != nil ->
@@ -278,9 +281,18 @@ defmodule SdmapLifecycle.Code do
         value
 
       _ ->
-        :unknown
+        entries =
+          for {_, state, value} <- returns,
+              reached = Answer.reached(state),
+              {value, asked} <- entries(value),
+              do: {value, asked ++ reached}
+
+        Answer.new(entries)
     end
   end
+
+  defp entries({:answer, entries}), do: entries
+  defp entries(value), do: [{value, []}]
 
   # ---- Steps ----
 
@@ -461,7 +473,11 @@ defmodule SdmapLifecycle.Code do
 
   defp step(%{"kind" => "return"} = node, i, state, walk, ctx) do
     state = if node["outcome"] == "error", do: failed(state, node, ctx), else: state
-    %{walk | returns: [{i, state, read(node["value"], state, walk, ctx)} | walk.returns]}
+
+    %{
+      walk
+      | returns: [{i, state, given_back(node, node["value"], state, walk, ctx)} | walk.returns]
+    }
   end
 
   defp step(node, i, state, walk, ctx) do
@@ -629,8 +645,8 @@ defmodule SdmapLifecycle.Code do
       {:field, object, field, _} when object != nil ->
         {state, now(state, object, field, ctx), walk}
 
-      _ ->
-        {state, :unknown, walk}
+      value ->
+        {state, value, walk}
     end
   end
 
@@ -640,7 +656,7 @@ defmodule SdmapLifecycle.Code do
         set = node["value"] |> read(state, walk, ctx) |> Value.stored(field, ctx.model)
         {set(state, object, field, set, i, place(node, ctx), ctx), :unknown, walk}
 
-      :unknown ->
+      _ ->
         {state, :unknown, walk}
     end
   end
@@ -654,7 +670,10 @@ defmodule SdmapLifecycle.Code do
 
     cond do
       kind == "create" -> {state, on, walk}
+      state == nil -> {nil, :unknown, walk}
       node["same_as"] -> {state, read(node["same_as"], state, walk, ctx), walk}
+      node["by_way"] -> {state, given_back(node, nil, state, walk, ctx), walk}
+      value == :unknown -> {state, Value.named(node, on, ctx.model), walk}
       true -> {state, value, walk}
     end
   end
@@ -662,6 +681,16 @@ defmodule SdmapLifecycle.Code do
   defp act(_node, _i, state, walk, _ctx), do: {state, :unknown, walk}
 
   defp given(node, walk, ctx), do: Value.arguments(node, walk.values, ctx.plan.class, ctx.model)
+
+  # What a `return` or a call gives, by what the code asked for, if the map tells that.
+  defp given_back(%{"by_way" => ways}, value, state, walk, ctx) do
+    case Answer.by_way(ways, &read(&1, state, walk, ctx), ctx.model) do
+      :unknown -> read(value, state, walk, ctx)
+      answer -> answer
+    end
+  end
+
+  defp given_back(_node, value, state, walk, ctx), do: read(value, state, walk, ctx)
 
   defp accesses(nil, value, _i, _node, walk, _ctx), do: {nil, value, walk}
 
@@ -722,21 +751,21 @@ defmodule SdmapLifecycle.Code do
 
   defp asked(state, test, walk, ctx) do
     value = Value.read(test["tests"], walk.values, ctx.plan.class, ctx.model)
-    how = if test["in"], do: :in, else: :not_in
-    test(state, value, {how, test["in"] || test["not_in"]}, ctx.model)
+    asked = Answer.asked(test, &Value.read(&1, walk.values, ctx.plan.class, ctx.model))
+    if asked, do: test(state, value, asked, ctx.model), else: state
   end
 
-  defp test(state, {:field, object, field, tag}, {how, constants}, model) when object != nil do
-    constants = Enum.map(constants, &canonical(&1, field, model))
+  defp test(state, {:field, object, field, tag}, test, model) when object != nil do
+    test = Value.asked(test, field, model)
 
     case State.field(state, object, field, model) do
-      {table, ^tag, place} ->
+      {table, ^tag, place} when test != nil ->
         # Several objects of a record may hold different values of these.
         if object in state.doubled and not Table.single?(table) do
           state
         else
           state
-          |> State.put_field(object, field, {Table.keep(table, {how, constants}), tag, place})
+          |> State.put_field(object, field, {Table.keep(table, test), tag, place})
           |> possible(object, field, model)
         end
 
@@ -745,33 +774,47 @@ defmodule SdmapLifecycle.Code do
     end
   end
 
-  defp test(state, {:param, i}, {how, constants}, model) do
-    table =
-      Table.keep(State.argument(state, i), {how, Enum.map(constants, &canonical(&1, nil, model))})
+  defp test(state, :cut, _test, _model), do: %{state | cut: true}
+  defp test(state, {:param, i}, test, _model), do: argument(state, i, test)
 
-    if Table.from?(table, :present), do: %{state | arguments: Map.put(state.arguments, i, table)}
+  defp test(state, {:answer, entries}, test, model) do
+    ways = Answer.ways(entries, test)
+
+    if [] in ways,
+      do: state,
+      else:
+        for(asked <- ways, now = all(asked, state, model), do: now) |> State.join(:answer, model)
   end
 
-  defp test(state, {kind, _} = constant, {how, constants}, model)
-       when kind in [:static, :constant] do
-    if constant in Enum.map(constants, &canonical(&1, nil, model)) == (how == :in), do: state
-  end
-
-  defp test(state, value, {how, constants}, model) do
-    null? = Enum.map(constants, &canonical(&1, nil, model)) == [{:constant, "null"}]
-
+  defp test(state, value, {how, constants} = test, model) do
     case value do
-      {:obj, _} when null? -> if how == :not_in, do: state
-      {:found, row, there} when null? -> State.there(state, row, there, how == :not_in, model)
-      _ -> state
+      {:obj, _} when constants == [@null] ->
+        if how == :not_in, do: state
+
+      {:obj, :this} ->
+        argument(state, :this, test)
+
+      {:found, row, there} when constants == [@null] ->
+        State.there(state, row, there, how == :not_in, model)
+
+      _ ->
+        if Answer.holds?(value, test) != false, do: state
     end
   end
 
-  defp canonical({_, _} = constant, nil, _model), do: constant
-  defp canonical({_, _} = constant, field, model), do: hd(Value.stored(constant, field, model))
+  defp argument(state, i, test) do
+    table = Table.keep(State.argument(state, i), test)
+    if Table.from?(table, :present), do: %{state | arguments: Map.put(state.arguments, i, table)}
+  end
 
-  defp canonical(value, field, model),
-    do: List.first(Value.constants([value], field, model)) || :unknown
+  defp all(asked, state, model) do
+    Enum.reduce_while(asked, state, fn {value, test}, state ->
+      case test(state, value, test, model) do
+        nil -> {:halt, nil}
+        state -> {:cont, state}
+      end
+    end)
+  end
 
   defp possible(state, {:row, _, _} = row, _field, model), do: State.agree(state, row, model)
 
@@ -1051,19 +1094,11 @@ defmodule SdmapLifecycle.Code do
   end
 
   defp arguments(state, after_, into, model) do
-    Enum.reduce_while(Enum.sort(after_.arguments), state, fn {i, table}, state ->
-      case test(state, into.given.(i), passes(table), model) do
-        nil -> {:halt, nil}
-        state -> {:cont, state}
-      end
-    end)
-  end
+    asked =
+      for {i, table} <- Enum.sort(after_.arguments),
+          do: {if(i == :this, do: into.on, else: into.given.(i)), Table.passes(table)}
 
-  # The values of a parameter from which the called function gets to its end.
-  defp passes(table) do
-    if Table.at(table, :else) == [],
-      do: {:in, for(c <- Table.constants(table), Table.at(table, c) != [], do: c)},
-      else: {:not_in, for(c <- Table.constants(table), Table.at(table, c) == [], do: c)}
+    all(asked, state, model)
   end
 
   defp filled(values, field, into, model) do
@@ -1254,13 +1289,20 @@ defmodule SdmapLifecycle.Code do
 
   defp value(%{value: {:param, i}}, _state, into, _model), do: into.given.(i)
 
+  defp value(%{value: {:answer, entries}} = result, state, into, model),
+    do: Answer.new(entries, &value(%{result | value: &1}, state, into, model))
+
   defp value(%{value: {:obj, object}}, _state, into, _model),
-    do: if(here = object(object, into), do: {:obj, here}, else: :unknown)
+    do: if(here = object(object, into), do: {:obj, here}, else: constant(object, into))
 
   defp value(%{value: {:found, row, there}} = result, state, into, _model) do
-    here = into.rows[row]
-    same? = State.data(result.state, row, nil) == there
-    {:found, here, if(same?, do: State.data(state, here, nil), else: :before)}
+    # A function with too much to tell apart no longer knows its records.
+    if here = into.rows[row] do
+      same? = State.data(result.state, row, nil) == there
+      {:found, here, if(same?, do: State.data(state, here, nil), else: :before)}
+    else
+      :unknown
+    end
   end
 
   defp value(%{value: {:field, object, field, tag}} = result, state, into, model) do
@@ -1272,4 +1314,8 @@ defmodule SdmapLifecycle.Code do
   end
 
   defp value(%{value: value}, _state, _into, _model), do: value
+
+  # A constant that the function runs on is no object with fields.
+  defp constant(:this, into), do: into.on
+  defp constant(_object, _into), do: :unknown
 end

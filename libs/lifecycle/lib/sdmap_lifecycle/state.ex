@@ -33,7 +33,8 @@ defmodule SdmapLifecycle.State do
   # any record of a dataset may have got, by column, `strayed` what any object
   # may have got, by field, with a tag and place as in `memory`. `wrote` has the calls
   # that wrote to each dataset, without those known to have given nothing. `forgotten`
-  # says that the values were too many, and all that the function may set is `strayed`.
+  # says that the values were too many, and all that the function may set is `strayed`. `cut`
+  # says that the map leaves out a part of a condition.
   defstruct memory: %{},
             data: %{},
             loaded: MapSet.new(),
@@ -51,7 +52,8 @@ defmodule SdmapLifecycle.State do
             unstored: %{},
             wrote: %{},
             failed: nil,
-            forgotten: false
+            forgotten: false,
+            cut: false
 
   @type t :: %__MODULE__{}
 
@@ -338,6 +340,12 @@ defmodule SdmapLifecycle.State do
   def join([one, other | rest], tag, model),
     do: join([both(one, other, {:either, tag}, model) | rest], tag, model)
 
+  defp both_strayed(one, other, tag) do
+    Map.merge(one.strayed, other.strayed, fn field, {_, tag1, _} = a, {_, tag2, _} = b ->
+      strayed(field, a, put_elem(b, 1, if(tag1 == tag2, do: tag1, else: tag)))
+    end)
+  end
+
   defp both(state, state, _tag, _model), do: state
 
   defp both(one, other, tag, model) do
@@ -367,17 +375,15 @@ defmodule SdmapLifecycle.State do
         ),
       accesses: either_access(with_later(one, other), with_later(other, one)),
       stirred: stirred_by(one.stirred, other.stirred),
-      strayed:
-        Map.merge(one.strayed, other.strayed, fn field, {_, tag1, _} = a, {_, tag2, _} = b ->
-          strayed(field, a, put_elem(b, 1, if(tag1 == tag2, do: tag1, else: tag)))
-        end),
+      strayed: both_strayed(one, other, tag),
       loose: Map.merge(one.loose, other.loose, fn _, a, b -> loose(a, b) end),
       limits: one.limits || other.limits,
       open: one.open || other.open,
       unstored: Map.merge(one.unstored, other.unstored),
       wrote: Map.merge(one.wrote, other.wrote, fn _, a, b -> MapSet.union(a, b) end),
       failed: one.failed || other.failed,
-      forgotten: one.forgotten and other.forgotten
+      forgotten: one.forgotten and other.forgotten,
+      cut: one.cut or other.cut
     }
   end
 
@@ -407,7 +413,7 @@ defmodule SdmapLifecycle.State do
   defp keys(one, other), do: Enum.uniq(Map.keys(one) ++ Map.keys(other))
 
   @doc "The values of a parameter from which the code gets here."
-  @spec argument(t(), non_neg_integer()) :: Table.t()
+  @spec argument(t(), non_neg_integer() | :this) :: Table.t()
   def argument(state, index), do: Map.get(state.arguments, index, Table.field())
 
   # What only one of the ways saves may be saved or not.
