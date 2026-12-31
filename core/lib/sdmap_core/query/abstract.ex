@@ -539,7 +539,7 @@ defmodule SdmapCore.Query.Abstract do
 
   defp may(%Link{attributes: %{"handed" => true}}), do: ["if what gets the object calls it"]
 
-  defp may(%Link{attributes: %{"persists" => _}}), do: ["if it is stored"]
+  defp may(%Link{attributes: %{"persists" => "possible"}}), do: ["if it is stored"]
 
   # Whatever keeps the end of a transaction from writing a change.
   defp may(%Link{attributes: %{"deferred" => _}}), do: ["if it is stored"]

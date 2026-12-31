@@ -670,7 +670,7 @@ defmodule SdmapLifecycleTest do
              })
     end
 
-    test "may undo it where a handler calls something, such as a rollback" do
+    test "may undo it where a handler calls something that may, such as a rollback" do
       tried = fn object, handler ->
         [{:try, [{:save, object}, {:hidden, [:throw], []}], handler}]
       end
@@ -685,9 +685,84 @@ defmodule SdmapLifecycleTest do
         {usage, _} = TestMap.usage(program.([:throw]))
         assert [%{"stays" => _} = write] = usage["accesses"] -- [access(["read"])]
         refute write["runs"]
-        {usage, _} = TestMap.usage(program.([{:call, :undo, :none}, :throw]))
+
+        # What the map has the code of tells whether it may; a log does not.
+        for call <- [{:call, :log, :none}, :outside, {:call, :deeper, :none}] do
+          more = %{log: [:outside], undo: [:undo], deeper: [{:call, :undo, :none}]}
+          {usage, _} = TestMap.usage(Map.merge(program.([call, :throw]), more))
+          undone? = match?({:call, :deeper, _}, call)
+          assert Enum.any?(usage["accesses"], & &1["stays"]) != undone?
+        end
+
+        {usage, _} = TestMap.usage(program.([:undo, :throw]))
         assert usage["accesses"] == [access(["read"]), access(["update"])]
       end
+    end
+
+    test "tells what comes after a delete, also where an exception follows" do
+      kinds = fn help ->
+        {usage, _} = TestMap.usage(%{main: [{:find, :a}, {:call, :help, :a}], help: help})
+        for %{"operations" => [_ | _] = kinds} <- usage["accesses"], do: kinds
+      end
+
+      save = [{:save, :given}, :throw]
+      # The save creates what the delete before it took away, or updates what is still there.
+      assert ["create", "update"] in kinds.([{:hidden, [:delete_id | save], []}])
+      assert ["create", "update"] in kinds.([{:try, [{:delete, :given}], [{:hidden, save, []}]}])
+    end
+
+    test "undoes it in a transaction that the code began and did not commit yet" do
+      main = Element.new("function", "app", "x.App#main()", name: "main").id
+
+      # The calls of `main`, as the analyzer marks them.
+      open =
+        &Enum.map(&1, fn
+          %{type: "calls", from: ^main} = l -> put_in(l.attributes["persists"], "unless_error")
+          other -> other
+        end)
+
+      stays? = fn program, opts ->
+        {usage, _} = TestMap.usage(program, opts)
+        assert [%{"operations" => ["update"]} = write] = usage["accesses"] -- [access(["read"])]
+        refute write["runs"]
+        is_map_key(write, "stays")
+      end
+
+      throws = {:hidden, [:throw], []}
+
+      for program <- [
+            %{main: [{:find, :a}, {:save, :a}, throws]},
+            %{main: [{:find, :a}, {:save, :a}, {:hidden, [:fail], []}]},
+            %{main: [{:find, :a}, {:call, :store, :a}, throws], store: [{:save, :given}]},
+            %{main: [{:find, :a}, {:call, :store, :a}], store: [{:save, :given}, throws]}
+          ] do
+        assert stays?.(program, [])
+        refute stays?.(program, order: open)
+      end
+    end
+
+    test "leaves it only if the exception that a handler gets came after it" do
+      stays? = fn tried, more ->
+        handler = [{:hidden, [:throw], []}]
+        {usage, _} = TestMap.usage(Map.put(more, :main, [{:find, :a} | [{:try, tried, handler}]]))
+        Enum.any?(usage["accesses"], & &1["stays"])
+      end
+
+      store = %{store: [{:save, :given}]}
+      call = {:call, :store, :a}
+      refute stays?.([{:save, :a}], %{})
+      refute stays?.([call], store)
+      assert stays?.([{:save, :a}, :outside], %{})
+      assert stays?.([call, :outside], store)
+      assert stays?.([call], %{store: [{:save, :given}, {:hidden, [:throw], []}]})
+
+      # What the code wrote before counts anyway.
+      {usage, _} =
+        TestMap.usage(%{
+          main: [{:find, :a}, {:save, :a}, {:try, [{:save, :a}], [{:hidden, [:throw], []}]}]
+        })
+
+      assert Enum.any?(usage["accesses"], & &1["stays"])
     end
 
     test "may undo it in the transaction of a sender that waits for the listener" do

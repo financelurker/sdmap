@@ -695,6 +695,11 @@ defmodule SdmapCli.Growth.Apps do
                Db.update(c, paid ? "update t#{i} set a = 1" : "delete from t#{other(i)}");
                Db.run(c.prepareStatement("update t#{i} set b = 1"));
              }
+             void move(Connection c, boolean paid) throws SQLException {
+               c.setAutoCommit(false);
+               try { add(c); #{Enum.map_join(1..5, " ", fn _ -> "if (paid) add(c);" end)} c.commit(); }
+               catch (SQLException e) { c.rollback(); throw e; }
+             }
            }
            """}
         end

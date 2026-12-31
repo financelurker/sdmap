@@ -632,6 +632,7 @@
         "same_as": {"$ref": "#/$defs/flow_value"},
         "throws_if": {"$ref": "#/$defs/flow_test"},
         "outcome": {"const": "error"},
+        "undoes": {"const": "possible"},
         "objects": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/flow_value"}},
         "receives": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_value"}},
         "arguments": {
@@ -1079,7 +1080,7 @@
         },
         {
           "if": {"properties": {"type": {"enum": ["calls", "writes"]}}},
-          "then": {"properties": {"attributes": {"properties": {"persists": {"const": "possible"}}}}}
+          "then": {"properties": {"attributes": {"properties": {"persists": {"enum": ["possible", "unless_error"]}}}}}
         },
         {
           "if": {"properties": {"type": {"const": "requests"}}},

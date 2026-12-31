@@ -37,7 +37,7 @@ defmodule SdmapJavaIo.Jdbc do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJavaArchive.{Addresses, ClassFile, Others}
-  alias SdmapJavaFlow.{CallPlaces, Reaching, Texts}
+  alias SdmapJavaFlow.{CallPlaces, Reaching, Texts, Undoing}
   alias SdmapJavaIo.Analyzer
   alias SdmapSdk.{Analyzer.Contribution, Link}
   alias SdmapSpringConfig.Values
@@ -272,7 +272,7 @@ defmodule SdmapJavaIo.Jdbc do
       |> Enum.sort()
       |> Enum.map(fn {{type, from, to}, [{method, _at} | _] = found} ->
         places = Enum.map(found, &elem(&1, 1))
-        Link.new(type, from, to, Texts.put_places(%{}, places, method))
+        undone(Link.new(type, from, to, Texts.put_places(%{}, places, method)), method)
       end)
 
     ambiguous =
@@ -286,6 +286,15 @@ defmodule SdmapJavaIo.Jdbc do
 
     %{elements: Map.values(new), links: links, diagnostics: Tables.unresolved(open) ++ ambiguous}
   end
+
+  # A write with whether the code rolls it back.
+  defp undone(%{type: "writes"} = link, %{attributes: %{"control_flow" => flow}}) do
+    steps = Undoing.steps(flow)
+    places = if steps == %{}, do: %{}, else: Undoing.places(flow, steps)
+    Undoing.put(link, Undoing.persists(places, link.attributes["nodes"]))
+  end
+
+  defp undone(link, _method), do: link
 
   defp ids({:new, address}, at, new, _matching), do: [{new[address].id, at}]
   defp ids({:several, _address}, _at, _new, _matching), do: []

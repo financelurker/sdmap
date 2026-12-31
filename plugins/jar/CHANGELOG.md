@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `@Autowired Runnable cleanUp` to the lambda that the `@Bean` method returns. So do beans
   in constructors, setters, maps and other beans, and those that `getBean("name", …)` gives.
   Fields and methods name what arrives as `injected`.
+- The `control_flow` marks calls that may undo what the code wrote before (`undoes`): those
+  that roll back a transaction, and those of libraries of which nothing is known.
 - The `control_flow` marks where code answers a request with an error: `sendError` and
   `setStatus` of a servlet, and a returned `ResponseEntity` or JAX-RS `Response`.
 - An application and the JARs that only it bundles are analyzed as one, so that nothing

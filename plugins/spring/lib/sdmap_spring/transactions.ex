@@ -32,25 +32,28 @@ defmodule SdmapSpring.Transactions do
 
   The method that calls `setRollbackOnly`, and each that leads to it in the same
   transaction, may do so.
+
+  In a transaction that a method begins or rolls back itself, each place counts for itself
+  (`SdmapJavaFlow.Undoing`). Where only an exception undoes a write, it has `persists: unless_error`:
+
+      begin(); orders.save(o); if (bad(o)) throw new Bad(); commit();
   """
 
-  alias SdmapJavaFlow.Classes
+  alias SdmapJavaFlow.{Classes, Undoing}
   alias SdmapReach.{CalleesFirst, Origins}
-  alias SdmapSdk.{Aspect, ControlFlow, Element, Link}
+  alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapSdk.Aspect.Index
   alias SdmapSpring.Java
 
-  @begins ~r/^(jakarta|javax)\.persistence\.EntityTransaction#begin|TransactionManager#getTransaction\(/
   @templates ~r/^org\.springframework\.transaction\.support\.Transaction(Template|Operations)#/
   @read_only ~r/^org\.springframework\.transaction\.support\.\w+#setReadOnly\(/
-  @undoes ~r/^(org\.springframework\.transaction\.(support\.)?\w*Transaction(Status|Execution)|(jakarta|javax)\.(persistence\.EntityTransaction|transaction\.(UserTransaction|TransactionManager|Transaction)))#setRollbackOnly\(/
 
   # The states in which a write may be lost.
   @lossy [:reads, :undone]
   # The propagations that leave the transaction of the caller.
   @apart ~w(requires_new not_supported never)
 
-  @enforce_keys [:settings, :calls, :states, :callers, :writing, :undone]
+  @enforce_keys [:settings, :calls, :states, :callers, :writing, :undone, :own]
   defstruct @enforce_keys
 
   @typedoc """
@@ -59,6 +62,9 @@ defmodule SdmapSpring.Transactions do
   transaction, `callers` has by each method and call what leads to it, and
   `writing` the methods and the calls that lead to a transaction that writes.
   `undone` are the methods that may mark the transaction they run in to be rolled back.
+  Of the methods with a transaction of their own, `own` has where it is open, and by
+  called method the states that this runs in, `:outer` for that of the caller, and whether
+  an exception may undo what it writes.
   """
   @type t :: %__MODULE__{
           settings: settings(),
@@ -66,7 +72,10 @@ defmodule SdmapSpring.Transactions do
           states: %{(String.t() | call()) => [state()]},
           callers: %{(String.t() | call()) => [String.t() | call()]},
           writing: MapSet.t(String.t() | call()),
-          undone: %{String.t() => true}
+          undone: %{String.t() => true},
+          own: %{
+            String.t() => {Undoing.places(), %{String.t() => {[state() | :outer], boolean()}}}
+          }
         }
 
   @type settings :: %{String.t() => [map()]}
@@ -121,16 +130,19 @@ defmodule SdmapSpring.Transactions do
     run = for {_, called} <- calls, {_, call} <- called, uniq: true, do: call
     called = for {run, _how} <- run, id <- run, into: MapSet.new(), do: id
 
-    undone = undone(in_code, calls, settings)
+    undone = undone(in_code, :marks, calls, settings)
+    rolled = undone(in_code, :undoes, calls, settings)
+    own = own(methods, calls, in_code, {undone, rolled})
+    ways = {calls, undone, own}
 
     start =
       for {id, _method} <- methods,
           outside = if(id in requested, do: :request, else: :none),
-          state <- alone(settings[id], id in called, in_code[{:begins, id}], outside),
+          state <- alone(settings[id], id in called, begins?(in_code, id), outside),
           do: {id, undo(state, is_map_key(undone, id))}
 
-    states = spread(Enum.sort(start), {calls, undone}, settings, %{})
-    {callers, writing} = requests(states, {calls, undone}, settings)
+    states = spread(Enum.sort(start), ways, settings, %{})
+    {callers, writing} = requests(states, ways, settings)
 
     %__MODULE__{
       settings: settings,
@@ -138,8 +150,65 @@ defmodule SdmapSpring.Transactions do
       states: states,
       callers: callers,
       writing: writing,
-      undone: undone
+      undone: undone,
+      own: own
     }
+  end
+
+  # What the methods do that begin a transaction, or that lead to code which rolls one
+  # back that others began.
+  defp own(methods, calls, in_code, {undone, rolled}) do
+    begun = for {id, _} <- in_code, begins?(in_code, id), do: id
+
+    for id <- Enum.uniq(begun ++ Map.keys(rolled)), method = methods[id], into: %{} do
+      %{"nodes" => nodes} = flow = method.attributes["control_flow"]
+      nodes = Enum.with_index(nodes)
+      at = Enum.group_by(nodes, &elem(&1, 0)["method"], &elem(&1, 1))
+      called = for {to, {run, _}} <- calls[id] || %{}, do: {to, at[methods[to].key] || [], run}
+
+      steps =
+        for {_to, nodes, run} <- called,
+            step = step(run, methods, undone, rolled),
+            i <- nodes,
+            into: %{},
+            do: {i, step}
+
+      places = Undoing.places(flow, Map.merge(steps, in_code[id] || %{}))
+
+      {id, {places, for({to, nodes, _} <- called, into: %{}, do: {to, at(nodes, places, steps)})}}
+    end
+  end
+
+  # The states in which code runs that is called at these nodes, and whether an exception, also
+  # one of its own, may undo what it writes.
+  defp at(nodes, places, steps) do
+    undone? = &(places[&1] == :unless_error or (is_map_key(places, &1) and is_map_key(steps, &1)))
+    {nodes |> Enum.map(&state(places[&1])) |> Enum.uniq(), Enum.any?(nodes, undone?)}
+  end
+
+  # What the methods that a call may run do with the transaction round it.
+  defp step(run, methods, undone, rolled) do
+    cond do
+      Enum.any?(run, &is_map_key(rolled, &1)) -> :undoes
+      Enum.any?(run, &is_map_key(undone, &1)) -> :marks
+      Enum.any?(run, &is_map_key(methods[&1].attributes, "control_flow")) -> :throws
+      true -> nil
+    end
+  end
+
+  defp state(nil), do: :outer
+  defp state(:undone), do: :undone
+  defp state(_open), do: :writes
+
+  # The states in which a method calls another one, by those that it runs in.
+  defp calling(own, from, to, states) do
+    case own do
+      %{^from => {_places, %{^to => {[_ | _] = found, _}}}} ->
+        Enum.flat_map(found, &if(&1 == :outer, do: states, else: [&1]))
+
+      _ ->
+        states
+    end
   end
 
   defp requests(states, calls, settings) do
@@ -186,7 +255,7 @@ defmodule SdmapSpring.Transactions do
   write to relational tables (`SdmapReach.losable?/2`, among `elements`), where
   they get `persists: possible`: the first if the method only runs in
   transactions that only read or may be rolled back, the others if a method that
-  they may run may do so there.
+  they may run may do so there. Those that only an exception undoes get `unless_error`.
   """
   @spec unstored(t(), [Link.t()], [Link.t()], [Element.t()]) :: {[Link.t()], [Link.t()]}
   def unstored(transactions, writes, links, elements) do
@@ -194,10 +263,19 @@ defmodule SdmapSpring.Transactions do
     losable? = &SdmapReach.losable?(&1, datasets[&1.to])
     writing = for link <- writes, losable?.(link), into: MapSet.new(), do: link.from
 
+    written =
+      for link <- writes,
+          do: if(losable?.(link), do: Undoing.put(link, written(transactions, link)), else: link)
+
+    {written, calls(transactions, writing, links)}
+  end
+
+  defp calls(transactions, writing, links) do
     reading =
       for {from, called} <- transactions.calls,
           states = transactions.states[from],
-          {_to, call} <- called,
+          {to, call} <- called,
+          states = calling(transactions.own, from, to, states || []),
           uniq: true,
           do: {call, states}
 
@@ -207,15 +285,30 @@ defmodule SdmapSpring.Transactions do
           into: MapSet.new(),
           do: one
 
-    calls =
+    marked =
       for %{type: "calls", from: from, to: to} = link <- links,
           call = transactions.calls |> Map.get(from, %{}) |> Map.get(to),
-          {call, Map.get(transactions.states, from)} in reading,
-          do: possible(link)
+          states = Map.get(transactions.states, from, []),
+          persists = called(transactions.own, {from, to}, {call, states}, reading),
+          do: Undoing.put(link, persists)
 
-    lost? = &(losable?.(&1) and Map.get(transactions.states, &1.from, [:none]) -- @lossy == [])
-    calls = Enum.sort_by(calls, &Link.sort_key/1)
-    {Enum.map(writes, &if(lost?.(&1), do: possible(&1), else: &1)), calls}
+    Enum.sort_by(marked, &Link.sort_key/1)
+  end
+
+  defp called(own, {from, to}, {call, states}, reading) do
+    cond do
+      {call, calling(own, from, to, states)} in reading -> "possible"
+      match?(%{^from => {_, %{^to => {_, true}}}}, own) -> "unless_error"
+      true -> nil
+    end
+  end
+
+  defp written(%{states: states, own: own}, %{from: from} = link) do
+    {places, _} = Map.get(own, from, {%{}, %{}})
+
+    if Map.get(states, from, [:none]) -- @lossy == [],
+      do: "possible",
+      else: Undoing.persists(places, link.attributes["nodes"])
   end
 
   # Whether a method called so from one of some states may lose what it writes.
@@ -230,14 +323,16 @@ defmodule SdmapSpring.Transactions do
   defp undo(:writes, true), do: :undone
   defp undo(state, _undone?), do: state
 
-  # The methods that may mark the transaction which they run in: those that do it
-  # themselves, and those that call one which has none of its own.
-  defp undone(in_code, calls, settings) do
-    marks = for {{:undoes, id}, _} <- in_code, do: id
+  # The methods that may mark, or roll back, the transaction which they run in: those that
+  # do it themselves, and those that call one which has none of its own.
+  defp undone(in_code, step, calls, settings) do
+    marks =
+      for {id, steps} <- in_code, step in Map.values(steps), not begins?(in_code, id), do: id
 
     callers =
       for {from, called} <- calls,
           marks != [],
+          not begins?(in_code, from),
           {_, {run, how}} <- called,
           to <- run,
           how != :proxy or not Enum.any?(settings[to] || [], &(&1["propagation"] in @apart)),
@@ -247,7 +342,7 @@ defmodule SdmapSpring.Transactions do
     Origins.leading(marks, callers)
   end
 
-  defp possible(link), do: %{link | attributes: Map.put(link.attributes, "persists", "possible")}
+  defp begins?(in_code, id), do: :begins in Map.values(Map.get(in_code, id, %{}))
 
   # The state of a method that something outside of the map calls. One that is
   # transactional may always be called from there.
@@ -262,19 +357,17 @@ defmodule SdmapSpring.Transactions do
     end
   end
 
-  @typedoc "The methods, by id, whose code begins a transaction or rolls back the one it runs in."
-  @type in_code :: %{{:begins | :undoes, String.t()} => true}
+  @typedoc "What methods do with a transaction themselves, by their ids and nodes."
+  @type in_code :: %{String.t() => %{non_neg_integer() => Undoing.step()}}
 
-  @doc "Which of the elements of a map do so: found once, not for each artifact."
+  @doc "What the elements of a map do so: found once, not for each artifact."
   @spec in_code([Element.t()]) :: in_code()
   def in_code(elements) do
     for %{id: id, attributes: %{"control_flow" => flow}} <- elements,
-        {what, which} <- [begins: @begins, undoes: @undoes],
-        calls? = &(is_binary(&1["method"]) and &1["method"] =~ which),
-        # Which nodes run is asked only of the few flows with such a call.
-        Enum.any?(flow["nodes"] || [], calls?) and Enum.any?(ControlFlow.nodes(flow), calls?),
+        steps = Undoing.steps(flow),
+        steps != %{},
         into: %{},
-        do: {{what, id}, true}
+        do: {id, steps}
   end
 
   # What a call of a transactional method makes of the caller's state.
@@ -303,14 +396,17 @@ defmodule SdmapSpring.Transactions do
     end
   end
 
-  defp next({run, how}, state, {_calls, undone}, settings) do
+  defp next({run, how}, state, {_calls, undone, _own}, settings) do
     for to <- run,
         state <- handed(how, settings[to], state),
         do: {to, undo(state, is_map_key(undone, to))}
   end
 
-  defp next(id, state, {calls, _undone}, _settings),
-    do: for({_to, call} <- Map.get(calls, id, %{}), do: {call, state})
+  defp next(id, state, {calls, _undone, own}, _settings) do
+    for {to, call} <- Map.get(calls, id, %{}),
+        state <- calling(own, id, to, [state]),
+        do: {call, state}
+  end
 
   defp handed({:template, states}, _settings, _state), do: states
 

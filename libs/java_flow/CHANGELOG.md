@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapJavaFlow.Queues` and `Texts` follow queues, sinks and texts into the fields and
   parameters that they are injected into.
 - `SdmapJavaFlow.Classes.super_classes/2`.
+- `SdmapJavaFlow.Undoing` finds where a method runs in a transaction that its code begins
+  or rolls back itself, and whether what it writes there may be lost.
 - With `SdmapJavaFlow.Texts.shared/2`, processes that follow texts at the same time read
   the code of each class only once between them.
 - `SdmapJavaFlow.Answers` marks where code answers a request with an error, by what

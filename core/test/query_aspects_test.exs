@@ -541,6 +541,8 @@ defmodule SdmapCore.QueryAspectsTest do
     assert ask.(%{}) == [:always]
     assert ask.(%{"runs" => "possible"}) == [["if intercepting or called code lets it run"]]
     assert ask.(%{"persists" => "possible"}) == [["if it is stored"]]
+    # An exception may undo it, but where the code goes on, it is stored.
+    assert ask.(%{"persists" => "unless_error"}) == [:always]
   end
 
   ## Round Service.place runs `outer`, which writes o1, has `helper` write

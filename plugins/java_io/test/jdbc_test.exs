@@ -57,6 +57,43 @@ defmodule SdmapJavaIo.JdbcTest do
     assert tables(context, "prepareOnly") == []
   end
 
+  test "what the code rolls back, or an exception before it commits, may not be stored",
+       context do
+    # What `add` does with its connection before (at 4) and after (at 6) it writes. It closes
+    # the connection and throws again what is thrown on the way.
+    persists = fn steps ->
+      elements =
+        for %{key: key} = e <- context.input.elements do
+          if key =~ "OrderLedger#add(" and is_map_key(e.attributes, "control_flow"),
+            do: update_in(e.attributes["control_flow"]["nodes"], &on_connection(&1, steps)),
+            else: e
+        end
+
+      {:ok, c} = Jdbc.analyze(%{context.input | elements: elements})
+      [{"writes", "ledger", attributes}] = uses(%{context | c: c}, "add")
+      attributes["persists"]
+    end
+
+    assert persists.(%{}) == nil
+    assert persists.(%{6 => "rollback()V"}) == "possible"
+    assert persists.(%{4 => "setAutoCommit(Z)V", 6 => "commit()V"}) == "unless_error"
+    assert persists.(%{4 => "setAutoCommit(Z)V", 6 => "rollback()V"}) == "possible"
+    # The connection commits each statement itself until `setAutoCommit`.
+    assert persists.(%{6 => "setAutoCommit(Z)V"}) == nil
+  end
+
+  defp on_connection(nodes, steps) do
+    for {node, i} <- Enum.with_index(nodes) do
+      case steps do
+        %{^i => method} ->
+          Map.merge(node, %{"method" => "java.sql.Connection##{method}", "arguments" => ["0"]})
+
+        _ ->
+          node
+      end
+    end
+  end
+
   test "a statement that other code gets may be executed there", context do
     assert [{"writes", "outbox", %{"runs" => "possible", "nodes" => [node]}}] =
              uses(context, "handOver")

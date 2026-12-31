@@ -432,6 +432,14 @@ A status that the code does not show, such as one from a variable with different
 values, has no mark. SDMap sets it for servlets, Spring's `ResponseEntity` and the
 `Response` of JAX-RS.
 
+##### Calls that may undo what was written
+
+`undoes: "possible"` on a `call` says that it may undo what the code wrote before: it rolls a
+transaction back (`connection.rollback()`, `status.setRollbackOnly()`), or it is one of a
+library of which nothing is known. A call that only logs, works on values in memory or
+reads a property has no mark. For a call of code that the map has, the marks in that code
+count, not one on the call. SDMap sets it for Java.
+
 ##### Calls that aspects end otherwise
 
 Code that `intercepts` a function can change how a call of it ends: advice
@@ -1709,7 +1717,8 @@ object. Without the attribute, the map does not tell when the framework writes.
 A `writes` link to a relational table (`sql`) has `persists: possible` if the
 method makes the write in a transaction that only reads, or that the code may roll
 back without an exception (`setRollbackOnly()`): the write runs, but it may not be
-stored. On a `calls` link it says the same of the links of the called
+stored. The same holds where the code begins the transaction itself and may
+roll it back before the method returns. On a `calls` link it says the same of the links of the called
 method itself to such tables, for this call only. It holds neither for other
 data that the method writes, such as a file, nor for what it calls in turn, nor
 behind a contract. The `spring` analyzer sets it:
@@ -1723,6 +1732,20 @@ public void pay(Long id) { … orders.save(o); }
 {"type": "calls", "from": "<pay(Long)>", "to": "<Orders.save(Object)>",
  "attributes": {"order": 2, "persists": "possible"}}
 ```
+
+`persists: unless_error` says that the write is stored if the method returns, but an
+exception or an error answer that comes before the code commits undoes it. The method
+begins the transaction itself:
+
+```java
+TransactionStatus s = manager.getTransaction(null);
+orders.save(o);
+if (bad(o)) throw new Bad();   // undoes the write
+manager.commit(s);
+```
+
+On a `calls` link it says so of all that the called code writes to such tables. Where an
+aspect runs the transaction, its `intercepts` link says it instead.
 
 A `requests` link has `synchronous: false` if the method goes on before
 the answer is there, at every call the link stands for: with an asynchronous
@@ -2683,8 +2706,10 @@ An access with `stays` is a write of an entry that may end with an exception or
 answer with an error, at the `function` and `line` that `stays` names, and what it
 wrote stays then, for all that the map tells. An error answer undoes nothing, also in
 a transaction. An exception only counts where it leaves no function round
-which a transaction (an aspect with the concern `transaction`) runs, and none
-that catches exceptions and calls something, such as a rollback, before it
+which a transaction (an aspect with the concern `transaction`) runs, none that wrote in
+a transaction of its own which it did not commit yet (`persists: unless_error`), and none
+that catches exceptions and calls something that may undo what was written (`undoes`, see
+[Calls that may undo what was written](#calls-that-may-undo-what-was-written)), before it
 throws on. In code whose exceptions are caught, the map does not tell which comes
 first, so what it writes has no `stays`. A listener
 that runs before its sender goes on (`synchronous: true`) has no `stays`, as the

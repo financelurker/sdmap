@@ -131,8 +131,8 @@ defmodule SdmapJar.Analyzer do
     Descriptor
   }
 
-  alias SdmapJavaArchive.{Endings, Exceptions, Fields, Hierarchy, Implied, Objects, Passed}
-  alias SdmapJavaArchive.{Properties, Reflection, Switches, Weaving, Zip}
+  alias SdmapJavaArchive.{Endings, Exceptions, Fields, Hierarchy, Implied, Objects, Outside}
+  alias SdmapJavaArchive.{Passed, Properties, Reflection, Switches, Transactions, Weaving, Zip}
   alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Link, Options, Parallel}
   alias SdmapSpec.Contract
 
@@ -1157,7 +1157,7 @@ defmodule SdmapJar.Analyzer do
   # the lambdas that never run, that they only keep, and that may not run
   # (see SdmapJar.Lambdas).
   defp own_methods(classes, code, context, chains, workers) do
-    known = {code, context, chains}
+    known = {code, context, chains, undoing(classes, code)}
 
     own = fn class, known -> for m <- class.methods, do: own_method(class, m, known) end
 
@@ -1170,7 +1170,8 @@ defmodule SdmapJar.Analyzer do
     end)
   end
 
-  defp own_method(class, method, {code, {class_elements, kept, concurrent, injected}, chains}) do
+  defp own_method(class, method, {code, context, chains, undoing}) do
+    {class_elements, kept, concurrent, injected} = context
     {resolved, method_calls, hierarchy, lambdas} = code
     own = {class.name, method.name, method.descriptor}
     calls = for {{target, _dispatch?}, _rank} <- method_calls[own], do: target
@@ -1185,10 +1186,53 @@ defmodule SdmapJar.Analyzer do
       |> without_helpers()
       |> Handed.flow(own, Enum.map(calls, &method_key/1), hierarchy, kept)
 
-    method = %{method | control_flow: Concurrent.mark(flow, concurrent)}
+    flow = flow |> Concurrent.mark(concurrent) |> marked(undoing)
+    method = %{method | control_flow: flow}
     element = method_element(class, method, {class_elements, injected}, chains)
     {own, element, Enum.reject(new, &(elem(&1, 0) in calls)), ranks}
   end
+
+  # The methods whose calls may undo what the code wrote before, each asked once. Of those
+  # of the map, only the ones that a class inherits from a library can.
+  defp undoing(classes, {_resolved, method_calls, hierarchy, _lambdas}) do
+    called =
+      for {_from, calls} <- method_calls, {{target, _dispatch?}, _rank} <- calls, do: target
+
+    own = Map.new(Map.keys(method_calls) ++ called, &{method_key(&1), &1})
+
+    inherited =
+      for {key, {_, name, descriptor} = target} <- own,
+          types = Hierarchy.inherited(hierarchy, target),
+          Enum.any?(types, &undoes?(method_key({&1, name, descriptor}))),
+          into: MapSet.new(),
+          do: key
+
+    named =
+      for %{methods: methods} <- classes,
+          %{control_flow: %{"nodes" => nodes}} <- methods,
+          %{"kind" => "call", "method" => key} <- nodes,
+          not is_map_key(own, key),
+          uniq: true,
+          do: key
+
+    for key <- named, undoes?(key), into: inherited, do: key
+  end
+
+  defp undoes?(key),
+    do: Transactions.step(%{"method" => key}) in [:undoes, :marks] or Outside.unknown?(key)
+
+  defp marked(%{"nodes" => nodes} = flow, undoing) do
+    nodes =
+      for node <- nodes do
+        if node["kind"] == "call" and node["lambda"] != true and node["method"] in undoing,
+          do: Map.put(node, "undoes", "possible"),
+          else: node
+      end
+
+    %{flow | "nodes" => nodes}
+  end
+
+  defp marked(flow, _undoing), do: flow
 
   # The calls of a method with those it gains (see SdmapJar.Handed), each
   # before the call of its own that follows it in the code, with the

@@ -110,7 +110,7 @@ defmodule SdmapLifecycle.Code do
       parts: parts(plan, known, loose, model)
     }
 
-    ctx = Map.put(ctx, :empty, empty(ctx))
+    ctx = Map.merge(ctx, %{empty: empty(ctx), undone: undone(plan, accesses, loose, model)})
 
     walk = %{
       into: %{0 => [%State{}]},
@@ -196,10 +196,26 @@ defmodule SdmapLifecycle.Code do
   defp left(kept, _ctx) when kept == %{}, do: kept
 
   defp left(kept, ctx) do
-    if ctx.plan.undoes? or Plan.undone?(ctx.plan.id, ctx.model),
-      do:
-        Map.new(kept, fn {access, {place, _stays?, saved}} -> {access, {place, false, saved}} end),
-      else: kept
+    all? = ctx.plan.undoes? or Plan.undone?(ctx.plan.id, ctx.model)
+
+    Map.new(kept, fn {{of, _kinds} = access, {place, stays?, saved}} ->
+      {access, {place, stays? and not (all? or is_map_key(ctx.undone, dataset(of))), saved}}
+    end)
+  end
+
+  defp dataset({_object, dataset}), do: dataset
+  defp dataset(dataset), do: dataset
+
+  # The datasets of which an exception undoes what the function writes, by itself or by calls.
+  defp undone(plan, accesses, loose, model) do
+    called =
+      for step <- plan.undone,
+          {dataset, _} <- Map.get(loose, step, %Loose{}).accesses,
+          is_map_key(model.losable, dataset),
+          do: dataset
+
+    own = for a <- accesses, a.undone?, do: a.dataset
+    Map.new(own ++ called, &{&1, true})
   end
 
   # Where the function may as well throw as return, for all that is known of
@@ -313,7 +329,30 @@ defmodule SdmapLifecycle.Code do
       ways = Map.get(ctx.plan.ways, i, [])
       walk = if ways == [], do: keep(walk, now, nil), else: walk
       walk = if loose.rejects?, do: thrown(walk, block, loose, state, now, ctx), else: walk
-      onward(walk, ways, now)
+      {caught, ways} = Enum.split_with(ways, &is_map_key(ctx.plan.handlers, &1["to"]))
+      walk |> onward(ways, now) |> onward(caught, caught(now, state, inside, ctx))
+    end
+  end
+
+  # What a handler finds: only what another step came after was surely written before.
+  defp caught(now, before, inside, ctx) do
+    earlier = for {{dataset, kinds}, _} <- before.accesses, kinds != ["read"], do: dataset
+    later = for {_, dataset} <- Map.keys(before.later), do: dataset
+    kept = MapSet.new(earlier ++ later ++ Enum.flat_map(inside, &kept_at(&1, ctx)))
+
+    for j <- inside, dataset <- written(j, ctx), dataset not in kept, reduce: now do
+      now -> put_in(now.wrote[dataset], @none)
+    end
+  end
+
+  # What a node of a block wrote where an exception may come after: at another one, or in what it calls.
+  defp kept_at(j, ctx) do
+    with false <- is_map_key(ctx.plan.followed, j),
+         {:one, callee} <- ctx.plan.calls[j],
+         %{kept: kept} <- ctx.known[callee] do
+      for {{of, _kinds}, {_place, true, _saved}} <- kept, do: dataset(of)
+    else
+      followed? -> if followed? == true, do: written(j, ctx), else: []
     end
   end
 
@@ -393,7 +432,7 @@ defmodule SdmapLifecycle.Code do
     do: reject(walk, state, place(node, ctx))
 
   defp step(%{"kind" => "return"} = node, i, state, walk, ctx) do
-    state = if node["outcome"] == "error", do: %{state | failed: place(node, ctx)}, else: state
+    state = if node["outcome"] == "error", do: failed(state, node, ctx), else: state
     %{walk | returns: [{i, state, read(node["value"], state, walk, ctx)} | walk.returns]}
   end
 
@@ -415,9 +454,13 @@ defmodule SdmapLifecycle.Code do
 
   # After an error answer, by the code itself, the code goes on apart.
   defp answered(%State{} = state, %{"outcome" => "error"} = node, i, %{failing: %{}} = walk, ctx),
-    do: {nil, failing(walk, i, %{state | failed: place(node, ctx)}, ctx)}
+    do: {nil, failing(walk, i, failed(state, node, ctx), ctx)}
 
   defp answered(state, _node, _i, walk, _ctx), do: {state, walk}
+
+  # An open transaction does not store what comes before an error answer.
+  defp failed(state, node, ctx),
+    do: %{state | failed: place(node, ctx), unstored: Map.merge(ctx.undone, state.unstored)}
 
   # What a called function answers with an error, and goes on.
   defp failing(%{failing: %{}} = walk, i, %State{} = state, ctx) do
@@ -459,11 +502,12 @@ defmodule SdmapLifecycle.Code do
     do: walk |> keep(state, place) |> Map.update!(:rejected, &[{nil, place} | &1])
 
   defp keep(walk, state, place) do
+    stays? = &(not is_map_key(state.unstored, &1) and state.wrote[&1] != @none)
+
     more =
       for {key, dataset, saved} <- kept_of(state),
-          stays? = not is_map_key(state.unstored, dataset) and state.wrote[dataset] != @none,
           into: %{},
-          do: {key, {place, stays?, saved}}
+          do: {key, {place, stays?.(dataset), saved}}
 
     kept(walk, more)
   end
@@ -533,11 +577,14 @@ defmodule SdmapLifecycle.Code do
   # What a called function wrote before an exception, of the objects of the caller.
   defp kept_here(kept, into, model) do
     before = %{into.before | accesses: %{}, later: %{}}
+    # What it deleted before, to save the object of it may create again.
+    deleted = for {{of, ["delete"]}, _} <- kept, into: %{}, do: {dataset(of), true}
 
     for {{of, kinds} = key, {place, stays?, saved}} <- kept, reduce: %{} do
       here ->
         found =
           with true <- saved != nil,
+               false <- is_map_key(deleted, dataset(of)) and {:halt, nil},
                {:cont, state} <- later({of, saved}, before, into, model) do
             kept_of(state)
           else
