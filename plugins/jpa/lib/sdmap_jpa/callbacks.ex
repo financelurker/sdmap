@@ -19,6 +19,10 @@ defmodule SdmapJpa.Callbacks do
     * the callback methods of the listener classes that `@EntityListeners`
       names on the entity or its lineage, unless `@ExcludeSuperclassListeners`
       on a class nearer the entity excludes them: `binding: registration`;
+    * the methods of the attribute converters of its fields (`SdmapJpa.Converters`):
+      `convertToDatabaseColumn` at `persist` and `update`, `before`, after
+      the other callbacks; `convertToEntityAttribute` at `load`,
+      `after_returning`, before them: `binding: registration`;
     * Spring Data's `AuditingEntityListener` as a listener, where its class
       is not in the map: the component `aspect spring_data audit`, at
       `persist` and `update`, `before`;
@@ -47,7 +51,7 @@ defmodule SdmapJpa.Callbacks do
   warning `listener_not_found` and no link.
   """
 
-  alias SdmapJpa.OrmXml
+  alias SdmapJpa.{Converters, OrmXml}
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
 
   @packages ["jakarta.persistence.", "javax.persistence."]
@@ -60,6 +64,11 @@ defmodule SdmapJpa.Callbacks do
     "PreRemove" => {"remove", "before"},
     "PostRemove" => {"remove", "after_returning"},
     "PostLoad" => {"load", "after_returning"}
+  }
+
+  @converts %{
+    "convertToDatabaseColumn" => {["persist", "update"], "before"},
+    "convertToEntityAttribute" => {"load", "after_returning"}
   }
 
   @auditing "org.springframework.data.jpa.domain.support.AuditingEntityListener"
@@ -102,7 +111,14 @@ defmodule SdmapJpa.Callbacks do
         ) :: result()
   def analyze(artifact, lineages, classes, elements, orm \\ OrmXml.empty()) do
     methods = methods_by_class(elements, classes)
-    ctx = %{artifact: artifact, classes: classes, methods: methods, orm: orm}
+
+    ctx = %{
+      artifact: artifact,
+      classes: classes,
+      methods: methods,
+      orm: orm,
+      automatic: Converters.automatic(classes)
+    }
 
     {links, used, diagnostics} =
       lineages
@@ -158,7 +174,18 @@ defmodule SdmapJpa.Callbacks do
           callback = callback(m, xml_callbacks(ctx.orm.classes[class.key])),
           do: {:method, m, callback, if(callback(m, []), do: "annotation", else: "registration")}
 
-    ordered = (listeners |> Enum.reverse() |> List.flatten()) ++ own
+    converters =
+      for key <- Converters.of(lineage, ctx.automatic, ctx.classes),
+          %Element{id: id} <- [ctx.classes[key]],
+          m <- Map.get(methods, id, []),
+          "bridge" not in List.wrap(m.attributes["access"]),
+          converted = @converts[method_name(m)],
+          do: {:method, m, converted, "registration"}
+
+    {loading, storing} =
+      Enum.split_with(converters, fn {_, _, {events, _}, _} -> events == "load" end)
+
+    ordered = loading ++ (listeners |> Enum.reverse() |> List.flatten()) ++ own ++ storing
 
     links =
       ordered

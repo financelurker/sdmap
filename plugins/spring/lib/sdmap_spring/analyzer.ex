@@ -229,6 +229,7 @@ defmodule SdmapSpring.Analyzer do
     HttpClientSetup,
     Java,
     JaxRs,
+    Json,
     KafkaContainers,
     Libraries,
     Messaging,
@@ -246,6 +247,7 @@ defmodule SdmapSpring.Analyzer do
     War,
     Web,
     WebAspects,
+    WebCallbacks,
     WebParts
   }
 
@@ -1024,6 +1026,13 @@ defmodule SdmapSpring.Analyzer do
 
     web_aspects = Parallel.await(web_aspects_task)
 
+    controllers = Enum.filter(classes, &Web.controller?(java, &1))
+    servlet = if WebAspects.reactive?(java), do: [], else: controllers
+
+    callbacks = WebCallbacks.links(called, java, classes, operations, servlet)
+    {written, deep} = Json.links(called, java, controllers)
+    web_aspects = %{web_aspects | links: web_aspects.links ++ callbacks ++ written}
+
     {validations, aspect_links} =
       ValidatedObjects.complete(
         java,
@@ -1156,7 +1165,7 @@ defmodule SdmapSpring.Analyzer do
           data.diagnostics ++
           aspects.diagnostics ++
           aop.diagnostics ++
-          security.diagnostics ++ web_aspects.diagnostics
+          security.diagnostics ++ web_aspects.diagnostics ++ deep
     }
 
     archive.step.(29)

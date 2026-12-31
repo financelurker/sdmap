@@ -135,6 +135,50 @@ defmodule SdmapJpa.AnalyzerTest do
     assert SdmapJpa.Envers.tables([{book, [product]}], MapSet.new(), {"", "_AUD"}) == []
   end
 
+  # The callbacks of Customer but for its converters, whose first two come before.
+  defp of_customer(c, elements) do
+    for {code, "io.sdmap.cb.Customer", _} = found <- callbacks_of(c, elements),
+        not (code =~ "Converter#"),
+        do: found
+  end
+
+  test "the converters of an entity's fields run when it is loaded, and before it is stored" do
+    elements = callbacks_elements()
+
+    # One that the field names, one that applies by itself, but not where it is switched off.
+    assert [
+             {"LocaleConverter#convertToEntityAttribute", "load", "after_returning", 0},
+             {"NameConverter#convertToEntityAttribute", "load", "after_returning", 1},
+             {"LocaleConverter#convertToDatabaseColumn", ["persist", "update"], "before", 5},
+             {"NameConverter#convertToDatabaseColumn", ["persist", "update"], "before", 6}
+           ] =
+             for(
+               {"io.sdmap.cb." <> code, "io.sdmap.cb.Customer", a} <-
+                 callbacks_of(analyze(input(callbacks(), elements)), elements),
+               code =~ "Converter#",
+               do: {code |> String.split("(") |> hd(), a["event"], a["phase"], a["order"]}
+             )
+             |> Enum.sort_by(&elem(&1, 3))
+
+    named =
+      update_in_class(elements, "io.sdmap.cb.Customer", fn fields ->
+        Enum.reject(fields, &(&1["name"] == "language"))
+      end)
+
+    refute Enum.any?(
+             callbacks_of(analyze(input(callbacks(), named)), named),
+             &(elem(&1, 0) =~ "LocaleConverter#")
+           )
+  end
+
+  defp update_in_class(elements, key, fun) do
+    for e <- elements do
+      if e.key == key,
+        do: %{e | attributes: Map.update!(e.attributes, "fields", fun)},
+        else: e
+    end
+  end
+
   test "links callbacks, listeners, auditing and Envers to each concrete entity in JPA order" do
     elements = callbacks_elements()
     c = analyze(input(callbacks(), elements))
@@ -146,14 +190,14 @@ defmodule SdmapJpa.AnalyzerTest do
              {"io.sdmap.cb.Stamped#touch()V", "io.sdmap.cb.Customer", customer},
              {"io.sdmap.cb.Customer#renamed()V", "io.sdmap.cb.Customer", renamed},
              {"aspect hibernate_envers audit", "io.sdmap.cb.Customer", _}
-           ] = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "io.sdmap.cb.Customer"))
+           ] = of_customer(c, elements)
 
     assert trail == %{
              "mechanism" => "callback",
              "binding" => "registration",
              "event" => "persist",
              "phase" => "after_returning",
-             "order" => 0
+             "order" => 2
            }
 
     assert customer == %{
@@ -161,10 +205,10 @@ defmodule SdmapJpa.AnalyzerTest do
              "binding" => "annotation",
              "event" => "update",
              "phase" => "before",
-             "order" => 1
+             "order" => 3
            }
 
-    assert %{"binding" => "registration", "event" => "update", "order" => 2} = renamed
+    assert %{"binding" => "registration", "event" => "update", "order" => 4} = renamed
 
     # OrderLine excludes the default listener.
     assert [{"io.sdmap.cb.OrderLine#priced()V", _, %{"event" => "persist", "order" => 0}}] =
@@ -221,15 +265,15 @@ defmodule SdmapJpa.AnalyzerTest do
       end)
 
     c = analyze(input(callbacks(), elements))
-    customer = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "io.sdmap.cb.Customer"))
+    customer = of_customer(c, elements)
 
     assert Enum.map(customer, fn {code, _, a} -> {code, a["event"], a["binding"], a["order"]} end) ==
              [
                {"io.sdmap.cb.AuditTrail#stamp(Ljava/lang/Object;)V", "persist", "registration",
-                0},
-               {"aspect spring_data audit", ~w(persist update), "registration", 1},
-               {"io.sdmap.cb.Stamped#touch()V", "update", "annotation", 2},
-               {"io.sdmap.cb.Customer#renamed()V", "update", "registration", 3},
+                2},
+               {"aspect spring_data audit", ~w(persist update), "registration", 3},
+               {"io.sdmap.cb.Stamped#touch()V", "update", "annotation", 4},
+               {"io.sdmap.cb.Customer#renamed()V", "update", "registration", 5},
                {"aspect hibernate_envers audit", ~w(persist remove update), "annotation", nil}
              ]
 

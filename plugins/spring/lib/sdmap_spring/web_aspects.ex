@@ -16,7 +16,7 @@ defmodule SdmapSpring.WebAspects do
       matches one of its URL patterns. A filter is mapped by a Spring
       Boot `FilterRegistrationBean` (`addUrlPatterns`, `setUrlPatterns`,
       `setOrder`, `setEnabled(false)`, read from the code of its `@Bean`
-      method), by `@WebFilter` (in a WAR, or with `@ServletComponentScan`),
+      method, also for a lambda), by `@WebFilter` (in a WAR, or with `@ServletComponentScan`),
       or by a `<filter-mapping>` of `web.xml` (URL patterns, or the name
       of the `DispatcherServlet`: `binding: registration`). In Spring
       Boot, a filter bean that no registration names is mapped to every
@@ -232,9 +232,12 @@ defmodule SdmapSpring.WebAspects do
   end
 
   defp registered(java, registrations) do
-    for r <- registrations, r.enabled, class = java.types[r.class], class != nil do
+    for r <- registrations,
+        r.enabled,
+        filter = java.types[r.class] || Java.method(java, r.class),
+        filter != nil do
       %{
-        element: class,
+        element: filter,
         conditional: r.conditional,
         patterns: if(r.patterns == [], do: ["/*"], else: r.patterns),
         order: r.order,
@@ -311,6 +314,8 @@ defmodule SdmapSpring.WebAspects do
   # The method a filter runs: `doFilterInternal` or `doFilter`, the
   # nearest one with code in the artifact; with whether it may skip
   # requests (`shouldNotFilter`).
+  defp filter_methods(_java, %{type: "function"} = lambda), do: [{lambda, false}]
+
   defp filter_methods(java, class) do
     hierarchy = Java.super_classes(java, class)
 
@@ -461,7 +466,7 @@ defmodule SdmapSpring.WebAspects do
 
         _ ->
           nil
-      end)
+      end) || registered_lambda(method)
 
     {patterns, unresolved?} = url_patterns(sites)
 
@@ -483,6 +488,24 @@ defmodule SdmapSpring.WebAspects do
            enabled: int_argument(sites, "setEnabled") != 0
          }}
     end
+  end
+
+  # The key of the lambda that a registration gets as its filter.
+  defp registered_lambda(method) do
+    nodes = get_in(method.attributes, ["control_flow", "nodes"]) || []
+
+    lambdas =
+      for {%{"lambda" => true, "method" => key}, i} <- Enum.with_index(nodes),
+          into: %{},
+          do: {%{"node" => i}, key}
+
+    Enum.find_value(nodes, fn
+      %{"method" => @registration_bean <> "#" <> call, "from" => [filter | _]} ->
+        if call =~ ~r/^(<init>|setFilter)\(/, do: lambdas[filter]
+
+      _ ->
+        nil
+    end)
   end
 
   # The URL patterns of `addUrlPatterns(…)` and `setUrlPatterns(List.of(…))`,
@@ -1231,7 +1254,7 @@ defmodule SdmapSpring.WebAspects do
 
   defp runs?(java, class) do
     Enum.any?(supertypes(java, class), fn type ->
-      type in [@configurer, @web_filter, Arguments.converter() | @filters] or
+      type in [@configurer, @web_filter | Arguments.converters() ++ @filters] or
         String.starts_with?(type, @spring_filters)
     end)
   end
@@ -1288,20 +1311,29 @@ defmodule SdmapSpring.WebAspects do
         do: name
   end
 
-  # The class of the object a call receives as its argument `index`: one
-  # it creates, a field's type or a parameter's type, if a class of the
+  # The class of the object a call receives as its argument `index`, if a class of the
   # artifact.
   defp object_type(java, method, site, index) do
-    type =
-      case {Enum.at(site.details, index), Enum.at(site.arguments, index)} do
-        {{:object, class}, _} -> class
-        {_, [{:field, {_, _, descriptor}}]} -> field_type(descriptor)
-        {_, [{:parameter, i}]} -> parameter_type(method, i)
-        _ -> nil
-      end
-
+    type = object_type(method, Enum.at(site.details, index), Enum.at(site.arguments, index))
     if type != nil and Map.has_key?(java.types, type), do: type
   end
+
+  @doc """
+  The classes of the objects that a call of `method` receives: of one that it
+  creates, or else the type of the field or parameter.
+  """
+  @spec object_types(Element.t(), map()) :: [String.t()]
+  def object_types(method, site) do
+    for {argument, i} <- Enum.with_index(site.arguments),
+        type = object_type(method, Enum.at(site.details, i), argument),
+        type != nil,
+        do: type
+  end
+
+  defp object_type(_method, {:object, class}, _argument), do: class
+  defp object_type(_method, _detail, [{:field, {_, _, type}}]), do: field_type(type)
+  defp object_type(method, _detail, [{:parameter, i}]), do: parameter_type(method, i)
+  defp object_type(_method, _detail, _argument), do: nil
 
   defp field_type(descriptor) do
     case Descriptor.field(descriptor) do

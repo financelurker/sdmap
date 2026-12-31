@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What a servlet container and Spring MVC call back, by one table of interfaces:
+  `ServletRequestListener`, `HttpSessionListener`, `HandlerExceptionResolver`, and a `Filter`
+  that a `@Bean` method gives as a lambda, also in a `FilterRegistrationBean`.
+- `Formatter`, `Parser` and the converters that `addFormatters` registers read the parameters of
+  a handler, like the beans that are a `Converter`. The only one for a type surely runs if the
+  request must have the value.
+- The getters with an effect that run when Spring MVC writes the result of a handler as JSON,
+  also those of the objects inside it. The warning `limit_exceeded` names a handler with more
+  than five objects inside each other.
 - What Spring does once a method is over has a `phase`: events that a listener returns, replies
   by `@SendTo` and forwards to another path have `after_returning`, a dead letter
   `after_throwing`. Diagrams and queries place it behind the steps of the method, and a dead

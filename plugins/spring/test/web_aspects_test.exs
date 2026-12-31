@@ -23,6 +23,8 @@ defmodule SdmapSpring.WebAspectsTest do
     "GET /api/returns/last",
     "GET /api/returns/old",
     "GET /api/returns/count",
+    "GET /api/stock",
+    "GET /api/stock/new",
     "GET /admin/health",
     "POST /admin/purge"
   ]
@@ -199,7 +201,8 @@ defmodule SdmapSpring.WebAspectsTest do
                orders => fallback,
                returns => fallback,
                admin => fallback,
-               (@w <> "arguments.ArgumentController") => fallback
+               (@w <> "arguments.ArgumentController") => fallback,
+               (@w <> "callbacks.StockController") => fallback
              }
 
     # A controller's own handler.
@@ -227,7 +230,10 @@ defmodule SdmapSpring.WebAspectsTest do
 
     gone = "#{returns}#gone(Ljava/lang/IllegalStateException;)Ljava/lang/String;"
     old = "#{returns}#old()Ljava/lang/String;"
-    elements = web_aspects_app_elements()
+    all = web_aspects_app_elements()
+    # The resolver before the handlers may handle the exception itself.
+    assert handled.(all) == %{}
+    elements = Enum.reject(all, &(&1.key == @w <> "callbacks.FirstResolver"))
 
     # Not `count()`: two advice classes without an order handle its exception.
     assert handled.(elements) == %{old => %{"handled_by" => gone}}
@@ -320,7 +326,17 @@ defmodule SdmapSpring.WebAspectsTest do
                "Lorg/springframework/web/server/WebFilterChain;)Lreactor/core/publisher/Mono;"
            ) == each(@all, %{"phase" => "around", "binding" => "global", "side" => "in"})
 
-    assert for(l <- c.links, l.type == "intercepts", uniq: true, do: n[l.from]) |> length() == 1
+    # The getters run where the application writes JSON, whatever serves it.
+    assert for(
+             l <- c.links,
+             l.type == "intercepts",
+             code = n[l.from],
+             not (code =~ "callbacks.S"),
+             uniq: true,
+             do: code
+           )
+           |> length() == 1
+
     assert c.diagnostics |> Enum.filter(&(&1.code == :aspect_not_enabled)) == []
   end
 
@@ -377,8 +393,26 @@ defmodule SdmapSpring.WebAspectsTest do
       assert %{"#user" => true} = before(analyze(elements), "UserResolver", "resolveArgument")
     end
 
-    test "a converter may run for a parameter of its type" do
-      assert before(analyze(), "ZoneConverter", "convert") == %{"#zone" => true}
+    test "the only converter for the type of a value that the request must have runs" do
+      assert before(analyze(), "ZoneConverter", "convert") == %{"#zone" => false}
+
+      # A second one for the same type.
+      elements = web_aspects_app_elements()
+      zone = Enum.find(elements, &(&1.key == @a <> "ZoneConverter"))
+      convert = Enum.find(elements, &String.starts_with?(&1.key, zone.key <> "#convert("))
+      other = %{zone | id: "other", key: @a <> "OtherConverter"}
+
+      two = [
+        other,
+        %{
+          convert
+          | id: "m",
+            key: String.replace(convert.key, zone.key, other.key),
+            parent: "other"
+        }
+      ]
+
+      assert before(analyze(elements ++ two), "ZoneConverter", "convert") == %{"#zone" => true}
     end
 
     test "methods for the model run before each, those for a binder where there is something to bind" do
@@ -500,6 +534,109 @@ defmodule SdmapSpring.WebAspectsTest do
 
       # Without a body, no advice for one runs.
       refute is_map_key(orders(analyzed, "user"), "Early#beforeBodyRead")
+    end
+  end
+
+  describe "what the container and Spring MVC call back" do
+    @c @w <> "callbacks."
+
+    test "listeners run round every endpoint; not every request makes a session" do
+      {c, n} = analyze()
+      round = %{"binding" => "global", "side" => "in"}
+      log = &from(c, n, @c <> "RequestLog##{&1}(Ljakarta/servlet/ServletRequestEvent;)V")
+      outside = Map.put(round, "order", -2_147_483_649)
+
+      assert log.("requestInitialized") == each(@all, Map.put(outside, "phase", "before"))
+      assert log.("requestDestroyed") == each(@all, Map.put(outside, "phase", "after"))
+
+      session = Map.merge(round, %{"phase" => "before", "heuristic" => true})
+      created = "SessionLog#sessionCreated(Ljakarta/servlet/http/HttpSessionEvent;)V"
+      assert from(c, n, @c <> created) == each(@all, session)
+    end
+
+    test "a filter may be a lambda, as a bean or in its registration" do
+      {c, n} = analyze()
+
+      lambda =
+        &(@c <> "CallbackConfig#lambda$" <> &1 <> String.trim_leading(@do_filter, "#doFilter"))
+
+      round = %{"phase" => "around", "side" => "in"}
+
+      assert from(c, n, lambda.("stamping$0")) == each(@all, Map.put(round, "binding", "global"))
+
+      assert from(c, n, lambda.("counting$1")) ==
+               each(
+                 ["GET /api/stock", "GET /api/stock/new"],
+                 Map.merge(round, %{"binding" => "pattern", "pattern" => "/api/stock/*"})
+               )
+    end
+
+    test "a resolver before those of Spring MVC gets every exception of a controller" do
+      {c, n} = analyze()
+      key = "FirstResolver#resolveException(#{@request}Ljava/lang/Object;Ljava/lang/Exception;)"
+      found = from(c, n, @c <> key <> "Lorg/springframework/web/servlet/ModelAndView;")
+      assert map_size(found) == 5
+
+      assert found[@w <> "api.OrderController"] == %{
+               "phase" => "after_throwing",
+               "binding" => "global",
+               "order" => -1,
+               "error_handling" => %{"exceptions" => ["java.lang.Exception"]}
+             }
+    end
+
+    test "the getters with an effect run when the result is written as JSON" do
+      {c, n} = analyze()
+      stock = "StockController#"
+      written = &(from(c, n, @c <> &1) |> Map.new(fn {to, a} -> {to, a["heuristic"] == true} end))
+      new = @c <> stock <> "create()Lio/sdmap/web/callbacks/Stock;"
+      all = @c <> stock <> "all(Lio/sdmap/web/callbacks/Level;)Ljava/util/List;"
+
+      # Sure for the object that the method creates; a list may be empty.
+      assert written.("Stock#isCounted()Z") == %{new => false, all => true}
+      # What another getter returns may be null.
+      assert written.("Shelf#isFull()Z") == %{new => true, all => true}
+      # One is ignored, one only gives a field.
+      assert written.("Stock#isHidden()Z") == %{}
+      assert written.("Stock#getName()Ljava/lang/String;") == %{}
+    end
+
+    test "getters are followed up to five objects inside each other" do
+      elements = web_aspects_app_elements()
+      find = fn start -> Enum.find(elements, &String.starts_with?(&1.key, @c <> start)) end
+      {shelf, full, get} = {find.("Shelf"), find.("Shelf#isFull"), find.("Stock#getShelf")}
+      name = &if(&1 == 0, do: shelf.key, else: "#{shelf.key}#{&1}")
+
+      # Each shelf gives the next one.
+      chain = fn n ->
+        for i <- 0..n,
+            e <- [shelf, full, get],
+            not (i == 0 and e != get),
+            not (i == n and e == get) do
+          key = "#{name.(i)}#{e.key |> String.split("#") |> tl() |> Enum.map(&("#" <> &1))}"
+          returned = if e == get, do: %{"returns" => name.(i + 1)}, else: %{}
+          parent = if e == shelf, do: shelf.parent, else: if(i == 0, do: shelf.id, else: "u#{i}")
+          id = if e == shelf, do: "u#{i}", else: "#{e.id}#{i}"
+          %{e | key: key, id: id, parent: parent, attributes: Map.merge(e.attributes, returned)}
+        end
+      end
+
+      cut = fn n ->
+        {c, _} = analyze(elements ++ chain.(n))
+        for(d <- c.diagnostics, d.code == :limit_exceeded, do: d.message) |> length()
+      end
+
+      assert cut.(3) == 0
+      # `create()` and `all()`.
+      assert cut.(4) == 2
+    end
+
+    test "a formatter that only the configuration adds reads a parameter" do
+      {c, n} = analyze()
+      parse = "LevelFormatter#parse(Ljava/lang/String;Ljava/util/Locale;)L"
+      found = from(c, n, @c <> parse <> "io/sdmap/web/callbacks/Level;")
+      assert [%{"phase" => "before", "binding" => "registration"} = a] = Map.values(found)
+      refute a["heuristic"]
     end
   end
 

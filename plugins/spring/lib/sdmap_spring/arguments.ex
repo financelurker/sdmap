@@ -17,10 +17,12 @@ defmodule SdmapSpring.Arguments do
       asks for anything else, so is each parameter that Spring does not
       resolve itself. Of several that fit, the first one resolves the
       parameter: one after another that is certain never runs.
-    * **Converters**: `convert` of a bean that implements
-      `Converter<String, X>`, in Spring Boot, for each parameter of type
-      `X`, also as the item of a collection or an array. It only runs if
-      the request has the value: heuristic.
+    * **Converters**: `convert` of a `Converter<String, X>`, or `parse` of a
+      `Formatter<X>` or `Parser<X>`, that is a bean in Spring Boot or that
+      `addFormatters` of a `WebMvcConfigurer` adds, for each parameter of
+      type `X`, also as the item of a collection or an array. It surely runs
+      if it is the only one for `X` and the request must have the value, or
+      the annotation has a `defaultValue`; otherwise it is heuristic.
 
   An annotation of Spring on the parameter (`@RequestParam`,
   `@RequestBody` …) tells where it comes from; no resolver of the
@@ -46,7 +48,16 @@ defmodule SdmapSpring.Arguments do
 
   @resolver "org.springframework.web.method.support.HandlerMethodArgumentResolver"
   @configurer "org.springframework.web.servlet.config.annotation.WebMvcConfigurer"
-  @converter "org.springframework.core.convert.converter.Converter"
+  # The interfaces of what makes an object of a text, with the method that does.
+  @converters %{
+    "org.springframework.core.convert.converter.Converter" => "convert",
+    "org.springframework.format.Formatter" => "parse",
+    "org.springframework.format.Parser" => "parse"
+  }
+  @registry "org.springframework.format.FormatterRegistry"
+  @adding for owner <- [@registry, "org.springframework.core.convert.converter.ConverterRegistry"],
+              name <- ~w(addConverter addFormatter addFormatterForFieldType addParser),
+              do: {owner, name}
   @parameter "org.springframework.core.MethodParameter"
   @asks_annotation ~w(hasParameterAnnotation getParameterAnnotation)
   @simple_prefixes ~w(java.lang. java.math. java.time. java.net. java.util.concurrent.atomic.)
@@ -94,9 +105,9 @@ defmodule SdmapSpring.Arguments do
   """
   @type first :: %{body: non_neg_integer() | nil, bound: non_neg_integer() | nil}
 
-  @doc "The interface of the converters that `runs/4` looks for."
-  @spec converter() :: String.t()
-  def converter, do: @converter
+  @doc "The interfaces of the converters that `runs/4` looks for."
+  @spec converters() :: [String.t()]
+  def converters, do: Map.keys(@converters)
 
   @doc "The place of what happens for the parameter `i`; `n` counts within it."
   @spec at(non_neg_integer(), :resolve | :read | :binder | :convert | :validate) :: place()
@@ -116,7 +127,7 @@ defmodule SdmapSpring.Arguments do
           {[run()], %{String.t() => first()}, [Diagnostic.t()]}
   def runs(java, classes, handlers, read) do
     {resolvers, warnings} = resolvers(java, classes, read)
-    converters = converters(java, classes)
+    converters = converters(java, classes, read)
 
     index =
       for r <- resolvers, ask <- r.asks, key <- keys(java, ask), reduce: %{} do
@@ -125,7 +136,13 @@ defmodule SdmapSpring.Arguments do
 
     # What runs for a parameter, and what Spring does for it.
     parameter = fn {{annotations, type, generic}, i} ->
-      converting = for m <- converters[item(type, generic)] || [], do: {m, true, at(i, :convert)}
+      item = item(type, generic)
+      given? = item == type and given?(java, annotations)
+
+      converting =
+        for {m, sure?} <- converters[item] || [],
+            do: {m, not (sure? and given?), at(i, :convert)}
+
       resolving = resolving(java, index, annotations, type, i)
       {resolving ++ converting, kinds(java, annotations, type, generic, resolving)}
     end
@@ -396,26 +413,66 @@ defmodule SdmapSpring.Arguments do
 
   ## Converters
 
-  # The `convert` methods of the beans that convert text, by the type that
-  # they give.
-  defp converters(java, classes) do
+  # The methods that make an object of a text, by its type, each with whether it surely
+  # is the one that does.
+  defp converters(java, classes, read) do
     found =
       for class <- classes,
           type <- class.attributes["generic_interfaces"] || [],
-          {@converter, ["java.lang.String", target]} <- [Java.type_arguments(type)],
-          method = own(java, class, "convert"),
+          {target, name} <- converting(Java.type_arguments(type)),
+          method = own(java, class, name),
           method != nil,
           do: {class, target, method}
 
-    if found != [] and WebAspects.boot?(java, classes) do
-      made = WebAspects.made(java, classes)
-
-      for {class, target, method} <- found, WebAspects.bean?(java, made, class), reduce: %{} do
-        acc -> Map.update(acc, target, [method], &[method | &1])
-      end
-    else
+    if found == [] do
       %{}
+    else
+      boot? = WebAspects.boot?(java, classes)
+      made = WebAspects.made(java, classes)
+      added = added_converters(java, classes, read)
+
+      for {class, target, method} <- found,
+          (boot? and WebAspects.bean?(java, made, class)) or class.key in added do
+        {target, {method, class.key not in java.conditional}}
+      end
+      |> Enum.uniq()
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Map.new(fn {target, same} ->
+        {target, for({m, sure?} <- same, do: {m, sure? and match?([_], same)})}
+      end)
     end
+  end
+
+  defp converting({interface, ["java.lang.String", target]})
+       when is_map_key(@converters, interface),
+       do: [{target, @converters[interface]}]
+
+  defp converting({interface, [target]}) when is_map_key(@converters, interface),
+    do: [{target, @converters[interface]}]
+
+  defp converting(_type), do: []
+
+  # The classes that a configuration adds in `addFormatters`.
+  defp added_converters(java, classes, read) do
+    for class <- classes,
+        @configurer in WebAspects.supertypes(java, class),
+        method <- Java.methods(java, class),
+        Java.method_name(method) == "addFormatters",
+        m <- parsed(class, method, read, addresses: @adding),
+        site <- m.addresses,
+        type <- WebAspects.object_types(method, site),
+        into: MapSet.new(),
+        do: type
+  end
+
+  # Whether the request must have the value of a parameter, or Spring has one for it.
+  @given ~w(PathVariable RequestParam RequestHeader CookieValue MatrixVariable)
+  defp given?(java, annotations) do
+    Enum.any?(@given, fn name ->
+      Enum.any?(Java.find(java, annotations, @web <> name), fn a ->
+        Java.values(a, "required") != [false] or Java.values(a, "defaultValue") != []
+      end)
+    end)
   end
 
   ## Parameters
