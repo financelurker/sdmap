@@ -8,8 +8,8 @@ defmodule SdmapJavaIo.Cli do
   annotations that it read (nothing is executed), as the specification's
   technology `cli` describes them. Each command is an `operation` of the
   technology `cli`, each of its options a `config_source` of the
-  technology `argument` that the code running the command `requires`,
-  with `heuristic: true`. Both have the application's name
+  technology `argument` that the code running the command `requires`.
+  Both have the application's name
   (`spring.application.name`) as their namespace, or `null`.
 
   It reads only what the `jar` analyzer adds, not the elements of
@@ -198,7 +198,7 @@ defmodule SdmapJavaIo.Cli do
             {method, _} <- exposes,
             option <- options,
             uniq: true,
-            do: Link.new("requires", method, arguments[option].id, %{"heuristic" => true})
+            do: Link.new("requires", method, arguments[option].id)
           ),
       diagnostics:
         for %{cut: key} <- found, uniq: true do

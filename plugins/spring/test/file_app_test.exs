@@ -58,7 +58,7 @@ defmodule SdmapSpring.FileAppTest do
              SdmapSpec.Contract.attribute("data", "file", nil, "/data/catalog/archive.zip")
 
     link = Enum.find(c.links, &(&1.to == archive.id))
-    assert link.attributes["heuristic"] == true
+    refute Map.has_key?(link.attributes, "heuristic")
     assert [_line] = link.attributes["lines"]
   end
 

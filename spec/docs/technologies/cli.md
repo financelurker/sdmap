@@ -66,5 +66,4 @@ Where the commands of a program come from:
   `longNames` of their `@Option`, else by their name. The program's name
   is the application's (`spring.application.name`), else the artifact's
   Maven `artifactId`. The method `exposes` the command.
-- In Java, the code that exposes a command `requires` its options, with
-  `heuristic: true`.
+- In Java, the code that exposes a command `requires` its options.

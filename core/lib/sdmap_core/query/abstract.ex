@@ -546,6 +546,10 @@ defmodule SdmapCore.Query.Abstract do
 
   defp may(%Link{attributes: %{"choices" => _}}), do: :texts
 
+  # The analyzer is not sure of the step itself.
+  defp may(%Link{attributes: %{"heuristic" => true} = a}) when not is_map_key(a, "runs"),
+    do: ["possible"]
+
   defp may(%Link{}), do: ["if intercepting or called code lets it run"]
 
   defp top_step({link, target, {place, async?, only}}, state, {method, code}, access) do

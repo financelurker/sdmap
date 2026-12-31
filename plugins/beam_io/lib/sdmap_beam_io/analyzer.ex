@@ -24,7 +24,7 @@ defmodule SdmapBeamIo.Analyzer do
   contract; a path whose file name varies stands for its folder, with the
   file name as one of its `file.patterns`; a folder the code lists or
   removes is the folder. The function links to it with `reads` or
-  `writes`, with `heuristic: true` and the source `lines` of the calls. A
+  `writes`, with the source `lines` of the calls. A
   path without any segment free of wildcards gives no contract but the
   warning `unresolved_file_path`. A function with more than #{64} paths,
   or a path of more than #{1000} bytes, keeps the first #{64} paths and
@@ -34,7 +34,7 @@ defmodule SdmapBeamIo.Analyzer do
   `config_source` of the technology `env`, with the release's name as its
   namespace and `secret: true` if its name is that of a secret
   (`SdmapSpec.ConfigValue.secret_key?/1`). Only the name is read, never a
-  value. The function `requires` it, with `heuristic: true`, and
+  value. The function `requires` it, with
   `optional: true` if every read of it has a default.
 
   The commands of a program that a public `main/1` starts are `operation`s
@@ -528,7 +528,7 @@ defmodule SdmapBeamIo.Analyzer do
               if(access == :read, do: "reads", else: "writes"),
               function_id,
               element.id,
-              SdmapFiles.link_attributes(Enum.map(us, &{&1.line, nil}))
+              Link.put_places(%{}, Enum.map(us, &{&1.line, nil}))
             )
 
     %{
@@ -584,10 +584,7 @@ defmodule SdmapBeamIo.Analyzer do
               "requires",
               function_id,
               element.id,
-              if(Enum.all?(needs, & &1.optional),
-                do: %{"heuristic" => true, "optional" => true},
-                else: %{"heuristic" => true}
-              )
+              if(Enum.all?(needs, & &1.optional), do: %{"optional" => true}, else: %{})
             )
 
     %{

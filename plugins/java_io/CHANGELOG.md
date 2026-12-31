@@ -83,6 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Links no longer carry `heuristic` for
+  statements, requests, files and options that the code tells.
 - Reads and writes of files name the calls that make them (`nodes`).
 - The path of a file access has only the names that an object of its type
   can have: in Tomcat, `conf/Tomcat/localhost/web.xml.default`, but not

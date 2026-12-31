@@ -104,12 +104,9 @@ defmodule SdmapBeamIo.AnalyzerTest do
     links = Map.new(c.links, &{&1.to, &1.attributes})
     by_key = Map.new(c.elements, &{&1.key, &1})
 
-    assert links[by_key["env sample GREETER_HOME"].id] == %{
-             "heuristic" => true,
-             "optional" => true
-           }
+    assert links[by_key["env sample GREETER_HOME"].id] == %{"optional" => true}
 
-    assert links[by_key["env sample COUNTER_DIR"].id] == %{"heuristic" => true}
+    assert links[by_key["env sample COUNTER_DIR"].id] == %{}
 
     home = by_key["env sample GREETER_HOME"]
     assert home.type == "config_source"
@@ -125,9 +122,9 @@ defmodule SdmapBeamIo.AnalyzerTest do
     refute Map.has_key?(home.attributes, "secret")
   end
 
-  test "links found in the code are heuristic", %{c: c} do
-    found = Enum.reject(c.links, &(&1.type in ["binds", "reads_config"]))
-    assert Enum.all?(found, &(&1.attributes["heuristic"] == true))
+  test "what the code names is no guess", %{c: c} do
+    found = Enum.reject(c.links, &(&1.type == "exposes"))
+    refute Enum.any?(found, &Map.has_key?(&1.attributes, "heuristic"))
   end
 
   describe "configuration" do
@@ -199,10 +196,10 @@ defmodule SdmapBeamIo.AnalyzerTest do
                "requires",
                "env sample GREETER_API_TOKEN"
              ) ==
-               %{"heuristic" => true}
+               %{}
 
       assert attributes.("greeter.http.port", "requires", "env sample GREETER_PORT") ==
-               %{"heuristic" => true, "optional" => true}
+               %{"optional" => true}
 
       assert attributes.("greeter.http.port", "binds", "env sample GREETER_PORT") == %{}
 
@@ -369,7 +366,9 @@ defmodule SdmapBeamIo.AnalyzerTest do
           l.to in Enum.map(c.elements, & &1.id),
           do: l
 
-    assert cli != [] and Enum.all?(cli, &(&1.attributes["heuristic"] == true))
+    # Which function runs a command is a guess, not which options it gives the parser.
+    assert cli != []
+    for l <- cli, do: assert(is_map_key(l.attributes, "heuristic") == (l.type == "exposes"))
   end
 
   test "a command is exposed by the clause that runs it, with the calls of its branch", %{

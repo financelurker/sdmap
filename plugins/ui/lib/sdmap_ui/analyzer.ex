@@ -25,7 +25,8 @@ defmodule SdmapUi.Analyzer do
   namespace with overlapping address patterns, by the rules of
   `SdmapSpec.Pattern` that also make `matches` links), to the templates that
   code `renders`, and to the screens and areas that `represents` them.
-  The interaction `leads_to` each of them, with `heuristic: true`.
+  The interaction `leads_to` each of them, with `heuristic: true` where each
+  outcome that does is a guess.
 
   Where the code has views (the member `views` of one of its attributes,
   such as `spring.views`, `SdmapUi.Flow.views/1`), they win over `renders`:

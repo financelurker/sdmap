@@ -6420,7 +6420,7 @@
       var t = D.label(parent, { x: p[5][0], y: p[5][1], "class": "line label" + (p[3] ? " heuristic" : "") + (on ? " selected" : "") }, n);
       t.__edge = edge;
       setText(t, p[5][3]);
-      if (p[5][5] || p[3]) setText(el("title", {}, t), (p[5][5] || p[5][3]) + (p[3] ? " (heuristic)" : ""));
+      if (p[5][5] || p[3]) setText(el("title", {}, t), (p[5][5] || p[5][3]) + (p[3] ? " (possible)" : ""));
     }
   }
 
@@ -6871,7 +6871,7 @@
       text: function (r) { return nameOrDots(r[0]) + " " + r[2]; },
       html: function (r) {
         return jump(nameOrDots(r[0]), [parentPath.concat([r[0]]), null]) +
-          ' <span class="type">' + escapeHtml(r[2]) + (r[3] ? " (heuristic)" : "") + "</span>";
+          ' <span class="type">' + escapeHtml(r[2]) + (r[3] ? " (possible)" : "") + "</span>";
       }
     });
   }
@@ -7302,12 +7302,12 @@
     return lists.list({
       title: title, items: list,
       groups: [function (l) { return l[2]; }, function (l) { return classOf(l[1]); }],
-      text: function (l) { return l[2] + (l[3] ? " (heuristic) " : " ") + entryText(l[1]); },
+      text: function (l) { return l[2] + (l[3] ? " (possible) " : " ") + entryText(l[1]); },
       // A member's whole class stands beside it in any case.
       names: function (l) { return classOf(l[1]) === entryOf(searchIndex, l[1])[1] ? entryNames(l[1]) : [entryOf(searchIndex, l[1])[0]]; },
       html: function (l, name) {
         var e = entryOf(searchIndex, l[1]), owner = classOf(l[1]);
-        return escapeHtml(l[2]) + (l[3] ? " (heuristic)" : "") + " " + jump(name, place(l[1])) +
+        return escapeHtml(l[2]) + (l[3] ? " (possible)" : "") + " " + jump(name, place(l[1])) +
           (owner === e[1] ? "" : " " + escapeHtml(owner)) + ' <span class="type">' + escapeHtml(e[1]) + "</span>";
       }
     });

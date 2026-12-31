@@ -72,9 +72,9 @@ defmodule SdmapJavaIo.CliTest do
           do: {keys[l.to], l.attributes}
 
     assert Enum.sort(requires) == [
-             {"argument dataflow no-cache", %{"heuristic" => true}},
-             {"argument dataflow output", %{"heuristic" => true}},
-             {"argument dataflow verbose", %{"heuristic" => true}}
+             {"argument dataflow no-cache", %{}},
+             {"argument dataflow output", %{}},
+             {"argument dataflow verbose", %{}}
            ]
   end
 

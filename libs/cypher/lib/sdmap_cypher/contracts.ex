@@ -82,7 +82,7 @@ defmodule SdmapCypher.Contracts do
   The elements and links in each of the applications `homes`, with their
   namespaces: one element for each ref of the facts, and one link for each
   type, method or class, and ref. Joined links have the `fields`, `via`
-  and `lines` of all, and are `heuristic` only if each is. A read that is both direct
+  and `lines` of all. A read that is both direct
   and through relationships is `named`, such a write only direct. Each ref
   of a link needs a fact.
   """
@@ -124,10 +124,8 @@ defmodule SdmapCypher.Contracts do
   end
 
   defp join_attributes(type, attrs, method) do
-    base = if Enum.all?(attrs, &(&1["heuristic"] == true)), do: %{"heuristic" => true}, else: %{}
-
     # The calls that the accesses were found at.
-    base = base |> Link.join_places(attrs) |> EveryWay.put_runs(attrs, method)
+    base = %{} |> Link.join_places(attrs) |> EveryWay.put_runs(attrs, method)
 
     direct? = Enum.any?(attrs, &(not Map.has_key?(&1, "via")))
 

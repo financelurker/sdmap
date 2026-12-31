@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Link.possible?/1` tells whether what a link stands for only possibly holds.
 - The input of an analyzer has the function `apart`: it runs a step that needs much
   memory in a process of its own, and shares its result. `Analyzer.in_place/1`, the
   default, calls the function where it is.

@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Diagrams say "(possible)" of a link that the analyzer is not sure of, no longer
+  "(heuristic)".
 - A use of a contract and the `leaves` of a sequence have `happens`: `:always`,
   `:conditional` on some ways through the code only, or `:possible`.
 - `SdmapUml.Effects.facts/4` finds what the outputs of a map read of its code once for all

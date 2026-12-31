@@ -45,11 +45,11 @@ defmodule SdmapJavaIo.JdbcTest do
   end
 
   test "a prepared statement uses its tables where it is executed", context do
-    assert [{"writes", "ledger", %{"heuristic" => true, "nodes" => [node]} = attributes}] =
+    assert [{"writes", "ledger", %{"nodes" => [node]} = attributes}] =
              uses(context, "add")
 
     assert called(context, "add", node) == "java.sql.PreparedStatement#executeUpdate()I"
-    refute Map.has_key?(attributes, "runs")
+    assert Map.keys(attributes) -- ["lines", "nodes"] == []
 
     # `forgotten` prepares the statement that `forget` executes.
     assert tables(context, "forgotten") == []

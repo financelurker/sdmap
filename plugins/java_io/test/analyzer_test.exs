@@ -154,9 +154,12 @@ defmodule SdmapJavaIo.AnalyzerTest do
            }
   end
 
-  test "links are heuristic and carry the lines of the calls", %{input: input, c: c} do
+  test "links carry the lines of the calls", %{input: input, c: c} do
     names = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
-    assert Enum.all?(c.links, &(&1.attributes["heuristic"] == true))
+
+    # A guess is only which code handles what the watched folder gets.
+    for l <- c.links,
+        do: assert(is_map_key(l.attributes, "heuristic") == (l.type == "handles"), names[l.to])
 
     [report] =
       for l <- c.links, names[l.to] == "file - /var/reports/daily.txt", do: l

@@ -2136,12 +2136,10 @@ defmodule SdmapCli.Query do
     Enum.join([e.type, text(e.key), text(name), short(e.id)], "\t")
   end
 
-  # How an intercepts link runs: its stage and phase, whether the analyzer
-  # could not tell for sure, and whether nothing tells its order.
+  # How an intercepts link runs: its stage and phase, and whether nothing tells its order.
   defp intercept_note(%Link{type: "intercepts", attributes: a} = link) do
     phase = a["phase"] || "around"
     only = if SdmapSdk.Aspect.Index.on_failure?(link), do: ", only on failure", else: ""
-    sure = if a["heuristic"], do: ", heuristic", else: ""
 
     on =
       case a["proceeds"] do
@@ -2152,7 +2150,7 @@ defmodule SdmapCli.Query do
 
     among = if among = Aspects.among(link), do: ", " <> Aspects.among_text(among), else: ""
 
-    ["(#{SdmapSdk.Aspect.Index.stage(link)}, #{phase}#{only}#{sure}#{on}#{among})"]
+    ["(#{SdmapSdk.Aspect.Index.stage(link)}, #{phase}#{only}#{on}#{among})"]
   end
 
   defp intercept_note(_link), do: []
@@ -2160,14 +2158,17 @@ defmodule SdmapCli.Query do
   # Whether a step runs behind the code that intercepts it; `intercept_note/1`
   # says what only the link itself leaves open.
   defp runs_note(link) do
-    noted? = link.attributes["heuristic"] == true or SdmapSdk.Aspect.Index.on_failure?(link)
-
     case Aspects.runs(link) do
       :never -> ["(never runs)"]
-      :possible when link.type != "intercepts" or not noted? -> ["(possible)"]
+      :possible -> if only_on_failure?(link), do: [], else: ["(possible)"]
       _ -> []
     end
   end
+
+  defp only_on_failure?(%Link{type: "intercepts"} = link),
+    do: SdmapSdk.Aspect.Index.on_failure?(link) and not SdmapReach.unsure?(link)
+
+  defp only_on_failure?(_link), do: false
 
   # The mechanism, events, binding, pattern and order of an intercepts link.
   defp settings(%Link{attributes: a} = link) do

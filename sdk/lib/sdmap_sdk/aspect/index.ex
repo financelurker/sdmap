@@ -620,9 +620,9 @@ defmodule SdmapSdk.Aspect.Index do
     {runs, weakest([outer | goes_on])}
   end
 
-  defp certainty(%Link{attributes: a} = link),
+  defp certainty(link),
     do:
-      if(a["heuristic"] || a["runs"] == "possible" || on_failure?(link),
+      if(Link.possible?(link) or on_failure?(link),
         do: :possible,
         else: :always
       )

@@ -259,7 +259,9 @@ defmodule SdmapUi.Flow do
         do: [Ui.feedback("validation", side: "backend", heuristic: true)],
         else: []
 
-    Ui.outcome(name, feedback: feedback, heuristic: true)
+    # A part of the target that the code computes may name another view.
+    guess? = view["heuristic"] == true or String.contains?(view["target"], "{}")
+    Ui.outcome(name, feedback: feedback, heuristic: guess?)
   end
 
   # A branch on the errors of a binding, or a rejected value: the human is
@@ -402,10 +404,11 @@ defmodule SdmapUi.Flow do
       |> Enum.filter(fn {state, outcome} ->
         state != nil and MapSet.member?(known, outcome["name"])
       end)
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)["name"])
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Enum.sort()
-      |> Enum.map(fn {state, names} ->
-        Ui.leads_to(interaction, state, names, heuristic: true)
+      |> Enum.map(fn {state, outcomes} ->
+        guess? = Enum.all?(outcomes, &(&1["heuristic"] == true))
+        Ui.leads_to(interaction, state, Enum.map(outcomes, & &1["name"]), heuristic: guess?)
       end)
 
     {new ++ links, if(all, do: Map.put(outcomes, interaction.id, all), else: outcomes)}

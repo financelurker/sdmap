@@ -398,12 +398,12 @@ defmodule SdmapGrpcJava.AnalyzerTest do
     assert represented == ["io.sdmap.grpc.app.AuditInterceptor"]
   end
 
-  test "every realization link is heuristic and every operation is a grpc call" do
+  test "links of one host are no guess and every operation is a grpc call" do
     c = analyze(input())
 
-    assert Enum.all?(
+    refute Enum.any?(
              c.links,
-             &(&1.type in ["represents", "carries"] or &1.attributes["heuristic"] == true)
+             &(&1.type in ["exposes", "requests"] and is_map_key(&1.attributes, "heuristic"))
            )
 
     # A request names the source lines of its stub calls.

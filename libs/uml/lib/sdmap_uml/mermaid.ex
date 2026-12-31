@@ -207,7 +207,7 @@ defmodule SdmapUml.Mermaid do
       end
 
     text = Enum.join(base, ", ")
-    if e.heuristic, do: String.trim_leading(text <> " (heuristic)"), else: text
+    if e.heuristic, do: String.trim_leading(text <> " (possible)"), else: text
   end
 
   ## Flowcharts

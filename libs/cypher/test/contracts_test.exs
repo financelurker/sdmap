@@ -62,7 +62,7 @@ defmodule SdmapCypher.ContractsTest do
     via = &%{"via" => [%{"entity" => "Movie", "path" => &1}]}
 
     links =
-      for attrs <- [via.("b"), via.("a"), %{"heuristic" => true}], type <- ["reads", "writes"] do
+      for attrs <- [via.("b"), via.("a"), %{}], type <- ["reads", "writes"] do
         {type, method, movie, attrs}
       end
 

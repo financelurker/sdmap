@@ -389,10 +389,9 @@ defmodule SdmapUi.AnalyzerTest do
                  "name" => "error",
                  "feedback" => [
                    %{"kind" => "validation", "side" => "backend", "heuristic" => true}
-                 ],
-                 "heuristic" => true
+                 ]
                },
-               %{"name" => "ok", "heuristic" => true}
+               %{"name" => "ok"}
              ]
     end
 

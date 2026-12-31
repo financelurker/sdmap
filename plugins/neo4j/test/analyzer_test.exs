@@ -59,13 +59,11 @@ defmodule SdmapNeo4j.AnalyzerTest do
     assert {"requests", "db.awaitIndexes", %{}} in uses(context, "clean")
   end
 
-  test "a label from a caller is found there, as a heuristic", context do
-    heuristic = %{"heuristic" => true}
-
+  test "a label from a caller is found there", context do
     assert Enum.sort(uses(context, "clean")) == [
-             {"reads", "(:Studio)", heuristic},
+             {"reads", "(:Studio)", %{}},
              {"requests", "db.awaitIndexes", %{}},
-             {"writes", "(:Studio)", heuristic}
+             {"writes", "(:Studio)", %{}}
            ]
 
     assert uses(context, "delete") == []

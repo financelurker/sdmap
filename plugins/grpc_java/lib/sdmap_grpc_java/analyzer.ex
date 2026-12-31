@@ -41,7 +41,7 @@ defmodule SdmapGrpcJava.Analyzer do
       (`SdmapGrpcJava.Messages`)
 
   Links, where plain grpc-java code sets up the server or the channel
-  itself (heuristic, `heuristic: true`), each to an `operation` with
+  itself, each to an `operation` with
   technology `grpc`:
 
     * `exposes` from the implementing methods of a class that the code
@@ -55,7 +55,8 @@ defmodule SdmapGrpcJava.Analyzer do
       of the artifact (`SdmapGrpcJava.Code.targets/2`); the namespace is the host of the
       target (`SdmapSpec.Contract.grpc_namespace/1`), and `lines` holds the
       source lines of the stub calls, and `clients` the channels to that
-      host that the class builds. Several hosts give several links.
+      host that the class builds. Several hosts give several links,
+      with `heuristic: true`.
 
   For each class with exposing methods, a gRPC service `component`
   (`SdmapSdk.Grpc.services/4`) that represents the class (its bean, if a
@@ -732,13 +733,22 @@ defmodule SdmapGrpcJava.Analyzer do
 
     called = called(facts.calls)
 
+    # Which of several hosts a method asks is not known.
+    several? =
+      requested
+      |> Enum.group_by(fn {_, method, _, rpc, _} -> {method, rpc.address} end, &elem(&1, 2))
+      |> Map.new(fn {call, hosts} -> {call, match?([_, _ | _], Enum.uniq(hosts))} end)
+
     links =
       for {type, method, ns, rpc, channels} <- exposed ++ requested,
           element = facts.by_key[method_key(method)],
           element != nil,
           uniq: true do
         attributes =
-          %{"heuristic" => true}
+          if(type == "requests" and several?[{method, rpc.address}],
+            do: %{"heuristic" => true},
+            else: %{}
+          )
           |> Map.merge(request(type, element, rpc, called))
           |> Map.merge(clients(artifact, channels))
 

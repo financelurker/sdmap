@@ -12,7 +12,7 @@ intercepted  io.sdmap.aop.service.OrderService#find(Ljava/lang/String;)Ljava/lan
 
 $ sdmap query chain GET /orders/{id} --view code
 exposes     function  io.sdmap.aop.web.OrderController#get(Ljava/lang/String;)Ljava/lang/String;  get(String)                0b636a2a6d41
-intercepts  function  io.sdmap.aop.aspect.AuditAspect#failed(Ljava/lang/String;Ljava/lang/Exception;)V  failed(String, Exception)  5bd96c12b775  (invocation, after_throwing, only on failure)
+intercepts  function  io.sdmap.aop.aspect.AuditAspect#failed(Ljava/lang/String;Ljava/lang/Exception;)V  failed(String, Exception)  5bd96c12b775  (invocation, after_throwing, only on failure)  (possible)
 note: «class» AuditAspect: deep has the pointcut "cflow(execution(* io.sdmap.aop.web..*(..)))", which cannot be resolved (cflow); Spring never runs such advice, so nothing is linked
 
 $ sdmap query aspects io.sdmap.aop.aspect.LoggingAspect#time(Lorg/aspectj/lang/ProceedingJoinPoint;)Ljava/lang/Object; --format json

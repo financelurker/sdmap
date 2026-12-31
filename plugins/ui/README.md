@@ -21,7 +21,7 @@ What it adds:
 
 | What | From |
 |---|---|
-| `leads_to` (interaction → screen or area) with outcomes `ok` or `error`, `heuristic: true` | the elements that `offers` the interaction → their `requests` → the code that `exposes` the operation (same contract id, or overlapping address patterns) → its views (`spring.views`): a view → the templates of its `view_name` → the screens and areas that `represents` them; a redirect or forward → what the code serving `GET` of its path shows on success (at most 3 deep) |
+| `leads_to` (interaction → screen or area) with outcomes `ok` or `error`, `heuristic: true` where the outcome is a guess | the elements that `offers` the interaction → their `requests` → the code that `exposes` the operation (same contract id, or overlapping address patterns) → its views (`spring.views`): a view → the templates of its `view_name` → the screens and areas that `represents` them; a redirect or forward → what the code serving `GET` of its path shows on success (at most 3 deep) |
 | `leads_to` with outcome `unspecified`, `heuristic: true` | as above, for code without views: the templates it `renders` |
 | `outcomes` of an interaction, with validation feedback from the backend for an `error` that checks the binding | an interaction without outcomes that has such next states |
 | `unserved_request` diagnostic, at the nearest screen or area | a request to an operation of the application that no code of the map serves, while code serves other operations of its technology and namespace |

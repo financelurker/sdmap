@@ -181,7 +181,7 @@ defmodule SdmapMermaid.Ui do
       Markdown.escape(p.class),
       ": ",
       Enum.intersperse(fields, "; "),
-      if(p.heuristic, do: " (heuristic)", else: "")
+      if(p.heuristic, do: " (possible)", else: "")
     ]
   end
 
@@ -256,7 +256,7 @@ defmodule SdmapMermaid.Ui do
 
   defp served_by(%{served_by: served}) do
     Enum.map_join(served, ", ", fn s ->
-      Markdown.escape(s.name) <> if(s.heuristic, do: " (heuristic)", else: "")
+      Markdown.escape(s.name) <> if(s.heuristic, do: " (possible)", else: "")
     end)
   end
 
@@ -266,7 +266,7 @@ defmodule SdmapMermaid.Ui do
       if(c.name, do: [" as ", Markdown.escape(c.name)], else: ""),
       fields(" in: ", c.input),
       fields(" out: ", c.output),
-      if(c.heuristic, do: " (heuristic)", else: "")
+      if(c.heuristic, do: " (possible)", else: "")
     ]
   end
 
@@ -300,7 +300,7 @@ defmodule SdmapMermaid.Ui do
     |> Enum.map(fn o ->
       [
         Markdown.escape(o.name),
-        if(o.heuristic, do: " (heuristic)", else: ""),
+        if(o.heuristic, do: " (possible)", else: ""),
         feedback(o.feedback),
         case o.leads_to do
           [] ->
@@ -310,7 +310,7 @@ defmodule SdmapMermaid.Ui do
             [
               " → ",
               Enum.map_join(targets, ", ", fn t ->
-                Markdown.escape(t.name) <> if(t.heuristic, do: " (heuristic)", else: "")
+                Markdown.escape(t.name) <> if(t.heuristic, do: " (possible)", else: "")
               end)
             ]
         end

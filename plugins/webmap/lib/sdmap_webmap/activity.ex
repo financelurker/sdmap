@@ -40,7 +40,7 @@ defmodule SdmapWebmap.Activity do
       effects, or a step where the map ends with `no code`.
     * A call in Erlang or Elixir on a module known only at run time
       (`dynamic`) is the call of the callback that the analyzer pairs it
-      with by name, which adds "(heuristic)", or `?.run/1()` if none.
+      with by name, which adds "(possible)", or `?.run/1()` if none.
     * A call that only prepares a message (a call of its builder, see
       `SdmapUml.Prepare`, with the classes in `builders`) is an internal
       step that joins the chain of internal steps around it as any other;
@@ -64,7 +64,7 @@ defmodule SdmapWebmap.Activity do
       A call of its fluent chain is part of it, and a field read on the
       same line whose type is the class of the call (the stub, the
       `RestTemplate`) is its input. Links found by a heuristic add
-      "(heuristic)".
+      "(possible)".
     * The messages of an action's or lambda's effects are drawn from the
       call's side: what it sends goes in, what it receives comes out. The
       activity's own effects and `messages` keep the method's side.
@@ -1726,7 +1726,7 @@ defmodule SdmapWebmap.Activity do
     effects = links |> Enum.map(&asked(&1, env)) |> Enum.reduce(@none, &both/2)
 
     mark =
-      if Enum.all?(links, &(&1.attributes["heuristic"] == true)), do: " (heuristic)", else: ""
+      if Enum.all?(links, &SdmapReach.unsure?/1), do: SdmapUml.Aspects.mark(:possible), else: ""
 
     request = fn {h, possible} ->
       mark = if possible and mark == "", do: SdmapUml.Aspects.mark(:possible), else: mark
@@ -1888,7 +1888,7 @@ defmodule SdmapWebmap.Activity do
 
   defp classify(%{"kind" => "call", "dynamic" => call} = n, env, own) when is_binary(call) do
     if is_binary(n["method"]),
-      do: n |> Map.delete("dynamic") |> classify(env, own) |> heuristic(),
+      do: n |> Map.delete("dynamic") |> classify(env, own) |> by_name(),
       else: fold(line(n), "?." <> call <> "()")
   end
 
@@ -2019,13 +2019,13 @@ defmodule SdmapWebmap.Activity do
   defp fold(line, label, reaches \\ [], helper \\ nil, effects \\ @none, ends \\ nil),
     do: {:fold, line, [label], reaches, [{label, helper, effects, ends}], []}
 
-  defp heuristic({:fold, line, names, reaches, steps, prepared}) do
-    names = Enum.map(names, &(&1 <> " (heuristic)"))
-    steps = Enum.map(steps, fn {label, h, e, x} -> {label <> " (heuristic)", h, e, x} end)
+  defp by_name({:fold, line, names, reaches, steps, prepared}) do
+    names = Enum.map(names, &(&1 <> " (possible)"))
+    steps = Enum.map(steps, fn {label, h, e, x} -> {label <> " (possible)", h, e, x} end)
     {:fold, line, names, reaches, steps, prepared}
   end
 
-  defp heuristic(classified), do: classified
+  defp by_name(classified), do: classified
 
   # An internal step of one call that prepares a message: its label is
   # among the step's calls, not among its names.

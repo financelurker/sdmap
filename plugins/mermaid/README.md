@@ -103,7 +103,7 @@ group under the heading `UI › <artifact> › <folder>`:
   detail, place and analyzer, marked ⚠.
 - A table of the group's **interactions**: where each is offered, the
   operations it requests, the code that serves them (by the same contract,
-  or "(heuristic)" by a `matches` link), and its outcomes with the screens
+  or "(possible)" by a `matches` link), and its outcomes with the screens
   they lead to.
 
 The user interfaces are written once, not per view. A map without screens

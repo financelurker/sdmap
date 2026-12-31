@@ -28,8 +28,7 @@ defmodule SdmapSpring.GrpcBeans do
       Spring injects is read as for HTTP clients
       (`SdmapSpring.Registrations.injected/3`): by `@Qualifier`, else by
       name, else the only bean of the type; with several and no hint, the
-      call gets no use. Uses are heuristic, since the injection is
-      inferred from the code.
+      call gets no use.
 
   Everything is read, never run; the results are sorted.
   """
@@ -52,7 +51,6 @@ defmodule SdmapSpring.GrpcBeans do
                        {"io.grpc.Grpc", "newChannelBuilderForAddress"}
                      ]
   @stub_factories ~w(newStub newBlockingStub newBlockingV2Stub newFutureStub)
-  @value "org.springframework.beans.factory.annotation.Value"
 
   @typedoc "A channel bean: bean name, type, `@Bean` method and target text."
   @type channel :: %{
@@ -146,7 +144,7 @@ defmodule SdmapSpring.GrpcBeans do
   defp target(context, method, code) do
     case code.addresses do
       [%{arguments: [value | _]} | _] when is_list(value) ->
-        text(context, method, value) || followed(context, method, code)
+        CodeValues.text(context, method, value) || followed(context, method, code)
 
       _ ->
         nil
@@ -158,36 +156,13 @@ defmodule SdmapSpring.GrpcBeans do
   defp followed(context, method, code) do
     [%{arguments: [value | _]} | _] = CodeValues.followed(context, method, code).addresses
 
-    case context |> CodeValues.trace(method, value) |> Enum.map(&text(context, method, &1)) do
+    case context
+         |> CodeValues.trace(method, value)
+         |> Enum.map(&CodeValues.text(context, method, &1)) do
       [only] -> only
       _ -> nil
     end
   end
-
-  defp text(context, method, value) do
-    Enum.reduce_while(value, "", fn part, acc ->
-      case part_text(context, method, part) do
-        nil -> {:halt, nil}
-        text -> {:cont, acc <> text}
-      end
-    end)
-  end
-
-  defp part_text(_context, _method, {:text, text}), do: text
-
-  defp part_text(context, _method, {kind, member}) when kind in [:field, :property],
-    do: CodeValues.field_text(context, member)
-
-  defp part_text(context, method, {:parameter, index}) do
-    annotations = Enum.at(method.attributes["parameter_annotations"] || [], index) || []
-
-    case Java.find(context.java, annotations, @value) do
-      [a | _] -> Java.string(a, "value")
-      [] -> nil
-    end
-  end
-
-  defp part_text(_context, _method, _unknown), do: nil
 
   # Stub beans: the stub class each returns, with the channel beans it is
   # built on.

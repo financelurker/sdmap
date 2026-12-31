@@ -469,18 +469,18 @@ defmodule SdmapCliTest do
       run(["query", "impact", "unit:io.sdmap.petclinic.owner.Owner", "--config", path])
 
     assert impact =~
-             "\n## shown to users\n\n- carried by «web» GET /owners, input lastName (heuristic)\n"
+             "\n## shown to users\n\n- carried by «web» GET /owners, input lastName (possible)\n"
 
     assert impact =~
              "- carried by «web» POST /owners/{}/edit, " <>
-               "input firstName, lastName, telephone (heuristic)\n"
+               "input firstName, lastName, telephone (possible)\n"
 
     assert impact =~
-             "- shown by «field» First Name (screen Edit owner), edits firstName (heuristic)\n"
+             "- shown by «field» First Name (screen Edit owner), edits firstName (possible)\n"
 
     assert impact =~
              "- shown by «page» Owner details, " <>
-               "shows firstName, lastName, pets.name, telephone (heuristic)\n"
+               "shows firstName, lastName, pets.name, telephone (possible)\n"
 
     [save] =
       for e <- map["elements"],

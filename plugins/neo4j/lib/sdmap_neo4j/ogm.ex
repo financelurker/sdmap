@@ -57,12 +57,12 @@ defmodule SdmapNeo4j.Ogm do
   argument (`t:SdmapJavaArchive.ClassFile.argument/0`).
   """
   @spec access(Addresses.site(), {:exact | :declared, String.t()} | nil) ::
-          {String.t(), how, non_neg_integer() | :all, exact? :: boolean()} | :unknown | nil
+          {String.t(), how, non_neg_integer() | :all} | :unknown | nil
         when how: :load | :save | :delete | :count
   def access(%{call: {_, name, "(Ljava/lang/Class;" <> _}} = site, _declared)
       when name in @by_class or name == "delete" do
     case site.details do
-      [{:class, class} | _] -> {class, how(name), depth(site, 1), true}
+      [{:class, class} | _] -> {class, how(name), depth(site, 1)}
       _ -> :unknown
     end
   end
@@ -71,8 +71,8 @@ defmodule SdmapNeo4j.Ogm do
     default = if name == "loadAll", do: 1, else: :all
 
     case {site.details, declared} do
-      {[{:object, class} | _], _} -> {class, how(name), depth(site, default), true}
-      {[_], {kind, class}} -> {class, how(name), default, kind == :exact}
+      {[{:object, class} | _], _} -> {class, how(name), depth(site, default)}
+      {[_], {_, class}} -> {class, how(name), default}
       _ -> :unknown
     end
   end

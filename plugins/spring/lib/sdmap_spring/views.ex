@@ -5,8 +5,8 @@ defmodule SdmapSpring.Views do
   @moduledoc """
   What the handler methods of view controllers (`@Controller` without
   `@ResponseBody`) hand to their views: the attributes of the model, with
-  their types, and the views they return on each path, with a heuristic
-  assignment of each path to a success (`ok`) or an error.
+  their types, and the views they return on each path, with whether the
+  path is a success (`ok`) or an error.
 
   Model attributes come from
 
@@ -49,9 +49,9 @@ defmodule SdmapSpring.Views do
   `hasGlobalErrors()` of `Errors` or `BindingResult` (the true branch is
   an error, the false one a success), or a call of their `reject` or
   `rejectValue` (an error). A path through an exception handler is an
-  error. Any other path is `ok` if it is the method's only view or
-  another path is an error; otherwise the code branches on something
-  else, and it is `unspecified`. This is a heuristic, and marked so.
+  error. Any other path is `ok` if it is the method's only view, or,
+  as a guess (`heuristic: true`), if another path is an error; otherwise the code
+  branches on something else, and it is `unspecified`.
 
   Only texts that are view names or URLs are recorded (as the templates'
   `view_name` is), never values of attributes.
@@ -372,7 +372,7 @@ defmodule SdmapSpring.Views do
         {outcome, condition} = outcome(r)
 
         [
-          %{"kind" => kind, "target" => target, "outcome" => outcome, "heuristic" => true}
+          %{"kind" => kind, "target" => target, "outcome" => outcome}
           |> put_if(condition != nil, "condition", condition)
           |> put_if(r.line != nil, "line", r.line)
         ]
@@ -397,7 +397,7 @@ defmodule SdmapSpring.Views do
           name = view_name(path),
           name != "",
           uniq: true,
-          do: %{"kind" => "view", "target" => name, "outcome" => "ok", "heuristic" => true}
+          do: %{"kind" => "view", "target" => name, "outcome" => "ok"}
     else
       []
     end
@@ -417,12 +417,15 @@ defmodule SdmapSpring.Views do
   # check tells apart. Otherwise its code branches on something else, and
   # the outcome is `unspecified`.
   defp settle(views) do
-    ok? = length(views) == 1 or Enum.any?(views, &(&1["outcome"] == "error"))
+    error? = Enum.any?(views, &(&1["outcome"] == "error"))
 
     for v <- views do
-      if v["outcome"] == :undecided,
-        do: %{v | "outcome" => if(ok?, do: "ok", else: "unspecified")},
-        else: v
+      case v["outcome"] do
+        :undecided when length(views) == 1 -> %{v | "outcome" => "ok"}
+        :undecided when error? -> Map.merge(v, %{"outcome" => "ok", "heuristic" => true})
+        :undecided -> %{v | "outcome" => "unspecified"}
+        _ -> v
+      end
     end
   end
 

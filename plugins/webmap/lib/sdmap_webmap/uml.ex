@@ -1044,7 +1044,7 @@ defmodule SdmapWebmap.Uml do
   defp member_lines(%Box{behaviours: bs} = box), do: box.lines ++ Enum.map(bs.items, & &1.line)
 
   # For each element number: its links out and in to shown elements, as
-  # [direction, other element number, link type, heuristic]. A link to a
+  # [direction, other element number, link type, possible]. A link to a
   # gRPC operation that the map shows as the same operation in another
   # namespace (see `SdmapUml.Build.same_operations/1`) goes to that one, once.
   # `places` has the place of each number in the order of the names.
@@ -1053,7 +1053,7 @@ defmodule SdmapWebmap.Uml do
 
     links
     |> Enum.flat_map(fn l ->
-      h = if Map.get(l.attributes, "heuristic") == true, do: 1, else: 0
+      h = if SdmapReach.runs(l) == :possible, do: 1, else: 0
       type = link_label(l)
 
       case {number.(l.from), number.(l.to)} do
@@ -1074,7 +1074,7 @@ defmodule SdmapWebmap.Uml do
   defp links(encoded), do: :erlang.binary_to_term(encoded)
 
   # The type of a link, of a dependency also its scope and when it holds, and
-  # whether what it stands for happens later, or may run or not.
+  # whether what it stands for happens later.
   defp link_label(%{type: "depends_on", attributes: %{"scope" => scope} = attributes}) do
     notes =
       [scope] ++
@@ -1086,9 +1086,7 @@ defmodule SdmapWebmap.Uml do
 
   defp link_label(link) do
     later = SdmapReach.stored(link)
-    unstored? = link.type == "writes" and SdmapReach.unstored?(link)
-    runs = if link.attributes["runs"] == "possible" or unstored?, do: :possible, else: :always
-    link.type <> if(later, do: " (#{later})", else: "") <> SdmapUml.Aspects.mark(runs)
+    link.type <> if(later, do: " (#{later})", else: "")
   end
 
   # For each method: the methods it calls, in order, as [method number,
@@ -1121,7 +1119,7 @@ defmodule SdmapWebmap.Uml do
   # A method lists its calls in the order of its control flow, each that
   # makes requests or publishes (see `SdmapUml.Requests`) as
   # ["request", technology and contract with the messages it sends (and
-  # "(heuristic)" for links found by a heuristic), the messages it
+  # "(possible)" for links that are only possible), the messages it
   # receives, [the shown methods that handle it, each as a call], and
   # where one of them may not get it, which (`true`), unless the message
   # says so, else `nil`; the numbers of its contracts if it has no handler;
@@ -1510,7 +1508,7 @@ defmodule SdmapWebmap.Uml do
     do: [["prepare", SdmapUml.Prepare.label(prepared)]]
 
   defp call_json({:request, links}, env, beans) do
-    heuristic? = Enum.all?(links, &(&1.attributes["heuristic"] == true))
+    unsure? = Enum.all?(links, &SdmapReach.unsure?/1)
     contracts = for l <- links, c = env.by_id[l.to], c != nil, uniq: true, do: c
 
     sent = Enum.flat_map(contracts, &(get_in(env.messages, [&1.id, :in]) || []))
@@ -1530,13 +1528,13 @@ defmodule SdmapWebmap.Uml do
       [
         "request",
         request_label(contracts, sent) <>
-          if(heuristic?, do: " (heuristic)", else: ""),
+          if(unsure?, do: SdmapUml.Aspects.mark(:possible), else: ""),
         received |> Enum.uniq() |> Enum.join(", "),
         handlers
       ] ++
         request_tail(
           handlers,
-          if(true in possible and not heuristic?, do: possible),
+          if(true in possible and not unsure?, do: possible),
           contracts,
           Enum.all?(links, &one_way?(&1, env)),
           env.numbers

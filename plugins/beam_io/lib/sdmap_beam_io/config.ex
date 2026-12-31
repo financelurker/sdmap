@@ -32,7 +32,7 @@ defmodule SdmapBeamIo.Config do
   Values are never recorded. A key is `secret` by
   `SdmapSpec.ConfigValue.secret_key?/1`. A key that `runtime.exs` binds to
   an environment variable `binds` it and `requires` it, with
-  `heuristic: true` and `optional: true` unless the variable is read
+  `optional: true` unless the variable is read
   without a default (`System.fetch_env!/1`); such a key is `required` in
   the release's environment. A variable that a condition around a key
   reads is only required, optionally. A variable that a secret key binds
@@ -285,10 +285,7 @@ defmodule SdmapBeamIo.Config do
     Enum.flat_map(envs, fn e ->
       to = env_id.(e.name)
 
-      attributes =
-        if e.required,
-          do: %{"heuristic" => true},
-          else: %{"heuristic" => true, "optional" => true}
+      attributes = if e.required, do: %{}, else: %{"optional" => true}
 
       requires = Link.new("requires", element.id, to, attributes)
       if e.binds, do: [Link.new("binds", element.id, to, %{}), requires], else: [requires]

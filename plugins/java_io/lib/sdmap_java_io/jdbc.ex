@@ -11,8 +11,8 @@ defmodule SdmapJavaIo.Jdbc do
       p.executeUpdate();   // writes invoice
 
   A method links with `reads` or `writes` to the tables of the SQL that a
-  `Statement` or `PreparedStatement` executes, at the call that executes it
-  and with `heuristic: true`. A statement that is only prepared does nothing;
+  `Statement` or `PreparedStatement` executes, at the call that executes it.
+  A statement that is only prepared does nothing;
   one that another method prepares, a field keeps or a caller passes is followed.
   One that other code gets, and nothing in the map is seen to execute, is only
   possible, where it is prepared.
@@ -268,7 +268,7 @@ defmodule SdmapJavaIo.Jdbc do
       |> Enum.sort()
       |> Enum.map(fn {{type, from, to}, [{method, _at} | _] = found} ->
         places = Enum.map(found, &elem(&1, 1))
-        Link.new(type, from, to, Texts.put_places(%{"heuristic" => true}, places, method))
+        Link.new(type, from, to, Texts.put_places(%{}, places, method))
       end)
 
     ambiguous =

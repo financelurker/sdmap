@@ -10,8 +10,7 @@ defmodule SdmapNeo4j.Analyzer do
 
   The Cypher of a call is what the code assembles
   (`SdmapJavaArchive.Addresses`), followed through branches, other methods,
-  fields and collections (`SdmapJavaFlow.Texts`); assembled Cypher gives links with
-  `heuristic: true`. The method that holds the call reads, writes and calls
+  fields and collections (`SdmapJavaFlow.Texts`). The method that holds the call reads, writes and calls
   what the Cypher names (`SdmapCypher.uses/1`). Cypher that the code does
   not hold, or that cannot be read, gives the warning `unresolved_cypher`,
   without its text. Nothing is executed.
@@ -239,10 +238,10 @@ defmodule SdmapNeo4j.Analyzer do
 
   # What the queries of the code say.
   defp said(code, found) do
-    calls = for {:query, {_, _, value} = call} <- found, do: {match?([{:text, _}], value), call}
-    read = &cypher(&2, if(&1, do: %{}, else: %{"heuristic" => true}))
+    calls = for {:query, call} <- found, do: {:query, call}
+    read = fn :query, value -> cypher(value) end
 
-    for {_exact?, place, at, found} <- Texts.placed(code.texts, calls, read),
+    for {:query, place, at, found} <- Texts.placed(code.texts, calls, read),
         do: found(found, place, at)
   end
 
@@ -256,12 +255,10 @@ defmodule SdmapNeo4j.Analyzer do
       nil ->
         []
 
-      {class, how, depth, exact?} when is_map_key(code.model, class) ->
-        heuristic = if exact?, do: %{}, else: %{"heuristic" => true}
-
+      {class, how, depth} when is_map_key(code.model, class) ->
         [{:entity, class}] ++
           for {type, ref, attrs} <- Model.access(code.model, class, how, depth),
-              do: {:link, {type, method, ref, Map.merge(heuristic, attrs)}}
+              do: {:link, {type, method, ref, attrs}}
 
       _unknown ->
         [{:unresolved_entity, method, elem(place(method, site), 0)}]
@@ -291,13 +288,13 @@ defmodule SdmapNeo4j.Analyzer do
   defp found(:unresolved_cypher, method, at), do: {:unresolved_cypher, method, elem(at, 0)}
   defp found(fact, _method, _at), do: fact
 
-  defp cypher(value, attrs) do
+  defp cypher(value) do
     text = Addresses.render(value, fn _ -> nil end)
 
     with true <- Addresses.anchored?(value),
          {:ok, uses} <- Contracts.query(text) do
       for {{ref, _} = fact, types} <- uses,
-          found <- [{:fact, fact} | for(t <- types, do: {:link, {t, ref, attrs}})],
+          found <- [{:fact, fact} | for(t <- types, do: {:link, {t, ref, %{}}})],
           do: found
     else
       _ -> [:unresolved_cypher]

@@ -277,8 +277,7 @@ defmodule SdmapReach.Returns do
     links
     |> Enum.reverse()
     |> Enum.reduce(own, fn {link, _runs}, ending ->
-      sure? = link.attributes["heuristic"] != true
-      through(link, ctx.codes[link.from], ending, sure?)
+      through(link, ctx.codes[link.from], ending, not SdmapReach.unsure?(link))
     end)
   end
 
