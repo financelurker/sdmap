@@ -309,7 +309,7 @@ defmodule SdmapWebmap.Activity do
   @written_mark "\\u0000"
 
   # The effects of code that has none (`t:SdmapReach.Effects.found/0`).
-  @none {[], [], {[], []}}
+  @none {[], [], {[], [], []}}
   @no_effects %{by_method: %{}, reading: %{}}
 
   # At most this many effects of a call, then their number and the list of all
@@ -637,9 +637,7 @@ defmodule SdmapWebmap.Activity do
 
   # When the listener runs, and under which condition.
   defp later(%SdmapSdk.Link{} = link) do
-    beside = if Concurrent.later(link) == "asynchronous", do: ["asynchronous"], else: []
-
-    case beside ++ SdmapReach.Words.received(link) do
+    case SdmapReach.Words.arrives(link) do
       [] -> nil
       words -> Enum.join(words, ", ")
     end
@@ -735,7 +733,8 @@ defmodule SdmapWebmap.Activity do
     |> Enum.into(Map.new(reading, &{&1, elem(&1, 0)}), fn {call, [from | _]} -> {call, from} end)
   end
 
-  # The effects of both. One happens as surely as where it is surest.
+  # The effects of both. One happens as surely as where it is surest, and at once if it
+  # does in one of them.
   defp both({direct, all, unsure}, {d, a, u}) do
     may = fn may, m ->
       Places.union(Places.difference(may, a), Places.difference(m, all))
@@ -745,25 +744,28 @@ defmodule SdmapWebmap.Activity do
     {Places.union(direct, d), Places.union(all, a),
      unsure(
        may.(only_possible(unsure), only_possible(u)),
-       may.(not_always(unsure), not_always(u))
+       may.(not_always(unsure), not_always(u)),
+       may.(elem(unsure, 2), elem(u, 2))
      )}
   end
 
   # The effects of the one of several methods that runs.
   defp either([first | rest] = several) do
-    {direct, all, _unsure} = Enum.reduce(rest, first, &both/2)
+    {direct, all, {_possible, _conditional, later}} = Enum.reduce(rest, first, &both/2)
 
     may = fn which ->
       sure = for {_direct, all, unsure} <- several, do: Places.difference(all, which.(unsure))
       Places.difference(all, Enum.reduce(sure, &Places.intersection/2))
     end
 
-    {direct, all, unsure(may.(&only_possible/1), may.(&not_always/1))}
+    {direct, all, unsure(may.(&only_possible/1), may.(&not_always/1), later)}
   end
 
-  defp only_possible({possible, _conditional}), do: possible
-  defp not_always({possible, conditional}), do: Places.union(possible, conditional)
-  defp unsure(possible, not_always), do: {possible, Places.difference(not_always, possible)}
+  defp only_possible({possible, _conditional, _later}), do: possible
+  defp not_always({possible, conditional, _later}), do: Places.union(possible, conditional)
+
+  defp unsure(possible, not_always, later),
+    do: {possible, Places.difference(not_always, possible), later}
 
   # What the map does not know of a method may be an effect: each kind is one,
   # which leads to the method, whose panel tells it in full.
@@ -1131,14 +1133,16 @@ defmodule SdmapWebmap.Activity do
   def happens(:possible), do: 2
   def happens(:conditional), do: 4
 
-  # Each effect as whether it is deeper in the flow (0 or 1, see `happens/1`) and goes on
-  # in the map (8), its place among all and how many tables it joins.
+  # Each effect as whether it is deeper in the flow (0 or 1, see `happens/1`), goes on
+  # in the map (8) and happens in another thread (16), its place among all and how many tables it joins.
   defp each_effect({parts, unsure, joins}, env) do
     received = env[:effects][:goes_on] || MapSet.new()
+    later = unsure |> elem(2) |> Places.to_list() |> MapSet.new()
 
     for {set, deep} <- parts, {i, happens} <- Reached.with_happens(set, unsure) do
       goes_on = if i in received, do: 8, else: 0
-      {deep + happens(happens) + goes_on, i, Map.get(joins, i, 0)}
+      later = if i in later, do: 16, else: 0
+      {deep + happens(happens) + goes_on + later, i, Map.get(joins, i, 0)}
     end
   end
 
@@ -1193,8 +1197,9 @@ defmodule SdmapWebmap.Activity do
   An effect by its number in a list of a step's effects, as JSON: `[name,
   technology, shape, direction, deep]`, where `deep` counts 1 for an effect deeper
   in the flow, 2 for one that is only possible, 4 for one that happens on
-  some ways through the code only and 8 for a contract that a method of the map
-  receives, then the structure it names as
+  some ways through the code only, 8 for a contract that a method of the map
+  receives and 16 for one that happens in another thread, for which nothing here
+  waits, then the structure it names as
   `{:structure, key}` (or `nil`) and the element's number, if the output shows the
   element, then the number of tables it joins, if any. `all` are the effects
   that `effects/4` found.
@@ -1730,7 +1735,7 @@ defmodule SdmapWebmap.Activity do
   def accesses(%{accesses: links}, _env) when links == %{}, do: %{}
 
   def accesses(%{accesses: links}, env) do
-    {direct, _all, {possible, _conditional}} = leaving(env.caller, env)
+    {direct, _all, {possible, _conditional, _later}} = leaving(env.caller, env)
 
     known =
       direct
@@ -1747,7 +1752,7 @@ defmodule SdmapWebmap.Activity do
         places != [],
         into: %{} do
       places = places |> Enum.uniq() |> Places.new()
-      {node, {places, places, {Places.intersection(places, possible), []}}}
+      {node, {places, places, {Places.intersection(places, possible), [], []}}}
     end
   end
 
@@ -1973,7 +1978,7 @@ defmodule SdmapWebmap.Activity do
   # The effects of a link to a contract.
   defp asked(%{to: to} = link, env) do
     places = Map.get(env.effects.by_contract, to, [])
-    at({places, places, {[], []}}, SdmapReach.runs(link))
+    at({places, places, {[], [], []}}, SdmapReach.runs(link))
   end
 
   # The contracts' names (see `SdmapUml.Requests.contract_name/1`).
@@ -3138,7 +3143,10 @@ defmodule SdmapWebmap.Activity do
 
   # The effects of a step that runs so.
   defp at(effects, :always), do: effects
-  defp at({direct, all, _unsure}, :possible), do: {direct, all, {all, []}}
+
+  defp at({direct, all, {_possible, _conditional, later}}, :possible),
+    do: {direct, all, {all, [], later}}
+
   defp at(_effects, :never), do: @none
 
   # A lambda or method reference passed to a call the map does not show

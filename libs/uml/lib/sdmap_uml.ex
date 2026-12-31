@@ -154,7 +154,7 @@ defmodule SdmapUml do
   # with whether no code of the map takes it on (`open`), and whether the
   # flow reaches it only possibly; sorted by name and id.
   defp leaves(reached, method, by_id) do
-    {_direct, all, unsure} = Map.get(reached.by_method, method, {[], [], {[], []}})
+    {_direct, all, unsure} = Map.get(reached.by_method, method, {[], [], {[], [], []}})
 
     for {i, happens} <- SdmapReach.Effects.with_happens(all, unsure),
         id = elem(reached.all, i),

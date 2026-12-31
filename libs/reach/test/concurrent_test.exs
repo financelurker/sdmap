@@ -8,7 +8,7 @@ defmodule SdmapReach.ConcurrentTest do
   use ExUnit.Case, async: false
 
   alias SdmapReach.Concurrent
-  alias SdmapSdk.Element
+  alias SdmapSdk.{Element, Link}
 
   defp read(nodes), do: Concurrent.read(%{"nodes" => nodes})
   defp starts(more \\ %{}), do: Map.put(more, "parallel", true)
@@ -49,6 +49,39 @@ defmodule SdmapReach.ConcurrentTest do
       ])
 
     assert for(key <- ~w(code execute run), do: Concurrent.starts?(p, key)) == [true, false, true]
+  end
+
+  test "the steps of a method say whether it waits for what they start" do
+    call = &%{"kind" => "call", "method" => &1}
+    start = &starts(%{"kind" => "call", "method" => "run", "handed" => [&1]})
+
+    p =
+      read(
+        [start.("open"), start.("joined"), waits([1]), call.("asked"), waits([3])] ++
+          [call.("plain"), start.("both"), call.("both")]
+      )
+
+    says = &(Link.new("calls", "m", &1) |> Concurrent.waiting(&1, p) |> Concurrent.waits())
+
+    assert Enum.map(~w(open joined asked plain both), says) == [false, true, "started", nil, nil]
+
+    ask = Link.new("requests", "m", "o", %{"synchronous" => false, "nodes" => [1]})
+    assert ask |> Concurrent.waiting(nil, p) |> Concurrent.waits() == true
+    assert ask |> Concurrent.waiting(nil, nil) |> Concurrent.later() == ["asynchronous"]
+    assert Concurrent.later(%{ask | attributes: %{}}) == []
+  end
+
+  test "what a listener does happens in its phase, or later if the sender does not wait" do
+    listens = &Link.new("listens", "m", "c", &1)
+    at_once = listens.(%{"synchronous" => true})
+    commit = listens.(%{"phase" => "after_commit"})
+
+    assert Enum.map([at_once, commit, listens.(%{})], &Concurrent.later/1) ==
+             [[], ["after_commit"], ["asynchronous"]]
+
+    way = {[], true} |> Concurrent.along(commit) |> Concurrent.along(at_once)
+    assert way == {["after_commit"], false}
+    assert Concurrent.along(way, listens.(%{})) == {["after_commit", "asynchronous"], false}
   end
 
   describe "arrange" do

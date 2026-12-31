@@ -7,7 +7,7 @@ defmodule SdmapCore.Query.Impact do
   element to another: the answers behind `SdmapCore.Query.impact/4` and
   `SdmapCore.Query.path/5`.
 
-  **Effects** (`effects/2`), downstream from methods or contracts: every
+  **Effects** (`effects/3`), downstream from methods or contracts: every
   contract that the code reads, writes, requests or sends to, in the
   methods themselves or in the code they call, directly or by dispatch.
   From a request, a message or written data that code of the map
@@ -30,7 +30,7 @@ defmodule SdmapCore.Query.Impact do
   neither needs a depth. The search for effects stops after #{100_000}
   visits and says so (`cut`).
 
-  A **path** (`path/4`) holds the way from one element to another with
+  A **path** (`path/5`) holds the way from one element to another with
   its decisions: the effects before the target, the decisions it depends
   on with the branch it needs (`must`) and the branches that leave
   (`exits`), and the target itself. Its tree is at most `depth` links
@@ -51,8 +51,17 @@ defmodule SdmapCore.Query.Impact do
   @max_size 5_000
   @max_visits 100_000
   # How a path starts (see `prune/3`).
-  @from_here %{own: true, loop: false, possible: false, around: false, among: nil, beside: nil}
+  @from_here %{
+    own: true,
+    loop: false,
+    possible: false,
+    around: false,
+    among: nil,
+    beside: nil,
+    way: {[], false}
+  }
   @receiving ["requests", "publishes", "writes"]
+  @grades [:always, :conditional, :possible]
 
   @typedoc """
   How the searches read the map (`SdmapCore.Query.Steps.access/1`).
@@ -74,7 +83,7 @@ defmodule SdmapCore.Query.Impact do
         }
 
   @typedoc """
-  An item of the tree that `path/4` prunes. Every item has `kind` and
+  An item of the tree that `path/5` prunes. Every item has `kind` and
   `hit` (whether the target of a path is in it). By kind:
 
     * `:effect`: `link`, `via` (the method), `element` (the contract),
@@ -111,15 +120,11 @@ defmodule SdmapCore.Query.Impact do
   (`SdmapCore.Query.Aspects.runs/1`), or through a `matches` link
   (`possible`) and, for a request or a message,
   whether a method of the map receives it (`received`; `true` for other
-  links). `later` says that an effect behind `through` does not happen
-  while its sender waits, as the `listens` link of the method that
-  received it tells: the `phase` of the sender's transaction after which the listener
-  runs (such as `after_commit`), or else `asynchronous` for a listener
-  that does not run in the sender's thread (no `synchronous: true`) and for
-  a request that the method does not wait for (`SdmapReach.Concurrent.open?/2`)
-  and what serves it; nil
-  otherwise, and so for an effect that a method running while the sender
-  waits makes too.
+  links). `later` says what every way to it at this place (`through`) that is as sure goes
+  by, if it does not happen while the code at the start waits (`t:SdmapReach.Concurrent.later/0`): the phases of
+  transactions after which listeners run (such as `after_commit`), and `asynchronous` for a
+  listener that does not run in the thread of the sender, and for a call or request that
+  the code does not wait for. Of several such ways, it is that of the first.
   """
   @type effect :: %{
           link: Link.t(),
@@ -129,13 +134,13 @@ defmodule SdmapCore.Query.Impact do
           possible: boolean(),
           conditional: boolean(),
           received: boolean(),
-          later: String.t() | nil
+          later: Concurrent.later()
         }
 
   @typedoc """
   An effect that the code right behind the contract `through` makes too,
   while the list of effects holds it elsewhere: `link`, `element`, `via`,
-  `possible` and `conditional` as for an effect, for this place; `before`: how many of
+  `possible`, `conditional` and `later` as for an effect, for this place; `before`: how many of
   the effects come before it in the order of the code.
   """
   @type repeated :: %{
@@ -145,6 +150,7 @@ defmodule SdmapCore.Query.Impact do
           through: Element.t(),
           possible: boolean(),
           conditional: boolean(),
+          later: Concurrent.later(),
           before: non_neg_integer()
         }
 
@@ -152,13 +158,15 @@ defmodule SdmapCore.Query.Impact do
   A trigger: an entry of the map (`entry`) and the methods that receive
   it on the way to the target (`via`), `self: true` if it is a target
   itself, and `called`: whether code of the map requests, sends or writes
-  to it.
+  to it. `later` as for an effect: when the target runs or is used, seen from the
+  code that receives the entry, if no way there is at once.
   """
   @type trigger :: %{
           entry: Element.t(),
           via: [Element.t()],
           self: boolean(),
-          called: boolean()
+          called: boolean(),
+          later: Concurrent.later()
         }
 
   @doc """
@@ -173,23 +181,24 @@ defmodule SdmapCore.Query.Impact do
   is `true` if the search stopped at its bound. `gaps` are the elements
   among those visited, and the classes of the methods among them, with
   the attribute `diagnostics`, by key and id: there the map may miss an
-  effect.
+  effect. With `sent?`, a contract among the starts counts as one that code outside
+  sends to: what receives it may run later than that.
   """
-  @spec effects([Aspects.tree()], Index.t()) ::
+  @spec effects([Aspects.tree()], Index.t(), boolean()) ::
           %{
             effects: [effect()],
             repeated: [repeated()],
             gaps: [Element.t()],
             cut: boolean()
           }
-  def effects(starts, index) do
-    access = Map.put(Steps.access(index), :index, index)
+  def effects(starts, index, sent? \\ false) do
+    access = Map.merge(Steps.access(index), %{index: index, sent?: sent?})
     starts = Ways.numbered(starts, index)
-    all = search(starts, access, [:always, :conditional, :possible], nil)
+    all = search(starts, access, @grades, nil)
     # The other searches only tell which of these effects always happen and which
-    # surely may, with as few contracts between; each ends once it has found them all.
-    depths = Map.new(all.effects, fn {key, e} -> {key, e.depth} end)
-    wanted = {depths, map_size(all.effects) + map_size(all.made)}
+    # surely may, with as few contracts between, and which of them at once; each ends once
+    # it has found them all.
+    wanted = wanted(all)
     always = search(starts, access, [:always], wanted)
 
     sure =
@@ -197,23 +206,33 @@ defmodule SdmapCore.Query.Impact do
         do: always,
         else: search(starts, access, [:always, :conditional], wanted)
 
-    at? = fn found, key, e -> found.effects[key][:depth] == e.depth end
+    of_effect = fn {key, e} ->
+      at? = &(&1.effects[key][:depth] == e.depth)
+      grade(at?.(always), at?.(sure))
+    end
+
+    of_made = fn {at, _m} ->
+      grade(is_map_key(always.made, at), is_map_key(sure.made, at))
+    end
+
+    later = later(all, {always, sure}, of_made)
 
     effects =
       all.effects
       |> Enum.sort_by(fn {_key, e} -> e.place end)
       |> Enum.map(fn {{type, _} = key, e} ->
         element = element(e.element, index)
+        happens = of_effect.({key, e})
 
         %{
           link: Ways.link(index, e.link),
           element: element,
           via: via(e.via, index),
           through: element(e.through, index),
-          possible: not at?.(sure, key, e),
-          conditional: at?.(sure, key, e) and not at?.(always, key, e),
+          possible: happens == :possible,
+          conditional: happens == :conditional,
           received: received?(type, element, access),
-          later: e.later
+          later: later[{e.through, key}]
         }
       end)
 
@@ -228,14 +247,16 @@ defmodule SdmapCore.Query.Impact do
       |> Enum.map_reduce({places, 0}, fn {at, m}, {places, before} ->
         {passed, places} = Enum.split_while(places, &(&1 < m.place))
         before = before + length(passed)
+        happens = of_made.({at, m})
 
         repeated = %{
           link: Ways.link(index, m.link),
           element: element(m.element, index),
           via: via(m.via, index),
           through: element(m.through, index),
-          possible: not Map.has_key?(sure.made, at),
-          conditional: Map.has_key?(sure.made, at) and not Map.has_key?(always.made, at),
+          possible: happens == :possible,
+          conditional: happens == :conditional,
+          later: later[at],
           before: before
         }
 
@@ -245,19 +266,49 @@ defmodule SdmapCore.Query.Impact do
     %{effects: effects, repeated: repeated, gaps: gaps(all, index), cut: all.cut}
   end
 
+  defp grade(true, _sure), do: :always
+  defp grade(false, true), do: :conditional
+  defp grade(false, false), do: :possible
+
+  # When each effect happens, by the contract it lies behind (nil: none) and the effect:
+  # as the search says that takes only ways to that place that are as sure as it gets.
+  defp later(all, {always, sure}, of_made) do
+    searches = %{always: always, conditional: sure, possible: all}
+
+    direct =
+      for {key, %{through: nil}} <- all.effects, into: %{} do
+        there? = &(&1.effects[key][:depth] == 0)
+        {{nil, key}, searches[grade(there?.(always), there?.(sure))].effects[key].later}
+      end
+
+    for {at, _m} = made <- all.made,
+        into: direct,
+        do: {at, searches[of_made.(made)].made[at].later}
+  end
+
+  # What another search still has to find of what this one has: each effect as near, and
+  # by the contract it is made right behind, and which of them `at_once`.
+  defp wanted(%{effects: effects, made: made}) do
+    depths = Map.new(effects, fn {key, e} -> {key, e.depth} end)
+    direct = for {key, %{through: nil, later: []}} <- effects, do: {nil, key}
+    at_once = for {at, %{later: []}} <- made, into: MapSet.new(direct), do: at
+    count = map_size(depths) + map_size(made)
+    %{depths: depths, made: made, at_once: at_once, count: count}
+  end
+
   @doc """
-  The elements that `effects/2` gives as `gaps`, without the effects.
+  The elements that `effects/3` gives as `gaps`, without the effects.
   """
   @spec gaps_behind([Aspects.tree()], Index.t()) :: [Element.t()]
   def gaps_behind(starts, index) do
     if Index.gaps(index) == [] do
       []
     else
-      access = Map.put(Steps.access(index), :index, index)
+      access = Map.merge(Steps.access(index), %{index: index, sent?: false})
 
       starts
       |> Ways.numbered(index)
-      |> search(access, [:always, :conditional, :possible], nil)
+      |> search(access, @grades, nil)
       |> gaps(index)
     end
   end
@@ -268,7 +319,7 @@ defmodule SdmapCore.Query.Impact do
         []
 
       gaps ->
-        visited = MapSet.new(seen, fn {{_home, n}, _} -> n end)
+        visited = for {_home, of} <- seen, {n, _early} <- of, into: MapSet.new(), do: n
         ids = for {n, id, _parent} <- gaps, MapSet.member?(visited, n), uniq: true, do: id
         index |> Index.elements(ids) |> Enum.sort_by(&{&1.key, &1.id})
     end
@@ -285,6 +336,61 @@ defmodule SdmapCore.Query.Impact do
   end
 
   @doc """
+  When `paths` (`path/5`) come to their target, at once if one of them does.
+  """
+  @spec left([map()]) :: Concurrent.later()
+  def left(paths), do: paths |> targets() |> Enum.min(fn -> [] end)
+
+  defp targets(items) when is_list(items), do: Enum.flat_map(items, &targets/1)
+  defp targets(%{kind: :target, item: %{later: later}}), do: [later]
+  defp targets(%{paths: paths}), do: targets(paths)
+  defp targets(%{items: items}), do: targets(items)
+  defp targets(_item), do: []
+
+  @doc """
+  An answer with `downstream` and `repeated` effects (`SdmapCore.Query.impact/4`) and
+  what follows it in other maps (`SdmapCore.Query.Maps.follow/5`), whose effects are then
+  only as sure, and as late, as the ways to them.
+  """
+  @spec across(map()) :: map()
+  def across(followed), do: behind(followed, %{possible: false, conditional: false, later: []})
+
+  defp behind(%{answer: answer, onward: onward} = followed, way) do
+    along = fn e ->
+      possible = way.possible or e.possible
+
+      %{
+        e
+        | possible: possible,
+          conditional: not possible and (way.conditional or e.conditional),
+          later: Concurrent.behind(way.later, e.later)
+      }
+    end
+
+    answer = Map.update!(answer, :downstream, &Enum.map(&1, along))
+    answer = Map.update!(answer, :repeated, &Enum.map(&1, along))
+
+    ways =
+      for %{link: %{type: type}} = e when type in ["requests", "publishes"] <- answer.downstream,
+          reduce: %{},
+          do: (ways -> Map.put_new(ways, e.element.id, e))
+
+    onward =
+      Map.new(onward, fn {id, steps} ->
+        here = Map.get(ways, id, way)
+
+        {id,
+         for step <- steps do
+           here = Map.take(here, [:possible, :conditional, :later])
+           here = if step.certain, do: here, else: %{here | possible: true}
+           if is_map(step.then), do: %{step | then: behind(step.then, here)}, else: step
+         end}
+      end)
+
+    %{followed | answer: answer, onward: onward}
+  end
+
+  @doc """
   The entries from which any of `targets` (methods and contracts) can be
   reached, sorted by type, key and id; entries that are targets
   themselves come first. Of the others, `limit` are read, and `total`
@@ -297,20 +403,32 @@ defmodule SdmapCore.Query.Impact do
       for t <- Enum.sort_by(targets, &{&1.type, &1.key, &1.id}),
           contract?(t),
           n = Index.exposed(index, t.id),
-          do: {n, %{entry: t, via: [], self: true, called: Steps.users(t, index) != []}}
+          do:
+            {n, %{entry: t, via: [], self: true, called: Steps.users(t, index) != [], later: []}}
 
-    {found, came?} = Ways.entries(index, for({n, _links} <- places(targets, index), do: n))
-    others = found -- Enum.map(self, &elem(&1, 0))
+    {found, came?} = Ways.entries(index, used(targets, index))
+    others = Map.keys(found) -- Enum.map(self, &elem(&1, 0))
 
     read =
-      for n <- Enum.take(others, limit) do
+      for n <- others |> Enum.sort() |> Enum.take(limit) do
         {id, called, sure, possible} = Index.trigger(index, n)
         via = with [] <- Enum.filter(sure, came?), do: Enum.filter(possible, came?)
         via = Index.elements(index, via)
-        %{entry: Index.element(index, id), via: via, self: false, called: called}
+        entry = Index.element(index, id)
+        %{entry: entry, via: via, self: false, called: called, later: found[n]}
       end
 
     %{items: Enum.map(self, &elem(&1, 1)) ++ read, total: length(self) + length(others)}
+  end
+
+  # The nodes that run the targets or use them, each with whether the code waits there.
+  defp used(targets, index) do
+    for target <- targets, {n, link} <- places_of(target, index) do
+      # Only the links of steps say whether the method waits (`Steps.waiting/3`).
+      same? = &(link != nil and {&1.type, &1.to} == {link.type, link.to})
+      step = link && index |> Index.links(:uses, link.from) |> Enum.find(same?)
+      {n, if(step, do: Concurrent.waits(step))}
+    end
   end
 
   ## Effects
@@ -320,7 +438,7 @@ defmodule SdmapCore.Query.Impact do
   # comes after all with fewer contracts between (`next`), so that nothing is found
   # nearer later and visited again. It ends
   # early once it has found the effects that are `wanted` (nil: never), each
-  # as deep as it says there (`placed` counts them). Each element
+  # as deep as it says there, and what is `made` there (`placed` counts them). Each element
   # is on the stack with what runs where it goes on to what it intercepts
   # (`inner`, a stack too) and its level: the contract it lies behind
   # (`through`), how many lie between the start and it (`depth`), `later`
@@ -332,11 +450,16 @@ defmodule SdmapCore.Query.Impact do
   # looks once more (`again`, `extra` visits) at what it has visited
   # behind another contract (`behind`: the elements by contract).
   # `start` says that the search comes to an element from no method that calls it.
+  # `seen` (by `home`) and `behind` (by contract and `home`) hold how early the search came
+  # to each element (`early/1`), so that a step in the same place needs only its number. Where it
+  # comes to one again earlier, it goes on from there once more at the end (`sooner`), but only
+  # to tell what happens at once although it was found on a later way, as long as there may be
+  # such an effect (`late` counts them).
   defp search(starts, access, kinds, wanted) do
     level = %{
       through: nil,
       depth: 0,
-      later: nil,
+      way: {[], false},
       again: false,
       start: true,
       home: nil,
@@ -345,18 +468,19 @@ defmodule SdmapCore.Query.Impact do
     }
 
     home = fn _link, n -> %{level | home: access.home.(element(n, access.index))} end
-    stack = stacked(starts, [], kinds, nil, home)
+    stack = stacked(starts, [], {kinds, nil, home, nil})
     state = %{seen: %{}, effects: %{}, visits: 0, cut: false, wanted: wanted}
     state = Map.merge(state, %{made: %{}, behind: %{}, extra: 0, placed: 0, next: []})
+    state = Map.merge(state, %{sooner: [], late: 0})
 
-    walk(stack, access, kinds, state)
+    state = walk(stack, access, kinds, state)
+    sooner(state.sooner, access, kinds, %{state | visits: 0})
   end
 
   defp walk([], _access, _kinds, %{next: []} = state), do: state
 
-  defp walk(_stack, _access, _kinds, %{wanted: {_, wanted}, placed: n, made: made} = state)
-       when n + map_size(made) == wanted,
-       do: state
+  defp walk(_stack, _access, _kinds, %{wanted: %{count: n}, placed: n, late: 0} = state),
+    do: state
 
   defp walk(_stack, _access, _kinds, %{visits: v} = state) when v >= @max_visits,
     do: %{state | cut: true}
@@ -370,37 +494,31 @@ defmodule SdmapCore.Query.Impact do
          kinds,
          state
        ) do
+    {type, _link} = use
     state = made(state, use, to, by, level)
+    behind = behind(to, level, place(level, state))
+    late? = type in @receiving and at_once?(level) and state.effects[{type, to}][:later] != []
+    state = if late?, do: again(state, behind), else: state
     walk(rest, access, kinds, %{state | extra: state.extra + 1})
   end
 
   defp walk([{:effect, use, contract, method, level} | rest], access, kinds, state) do
-    {type, link, open} = use
+    {type, link} = use
     key = {type, contract}
     at = place(level, state)
     state = if level.through, do: made(state, use, contract, method, level), else: state
-    beside = if open, do: "asynchronous"
     known = Map.get(state.effects, key, %{link: link, element: contract, via: [], depth: nil})
-    e = placed(known, method, %{level | later: beside || level.later}, state)
+    e = placed(known, method, level, state)
     e = %{e | link: undeferred(type, e.link, link, access.index)}
     state = %{state | effects: Map.put(state.effects, key, e), visits: state.visits + 1}
+    state = if level.through, do: state, else: counted(state, {nil, key}, known, e)
 
     state =
       if e.depth != known.depth and as_deep?(state, key, e),
         do: %{state | placed: state.placed + 1},
         else: state
 
-    behind = %{
-      level
-      | through: contract,
-        depth: level.depth + 1,
-        later: beside,
-        again: false,
-        at: at
-    }
-
-    behind = %{behind | home: SdmapReach.application(level.home)}
-    next = if type in @receiving, do: [{:contract, contract, [], behind}], else: []
+    next = if type in @receiving, do: [behind(contract, level, at)], else: []
     walk(rest, access, kinds, %{state | next: next ++ state.next})
   end
 
@@ -408,11 +526,13 @@ defmodule SdmapCore.Query.Impact do
   # visited before (`again`),
   # for what is made here too; these visits have a bound of their own.
   defp walk([{kind, n, inner, level} | rest], access, kinds, state) do
-    seen = is_map_key(state.seen, {level.home, n})
-    again = level.through != nil and (level.again or seen)
+    been = been(state, level)
+    again = level.through != nil and (level.again or is_map_key(been.seen, n))
+    known = known(been, level, n)
 
     cond do
-      if(again, do: is_map_key(state.behind, {level.through, level.home, n}), else: seen) ->
+      known >= 0 ->
+        state = if known < early(level), do: again(state, {kind, n, [], level}), else: state
         walk(inner ++ rest, access, kinds, state)
 
       again and state.extra >= @max_visits ->
@@ -420,14 +540,124 @@ defmodule SdmapCore.Query.Impact do
 
       true ->
         level = %{level | again: again}
-        steps = steps(kind, n, inner, level, access, kinds)
-        walk(steps ++ rest, access, kinds, visit(state, n, level))
+        state = visit(state, n, level)
+        steps = steps(kind, n, inner, level, access, {kinds, state})
+        walk(steps ++ rest, access, kinds, state)
     end
   end
 
-  defp found_all?(%{wanted: {_, wanted}, placed: n, made: made}), do: n + map_size(made) == wanted
+  # What lies behind a contract that code at `level` sends to.
+  defp behind(contract, level, at) do
+    way = {elem(level.way, 0), false}
+    level = %{level | through: contract, depth: level.depth + 1, way: way, again: false, at: at}
+    {:contract, contract, [], %{level | home: SdmapReach.application(level.home)}}
+  end
 
-  defp as_deep?(%{wanted: {depths, _}}, key, %{depth: depth}), do: depths[key] == depth
+  defp again(state, item), do: %{state | sooner: [item | state.sooner]}
+
+  # From where the search came earlier than at first, only what happens at once.
+  defp sooner([], _access, _kinds, state), do: state
+  defp sooner(_stack, _access, _kinds, %{late: 0} = state), do: state
+
+  defp sooner(_stack, _access, _kinds, %{visits: v} = state) when v >= @max_visits,
+    do: %{state | cut: true}
+
+  defp sooner([item | rest], access, kinds, state) do
+    level = elem(item, tuple_size(item) - 1)
+
+    if at_once?(level),
+      do: sooner(item, rest, access, kinds, state),
+      else: sooner(rest, access, kinds, state)
+  end
+
+  defp sooner({:effect, {type, _link}, contract, _by, level}, rest, access, kinds, state) do
+    state = at_once(state, {level.through, {type, contract}})
+    next = if type in @receiving, do: [behind(contract, level, [])], else: []
+    sooner(next ++ rest, access, kinds, state)
+  end
+
+  defp sooner({kind, n, inner, level}, rest, access, kinds, state) do
+    level = %{level | again: true}
+
+    {steps, state} =
+      if early(level) > state |> been(level) |> known(level, n) do
+        state = came(%{state | visits: state.visits + 1}, level, n)
+        {steps(kind, n, inner, level, access, {kinds, state}), state}
+      else
+        {inner, state}
+      end
+
+    sooner(steps ++ rest, access, kinds, state)
+  end
+
+  # How early what is on a way happens: at once, also what is started there (2) or not (1).
+  defp early(%{way: {[], waited?}}), do: if(waited?, do: 2, else: 1)
+  defp early(_level), do: 0
+
+  defp at_once?(level), do: early(level) > 0
+
+  # Where the search has been in the `home` of a level, and behind its contract.
+  defp been(state, %{through: through, home: home}) do
+    behind = if through, do: Map.get(state.behind, {through, home}, %{})
+    %{home: home, seen: Map.get(state.seen, home, %{}), behind: behind}
+  end
+
+  # As early as the search has been at an element there (-1: not yet).
+  defp known(%{seen: seen, behind: nil}, _level, n) when is_map_key(seen, n),
+    do: :erlang.map_get(n, seen)
+
+  defp known(%{behind: nil}, _level, _n), do: -1
+
+  defp known(%{seen: seen, behind: behind}, level, n),
+    do: if(level.again or is_map_key(seen, n), do: Map.get(behind, n, -1), else: -1)
+
+  defp came(state, %{through: nil} = level, n),
+    do: %{state | seen: came_at(state.seen, level.home, n, level)}
+
+  defp came(state, level, n),
+    do: %{state | behind: came_at(state.behind, {level.through, level.home}, n, level)}
+
+  defp came_at(been, at, n, level),
+    do: Map.put(been, at, been |> Map.get(at, %{}) |> Map.put(n, early(level)))
+
+  # An effect found late, now also at once.
+  defp at_once(state, {nil, key} = at) do
+    case state.effects do
+      %{^key => %{through: nil, later: [_ | _]} = e} ->
+        effects = Map.put(state.effects, key, %{e | later: []})
+        counted(%{state | effects: effects}, at, e, %{later: []})
+
+      _ ->
+        state
+    end
+  end
+
+  defp at_once(state, at) do
+    case state.made do
+      %{^at => %{later: [_ | _]} = m} ->
+        counted(%{state | made: Map.put(state.made, at, %{m | later: []})}, at, m, %{later: []})
+
+      _ ->
+        state
+    end
+  end
+
+  # `late` counts what is found late and may happen at once.
+  defp counted(state, at, before, now) do
+    change = late(now) - late(before)
+
+    if change != 0 and (state.wanted == nil or at in state.wanted.at_once),
+      do: %{state | late: state.late + change},
+      else: state
+  end
+
+  defp late(%{later: [_ | _]}), do: 1
+  defp late(_effect), do: 0
+
+  defp found_all?(%{wanted: %{count: count}, placed: n}), do: n == count
+
+  defp as_deep?(%{wanted: %{depths: depths}}, key, %{depth: depth}), do: depths[key] == depth
+
   defp as_deep?(_state, _key, _effect), do: false
 
   # What is written at once at one place is not only written later, and what is
@@ -441,29 +671,30 @@ defmodule SdmapCore.Query.Impact do
   defp undeferred(_type, known, _link, _index), do: known
 
   defp visit(state, n, level) do
-    state =
-      if level.through do
-        at = {level.through, level.home, n}
-        %{state | behind: Map.put(state.behind, at, true)}
-      else
-        state
-      end
+    state = if level.through, do: came(state, level, n), else: state
 
     if level.again do
       %{state | extra: state.extra + 1}
     else
-      seen = Map.put(state.seen, {level.home, n}, true)
+      seen = came_at(state.seen, level.home, n, level)
       %{state | seen: seen, visits: state.visits + 1}
     end
   end
 
   # What the code right behind a contract makes, by contract and effect:
   # the methods and the place, as for an effect.
-  defp made(state, {type, link, _open}, contract, method, level) do
+  defp made(state, {type, link}, contract, method, level) do
     at = {level.through, {type, contract}}
-    m = Map.get(state.made, at, %{link: link, element: contract, via: [], depth: nil})
-    %{state | made: Map.put(state.made, at, placed(m, method, level, state))}
+    known = Map.get(state.made, at)
+    m = known || %{link: link, element: contract, via: [], depth: nil}
+    new = if known == nil and wants?(state, at), do: 1, else: 0
+    m = placed(m, method, level, state)
+    state = counted(state, at, known, m)
+    %{state | made: Map.put(state.made, at, m), placed: state.placed + new}
   end
+
+  defp wants?(%{wanted: %{made: made}}, at), do: is_map_key(made, at)
+  defp wants?(_state, _at), do: false
 
   # An effect with one more method that makes it. It has its place where it is
   # found first: no later one has fewer contracts between.
@@ -472,9 +703,11 @@ defmodule SdmapCore.Query.Impact do
     effect = %{effect | via: via}
 
     if effect.depth do
-      effect
+      if effect.through == level.through and at_once?(level),
+        do: %{effect | later: []},
+        else: effect
     else
-      at = %{depth: level.depth, through: level.through, later: level.later}
+      at = %{depth: level.depth, through: level.through, later: elem(level.way, 0)}
       effect |> Map.merge(at) |> Map.put(:place, place(level, state))
     end
   end
@@ -498,7 +731,7 @@ defmodule SdmapCore.Query.Impact do
 
   # What the search goes on to from an element; `inner` is what stands for
   # `:proceed`.
-  defp steps(:contract, n, _inner, level, access, kinds) do
+  defp steps(:contract, n, _inner, level, access, {kinds, _state}) do
     contract = element(n, access.index)
 
     if access.ends?.(contract) do
@@ -506,19 +739,30 @@ defmodule SdmapCore.Query.Impact do
     else
       for {receives, steps} <- access.receivers.(contract),
           at = &received_at(&1, &2, receives, level, access),
-          step <- steps |> Ways.numbered(access.index) |> stacked([], kinds, nil, at),
+          step <- steps |> Ways.numbered(access.index) |> stacked([], {kinds, nil, at, nil}),
           do: step
     end
   end
 
-  defp steps(:node, n, inner, level, access, kinds) do
+  defp steps(:node, n, inner, level, access, {kinds, state}) do
     steps = out(n, level, access)
 
     {steps, level} =
       if level.start, do: {chosen(steps), %{level | start: false}}, else: {steps, level}
 
-    at = fn link, _target -> %{level | home: called(link, level.home)} end
-    Enum.flat_map(steps, &if(&1 == :proceed, do: inner, else: stacked([&1], inner, kinds, n, at)))
+    at = fn link, _target ->
+      case called(link, level.home) do
+        home when home == level.home -> level
+        home -> %{level | home: home}
+      end
+    end
+
+    access = {kinds, n, at, been(state, level)}
+
+    if :proceed in steps,
+      do:
+        Enum.flat_map(steps, &if(&1 == :proceed, do: inner, else: stacked([&1], inner, access))),
+      else: stacked(steps, inner, access)
   end
 
   # The steps where a chain starts, at which no caller has chosen what a call
@@ -560,13 +804,13 @@ defmodule SdmapCore.Query.Impact do
   defp home({application, _link}, named), do: {application, named}
   defp home(application, _named), do: application
 
+  # Whether the contract of a level is one that something sends to.
+  defp said?(level, access), do: level.through != nil or access.sent?
+
   # What intercepts the receiver runs when that does.
   defp received_at(link, _target, receives, level, access) do
-    level = %{
-      level
-      | later: level.through && (Concurrent.later(receives) || level.later),
-        start: true
-    }
+    way = if said?(level, access), do: Concurrent.along(level.way, receives), else: level.way
+    level = %{level | way: way, start: true}
 
     case access.behind.(link, level.home) do
       {application, named} -> %{level | home: {application, {link.from, link.to}}, named: named}
@@ -577,32 +821,56 @@ defmodule SdmapCore.Query.Impact do
   # Steps as the search has them on its stack; without what is not as sure
   # as `kinds` says, but with what is inside.
   # `inner`: what stands for `:proceed`; `by` is the method that makes them,
-  # and `at` gives the level of a step.
-  defp stacked(steps, inner, kinds, by, at) do
-    Enum.flat_map(steps, fn
-      {:chosen, _step} ->
-        []
+  # and `at` gives the level of a step. A step to what the search has `been/2` at (nil: not
+  # to be asked) is left out.
+  defp stacked([], _inner, _access), do: []
+  defp stacked([{:chosen, _step} | steps], inner, access), do: stacked(steps, inner, access)
 
-      {target, happens, use, inside} ->
-        inside = if inside == :proceed, do: inner, else: stacked(inside, [], kinds, by, at)
+  defp stacked([{target, {happens, waits}, use, inside} | steps], inner, access) do
+    {kinds, by, at, been} = access
+    inside = if inside == :proceed, do: inner, else: stacked(inside, [], access)
+    rest = stacked(steps, inner, access)
 
-        cond do
-          happens not in kinds -> inside
-          is_tuple(use) and by != nil -> [{:effect, use, target, by, at.(elem(use, 1), target)}]
-          is_tuple(use) -> [{:contract, target, inside, at.(elem(use, 1), target)}]
-          true -> [{:node, target, inside, at.(use, target)}]
-        end
-    end)
+    cond do
+      not :lists.member(happens, kinds) ->
+        inside ++ rest
+
+      is_tuple(use) ->
+        level = use |> elem(1) |> at.(target) |> along(waits)
+
+        item =
+          if by, do: {:effect, use, target, by, level}, else: {:contract, target, inside, level}
+
+        [item | rest]
+
+      true ->
+        level = use |> at.(target) |> along(waits)
+
+        if inside == [] and been?(been, level, target),
+          do: rest,
+          else: [{:node, target, inside, level} | rest]
+    end
   end
+
+  defp been?(nil, _level, _n), do: false
+
+  defp been?(been, level, n),
+    do: level.home == been.home and early(level) <= known(been, level, n)
+
+  defp along(level, nil), do: level
+  defp along(level, waits), do: %{level | way: Concurrent.along(level.way, waits)}
 
   @doc """
   The paths from `from` (a method or a contract) to `to` (a method or a
   contract), at most `depth` links long: `[%{handler: item | nil, items:
   path}]`, one for each receiver of a contract `from`, one for a method.
-  A path from an element to itself is just its target.
+  A path from an element to itself is just its target. The effects, calls and handlers
+  on it have `later` as effects do. `sent` is what holds so for a contract `from`
+  that a path in another map leads to, nil if it starts here.
   """
-  @spec path(Element.t(), [Element.t()], Index.t(), pos_integer()) :: [map()]
-  def path(from, tos, index, depth) do
+  @spec path(Element.t(), [Element.t()], Index.t(), pos_integer(), Concurrent.later() | nil) ::
+          [map()]
+  def path(from, tos, index, depth, sent \\ nil) do
     if Enum.any?(tos, &(&1.id == from.id)) do
       [%{handler: nil, items: [%{kind: :target, element: from, item: nil}]}]
     else
@@ -620,7 +888,8 @@ defmodule SdmapCore.Query.Impact do
           analyses: %{},
           expansions: 0,
           size: 0,
-          all: false
+          all: false,
+          sent: sent
         })
 
       paths(from, access_once(index), depth, ctx)
@@ -628,7 +897,7 @@ defmodule SdmapCore.Query.Impact do
   end
 
   @doc """
-  The elements on paths (`path/4`), and the classes of the methods on them,
+  The elements on paths (`path/5`), and the classes of the methods on them,
   that have `diagnostics`: what the map does not know there, by key and id.
   """
   @spec gaps_on([map()], Index.t()) :: [Element.t()]
@@ -693,17 +962,22 @@ defmodule SdmapCore.Query.Impact do
   defp distances(tos, index, most), do: Ways.distances(index, places(tos, index), most)
 
   # The nodes that run the targets or use them, and by how many links.
-  defp places(targets, index), do: Enum.flat_map(targets, &places_of(&1, index))
+  defp places(targets, index) do
+    for target <- targets,
+        {n, link} <- places_of(target, index),
+        do: {n, if(link, do: 1, else: 0)}
+  end
 
+  # With the link by which a node uses the target.
   defp places_of(target, index) do
     if contract?(target),
       do:
         for(
-          {m, c} <- Steps.users(target, index),
-          n <- Ways.at(index, m.id, c.id),
-          do: {n, 1}
+          {m, link} <- Steps.users(target, index),
+          n <- Ways.at(index, m.id, link.to),
+          do: {n, link}
         ),
-      else: for(n <- Ways.at(index, target.id), do: {n, 0})
+      else: for(n <- Ways.at(index, target.id), do: {n, nil})
   end
 
   ## Building the tree
@@ -714,14 +988,7 @@ defmodule SdmapCore.Query.Impact do
     if contract?(start) do
       {items, ctx} = handlers(start, home, access, depth, [{:contract, start.id}], ctx)
 
-      {paths, _ctx} =
-        items
-        |> Enum.filter(& &1.hit)
-        |> Enum.map_reduce(ctx, fn h, ctx ->
-          {items, ctx} = through_handler(h, within(@from_here, h), ctx)
-          {%{handler: strip(h, @from_here), items: items}, ctx}
-        end)
-
+      {paths, _ctx} = items |> Enum.filter(& &1.hit) |> Enum.map_reduce(ctx, &received_path/2)
       paths
     else
       {items, ctx} = method_items(start, [], home, access, depth, [start.id], ctx)
@@ -731,6 +998,15 @@ defmodule SdmapCore.Query.Impact do
         {path, _ctx} -> [%{handler: nil, items: path}]
       end
     end
+  end
+
+  # A path that nothing led to starts where the contract is received.
+  defp received_path(h, ctx) do
+    sent = %{@from_here | way: {ctx.sent || [], false}}
+    opts = within(sent, h)
+    opts = if ctx.sent, do: opts, else: %{opts | way: {[], false}}
+    {items, ctx} = through_handler(h, opts, ctx)
+    {%{handler: %{strip(h, sent) | later: elem(opts.way, 0)}, items: items}, ctx}
   end
 
   defp through_handler(h, opts, ctx) do
@@ -1236,7 +1512,7 @@ defmodule SdmapCore.Query.Impact do
             | way(Enum.flat_map(open, & &1.items), opts)
           ]
         else
-          [Map.merge(d, %{optional: true, possible: opts.possible})]
+          [hd(timed([Map.merge(d, %{optional: true, possible: opts.possible})], opts.way))]
         end
 
       %{kind: :loop} = l ->
@@ -1284,7 +1560,7 @@ defmodule SdmapCore.Query.Impact do
     {exits, ctx} =
       Enum.map_reduce(exits, ctx, fn b, ctx ->
         {items, ctx} = settle(b.items, ctx)
-        {%{b | items: items}, ctx}
+        {%{b | items: timed(items, opts.way)}, ctx}
       end)
 
     {[must(d, Enum.map(hits, & &1.guard), exits, paths, opts)], ctx}
@@ -1317,14 +1593,40 @@ defmodule SdmapCore.Query.Impact do
       | possible: around or item.possible,
         around: around,
         among: Aspects.among(item.link) || beside,
-        beside: beside
+        beside: beside,
+        way: Concurrent.along(opts.way, item.link)
     }
   end
 
-  defp strip(%{kind: :effect} = e, opts),
-    do: Map.merge(e, %{receivers: [], possible: e.possible or opts.possible, among: opts.among})
+  defp strip(%{kind: :effect} = e, opts) do
+    e = Map.merge(e, %{receivers: [], possible: e.possible or opts.possible, among: opts.among})
+    hd(timed([e], opts.way))
+  end
 
-  defp strip(%{kind: kind} = c, _opts) when kind in [:call, :handler], do: %{c | items: []}
+  defp strip(%{kind: kind} = c, opts) when kind in [:call, :handler],
+    do: hd(timed([%{c | items: []}], opts.way))
+
+  # The items with when each happens, on a `t:SdmapReach.Concurrent.way/0`.
+  defp timed(items, way) do
+    Enum.map(items, fn
+      %{kind: kind} = item when kind in [:effect, :call, :handler] ->
+        inside = if kind == :effect, do: :receivers, else: :items
+        way = Concurrent.along(way, item.link)
+        item |> Map.put(:later, elem(way, 0)) |> Map.update!(inside, &timed(&1, way))
+
+      %{kind: :decision} = d ->
+        %{d | branches: for(b <- d.branches, do: %{b | items: timed(b.items, way)})}
+
+      %{kind: :loop} = l ->
+        %{l | body: timed(l.body, way)}
+
+      %{kind: kind} = c when kind in [:catch, :unless] ->
+        %{c | items: timed(c.items, way)}
+
+      item ->
+        item
+    end)
+  end
 
   defp target?(%Element{id: id}, ctx), do: MapSet.member?(ctx.targets, id)
 

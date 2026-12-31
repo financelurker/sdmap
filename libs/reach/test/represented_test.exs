@@ -212,8 +212,8 @@ defmodule SdmapReach.RepresentedTest do
       })
 
     [log, orders] = for place <- [0, 1], do: Places.new([place])
-    assert found.by_method[update.id] == {[], log, {log, []}}
-    assert found.by_method[save.id] == {orders, orders, {[], []}}
+    assert found.by_method[update.id] == {[], log, {log, [], []}}
+    assert found.by_method[save.id] == {orders, orders, {[], [], []}}
   end
 
   test "an entry that runs too much code to follow it is given back" do

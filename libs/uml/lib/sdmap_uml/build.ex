@@ -930,7 +930,7 @@ defmodule SdmapUml.Build do
       case full.effects do
         %{entered: %{^method => %{^code => found}}} -> found
         %{by_method: %{^code => {_direct, all, unsure}}} -> {all, unsure}
-        _ -> {[], {[], []}}
+        _ -> {[], {[], [], []}}
       end
 
     elsewhere = Map.get(full.effects.elsewhere, full.by_id[method].source, [])

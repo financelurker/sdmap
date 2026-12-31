@@ -1751,19 +1751,26 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   end
 
   # Audits.heard() hears topic15 later, writes a table and tells it on, and publishes
-  # to a topic that nobody hears.
+  # to a topic that nobody hears. Audits.told() hears topic13 at once, but writes another
+  # table in a thread of its own.
   defp heard({elements, links}) do
-    [artifact, package, table, last, other] =
-      for name <- ["reports 1.0", nil, "table1", "topic15", "topic14"],
+    [artifact, package, table, last, other, first, table2] =
+      for name <- ["reports 1.0", nil, "table1", "topic15", "topic14", "topic13", "table2"],
           do: Enum.find(elements, &(&1.name == name or (name == nil and &1.type == "namespace")))
 
     audits = fixture_class(package, "Audits", [])
     bean = fixture_bean(artifact, audits, "service")
     heard = fixture_method(audits, "heard()", "public", %{"control_flow" => flow([])})
     publishes = for t <- [last, other], do: Link.new("publishes", heard.id, t.id)
+    store = fixture_method(audits, "store()", "public", %{"control_flow" => flow([])})
+    starts = Map.merge(call_node("Pool", 3), %{"parallel" => true, "handed" => [store.key]})
+    told = fixture_method(audits, "told()", "public", %{"control_flow" => flow([starts])})
 
-    {[audits, bean, heard | elements],
+    {[audits, bean, heard, told, store | elements],
      [
+       Link.new("listens", told.id, first.id, %{"synchronous" => true}),
+       Link.new("calls", told.id, store.id),
+       Link.new("writes", store.id, table2.id),
        Link.new("represents", bean.id, audits.id),
        Link.new("listens", heard.id, last.id),
        Link.new("writes", heard.id, table.id) | publishes

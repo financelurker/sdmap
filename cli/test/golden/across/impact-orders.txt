@@ -10,7 +10,7 @@
   → map payments: «http» POST /payments/{id}
     - request «http» GET /items/{id}
       → map shipping: «http» GET /items/{id} (possible)
-        - request «http» GET /orders/{id}/state (no provider among the maps)
+        - request «http» GET /orders/{id}/state (possible, no provider among the maps)
 - publish «kafka» orders.paid
   → map shipping: «kafka» orders.paid (possible)
-    - request «http» GET /orders/{id}/state (no provider among the maps)
+    - request «http» GET /orders/{id}/state (possible, asynchronous, no provider among the maps)

@@ -29,7 +29,7 @@ defmodule SdmapCore.Query.Aspects do
   whether that runs behind the place.
   """
 
-  alias SdmapReach.{Flow, Interceptions}
+  alias SdmapReach.{Concurrent, Flow, Interceptions}
   alias SdmapSdk.Aspect
   alias SdmapSdk.Aspect.Index, as: Resolver
   alias SdmapSdk.{Element, Link}
@@ -168,7 +168,7 @@ defmodule SdmapCore.Query.Aspects do
     Enum.flat_map(steps, fn {link, target, _} = step ->
       case interceptors(link, target, from, access) do
         [] -> [step]
-        links -> step |> framed(links, access) |> enclosed() |> flat()
+        links -> step |> framed(links, access) |> enclosed() |> beside(link) |> flat()
       end
     end)
   end
@@ -313,7 +313,25 @@ defmodule SdmapCore.Query.Aspects do
   defp wrapped(step, links, access, scoped) do
     {first, place, later} = framed(step, links, access)
     place = for {l, t, d} <- lifecycle([place], access, scoped), do: {l, t, d, []}
-    enclosed(place, first, later)
+    place |> enclosed(first, later) |> beside(elem(step, 0))
+  end
+
+  # The steps at the place of `link`: where the method does not wait for what it starts
+  # there, all of them run beside it, and else what stands behind or in the code by
+  # which a framework runs the rest so.
+  defp beside(steps, %Link{attributes: %{"waits" => false}}), do: beside(steps)
+
+  defp beside([{_, code, _, inner} = step | rest], link) do
+    if Concurrent.async?(code),
+      do: [put_elem(step, 3, beside(inner)) | beside(rest)],
+      else: [put_elem(step, 3, beside(inner, link)) | beside(rest, link)]
+  end
+
+  defp beside([], _link), do: []
+
+  defp beside(steps) do
+    for {l, code, dispatch, inner} <- steps,
+        do: {Concurrent.beside(l), code, dispatch, beside(inner)}
   end
 
   # Code and what intercepts it, with `inside` where the code goes on.

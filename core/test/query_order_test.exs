@@ -7,6 +7,7 @@ defmodule SdmapCore.QueryOrderTest do
 
   alias SdmapCore.Query
   alias SdmapCore.Query.Index
+  alias SdmapReach.Concurrent
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
 
@@ -106,7 +107,7 @@ defmodule SdmapCore.QueryOrderTest do
   defp flat(effects) do
     for e <- effects do
       through = if e.through, do: " behind #{e.through.name}", else: ""
-      notes = Enum.reject([if(e.possible, do: "possible"), e.later], &is_nil/1)
+      notes = if(e.possible, do: ["possible"], else: []) ++ e.later
       notes = if notes == [], do: "", else: " (#{Enum.join(notes, ", ")})"
       "#{e.link.type} #{e.element.name}#{through}#{notes}"
     end
@@ -278,7 +279,11 @@ defmodule SdmapCore.QueryOrderTest do
   ## a table, publish an event, call a method, or call a port, which m3 or
   ## m4 or both implement. Methods listen to the events, and code `aI` that
   ## writes its own table may run before or after mI, or round it, with
-  ## another table (`tzI`) once mI has run.
+  ## another table (`tzI`) once mI has run. A step may call a method in a thread of
+  ## its own (`beside`), wait for that (`joined`), or call it and wait for what it
+  ## starts (`awaited`).
+
+  @calls [:call, :beside, :joined, :awaited]
 
   defp code do
     some = &map(list_of(&1, &2), fn found -> Enum.uniq(found) end)
@@ -287,12 +292,15 @@ defmodule SdmapCore.QueryOrderTest do
       one_of([
         tuple({constant(:write), integer(0..2)}),
         tuple({constant(:publish), integer(0..1)}),
-        tuple({constant(:call), integer(0..4)}),
+        tuple({member_of([:call, :beside, :joined, :awaited]), integer(0..4)}),
         tuple({constant(:port), integer(0..1)})
       ])
 
+    # Of the calls of a method in one method, the first.
+    called = &Enum.uniq_by(&1, fn {kind, i} -> {kind in @calls or kind, i} end)
+
     fixed_map(%{
-      steps: list_of(some.(step, max_length: 4), length: 5),
+      steps: list_of(map(some.(step, max_length: 4), called), length: 5),
       listeners: list_of(some.(integer(0..4), max_length: 2), length: 2),
       implementers: list_of(some.(integer(3..4), length: 2), length: 2),
       proven: boolean(),
@@ -305,7 +313,7 @@ defmodule SdmapCore.QueryOrderTest do
 
   defp target({:write, t}), do: table("t#{t}")
   defp target({:publish, e}), do: contract("channel", "spring_event", "e#{e}")
-  defp target({:call, i}), do: code_of("m", i, nil)
+  defp target({call, i}) when call in @calls, do: code_of("m", i, nil)
   defp target({:port, p}), do: code_of("p", p, nil)
 
   defp type(step), do: Map.get(%{write: "writes", publish: "publishes"}, elem(step, 0), "calls")
@@ -324,7 +332,7 @@ defmodule SdmapCore.QueryOrderTest do
 
     methods =
       for {steps, i} <- Enum.with_index(lines),
-          do: code_of("m", i, for({step, line} <- steps, do: call(target(step).key, line)))
+          do: code_of("m", i, nodes(steps))
 
     steps =
       for {steps, m} <- Enum.zip(lines, methods),
@@ -351,6 +359,28 @@ defmodule SdmapCore.QueryOrderTest do
        targets ++ Enum.flat_map(advice, &elem(&1, 0)),
      [Link.new("exposes", hd(methods).id, start.id) | steps] ++
        implements ++ listens ++ Enum.flat_map(advice, &elem(&1, 1))}
+  end
+
+  # The nodes of the steps, from the first one behind the start of the method.
+  defp nodes(steps) do
+    {nodes, _next} =
+      Enum.flat_map_reduce(steps, 1, fn {{kind, _} = step, line}, i ->
+        key = target(step).key
+        started = call("start", line, %{"parallel" => true, "handed" => [key]})
+        node = if kind in [:beside, :joined], do: started, else: call(key, line)
+        wait = call("wait", line, %{"waits_for" => [i]})
+        nodes = [node | if(kind in [:joined, :awaited], do: [wait], else: [])]
+        {nodes, i + length(nodes)}
+      end)
+
+    nodes
+  end
+
+  # What the method mI waits for of all its calls of mJ.
+  defp waits(code, i, j) do
+    kinds = for {kind, ^j} when kind in @calls <- Enum.at(code.steps, i), do: kind
+    kind = Enum.find([:awaited, :call, :joined, :beside], &(&1 in kinds))
+    Map.get(%{awaited: "started", joined: true, beside: false}, kind)
   end
 
   # The code `aI` with its tables, and its links.
@@ -392,7 +422,10 @@ defmodule SdmapCore.QueryOrderTest do
   end
 
   defp along({:write, t}, _code, i, _way, at), do: [{"writes t#{t}", "m#{i}", at}]
-  defp along({:call, j}, code, _i, way, at), do: ways(code, j, way, at)
+
+  defp along({kind, j}, code, i, way, at) when kind in @calls do
+    ways(code, j, way, %{at | way: Concurrent.along(at.way, waits(code, i, j))})
+  end
 
   defp along({:port, p}, code, _i, way, at) do
     js = code.implementers |> Enum.at(p) |> Enum.sort()
@@ -408,11 +441,57 @@ defmodule SdmapCore.QueryOrderTest do
 
     heard =
       for j <- listeners do
-        later = if rem(j, 2) == 1, do: "asynchronous"
-        ways(code, j, [event | way], %{at | depth: at.depth + 1, behind: event, later: later})
+        {later, _waited} = at.way
+        later = if rem(j, 2) == 1, do: Enum.uniq(later ++ ["asynchronous"]), else: later
+        at = %{at | depth: at.depth + 1, behind: event, way: {later, false}}
+        ways(code, j, [event | way], at)
       end
 
     [{"publishes #{event}", "m#{i}", at} | List.flatten(heard)]
+  end
+
+  # What happens at once: `{effect, event, sure}`, from methods each with the event they
+  # are behind, whether something waits for what they start, and whether they surely run.
+  defp now([], _code, _seen, found), do: found
+
+  defp now([{i, behind, _waited, sure} = at | rest], code, seen, found) do
+    steps = if at in seen, do: [], else: Enum.at(code.steps, i)
+
+    own =
+      for {kind, _} = s <- steps, kind in [:write, :publish], do: "#{type(s)} #{target(s).name}"
+
+    made = own ++ for {effect, _, _} <- advice(code, i, nil), do: effect
+
+    next = Enum.flat_map(steps, &at_once(&1, at, code))
+    found = Enum.into(made, found, &{&1, behind, sure})
+    now(next ++ rest, code, MapSet.put(seen, at), found)
+  end
+
+  defp at_once({kind, j}, {i, behind, waited, sure}, code) when kind in @calls do
+    case Concurrent.along({[], waited}, waits(code, i, j)) do
+      {[], waited} -> [{j, behind, waited, sure}]
+      _later -> []
+    end
+  end
+
+  defp at_once({:port, p}, {_i, behind, waited, sure}, code) do
+    js = Enum.at(code.implementers, p)
+    for j <- js, do: {j, behind, waited, sure and code.proven and length(js) == 1}
+  end
+
+  defp at_once({:publish, e}, {_i, _behind, _waited, sure}, code),
+    do: for(j <- Enum.at(code.listeners, e), rem(j, 2) == 0, do: {j, "e#{e}", false, sure})
+
+  defp at_once({:write, _t}, _at, _code), do: []
+
+  # Whether a way that surely runs leads to an effect right behind an event (nil: none),
+  # also one that comes to a method again.
+  defp surely?(_code, all, effect, nil),
+    do: Enum.any?(all, &match?({^effect, _, %{behind: nil, sure: true}}, &1))
+
+  defp surely?(code, all, effect, "e" <> e = event) do
+    Enum.any?(all, &match?({"publishes " <> ^event, _, %{sure: true}}, &1)) and
+      code |> behind(String.to_integer(e), true) |> List.keymember?(effect, 0)
   end
 
   # What the code right behind an event makes, without the order:
@@ -428,7 +507,7 @@ defmodule SdmapCore.QueryOrderTest do
 
     next =
       Enum.flat_map(steps, fn
-        {:call, j} -> [j]
+        {kind, j} when kind in @calls -> [j]
         {:port, p} -> implementers(code, p, sure)
         _effect -> []
       end)
@@ -473,9 +552,11 @@ defmodule SdmapCore.QueryOrderTest do
       {elements, links} = code_map(code)
       question = if unit?, do: "unit:o.M", else: "GET /start"
       {:ok, r} = Query.impact(elements, Enum.shuffle(links), question, [])
-      at = %{depth: 0, behind: nil, later: nil, sure: true}
+      at = %{depth: 0, behind: nil, way: {[], false}, sure: true}
 
-      all = Enum.flat_map(if(unit?, do: 0..4, else: [0]), &ways(code, &1, [], at))
+      starts = if unit?, do: Enum.to_list(0..4), else: [0]
+      all = Enum.flat_map(starts, &ways(code, &1, [], at))
+      now = starts |> Enum.map(&{&1, nil, false, true}) |> now(code, MapSet.new(), MapSet.new())
 
       expected =
         for {effect, ways} <- Enum.group_by(all, &elem(&1, 0)) do
@@ -485,7 +566,11 @@ defmodule SdmapCore.QueryOrderTest do
           via = ways |> Enum.sort_by(&elem(&1, 2).depth) |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
           near = &(&1.depth == nearest.depth and &1.sure)
           sure = Enum.any?(ways, &near.(elem(&1, 2)))
-          {place, {effect, via, nearest.behind, nearest.later, not sure}}
+          # At once if one of the ways behind the same contract that are as sure is.
+          sure? = surely?(code, all, effect, nearest.behind)
+          same = for sure? <- Enum.uniq([true, sure?]), do: {effect, nearest.behind, sure?}
+          later = if Enum.any?(same, &(&1 in now)), do: [], else: ["asynchronous"]
+          {place, {effect, via, nearest.behind, later, not sure}}
         end
 
       assert for(
@@ -521,6 +606,23 @@ defmodule SdmapCore.QueryOrderTest do
              |> Enum.sort() == Enum.sort(again)
 
       assert Enum.map(r.repeated, & &1.before) == Enum.sort(Enum.map(r.repeated, & &1.before))
+
+      for %{later: later, through: %{name: event}} = x <- r.repeated do
+        effect = "#{x.link.type} #{x.element.name}"
+
+        now? = {effect, event, true} in now or {effect, event, not x.possible} in now
+        assert {effect, event, x.possible, later == []} == {effect, event, x.possible, now?}
+      end
+
+      # Backwards, from what the code at the start does to what sets it off.
+      unless unit? do
+        for %{link: %{type: "writes"}, element: table} <- r.downstream do
+          {:ok, back} = Query.impact(elements, links, table.key, [])
+          %{later: later} = Enum.find(back.upstream.items, &(&1.entry.name == "GET /start"))
+          effect = "writes #{table.name}"
+          assert later == [] == Enum.any?(now, &(elem(&1, 0) == effect))
+        end
+      end
     end
   end
 end

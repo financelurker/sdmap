@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An effect that happens in another thread, for which nothing waits, says `asynchronous` in the
+  panel and beside a step, and what lies behind its contract says it too.
 - A sequence diagram shows what a method itself reads and writes, as a step of its own at
   its place in the code. An activity shows it at the step that does it, no longer only at
   the frame of the whole method.

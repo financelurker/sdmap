@@ -5,6 +5,7 @@ defmodule SdmapCore.QueryConcurrentTest do
   use ExUnit.Case, async: true
 
   alias SdmapCore.Query
+  alias SdmapCore.Query.Impact
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
 
@@ -162,8 +163,84 @@ defmodule SdmapCore.QueryConcurrentTest do
       for e <- r.downstream, do: {e.link.type, e.later}
     end
 
-    assert later.([]) == [{"requests", "asynchronous"}, {"writes", "asynchronous"}]
-    assert later.([waits([1])]) == [{"requests", nil}, {"writes", nil}]
+    assert later.([]) == [{"requests", ["asynchronous"]}, {"writes", ["asynchronous"]}]
+    assert later.([waits([1])]) == [{"requests", []}, {"writes", []}]
+  end
+
+  test "what a thread does that nobody waits for happens later, forward, backward and on a path" do
+    table = data("a")
+    writer = method("a", [call("jdbc")])
+
+    says = fn nodes ->
+      place = method("place", nodes)
+      links = [Link.new("calls", place.id, writer.id), Link.new("writes", writer.id, table.id)]
+      elements = [place, writer, table]
+      {:ok, down} = Query.impact(elements, links, place.key, [])
+      {:ok, up} = Query.impact(elements, links, table.key, [])
+      {:ok, path} = Query.path(elements, links, place.key, table.key, [])
+      {:ok, _, chain} = Query.chain(elements, links, place.key, [])
+      [effect] = down.downstream
+
+      [effect.later, Impact.left(path.paths)] ++
+        for(entry <- up.upstream.items, do: entry.later) ++
+        for(%{link: %{type: "calls"}} = step <- chain.items, do: step.later)
+    end
+
+    assert Enum.uniq(says.([lambda("a"), starts(1)])) == [["asynchronous"]]
+    assert Enum.uniq(says.([lambda("a"), starts(1), waits([2])])) == [[]]
+    # The same method also runs at once.
+    assert Enum.uniq(says.([lambda("a"), starts(1), call("o.Shop#a()V")])) == [[]]
+  end
+
+  test "what an entry does in a thread of its own happens later, forward and backward" do
+    event = Contract.attribute(Contract.concept("channel"), "event", nil, "e")
+    key = Contract.key("event", nil, "e")
+    event = Element.new("channel", "app", key, name: "e", attributes: %{"contract" => event})
+    aspect = %{"aspect" => %{"concerns" => ["async"]}}
+    async = Element.new("component", "app", "aspect async", attributes: aspect)
+    [table, listener] = [data("a"), method("listen", [call("jdbc")])]
+
+    links = [
+      Link.new("listens", listener.id, event.id, %{"synchronous" => true}),
+      Link.new("writes", listener.id, table.id)
+    ]
+
+    says = fn links ->
+      elements = [event, async, table, listener]
+      {:ok, %{downstream: [effect]}} = Query.impact(elements, links, event.key, [])
+      {:ok, %{upstream: %{items: [entry]}}} = Query.impact(elements, links, table.key, [])
+      {effect.later, entry.later}
+    end
+
+    assert says.(links) == {[], []}
+    runs = Link.new("intercepts", async.id, listener.id, %{"phase" => "around"})
+    assert says.([runs | links]) == {["asynchronous"], ["asynchronous"]}
+  end
+
+  test "what another map does is as late and as sure as the way there" do
+    effect = fn name, more ->
+      item = %{possible: false, conditional: false, later: [], element: data(name)}
+      Map.merge(Map.put(item, :link, %{type: "requests"}), more)
+    end
+
+    there = %{
+      answer: %{downstream: [effect.("x", %{conditional: true})], repeated: []},
+      onward: %{}
+    }
+
+    onward = %{data("o").id => [%{certain: true, then: there}, %{certain: false, then: :cut}]}
+    here = %{downstream: [effect.("o", %{later: ["after_commit"]})], repeated: []}
+
+    assert %{onward: onward} = Impact.across(%{answer: here, onward: onward})
+    assert [[%{then: %{answer: %{downstream: [found]}}}, %{then: :cut}]] = Map.values(onward)
+    assert %{possible: false, conditional: true, later: ["after_commit"]} = found
+  end
+
+  defp data(name) do
+    attribute = Contract.attribute(Contract.concept("dataset"), "sql", nil, name)
+    attributes = %{"contract" => attribute}
+    key = Contract.key("sql", nil, name)
+    Element.new("dataset", "app", key, name: name, attributes: attributes)
   end
 
   test "a call that a framework runs asynchronously runs beside its caller" do

@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Concurrent` says when a step runs that nobody waits for: `waiting/3` marks the
+  steps of a method, `along/2` follows them on a way through the code, and `later/1` gives
+  the phases and threads on it in order, now as a list. `Effects.reached/4` says which effects
+  of a method happen so, as a third part of `t:Effects.unsure/0`.
+- `Order.all_places/1`: every place of each method that a control flow names.
+  `Words.arrives/1` and `Words.later/1` say in words when something happens.
 - `SdmapReach.Flow`, from `sdmap_core`: when the steps of a method run, in words.
   `Flow.use/3` says at which nodes a method uses a contract and when, also of what the
   framework does once the method is over (`Order.after_method/1`), which `Order` places

@@ -393,6 +393,32 @@ defmodule SdmapCore.QueryLongMethodTest do
     assert count.(200) / count.(100) < 2.5
   end
 
+  test "what runs later on a first way and at once on a second is followed twice at most" do
+    count = fn n ->
+      methods = for i <- 1..n, do: method("m#{i}")
+      last = contract("dataset", "sql", "t")
+
+      links =
+        for [a, b] <- Enum.chunk_every(methods, 2, 1, :discard), do: Link.new("calls", a.id, b.id)
+
+      # Starts the first method in a thread, then calls it.
+      starts = %{"kind" => "call", "handed" => [hd(methods).key], "parallel" => true}
+      call = %{"kind" => "call", "method" => hd(methods).key}
+      nodes = [%{"kind" => "initial"}, starts, call, %{"kind" => "final"}]
+      edges = for i <- 0..2, do: %{"from" => i, "to" => i + 1}
+      start = method("start", %{"control_flow" => %{"nodes" => nodes, "edges" => edges}})
+      first = Link.new("calls", start.id, hd(methods).id)
+      links = [first, Link.new("writes", List.last(methods).id, last.id) | links]
+      index = Index.new([start, last | methods], links)
+
+      SdmapTest.CallCount.total([Impact, SdmapCore.Query.Ways], fn ->
+        assert {:ok, %{downstream: [%{later: []}]}} = Query.impact(index, [], start.key, [])
+      end)
+    end
+
+    assert count.(400) / count.(200) < 2.2
+  end
+
   defp calls(run) do
     modules = [Abstract, Flow, Latest, Concurrent, Dominators, Order]
     SdmapTest.CallCount.total(modules, run)
