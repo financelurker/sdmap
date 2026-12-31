@@ -350,6 +350,25 @@ defmodule SdmapJavaFlow.TextsTest do
     assert texts["ofOther"] == texts["general"]
   end
 
+  test "a field that a database fills may hold more than what the code stores", context do
+    {ctx, methods} = context(context.classes)
+    entity = %{"annotations" => [%{"type" => "jakarta.persistence.MappedSuperclass"}]}
+
+    types =
+      Map.update!(ctx.java.types, "io.sdmap.texts.Typed$BoxBase", fn type ->
+        %{type | attributes: Map.merge(type.attributes, entity)}
+      end)
+
+    ctx = %{ctx | java: %{ctx.java | types: types}}
+
+    texts =
+      for {"declared", text, _line} <-
+            printed({ctx, methods}, 1, "io.sdmap.texts.Typed#print("),
+          do: text
+
+    assert texts == ["${name}"]
+  end
+
   test "without the class files nothing is followed", %{classes: classes} do
     {ctx, methods} = context(classes)
     code = {%{ctx | read: fn _ -> :error end}, methods}

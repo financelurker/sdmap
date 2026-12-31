@@ -6,9 +6,7 @@ defmodule SdmapJpa.OrmXmlTest do
 
   alias SdmapJpa.OrmXml
 
-  @location %{"source" => "app", "item" => "artifact"}
-
-  defp file(entry, content), do: %{entry: entry, content: content}
+  defp file(entry, content), do: %{source: "app", entry: entry, content: content}
 
   test "reads orm.xml and the mapping files that persistence.xml names, each once" do
     persistence = """
@@ -53,7 +51,7 @@ defmodule SdmapJpa.OrmXmlTest do
     </entity-mappings>
     """
 
-    assert {found, []} = OrmXml.read([file("META-INF/orm.xml", orm)], @location)
+    assert {found, []} = OrmXml.read([file("META-INF/orm.xml", orm)])
 
     assert found.defaults == [
              %{class: "p.Trail", callbacks: [{"stamp", "PostPersist"}]},
@@ -85,7 +83,7 @@ defmodule SdmapJpa.OrmXmlTest do
         ~s(</persistence-unit-metadata><entity class="a.B"><pre-persist method-name="y"/></entity>) <>
         ~s(</entity-mappings>)
 
-    assert {found, []} = OrmXml.read([file("one", first), file("two", second)], @location)
+    assert {found, []} = OrmXml.read([file("one", first), file("two", second)])
     assert found.classes["a.B"].callbacks == [{"x", "PrePersist"}]
     assert found.defaults == [%{class: "a.L", callbacks: []}]
   end
@@ -94,7 +92,7 @@ defmodule SdmapJpa.OrmXmlTest do
     bomb = ~s(<!DOCTYPE m [<!ENTITY a "secret">]><entity-mappings>&a;</entity-mappings>)
     files = [file("META-INF/orm.xml", bomb), file("META-INF/b.xml", "<entity-mappings><x>")]
 
-    assert {found, [w1, w2]} = OrmXml.read(files, @location)
+    assert {found, [w1, w2]} = OrmXml.read(files)
     assert found == OrmXml.empty()
     assert w1.code == :mapping_file_unreadable
     assert w1.location["entry"] == "META-INF/orm.xml"
@@ -104,7 +102,7 @@ defmodule SdmapJpa.OrmXmlTest do
   end
 
   test "another root element says nothing" do
-    assert {found, []} = OrmXml.read([file("x", "<beans/>")], @location)
+    assert {found, []} = OrmXml.read([file("x", "<beans/>")])
     assert found == OrmXml.empty()
   end
 end

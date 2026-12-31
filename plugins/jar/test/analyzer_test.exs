@@ -664,6 +664,7 @@ defmodule SdmapJar.AnalyzerTest do
     none = Hierarchy.new([])
 
     Map.merge(source, %{
+      sources: [source.id],
       kept: Kept.read([], none, []),
       concurrent: Concurrent.read([], none, []),
       uses: []

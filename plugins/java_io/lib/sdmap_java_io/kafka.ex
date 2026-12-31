@@ -31,7 +31,7 @@ defmodule SdmapJavaIo.Kafka do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{ClassFile, Others}
+  alias SdmapJavaArchive.{Applications, ClassFile, Others}
   alias SdmapJavaFlow.{CallPlaces, Queues, Texts}
   alias SdmapJavaIo.Analyzer
   alias SdmapSdk.{Analyzer.Contribution, ControlFlow, Diagnostic, Element, Link}
@@ -110,20 +110,16 @@ defmodule SdmapJavaIo.Kafka do
     callers =
       input.links |> Enum.filter(&(&1.type == "calls")) |> Enum.group_by(& &1.to, & &1.from)
 
-    using = Analyzer.using(input, fn method -> uses(method) != [] or servers?(method) end)
-
-    applications =
-      using |> Enum.map(&elem(&1, 0)) |> Values.applications(input.elements, input.read)
+    apps = Analyzer.applications(input, &(uses(&1) != [] or servers?(&1)))
 
     found =
-      for {artifact, using, classes} <- using do
-        bundling = Map.get(applications, artifact.source, [])
-        found(artifact, using, classes, {input, others}, {by_id, callers}, bundling)
+      for app <- apps, {:ok, values} <- [Analyzer.values(app, input)] do
+        app |> Map.merge(%{by_id: by_id, others: others}) |> found(callers, values)
       end
 
     topics = found |> Enum.flat_map(& &1.topics) |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     heard = heard(clients, topics)
-    sent = Enum.flat_map(found, & &1.sent)
+    {heard, sent} = found |> Enum.flat_map(& &1.sent) |> settled(heard, apps)
 
     elements =
       for {channel, _} <- heard ++ sent, not is_map_key(by_id, channel.id), do: channel
@@ -157,34 +153,49 @@ defmodule SdmapJavaIo.Kafka do
 
   # The topics that it sends to (`sent`: the channel and `{method, place}`) and
   # those of its consumers (`topics`: the place of the call and the channel).
-  defp found(artifact, using, classes, {input, others}, {by_id, callers}, applications) do
-    case Analyzer.archive(artifact, classes, by_id, input.read, others) do
-      {:ok, archive} ->
-        texts = Analyzer.texts(archive, callers, &(Analyzer.field_text(archive, &1) != nil))
-        archive = Map.put(archive, :texts, texts)
+  defp found(app, callers, values) do
+    texts = Analyzer.texts(app, callers, &(Analyzer.field_text(app, &1) != nil))
+    app = Map.put(app, :texts, texts)
 
-        calls =
-          for {key, %{methods: methods}} <- using,
-              {:ok, bytes} <- [Analyzer.class_bytes(archive, key)],
-              {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @takes)],
-              m <- parsed.methods,
-              method = methods["#{key}##{m.name}#{m.descriptor}"],
-              method != nil,
-              places = CallPlaces.read(method),
-              site <- Texts.sites(texts, method, m),
-              at = CallPlaces.place(places, site),
-              {kind, value} <- named(site, method, at),
-              do: {kind, {method, at, value}}
+    calls =
+      for {key, %{class: class, methods: methods}} <- app.using,
+          {:ok, bytes} <- [app.others.(class)],
+          {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @takes)],
+          m <- parsed.methods,
+          method = methods["#{key}##{m.name}#{m.descriptor}"],
+          method != nil,
+          places = CallPlaces.read(method),
+          site <- Texts.sites(texts, method, m),
+          at = CallPlaces.place(places, site),
+          {kind, value} <- named(site, method, at),
+          do: {kind, {method, at, value}}
 
-        values = Values.read_archive(archive.bytes, archive.files, archive.prefix, applications)
-        told(artifact, Texts.placed(texts, calls, &text(archive, &1, &2)), values)
-
-      _ ->
-        %{sent: [], topics: [], diagnostics: []}
-    end
+    told(app.artifact, Texts.placed(texts, calls, &text(app, &1, &2)), values)
   end
 
-  defp text(archive, _kind, value), do: [Analyzer.text(archive, value)]
+  # The channels in the JARs whose methods use them.
+  defp settled(sent, heard, apps) do
+    uses =
+      for({channel, {method, _at}} <- sent, do: {channel, method.id}) ++
+        for {channel, uses} <- heard, take <- uses.takes, do: {channel, take.method}
+
+    uses = Enum.group_by(uses, fn {channel, _method} -> channel.source end)
+
+    origins =
+      for %{artifact: %{source: source}} = app <- apps, reduce: %{} do
+        origins ->
+          uses = Map.get(uses, source, [])
+          links = for {channel, method} <- uses, do: Link.new("publishes", method, channel.id)
+          elements = for {channel, _method} <- uses, uniq: true, do: channel
+          {found, _known} = Analyzer.origins(%{elements: elements, links: links}, app)
+          Map.merge(origins, found)
+      end
+
+    move = fn {channel, uses} -> {Applications.element(channel, origins), uses} end
+    {Enum.map(heard, move), Enum.map(sent, move)}
+  end
+
+  defp text(app, _kind, value), do: [Analyzer.text(app, value)]
 
   # What a call names: a topic that it sends to, those of a consumer, or servers.
   defp named(%{call: {class, name, _}, arguments: arguments} = site, method, {_line, node}) do

@@ -150,7 +150,7 @@ defmodule SdmapJavaArchive.Applications do
     elements =
       for e <- result.elements,
           not known?(origins[e.id], by_id),
-          do: settled(e, origins)
+          do: element(e, origins)
 
     %{
       result
@@ -164,7 +164,9 @@ defmodule SdmapJavaArchive.Applications do
   defp known?({_artifact, id}, by_id), do: is_map_key(by_id, id)
   defp known?(nil, _by_id), do: false
 
-  defp settled(element, origins) do
+  @doc "The element where it comes from."
+  @spec element(Element.t(), origins()) :: Element.t()
+  def element(element, origins) do
     case origins[element.id] do
       {artifact, id} -> %{element | id: id, source: artifact.source, parent: artifact.id}
       nil -> %{element | parent: id(origins, element.parent)}

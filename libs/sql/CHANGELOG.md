@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSql.homes_by_source/2` finds the applications that bundle each of many artifacts
+  without going through all libraries for each.
 - `SdmapSql.Tables` finds the tables of the map that the names in SQL stand for.
   It was part of the `spring` plugin.
 - `SdmapSql.Tables.matching/2` finds the tables that a name known in part may

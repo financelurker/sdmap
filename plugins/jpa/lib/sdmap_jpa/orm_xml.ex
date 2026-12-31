@@ -92,13 +92,21 @@ defmodule SdmapJpa.OrmXml do
     Enum.uniq(["META-INF/orm.xml" | named])
   end
 
+  @typedoc "A mapping file: its name in the archive, that of the `source`, and its content."
+  @type file :: %{source: String.t(), entry: String.t(), content: binary()}
+
+  @doc "Where a diagnostic about a file points to."
+  @spec location(%{:source => String.t(), :entry => String.t(), optional(atom()) => term()}) ::
+          map()
+  def location(%{source: source, entry: entry}),
+    do: %{"source" => source, "item" => "artifact", "entry" => entry}
+
   @doc """
-  Reads the mapping files (`%{entry: name in the archive, content:
-  bytes}`, in the order of `paths/1`) into what they say, with a warning
-  at `location` for each that cannot be read.
+  Reads the mapping files, in the order of `paths/1`, into what they say, with
+  a warning for each that cannot be read.
   """
-  @spec read([%{entry: String.t(), content: binary()}], map()) :: {t(), [Diagnostic.t()]}
-  def read(files, location) do
+  @spec read([file()]) :: {t(), [Diagnostic.t()]}
+  def read(files) do
     Enum.reduce(files, {empty(), []}, fn file, {acc, diagnostics} ->
       case parse(file.content) do
         {:ok, %{name: "entity-mappings"} = root} ->
@@ -112,7 +120,7 @@ defmodule SdmapJpa.OrmXml do
             Diagnostic.warning(
               :mapping_file_unreadable,
               "the JPA mapping file #{file.entry} cannot be read (#{reason})",
-              Map.put(location, "entry", file.entry)
+              location(file)
             )
 
           {acc, diagnostics ++ [warning]}

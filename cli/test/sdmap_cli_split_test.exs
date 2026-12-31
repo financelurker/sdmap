@@ -18,10 +18,7 @@ defmodule SdmapCliSplitTest do
   # What stands for the JARs themselves.
   @of_jars ~w(contains depends_on exports)
 
-  # What analyzers find that still go through an application JAR by JAR.
-  @by_jar ~w(copies exposes implements maps matches reads_resource references requires)
-
-  # And what is different in the other links, by application and cause: `-` is missing
+  # What is different in the other links, by application and cause: `-` is missing
   # in the split application and `+` is only there. An entry leaves with its cause.
   @known [
     # The aspect is at the classes: each JAR has a part of the package.
@@ -30,66 +27,6 @@ defmodule SdmapCliSplitTest do
        "+intercepts LoggingAspect#time -> OrderService",
        "+intercepts LoggingAspect#time -> PaymentService",
        "-intercepts LoggingAspect#time -> io.sdmap.aop.service"
-     ]},
-    # The effect is at the caller: the JAR of the caller does not know that the
-    # repository inherits the method.
-    {"callbacks-app",
-     [
-       "+writes OrderKeeper#inArchive -> sql io.sdmap:callbacks-app order_lines possible",
-       "+writes OrderKeeper#inArchive -> sql io.sdmap:callbacks-app orders",
-       "+writes OrderService#cancel -> sql io.sdmap:callbacks-app order_lines possible",
-       "+writes OrderService#cancel -> sql io.sdmap:callbacks-app orders"
-     ]},
-    {"shop-app",
-     [
-       "+reads OrderService#known -> sql io.sdmap:shop-app shop.orders",
-       "+writes CatalogService#remove -> sql io.sdmap:shop-app tag",
-       "+writes OrderService#place -> sql io.sdmap:shop-app shop.orders",
-       "+writes TagImport#saveAll -> sql io.sdmap:shop-app tag possible"
-     ]},
-    # The JPA analyzer looks for listeners in the JAR of the entity.
-    {"callbacks-app",
-     [
-       "-intercepts AuditTrail#stamp -> Order",
-       "-intercepts AuditTrail#stamp -> OrderLog",
-       "-intercepts OrderListener#check -> Order",
-       "-intercepts OrderListener#created -> Order",
-       "-intercepts OrderListener#mixed -> Order",
-       "-intercepts OrderListener#removing -> Order",
-       "-intercepts Stamped#touch -> Order",
-       "-intercepts aspect spring_data audit -> Order"
-     ]},
-    # The JPA analyzer looks for the entity of a join table in one JAR.
-    {"shop-app",
-     [
-       "-reads CatalogDao#relatedTags -> sql io.sdmap:shop-app product_tag",
-       "-reads CatalogDao#tagged -> sql io.sdmap:shop-app product_tag",
-       "-reads ProductRepository#findByTags_NameOrderByNameAsc -> sql io.sdmap:shop-app product_tag",
-       "-writes CatalogAdmin#change -> sql io.sdmap:shop-app product_tag possible",
-       "-writes CatalogFacade#add -> sql io.sdmap:shop-app product_tag possible",
-       "-writes ProductCatalogService#rename -> sql io.sdmap:shop-app product_tag possible",
-       "-writes TagImport#either -> sql io.sdmap:shop-app product_tag possible"
-     ]},
-    # The analyzer of files follows a path in one JAR.
-    {"file-app",
-     [
-       "+writes CatalogExport#export -> file - {}/catalog.json",
-       "-writes CatalogExport#export -> file - /out/catalog/catalog.json"
-     ]},
-    # The `jar` analyzer links calls across JARs with less knowledge than within one.
-    {"callbacks-app",
-     [
-       "+calls Statements#anonymous -> Statements$1#run"
-     ]},
-    {"events-app",
-     [
-       "+calls Checkout#refund -> Checkout#lambda$refund$0 possible",
-       "-calls Checkout#refund -> Checkout#lambda$refund$0",
-       "-calls OrderService#make -> OrderShipped#<init>"
-     ]},
-    {"handed-app",
-     [
-       "-calls Plans#<clinit> -> Plans#lambda$static$0"
      ]}
   ]
 
@@ -109,8 +46,9 @@ defmodule SdmapCliSplitTest do
 
   defp differences(jar, dir) do
     dir = Path.join(dir, Path.basename(jar, ".jar"))
-    whole = links(Path.join(dir, "whole"), %{"app" => File.read!(jar)})
-    split = links(Path.join(dir, "split"), split(jar))
+    files = files(jar)
+    whole = links(Path.join(dir, "whole"), %{"app" => zip(files)})
+    split = links(Path.join(dir, "split"), split(files))
 
     Enum.map(whole -- split, &("-" <> text(&1))) ++ Enum.map(split -- whole, &("+" <> text(&1)))
   end
@@ -128,22 +66,33 @@ defmodule SdmapCliSplitTest do
   # Where the layouts of an application have their classes and their libraries.
   @layouts [
     {"BOOT-INF/classes/", "BOOT-INF/lib/"},
-    {"WEB-INF/classes/", "WEB-INF/lib/"},
-    {"", "lib/"}
+    {"WEB-INF/classes/", "WEB-INF/lib/"}
   ]
+
+  # The files of a JAR; one without a place for libraries is packaged by Spring Boot.
+  defp files(jar) do
+    {:ok, files} = jar |> String.to_charlist() |> :zip.unzip([:memory])
+    files = for {name, content} <- files, do: {to_string(name), content}
+
+    if layout(files),
+      do: files,
+      else: for({name, content} <- files, do: {in_boot(name), content})
+  end
+
+  defp in_boot("META-INF/" <> _ = name), do: name
+  defp in_boot(name), do: "BOOT-INF/classes/" <> name
+
+  defp layout(files) do
+    Enum.find(@layouts, fn {classes, _libraries} ->
+      Enum.any?(files, &String.starts_with?(elem(&1, 0), classes))
+    end)
+  end
 
   # Every second class, with those inside it, is in a JAR that the application has
   # where its layout has its libraries.
-  defp split(jar) do
-    {:ok, files} = jar |> String.to_charlist() |> :zip.unzip([:memory])
-    files = for {name, content} <- files, do: {to_string(name), content}
+  defp split(files) do
     names = for {name, _} <- files, do: name
-
-    {classes, libraries} =
-      Enum.find(@layouts, fn {classes, _} ->
-        Enum.any?(names, &String.starts_with?(&1, classes))
-      end)
-
+    {classes, libraries} = layout(files)
     outer = &(&1 |> String.split("$") |> hd() |> String.replace_suffix(".class", ""))
     class? = &(String.starts_with?(&1, classes) and String.ends_with?(&1, ".class"))
     all = for name <- names, class?.(name), uniq: true, do: outer.(name)
@@ -202,11 +151,17 @@ defmodule SdmapCliSplitTest do
           do: {e.id, name(e)}
 
     for l <- map.links,
-        l.type not in @of_jars and l.type not in @by_jar,
+        l.type not in @of_jars,
         is_map_key(ends, l.from) and is_map_key(ends, l.to),
+        # Each JAR has the API of its own classes.
+        l.type != "exposes" or not String.starts_with?(ends[l.to], "java "),
         uniq: true,
-        do: {l.type, ends[l.from], ends[l.to], l.attributes["runs"]}
+        do: link(l.type, ends[l.from], ends[l.to], l.attributes["runs"])
   end
+
+  # Which of two contracts that match is first says nothing.
+  defp link("matches", from, to, runs) when from > to, do: {"matches", to, from, runs}
+  defp link(type, from, to, runs), do: {type, from, to, runs}
 
   # The key without the source that some hold.
   defp name(%{type: type, key: key}) when type in ["function", "unit"], do: key

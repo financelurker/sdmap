@@ -20,7 +20,7 @@ defmodule SdmapCli.Growth.Apps do
   @grpc Path.expand("../../plugins/jar/test/fixtures/grpc-app", __DIR__)
   @api "com.example.orders.api"
 
-  @doc "The shapes with the sizes to compare. `:split` ones are in two JARs."
+  @doc "The shapes with the sizes to compare. `:split` ones are in several JARs."
   def shapes do
     [
       web: {40, 80},
@@ -93,19 +93,27 @@ defmodule SdmapCli.Growth.Apps do
     )
   end
 
-  # Moves every second class of the application, with those inside it, to a JAR
-  # that the application bundles.
+  # Packages the application as Spring Boot does, with every second class, and those
+  # inside it, in JARs that it bundles: more JARs, not larger ones, for a larger application.
   defp split(dir) do
     app = Path.join(dir, "app.jar")
     {:ok, files} = app |> String.to_charlist() |> :zip.unzip([:memory])
     outer = &(&1 |> to_string() |> String.replace(~r/(\$.*)?\.class$/, ""))
     own = for {~c"app/" ++ _ = name, _} <- files, uniq: true, do: outer.(name)
-    moved = own |> Enum.sort() |> Enum.drop(1) |> Enum.take_every(2) |> MapSet.new()
-    {core, rest} = Enum.split_with(files, fn {name, _} -> outer.(name) in moved end)
-    bytes = zip(core)
-    File.write!(Path.join(dir, "core.jar"), bytes)
-    File.write!(app, zip([{~c"lib/core.jar", bytes} | rest]))
-    config(dir, "split", ["app", "core"])
+    moved = own |> Enum.sort() |> Enum.drop(1) |> Enum.take_every(2) |> Enum.with_index()
+    jar_of = Map.new(moved, fn {class, i} -> {class, "core#{div(i, 10)}"} end)
+    {rest, jars} = files |> Enum.group_by(&jar_of[outer.(elem(&1, 0))]) |> Map.pop(nil)
+
+    libraries =
+      for {jar, files} <- jars do
+        bytes = zip(files)
+        File.write!(Path.join(dir, jar <> ".jar"), bytes)
+        {~c"BOOT-INF/lib/#{jar}.jar", bytes}
+      end
+
+    rest = for {name, content} <- rest, do: {~c"BOOT-INF/classes/" ++ name, content}
+    File.write!(app, zip(libraries ++ rest))
+    config(dir, "split", ["app" | Map.keys(jars)])
   end
 
   defp zip(files) do

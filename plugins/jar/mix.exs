@@ -34,6 +34,7 @@ defmodule SdmapJar.MixProject do
       {:sdmap_java_flow, sdmap_dep("libs/java_flow", "~> 0.0.0-dev")},
       {:sdmap_aspectj, sdmap_dep("libs/aspectj", "~> 0.0.0-dev")},
       {:sdmap_files, sdmap_dep("libs/files", "~> 0.0.0-dev")},
+      {:sdmap_sql, sdmap_dep("libs/sql", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},

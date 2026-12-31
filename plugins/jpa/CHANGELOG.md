@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An application and the JARs that only it bundles are analyzed as one, so that nothing
+  depends on which class is in which JAR: super classes, listeners,
+  embeddables, join tables and mapping files of one JAR reach the entities of the others.
 - The warning `limit_exceeded` names the fields of an entity in embeddables nested
   more than four levels deep, whose columns are not known.
 - `maps` links mark the key of a class, whether it is generated, and its

@@ -141,7 +141,7 @@ defmodule SdmapJar.LoadTime do
     do:
       for(
         {text, a} <- Enum.uniq(messages),
-        do: warn.(code, text, %{"element" => a.method.parent})
+        do: warn.(code, text, %{"element" => a.method.parent, "source" => a.method.source})
       )
 
   defp pointcut(advice, reason) do

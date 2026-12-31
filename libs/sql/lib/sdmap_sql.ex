@@ -94,6 +94,39 @@ defmodule SdmapSql do
       else: Enum.sort_by(homes, fn {home, ns} -> {ns, home.source} end)
   end
 
+  @doc """
+  The `homes/2` of each of the `artifacts` among the `elements`, by its source. Takes
+  time by the number of the libraries, not for each artifact again.
+
+      iex> lib = %{type: "library", parent: "boot", attributes: %{"sha256" => "1f"}}
+      iex> boot = %{id: "boot", type: "artifact", source: "boot", attributes: %{"sha256" => "9c"}}
+      iex> core = %{id: "core", type: "artifact", source: "core", attributes: %{"sha256" => "1f"}}
+      iex> homes = SdmapSql.homes_by_source([boot, core], [boot, core, lib])
+      iex> for {source, [{home, _namespace}]} <- Enum.sort(homes), do: {source, home.id}
+      [{"boot", "boot"}, {"core", "boot"}]
+  """
+  @spec homes_by_source([map()], [map()]) :: %{String.t() => [{map(), String.t()}]}
+  def homes_by_source(artifacts, elements) do
+    hosts = for %{type: "artifact"} = e <- elements, into: %{}, do: {e.id, e}
+
+    libraries =
+      for(%{type: "library"} = e <- elements, name <- known_by(e), do: {name, e})
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    for artifact <- artifacts, into: %{} do
+      same = artifact |> known_by() |> Enum.flat_map(&Map.get(libraries, &1, []))
+      parents = for l <- same, host = hosts[l.parent], do: host
+      {artifact.source, homes(artifact, same ++ parents)}
+    end
+  end
+
+  # What `homes/2` knows an artifact or a library by.
+  defp known_by(%{attributes: attributes}) do
+    for name <- [attributes["sha256"], {attributes["group"], attributes["artifact"]}],
+        name not in [nil, {nil, nil}],
+        do: name
+  end
+
   # The other artifacts with a library that is the artifact.
   defp bundling(artifact, elements) do
     artifacts = for %{type: "artifact"} = a <- elements, into: %{}, do: {a.id, a}

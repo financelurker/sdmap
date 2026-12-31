@@ -91,6 +91,7 @@ defmodule SdmapJpa.OrmMapping do
   attribute by name.
   """
   @type class_mapping :: %{
+          source: String.t(),
           entry: String.t(),
           complete: boolean(),
           explicit: boolean(),
@@ -115,15 +116,14 @@ defmodule SdmapJpa.OrmMapping do
   def empty, do: %{classes: %{}, complete: false, schema: nil, queries: []}
 
   @doc """
-  Reads the mapping files (`%{entry: name in the archive, content:
-  bytes}`, in the order of `SdmapJpa.OrmXml.paths/1`); a file that cannot
-  be read is left out.
+  Reads the mapping files, in the order of `SdmapJpa.OrmXml.paths/1`; a file
+  that cannot be read is left out.
   """
-  @spec read([%{entry: String.t(), content: binary()}]) :: t()
+  @spec read([SdmapJpa.OrmXml.file()]) :: t()
   def read(files) do
     Enum.reduce(files, empty(), fn file, acc ->
       case parse(file.content) do
-        {:ok, %{name: "entity-mappings"} = root} -> merge(acc, mappings(root, file.entry))
+        {:ok, %{name: "entity-mappings"} = root} -> merge(acc, mappings(root, file))
         _ -> acc
       end
     end)
@@ -217,16 +217,16 @@ defmodule SdmapJpa.OrmMapping do
   end
 
   @doc """
-  A warning at `location` for each class the files name that the artifact
+  A warning for each class the files name that the artifact
   (`classes`, by key) does not have (`mapping_class_unknown`).
   """
-  @spec unknown(t(), %{String.t() => Element.t()}, map()) :: [Diagnostic.t()]
-  def unknown(%{classes: by_name}, classes, location) do
+  @spec unknown(t(), %{String.t() => Element.t()}) :: [Diagnostic.t()]
+  def unknown(%{classes: by_name}, classes) do
     for {name, mapping} <- Enum.sort(by_name), not Map.has_key?(classes, name) do
       Diagnostic.warning(
         :mapping_class_unknown,
         "the JPA mapping file #{mapping.entry} maps the class #{name}, which the artifact does not have",
-        Map.put(location, "entry", mapping.entry)
+        SdmapJpa.OrmXml.location(mapping)
       )
     end
   end
@@ -245,7 +245,7 @@ defmodule SdmapJpa.OrmMapping do
     }
   end
 
-  defp mappings(root, entry) do
+  defp mappings(root, file) do
     package = text(SdmapXml.child_text(root, "package"))
     schema = text(SdmapXml.child_text(root, "schema"))
     access = text(SdmapXml.child_text(root, "access"))
@@ -257,7 +257,7 @@ defmodule SdmapJpa.OrmMapping do
           class = qualified(element.attrs["class"], package),
           class != nil,
           reduce: %{} do
-        acc -> Map.put_new(acc, class, class_mapping(element, entry, {schema, package}, access))
+        acc -> Map.put_new(acc, class, class_mapping(element, file, {schema, package}, access))
       end
 
     %{
@@ -273,7 +273,7 @@ defmodule SdmapJpa.OrmMapping do
     }
   end
 
-  defp class_mapping(element, entry, {schema, package}, file_access) do
+  defp class_mapping(element, file, {schema, package}, file_access) do
     kind = @kinds[element.name]
 
     annotations =
@@ -299,7 +299,8 @@ defmodule SdmapJpa.OrmMapping do
       end
 
     %{
-      entry: entry,
+      source: file.source,
+      entry: file.entry,
       complete: String.trim(element.attrs["metadata-complete"] || "") == "true",
       explicit: false,
       annotations: annotations,

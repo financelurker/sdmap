@@ -84,7 +84,9 @@ defmodule SdmapJar.Analyzer do
   If another `jar` source of the map holds the type as an own class with
   every such method, the links lead there and the type is left out.
 
-  The `jar` sources of one map are joined after each was analyzed: calls
+  An application and the JARs that only it bundles (`SdmapJavaArchive.Applications`)
+  are analyzed as one, unless two of them have a class of the same name; each class
+  stays in the source of its JAR. The `jar` sources of one map are joined after that: calls
   that name a class of another source, methods inherited from one and
   methods that override or implement one of its methods are resolved over
   the classes of all sources (see `SdmapJar.Across`).
@@ -118,7 +120,17 @@ defmodule SdmapJar.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJar.{Across, Files, Handed, Kept, Lambdas, LoadTime, Woven}
-  alias SdmapJavaArchive.{Chains, ClassFile, Concurrent, Constants, Creation, Descriptor}
+
+  alias SdmapJavaArchive.{
+    Applications,
+    Chains,
+    ClassFile,
+    Concurrent,
+    Constants,
+    Creation,
+    Descriptor
+  }
+
   alias SdmapJavaArchive.{Endings, Fields, Hierarchy, Implied, Objects, Passed}
   alias SdmapJavaArchive.{Properties, Reflection, Switches, Weaving, Zip}
   alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Link, Options, Parallel}
@@ -190,22 +202,10 @@ defmodule SdmapJar.Analyzer do
 
     sources = Enum.filter(input.sources, &(&1.type == "jar"))
 
-    opts =
-      opts
-      |> Keyword.put(:control_flow, Map.get(input.options, "control_flow", true))
-      |> Keyword.put(:across, match?([_, _ | _], sources))
-
-    analyze = fn source, input ->
-      opts = Keyword.merge(opts, progress: input.progress, apart: input.apart)
-      analyze_source(source, input.read, limits, opts)
-    end
+    opts = Keyword.put(opts, :control_flow, Map.get(input.options, "control_flow", true))
 
     {{elements, functions, links, diagnostics}, _forget} =
-      input.apart.(fn ->
-        input
-        |> SdmapSdk.Analyzer.map_nested(sources, "sources", & &1.id, analyze)
-        |> joined()
-      end)
+      input.apart.(fn -> input |> analyze_sources(sources, limits, opts) |> joined() end)
 
     elements =
       0..(tuple_size(elements) - 1)//1
@@ -216,6 +216,84 @@ defmodule SdmapJar.Analyzer do
       |> with_containers()
 
     {:ok, %Contribution{elements: elements, links: links, diagnostics: diagnostics}}
+  end
+
+  # What each group of sources gives, and each source that cannot be read: an application
+  # and the JARs that only it bundles are analyzed as one.
+  defp analyze_sources(input, [source], limits, opts) do
+    SdmapSdk.Analyzer.map_nested(input, [source], "sources", & &1.id, fn source, input ->
+      opts = with_input(opts, input)
+
+      with %{artifact: _} = jar <- open(source, input.read, limits, opts),
+           do: build([jar], opts)
+    end)
+  end
+
+  defp analyze_sources(input, sources, limits, opts) do
+    {jars, failed} =
+      input
+      |> SdmapSdk.Analyzer.map_nested(sources, "sources", & &1.id, fn source, input ->
+        open(source, input.read, limits, with_input(opts, input))
+      end)
+      |> Enum.split_with(&is_map_key(&1, :artifact))
+
+    groups = groups(jars)
+    opts = Keyword.put(opts, :across, match?([_, _ | _], groups))
+    build = fn jars, input -> build(jars, with_input(opts, input)) end
+
+    failed ++
+      SdmapSdk.Analyzer.map_nested(input, groups, "applications", &hd(&1).source.id, build)
+  end
+
+  defp with_input(opts, input),
+    do: Keyword.merge(opts, progress: input.progress, apart: input.apart)
+
+  # The JARs in groups, the application first. One with a class that another of its
+  # group has too stays alone: which of the two runs depends on the classpath.
+  defp groups(jars) do
+    by_source = Map.new(jars, &{&1.source.id, &1})
+    artifacts = Enum.map(jars, & &1.artifact)
+
+    applications =
+      for {source, homes} <-
+            SdmapSql.homes_by_source(
+              artifacts,
+              Enum.flat_map(jars, &[&1.artifact | &1.libraries])
+            ),
+          bundling =
+            for({home, _namespace} <- homes, home.source != source, do: {home.source, []}),
+          bundling != [],
+          into: %{},
+          do: {source, bundling}
+
+    artifacts
+    |> Applications.groups(applications)
+    |> Enum.flat_map(fn group ->
+      group |> Enum.map(&by_source[&1.source]) |> with_own_classes()
+    end)
+  end
+
+  defp with_own_classes([_alone] = group), do: [group]
+
+  defp with_own_classes([application | jars]) do
+    {apart, {group, _seen}} =
+      Enum.flat_map_reduce(jars, {[application], class_paths(application)}, fn jar,
+                                                                               {group, seen} ->
+        own = class_paths(jar)
+
+        if MapSet.disjoint?(own, seen),
+          do: {[], {[jar | group], MapSet.union(seen, own)}},
+          else: {[[jar]], {group, seen}}
+      end)
+
+    [Enum.reverse(group) | apart]
+  end
+
+  defp class_paths(jar) do
+    for {_entry, path} <- jar.classes,
+        Path.basename(path) != "package-info.class",
+        into: MapSet.new(),
+        do: path
   end
 
   # The elements of all sources, where the function with a key is among them, the
@@ -317,7 +395,8 @@ defmodule SdmapJar.Analyzer do
      |> Enum.uniq()}
   end
 
-  defp analyze_source(source, read, limits, opts) do
+  # A source with its artifact and its libraries, or what is wrong with it.
+  defp open(source, read, limits, opts) do
     loc = %{"source" => source.id, "item" => "artifact"}
 
     with {:ok, item} <- fetch_item(source),
@@ -332,9 +411,7 @@ defmodule SdmapJar.Analyzer do
         limits: limits
       }
 
-      warnings = Enum.map(problems, &entry_problem(&1, loc))
-      result = build(jar, opts)
-      %{result | diagnostics: warnings ++ result.diagnostics}
+      with_libraries(jar, Enum.map(problems, &entry_problem(&1, loc)), opts)
     else
       {:error, %Diagnostic{} = d} -> %{elements: [], links: [], diagnostics: [d]}
     end
@@ -363,7 +440,7 @@ defmodule SdmapJar.Analyzer do
 
   ## Building elements
 
-  defp build(jar, opts) do
+  defp with_libraries(jar, problems, opts) do
     layout = layout(jar.entries)
     {classes_prefix, lib_prefixes} = prefixes(layout)
     {coordinates, coord_warnings} = own_coordinates(jar, classes_prefix)
@@ -394,26 +471,54 @@ defmodule SdmapJar.Analyzer do
     report = progress(opts[:progress], length(lib_entries) + length(class_entries))
     {libraries, lib_warnings, bundled} = libraries(jar, lib_entries, artifact, report, opts)
 
+    Map.merge(jar, %{
+      artifact: artifact,
+      libraries: libraries,
+      bundled: bundled,
+      prefix: classes_prefix,
+      classes: class_entries,
+      module: module,
+      namespace: api_namespace(coordinates),
+      diagnostics: problems ++ coord_warnings ++ module_warnings ++ lib_warnings
+    })
+  end
+
+  # The elements and links of the `jars`, an application and those that it bundles.
+  defp build([application | _] = jars, opts) do
+    libraries = jars |> Enum.map(&length(&1.libraries)) |> Enum.sum()
+    total = jars |> Enum.map(&length(&1.classes)) |> Enum.sum()
+    report = progress(opts[:progress], libraries + total)
+
+    # They take the time of a step over all classes.
+    resources =
+      for %{bytes: bytes, entries: entries, prefix: prefix, artifact: artifact, loc: loc} <- jars,
+          do: Parallel.async(fn -> Files.resources(bytes, entries, prefix, artifact, loc) end)
+
     # The places within methods at which AspectJ may weave while loading.
-    aop_files = aop_files(jar, classes_prefix)
+    aop_files = Enum.flat_map(jars, &aop_files(&1, &1.prefix))
     opts = Keyword.put(opts, :join_points, aop_files != [])
 
-    {{parsed, package_infos, class_warnings, advice}, forget_parsed} =
-      opts[:apart].(fn ->
-        classes(jar, class_entries, opts, &report.(length(lib_entries) + &1))
-      end)
+    {{parsed, homes, package_infos, class_warnings, advice}, forget_parsed} =
+      opts[:apart].(fn -> classes(jars, opts, &report.(libraries + &1)) end)
 
     # Another source of the map may have more providers.
-    services = if opts[:across], do: %{}, else: services(jar, classes_prefix, parsed)
+    services = if opts[:across], do: %{}, else: services(jars, parsed)
+
+    # The library of each class that a library holds; the first by key.
+    bundled =
+      for jar <- Enum.reverse(jars),
+          {library, classes} <- Enum.sort_by(jar.bundled, &elem(&1, 0).key, :desc),
+          class <- classes,
+          into: %{},
+          do: {class, library}
 
     {java_elements, links, call_warnings, resolved} =
       java(
-        jar.source.id,
-        artifact,
+        {jars, homes},
         {{parsed, forget_parsed}, services},
         package_infos,
         bundled,
-        {jar.loc, opts[:apart], opts[:max_concurrency]}
+        {opts[:apart], opts[:max_concurrency]}
       )
 
     {classes, _resolved, _gained, _kept, _concurrent} = resolved
@@ -421,35 +526,47 @@ defmodule SdmapJar.Analyzer do
     {java_elements, advice_links} = Woven.links(java_elements, classes, advice)
 
     {java_elements, load_time_links, load_time_warnings} =
-      LoadTime.links(
-        java_elements,
-        aop_files,
-        class_reader(jar.bytes, class_entries),
-        classes,
-        jar.loc
-      )
+      LoadTime.links(java_elements, aop_files, class_reader(jars), classes, application.loc)
 
     java_elements =
       if aop_files == [] and advice == %{},
         do: java_elements,
         else: Enum.map(java_elements, &Woven.without_places/1)
 
-    {api_elements, api_links} =
-      api(jar.source.id, artifact, classes, java_elements, api_namespace(coordinates), module)
+    own_classes = Enum.group_by(classes, &homes[&1.name])
+    own_elements = Enum.group_by(java_elements, & &1.source)
 
-    {resources, resource_warnings} =
-      Files.resources(jar.bytes, jar.entries, classes_prefix, artifact, jar.loc)
+    {elements, api_links, resource_warnings} =
+      jars
+      |> Enum.zip_with(resources, fn %{source: %{id: id}, artifact: artifact} = jar, found ->
+        java = Map.get(own_elements, id, [])
+
+        {api, links} =
+          api(artifact, Map.get(own_classes, id, []), java, jar.namespace, jar.module)
+
+        {resources, warnings} = Parallel.await(found)
+
+        {[artifact | jar.libraries] ++ java ++ api ++ resources, links, warnings}
+      end)
+      |> unzip3()
 
     %{
-      elements: [artifact | libraries] ++ java_elements ++ api_elements ++ resources,
+      elements: elements,
       links: links ++ advice_links ++ load_time_links ++ api_links,
       diagnostics:
-        coord_warnings ++
-          module_warnings ++
-          lib_warnings ++
+        Enum.flat_map(jars, & &1.diagnostics) ++
           class_warnings ++ call_warnings ++ load_time_warnings ++ resource_warnings,
-      across: if(opts[:across], do: across(jar.source.id, resolved))
+      across: if(opts[:across], do: across(jars, resolved))
     }
+  end
+
+  defp unzip3(lists) do
+    {as, bs, cs} =
+      Enum.reduce(lists, {[], [], []}, fn {a, b, c}, {as, bs, cs} ->
+        {[a | as], [b | bs], [c | cs]}
+      end)
+
+    {Enum.concat(Enum.reverse(as)), Enum.concat(Enum.reverse(bs)), Enum.concat(Enum.reverse(cs))}
   end
 
   # The files that name aspects for AspectJ to weave while classes load, in
@@ -463,17 +580,19 @@ defmodule SdmapJar.Analyzer do
         do: {e.name, content}
   end
 
-  defp class_reader(bytes, class_entries) do
-    fn class ->
-      path = String.replace(class.key, ".", "/") <> ".class"
+  defp class_reader(jars) do
+    entries =
+      for jar <- jars, {entry, path} <- jar.classes, into: %{}, do: {path, {jar.bytes, entry}}
 
-      with {entry, _} <- List.keyfind(class_entries, path, 1, :none), do: Zip.read(bytes, entry)
+    fn class ->
+      with {bytes, entry} <- entries[String.replace(class.key, ".", "/") <> ".class"],
+           do: Zip.read(bytes, entry)
     end
   end
 
-  # What SdmapJar.Across reads of a source: its classes as the hierarchy
+  # What SdmapJar.Across reads of a group of sources: its classes as the hierarchy
   # needs them, and the calls of each method that it could not resolve.
-  defp across(source, {classes, resolved, gained, kept, concurrent}) do
+  defp across(jars, {classes, resolved, gained, kept, concurrent}) do
     slim =
       for class <- classes do
         methods = Enum.map(class.methods, &Map.take(&1, [:name, :descriptor, :access, :property]))
@@ -493,7 +612,8 @@ defmodule SdmapJar.Analyzer do
           do: {method_key(own), refs}
 
     %{
-      id: source,
+      id: hd(jars).source.id,
+      sources: Enum.map(jars, & &1.source.id),
       classes: slim,
       open: open,
       kept: kept,
@@ -632,20 +752,24 @@ defmodule SdmapJar.Analyzer do
 
   # The providers that `META-INF/services` names for interfaces of the
   # artifact: the lines of a file without their comments.
-  defp services(jar, prefix, classes) do
+  defp services(jars, classes) do
+    interfaces = for %{name: n, kind: "interface"} <- classes, into: MapSet.new(), do: n
+
+    jars
+    |> Enum.map(&services(&1, &1.prefix, interfaces))
+    |> Enum.reduce(&Map.merge(&2, &1, fn _interface, a, b -> Enum.uniq(a ++ b) end))
+  end
+
+  defp services(jar, prefix, interfaces) do
     # An EAR has no prefix, and no classes either.
     folder = "#{prefix}META-INF/services/"
-    # Of entries of the same name the first, as in `read_entry/3`.
-    files =
-      for e <- Enum.reverse(jar.entries),
-          String.starts_with?(e.name, folder),
-          into: %{},
-          do: {e.name, e}
 
-    for %{name: interface, kind: "interface"} <- classes,
-        entry = files[folder <> interface],
-        entry != nil,
-        {:ok, bytes} <- [Zip.read(jar.bytes, entry)],
+    # Of entries of the same name the first, as in `read_entry/3`.
+    for e <- Enum.reverse(jar.entries),
+        String.starts_with?(e.name, folder),
+        interface = String.replace_prefix(e.name, folder, ""),
+        interface in interfaces,
+        {:ok, bytes} <- [Zip.read(jar.bytes, e)],
         String.valid?(bytes),
         into: %{} do
       lines = for line <- String.split(bytes, ["\r", "\n"]), do: line |> String.split("#") |> hd()
@@ -723,14 +847,7 @@ defmodule SdmapJar.Analyzer do
          ), Map.get(lib, :classes, [])}
       end
 
-    # The library of each class that a library holds; the first by key.
-    bundled =
-      for {lib, classes} <- Enum.sort_by(elements, &elem(&1, 0).key, :desc),
-          class <- classes,
-          into: %{},
-          do: {class, lib.id}
-
-    {Enum.map(elements, &elem(&1, 0)), List.flatten(warnings), bundled}
+    {Enum.map(elements, &elem(&1, 0)), List.flatten(warnings), elements}
   end
 
   # The names of the classes in a library, without module descriptors and
@@ -806,16 +923,18 @@ defmodule SdmapJar.Analyzer do
         do: {e, rest}
   end
 
-  defp classes(jar, class_entries, opts, report) do
-    # The processes copy what the function holds, so only the bytes.
-    bytes = jar.bytes
+  # The classes of all `jars`, the source of each by its name, and what else their class
+  # files tell.
+  defp classes(jars, opts, report) do
+    entries = for jar <- jars, {entry, path} <- jar.classes, do: {jar.bytes, entry, path, jar.loc}
 
     parsed =
-      class_entries
+      entries
       |> Parallel.stream(
-        fn {e, rest} -> {e, rest, parse_class(bytes, e, opts)} end,
+        fn {bytes, entry, _path, _loc} -> parse_class(bytes, entry, opts) end,
         Keyword.take(opts, [:max_concurrency])
       )
+      |> Stream.zip(entries)
       |> Enum.with_index(1)
       |> Enum.map(fn {result, done} ->
         report.(done)
@@ -824,55 +943,59 @@ defmodule SdmapJar.Analyzer do
 
     {ok, warnings} =
       Enum.reduce(parsed, {[], []}, fn
-        {e, rest, {:ok, class}}, {ok, warnings} ->
-          expected = rest |> String.replace_suffix(".class", "") |> String.replace("/", ".")
+        {{:ok, class}, {_bytes, e, path, loc}}, {ok, warnings} ->
+          if class.name == class_name(path),
+            do: {[{loc["source"], class} | ok], warnings},
+            else: {ok, [entry_problem({e.name, :class_name_does_not_match_path}, loc) | warnings]}
 
-          if class.name == expected,
-            do: {[class | ok], warnings},
-            else:
-              {ok, [entry_problem({e.name, :class_name_does_not_match_path}, jar.loc) | warnings]}
-
-        {e, _rest, {:error, reason}}, {ok, warnings} ->
+        {{:error, reason}, {_bytes, e, _path, loc}}, {ok, warnings} ->
           d =
             Diagnostic.warning(
               :invalid_class_file,
               "skipped a class file: #{reason}",
-              Map.put(jar.loc, "entry", e.name)
+              Map.put(loc, "entry", e.name)
             )
 
           {ok, [d | warnings]}
       end)
 
-    {package_infos, classes} = Enum.split_with(ok, &String.ends_with?(&1.name, ".package-info"))
-    {classes, advice} = woven(jar, Enum.sort_by(classes, & &1.name), class_entries, opts)
+    {package_infos, own} =
+      Enum.split_with(ok, fn {_source, class} ->
+        String.ends_with?(class.name, ".package-info")
+      end)
 
-    {classes, Map.new(package_infos, &{package_of(&1.name), &1}), Enum.reverse(warnings), advice}
+    package_infos =
+      Map.new(package_infos, fn {source, info} -> {{source, package_of(info.name)}, info} end)
+
+    homes = Map.new(own, fn {source, class} -> {class.name, source} end)
+    classes = own |> Enum.map(&elem(&1, 1)) |> Enum.sort_by(& &1.name)
+    {classes, advice} = woven(hd(jars).source.id, classes, entries, opts)
+    {classes, homes, package_infos, Enum.reverse(warnings), advice}
   end
+
+  defp class_name(path),
+    do: path |> String.replace_suffix(".class", "") |> String.replace("/", ".")
 
   # The classes that AspectJ's compiler wove aspects into are read again
   # once the pointcuts are known: they say which advice is for a method and
   # which for a place within it.
-  defp woven(jar, classes, class_entries, opts) do
+  defp woven(source, classes, entries, opts) do
     case for %{woven: %{}} = class <- classes, into: MapSet.new(), do: class.name do
       none when none == %MapSet{} ->
         {classes, %{}}
 
       woven ->
-        advice = Woven.advice(jar.source.id, classes)
+        advice = Woven.advice(source, classes)
         opts = Keyword.put(opts, :advice, &Woven.decide(advice, &1))
 
-        entries =
-          for {e, rest} <- class_entries,
-              name = rest |> String.replace_suffix(".class", "") |> String.replace("/", "."),
-              name in woven,
-              do: e
-
-        bytes = jar.bytes
-
         again =
-          entries
+          for(
+            {bytes, entry, path, _loc} <- entries,
+            class_name(path) in woven,
+            do: {bytes, entry}
+          )
           |> Parallel.stream(
-            &parse_class(bytes, &1, opts),
+            fn {bytes, entry} -> parse_class(bytes, entry, opts) end,
             Keyword.take(opts, [:max_concurrency])
           )
           |> Map.new(fn {:ok, class} -> {class.name, class} end)
@@ -906,44 +1029,34 @@ defmodule SdmapJar.Analyzer do
 
   # What `apart` gives (see `SdmapSdk.Analyzer.Input`) and nothing here forgets is
   # forgotten when the analysis ends: elements still use parts of it.
-  defp java(source, artifact, {{classes, _} = parsed, services}, package_infos, bundled, context) do
-    {loc, apart, workers} = context
+  defp java({jars, homes}, {{classes, _} = parsed, services}, package_infos, bundled, context) do
+    {apart, workers} = context
+    artifacts = Map.new(jars, &{&1.source.id, &1.artifact})
+    locs = Map.new(jars, &{&1.source.id, &1.loc})
     by_name = Map.new(classes, &{&1.name, &1})
     {hierarchy, _} = apart.(fn -> Hierarchy.new(classes, Map.keys(bundled)) end)
 
-    packages =
-      classes
-      |> Enum.map(&package_of(&1.name))
-      |> Enum.uniq()
-      |> Map.new(fn pkg ->
-        info = package_infos[pkg]
-
-        {pkg,
-         Element.new("namespace", source, package_key(pkg),
-           parent: artifact.id,
-           layers: ["java"],
-           attributes: if(info, do: %{"annotations" => info.annotations}, else: %{})
-         )}
-      end)
-
+    packages = packages(classes, homes, package_infos, artifacts)
     constants = enum_constants(classes)
 
     {classes, resolved, method_calls, hierarchy} =
       resolve_calls(parsed, hierarchy, services, apart)
 
     class_elements =
-      Map.new(classes, &{&1.name, class_element(source, &1, by_name, packages, constants)})
+      Map.new(
+        classes,
+        &{&1.name, class_element(homes[&1.name], &1, by_name, {homes, packages}, constants)}
+      )
 
     class_elements =
-      Map.merge(class_elements, external_elements(source, resolved, hierarchy, bundled))
-
-    chains = chains(classes, hierarchy)
+      Map.merge(class_elements, external_elements(resolved, hierarchy, bundled))
 
     overriding = Hierarchy.overrides(hierarchy)
 
-    [method_calls, lambdas, {kept, concurrent}] =
+    [method_calls, chains, lambdas, {kept, concurrent}] =
       [
         method_calls,
+        fn -> chains(classes, hierarchy) end,
         fn -> Lambdas.read(classes, hierarchy, overriding) end,
         fn ->
           passing = Passed.passing(classes)
@@ -956,7 +1069,7 @@ defmodule SdmapJar.Analyzer do
     code = {resolved, method_calls, hierarchy, lambdas}
 
     {own_methods, gained, lambda_ranks} =
-      own_methods(source, classes, code, {class_elements, kept, concurrent}, chains, workers)
+      own_methods(classes, code, {class_elements, kept, concurrent}, chains, workers)
 
     inherited_methods =
       for {_ref, {:ok, {class, name, descriptor} = target}} <- resolved,
@@ -964,7 +1077,7 @@ defmodule SdmapJar.Analyzer do
           types != nil,
           into: %{} do
         method = %{name: name, descriptor: descriptor}
-        {target, inherited_element(source, %{name: class}, method, types, class_elements)}
+        {target, inherited_element(%{name: class}, method, types, class_elements)}
       end
 
     method_elements = Map.merge(inherited_methods, own_methods)
@@ -984,12 +1097,12 @@ defmodule SdmapJar.Analyzer do
 
     warnings =
       for {ref, {:ambiguous, candidates}} <- Enum.sort(resolved),
-          do: ambiguous_call(ref, candidates, loc)
+          do: ambiguous_call(ref, candidates, locs[homes[elem(ref, 0)]] || hd(jars).loc)
 
     cut =
       for class <- classes,
           %{control_flow: %{"truncated" => true} = flow} = method <- class.methods,
-          do: truncated_flow(class, method, length(flow["nodes"]), loc)
+          do: truncated_flow(class, method, length(flow["nodes"]), locs[homes[class.name]])
 
     overrides =
       for {from, to, via, kind} <- overriding,
@@ -1015,12 +1128,29 @@ defmodule SdmapJar.Analyzer do
      {classes, resolved, gained, kept, concurrent}}
   end
 
+  # The packages of the classes, one for each JAR with classes of it, by source and name.
+  defp packages(classes, homes, package_infos, artifacts) do
+    classes
+    |> Enum.map(&{homes[&1.name], package_of(&1.name)})
+    |> Enum.uniq()
+    |> Map.new(fn {source, pkg} = key ->
+      info = package_infos[key]
+
+      {key,
+       Element.new("namespace", source, package_key(pkg),
+         parent: artifacts[source].id,
+         layers: ["java"],
+         attributes: if(info, do: %{"annotations" => info.annotations}, else: %{})
+       )}
+    end)
+  end
+
   # The elements of the methods with code, their control flows resolved,
   # the calls that methods gain (see SdmapJar.Handed) beyond their own, and
   # the lambdas that never run, that they only keep, and that may not run
   # (see SdmapJar.Lambdas).
-  defp own_methods(source, classes, code, {class_elements, kept, concurrent}, chains, workers) do
-    known = {source, code, {class_elements, kept, concurrent}, chains}
+  defp own_methods(classes, code, {class_elements, kept, concurrent}, chains, workers) do
+    known = {code, {class_elements, kept, concurrent}, chains}
 
     own = fn class, known -> for m <- class.methods, do: own_method(class, m, known) end
 
@@ -1033,7 +1163,7 @@ defmodule SdmapJar.Analyzer do
     end)
   end
 
-  defp own_method(class, method, {source, code, {class_elements, kept, concurrent}, chains}) do
+  defp own_method(class, method, {code, {class_elements, kept, concurrent}, chains}) do
     {resolved, method_calls, hierarchy, lambdas} = code
     own = {class.name, method.name, method.descriptor}
     calls = for {{target, _dispatch?}, _rank} <- method_calls[own], do: target
@@ -1049,7 +1179,7 @@ defmodule SdmapJar.Analyzer do
       |> Handed.flow(own, Enum.map(calls, &method_key/1), hierarchy, kept)
 
     method = %{method | control_flow: Concurrent.mark(flow, concurrent)}
-    element = method_element(source, class, method, class_elements, chains)
+    element = method_element(class, method, class_elements, chains)
     {own, element, Enum.reject(new, &(elem(&1, 0) in calls)), ranks}
   end
 
@@ -1199,7 +1329,7 @@ defmodule SdmapJar.Analyzer do
   # The `java` contracts of the artifact's public API (see the technology
   # `java`): an operation for each public or protected method or
   # constructor of a public class, which the method exposes.
-  defp api(source, artifact, classes, java_elements, namespace, module) do
+  defp api(artifact, classes, java_elements, namespace, module) do
     by_name = Map.new(classes, &{&1.name, &1})
     methods = for %Element{type: "function"} = e <- java_elements, into: %{}, do: {e.key, e}
     exported = exported_packages(module)
@@ -1211,17 +1341,17 @@ defmodule SdmapJar.Analyzer do
           api_method?(class, method),
           element = methods[method_key({class.name, method.name, method.descriptor})],
           element != nil do
-        op = api_operation(source, artifact, class, method, element, namespace, exported)
+        op = api_operation(artifact, class, method, element, namespace, exported)
         {op, Link.new("exposes", element.id, op.id)}
       end
     end)
     |> Enum.unzip()
   end
 
-  defp api_operation(source, artifact, class, method, element, namespace, exported) do
+  defp api_operation(artifact, class, method, element, namespace, exported) do
     address = Contract.java_address(class.name, method.name, method.descriptor)
 
-    Element.new("operation", source, Contract.key("java", namespace, address),
+    Element.new("operation", artifact.source, Contract.key("java", namespace, address),
       name: api_name(class.name, method.name, element.name),
       parent: artifact.id,
       layers: ["java"],
@@ -1480,14 +1610,15 @@ defmodule SdmapJar.Analyzer do
   defp package_key(""), do: "(default package)"
   defp package_key(pkg), do: pkg
 
-  defp class_element(source, class, by_name, packages, constants) do
+  defp class_element(source, class, by_name, {homes, packages}, constants) do
     {parent, name} =
       case outer_class(class.name, by_name) do
         nil ->
-          {packages[package_of(class.name)].id, class.name |> String.split(".") |> List.last()}
+          {packages[{source, package_of(class.name)}].id,
+           class.name |> String.split(".") |> List.last()}
 
         outer ->
-          {SdmapSpec.Id.element_id("unit", source, outer),
+          {SdmapSpec.Id.element_id("unit", homes[outer], outer),
            constants[class.name] || String.replace_prefix(class.name, outer <> "$", "")}
       end
 
@@ -1580,34 +1711,36 @@ defmodule SdmapJar.Analyzer do
     do: class == enum or Regex.match?(~r/\A\$[0-9]+\z/, String.replace_prefix(class, enum, ""))
 
   # The external types that calls name, in the library that holds them.
-  defp external_elements(source, resolved, hierarchy, bundled) do
+  defp external_elements(resolved, hierarchy, bundled) do
     external = Hierarchy.external(hierarchy)
 
     for {_ref, {:ok, {class, _, _}}} <- resolved,
         kind = external[class],
         kind != nil,
         into: %{},
-        do: {class, external_element(source, class, kind, bundled[class])}
+        do: {class, external_element(class, kind, bundled[class])}
   end
 
   # A type of a bundled library that classes of the artifact extend or
   # implement and that calls name (see SdmapJavaArchive.Hierarchy.new/2):
   # only its name and kind, in the library; its methods are inherited ones.
-  defp external_element(source, class, kind, library) do
-    Element.new("unit", source, class,
+  defp external_element(class, kind, library) do
+    Element.new("unit", library.source, class,
       name: class |> String.split(".") |> List.last(),
-      parent: library,
+      parent: library.id,
       layers: ["java"],
       attributes: %{"kind" => kind}
     )
   end
 
-  defp method_element(source, class, method, class_elements, chains) do
+  defp method_element(class, method, class_elements, chains) do
     {params, returns} = signature(method.descriptor)
 
-    Element.new("function", source, "#{class.name}##{method.name}#{method.descriptor}",
+    parent = class_elements[class.name]
+
+    Element.new("function", parent.source, "#{class.name}##{method.name}#{method.descriptor}",
       name: method_name(class.name, method.name, params),
-      parent: class_elements[class.name].id,
+      parent: parent.id,
       layers: ["java"],
       attributes:
         compact(%{
@@ -1638,12 +1771,14 @@ defmodule SdmapJar.Analyzer do
   # names (see SdmapJavaArchive.Hierarchy.inherit/2): no access flags or
   # code, since the library is not in the map, but the types it may come
   # from.
-  defp inherited_element(source, class, method, types, class_elements) do
+  defp inherited_element(class, method, types, class_elements) do
     {params, returns} = signature(method.descriptor)
 
-    Element.new("function", source, "#{class.name}##{method.name}#{method.descriptor}",
+    parent = class_elements[class.name]
+
+    Element.new("function", parent.source, "#{class.name}##{method.name}#{method.descriptor}",
       name: method_name(class.name, method.name, params),
-      parent: class_elements[class.name].id,
+      parent: parent.id,
       layers: ["java"],
       attributes: %{
         "kind" => function_kind(method.name),

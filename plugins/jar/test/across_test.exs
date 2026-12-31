@@ -79,7 +79,7 @@ defmodule SdmapJar.AcrossTest do
 
     # Of each source the parsed classes, then those of the first step.
     assert [_, _, _, _] = forgotten = for({:forgotten, result} <- flushed(:forgotten), do: result)
-    assert [{[_ | _], _, _, _}, {[_ | _], _, _, _}] = Enum.filter(forgotten, &is_tuple/1)
+    assert [{[_ | _], _, _, _, _}, {[_ | _], _, _, _, _}] = Enum.filter(forgotten, &is_tuple/1)
     assert [[_ | _], [_ | _]] = Enum.filter(forgotten, &is_list/1)
   end
 
@@ -96,13 +96,13 @@ defmodule SdmapJar.AcrossTest do
     end
 
     Process.register(self(), __MODULE__)
-    read = input.read
+    nested = fn _source -> traced.() && fn _done, _total, _unit -> :ok end end
 
     {:ok, result} =
       Task.await(
         Task.async(fn ->
           traced.()
-          Analyzer.analyze(%{input | read: &(traced.() && read.(&1, &2))}, max_concurrency: 2)
+          Analyzer.analyze(%{input | nested: nested}, max_concurrency: 2)
         end)
       )
 
