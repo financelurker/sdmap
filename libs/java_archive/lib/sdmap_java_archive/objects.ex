@@ -26,6 +26,7 @@ defmodule SdmapJavaArchive.Objects do
   """
 
   alias SdmapJavaArchive.{Descriptor, Given, Holders}
+  alias SdmapSdk.Parallel
 
   @max_rounds 8
   # The methods without parameters of an object that is a function.
@@ -57,32 +58,9 @@ defmodule SdmapJavaArchive.Objects do
              }
   def mark(classes) do
     tells = tells(classes)
-
-    methods =
-      for c <- classes, m <- c.methods, m.access -- ~w(abstract native) == m.access, into: %{} do
-        flow = m.control_flow || %{"nodes" => []}
-        nodes = flow["nodes"]
-        key = "#{c.name}##{m.name}#{m.descriptor}"
-        static = for w <- flow["static_writes"] || [], do: Map.put(w, "kind", "write")
-
-        all = nodes ++ static
-        by_index = List.to_tuple(nodes)
-
-        {key,
-         %{
-           key: key,
-           class: c.name,
-           static?: "static" in m.access,
-           bridge?: "bridge" in m.access,
-           hidden?: "private" in m.access or m.access -- ~w(public protected) == m.access,
-           parameters: parameters(m.descriptor),
-           nodes: by_index,
-           all: all,
-           uses: uses(all),
-           lost?: Enum.any?(all, &lost?(&1, tells)),
-           whole?: flow["truncated"] == false
-         }}
-      end
+    ordered = classes |> Parallel.map({tells, single(classes)}, &indexed/2) |> Enum.concat()
+    methods = Map.new(ordered, &{&1.key, &1})
+    ordered = Enum.sort_by(ordered, & &1.key)
 
     ctx =
       %{
@@ -94,11 +72,14 @@ defmodule SdmapJavaArchive.Objects do
         done: %{},
         settled?: false
       }
-      |> Map.merge(fields(classes, methods))
-      |> Map.merge(calls(classes, methods))
+      |> Map.merge(fields(classes, methods, ordered))
+      |> Map.merge(calls(methods, ordered))
 
-    calls = giving(methods, tells)
-    containers = containers(methods) ++ Map.keys(ctx.users)
+    calls = for %{whole?: true} = at <- ordered, i <- at.gives, do: {at.key, i}
+
+    containers =
+      for({_key, %{whole?: true} = at} <- methods, i <- at.makes, do: {at.key, i}) ++
+        Map.keys(ctx.users)
 
     # A container may get what another one holds, so a few rounds.
     # What a call that is not followed gives counts as an object only when
@@ -120,6 +101,47 @@ defmodule SdmapJavaArchive.Objects do
     end
   end
 
+  # What is asked of the methods of a class with code, each looked at once:
+  # `makes` has the containers that a method makes and `gives` the calls of the
+  # JDK whose results may be known, by node, `returns` what it returns, `writes`
+  # what it writes to fields, and `calls` the nodes that call one of the methods `single`.
+  defp indexed(class, {tells, single}) do
+    for m <- class.methods, code?(m) do
+      flow = m.control_flow || %{"nodes" => []}
+      static = for w <- flow["static_writes"] || [], do: Map.put(w, "kind", "write")
+      all = Enum.with_index(flow["nodes"] ++ static)
+
+      %{
+        key: "#{class.name}##{m.name}#{m.descriptor}",
+        class: class.name,
+        static?: "static" in m.access,
+        bridge?: "bridge" in m.access,
+        hidden?: "private" in m.access or m.access -- ~w(public protected) == m.access,
+        parameters: parameters(m.descriptor),
+        nodes: List.to_tuple(flow["nodes"]),
+        uses: uses(all),
+        whole?: flow["truncated"] == false
+      }
+      |> Map.merge(asked(all, tells, single))
+    end
+  end
+
+  defp asked(nodes, tells, single) do
+    %{
+      lost?: Enum.any?(nodes, fn {node, _i} -> lost?(node, tells) end),
+      makes: for({node, i} <- nodes, makes?(node), do: i),
+      gives: for({node, i} <- nodes, giving?(node, tells), do: i),
+      lambdas?: Enum.any?(nodes, fn {node, _i} -> is_map_key(node, "lambda") end),
+      returns: for({%{"kind" => "return"} = n, _i} <- nodes, do: n["value"]),
+      writes: for({%{"kind" => "write"} = w, _i} <- nodes, do: {field_of(w), w["value"]}),
+      calls: for({%{"kind" => "call", "method" => key}, i} <- nodes, key in single, do: {key, i})
+    }
+  end
+
+  defp code?(method), do: method.access -- ~w(abstract native) == method.access
+
+  defp field_of(write), do: {write["class"], write["field"]}
+
   # What each method of the JDK that the code calls gives and adds, looked up
   # once (see `SdmapJavaArchive.Holders`).
   defp tells(classes) do
@@ -136,29 +158,23 @@ defmodule SdmapJavaArchive.Objects do
   defp given_by(key, tells), do: tells |> Map.get(key, {nil, nil}) |> elem(0)
   defp added_by(key, tells), do: tells |> Map.get(key, {nil, nil}) |> elem(1)
 
+  # The methods that no other method can run instead of.
+  defp single(classes) do
+    declared = for(c <- classes, m <- c.methods, do: {m.name, m.descriptor}) |> Enum.frequencies()
+
+    for c <- classes,
+        m <- c.methods,
+        code?(m),
+        "private" in m.access or "static" in m.access or declared[{m.name, m.descriptor}] == 1,
+        into: MapSet.new(),
+        do: "#{c.name}##{m.name}#{m.descriptor}"
+  end
+
   # `tasks`: the method that runs an object of a class as a function;
   # `callers`: the nodes that call a method or make a lambda of it, for the
-  # methods that no other method can run instead of.
-  defp calls(classes, methods) do
-    declared =
-      for c <- classes, m <- c.methods, reduce: %{} do
-        acc -> Map.update(acc, {m.name, m.descriptor}, 1, &(&1 + 1))
-      end
-
-    single =
-      for c <- classes,
-          m <- c.methods,
-          key = "#{c.name}##{m.name}#{m.descriptor}",
-          is_map_key(methods, key),
-          "private" in m.access or "static" in m.access or declared[{m.name, m.descriptor}] == 1,
-          into: MapSet.new(),
-          do: key
-
-    callers =
-      for {_key, at} <- Enum.sort_by(methods, &elem(&1, 0)),
-          {%{"kind" => "call", "method" => key}, i} <- Enum.with_index(at.all),
-          key in single,
-          do: {key, {at, i}}
+  # methods `single`.
+  defp calls(methods, ordered) do
+    callers = for at <- ordered, {key, i} <- at.calls, do: {key, {at, i}}
 
     tasks =
       for {key, %{class: class, parameters: [], bridge?: false}} <- methods,
@@ -181,41 +197,59 @@ defmodule SdmapJavaArchive.Objects do
   # What the code writes to each private or final field, each value with its
   # method, and the methods that use each private field that holds a
   # container: only its nest of classes may.
-  defp fields(classes, methods) do
-    nests = methods |> Map.values() |> Enum.sort_by(& &1.key) |> Enum.group_by(&nest(&1.class))
+  defp fields(classes, methods, ordered) do
+    cut = for %{whole?: false} = at <- ordered, into: MapSet.new(), do: nest(at.class)
 
     fields =
       for c <- classes,
-          near = Map.get(nests, nest(c.name), []),
-          Enum.all?(near, & &1.whole?),
+          nest(c.name) not in cut,
           f <- c.fields,
           f.annotations == [],
           "private" in f.access or "final" in f.access,
-          do: {{c.name, f.name}, f, near}
+          do: {{c.name, f.name}, f}
 
     writes =
-      for {_key, at} <- methods, %{"kind" => "write"} = write <- at.all do
-        {{write["class"], write["field"]}, {at, write["value"]}}
-      end
+      for {_key, at} <- methods, {ref, value} <- at.writes, do: {ref, {at, value}}
 
     writes = Enum.group_by(writes, &elem(&1, 0), &elem(&1, 1))
 
-    users =
-      for {ref, f, near} <- fields,
+    shared =
+      for {{class, _name} = ref, f} <- fields,
           "private" in f.access and is_map_key(writes, ref),
           String.starts_with?(f.descriptor, ["Ljava/util/", "Ljava/lang/ThreadLocal;"]),
-          into: %{},
-          do: {ref, Enum.filter(near, &uses?(&1, ref))}
+          do: {nest(class), ref}
+
+    by_use = field_users(ordered, MapSet.new(shared, &elem(&1, 0)))
+
+    users =
+      for {nest, ref} <- shared, into: %{} do
+        {ref, ref |> keys() |> Enum.flat_map(&Map.get(by_use, {nest, &1}, [])) |> in_order()}
+      end
 
     %{writes: Map.take(writes, Enum.map(fields, &elem(&1, 0))), users: users}
   end
+
+  # The methods of the `nests` that use each field, by nest and what names it.
+  defp field_users(ordered, nests) do
+    uses =
+      for at <- ordered,
+          nest = nest(at.class),
+          nest in nests,
+          {{kind, _} = key, _nodes} <- at.uses,
+          kind in [:field, :static],
+          do: {{nest, key}, at}
+
+    Enum.group_by(uses, &elem(&1, 0), &elem(&1, 1))
+  end
+
+  defp in_order(methods), do: methods |> Enum.uniq_by(& &1.key) |> Enum.sort_by(& &1.key)
 
   # The nodes that use each value of a method, in the order of the code and
   # with their index: by its kind and what it names. A value that only gives
   # another one back (`future.orTimeout(…)`) stands for that one.
   defp uses(nodes) do
     {uses, _same} =
-      for {node, i} <- Enum.with_index(nodes), reduce: {[], %{}} do
+      for {node, i} <- nodes, reduce: {[], %{}} do
         {uses, same} ->
           node = same(node, same)
           keys = [node["on"], node["value"], node["from"]] |> named_in([]) |> Enum.uniq()
@@ -224,8 +258,6 @@ defmodule SdmapJavaArchive.Objects do
 
     uses |> Enum.reverse() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
-
-  defp uses?(at, ref), do: Enum.any?(keys(ref), &is_map_key(at.uses, &1))
 
   # A container is a node or a parameter of a method, or a field.
   defp keys({kind, _} = key) when kind in [:node, :parameter], do: [key]
@@ -249,22 +281,7 @@ defmodule SdmapJavaArchive.Objects do
   defp key(%{"static" => key}), do: {:static, key}
   defp key(_value), do: nil
 
-  # The containers that the methods make, each by its method and node.
-  defp containers(methods) do
-    for {_key, %{whole?: true} = at} <- methods,
-        {node, i} <- Enum.with_index(Tuple.to_list(at.nodes)),
-        makes?(node),
-        do: {at.key, i}
-  end
-
-  # The calls of the JDK whose results may be known, in the order of the code.
-  defp giving(methods, tells) do
-    for {key, %{whole?: true} = at} <- Enum.sort_by(methods, &elem(&1, 0)),
-        {node, i} <- Enum.with_index(Tuple.to_list(at.nodes)),
-        giving?(node, tells),
-        do: {key, i}
-  end
-
+  # Whether a node calls a method of the JDK whose result may be known.
   defp giving?(%{"kind" => "call", "method" => key} = node, tells) when is_binary(key),
     do: not is_map_key(node, "lambda") and given_by(key, tells) != nil and not makes?(node)
 
@@ -339,9 +356,16 @@ defmodule SdmapJavaArchive.Objects do
 
   defp nest(class), do: class |> String.split("$") |> hd()
 
-  defp marked(%{control_flow: %{"nodes" => nodes, "truncated" => false} = flow} = m, class, ctx) do
-    at = ctx.methods["#{class}##{m.name}#{m.descriptor}"]
+  defp marked(%{control_flow: %{"truncated" => false}} = m, class, ctx) do
+    case ctx.methods["#{class}##{m.name}#{m.descriptor}"] do
+      %{makes: [], gives: [], lambdas?: false} -> m
+      at -> marked_at(m, at, ctx)
+    end
+  end
 
+  defp marked(method, _class, _ctx), do: method
+
+  defp marked_at(%{control_flow: %{"nodes" => nodes} = flow} = m, at, ctx) do
     receives = receives(nodes, at, ctx)
 
     nodes =
@@ -359,8 +383,6 @@ defmodule SdmapJavaArchive.Objects do
 
     %{m | control_flow: %{flow | "nodes" => nodes}}
   end
-
-  defp marked(method, _class, _ctx), do: method
 
   # What the result of a call of the JDK, or a container that the method
   # makes, holds.
@@ -974,7 +996,7 @@ defmodule SdmapJavaArchive.Objects do
   end
 
   defp results(code, fun) do
-    values = for %{"kind" => "return"} = n <- code.all, value <- one_of(n["value"]), do: value
+    values = for returned <- code.returns, value <- one_of(returned), do: value
     if code.whole? and values != [], do: all(values, fun), else: :unknown
   end
 

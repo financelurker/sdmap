@@ -66,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaFlow.Queues` looks at the places of a queue on several cores, and at nothing
+  more where the code has no queue or sink. The result is the same.
 - `SdmapJavaFlow.Constraints.index/2` takes what `SdmapJavaFlow.Types.new/1` gives, so
   that it is made once.
 - `SdmapJavaFlow.CallPlaces.conditional/1` no longer has the calls of libraries that

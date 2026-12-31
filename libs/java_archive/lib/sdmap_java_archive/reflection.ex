@@ -48,6 +48,8 @@ defmodule SdmapJavaArchive.Reflection do
   @invokes "java.lang.reflect.Method#invoke("
   @handles {"invoke",
             "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;"}
+  # What has values in a node or an edge.
+  @valued ~w(on of value from same_as throws_if when)
   @instruction ~w(arguments from handed indirect on plain_result standard_library)
 
   @doc """
@@ -110,6 +112,10 @@ defmodule SdmapJavaArchive.Reflection do
 
   defp calls?(_node, _prefix), do: false
 
+  # The packages first: a regular expression takes longer, and this is asked
+  # of every call.
+  defp gives?(key), do: String.starts_with?(key, "java.util.") and key =~ @gives
+
   defp registers?(%{"method" => key}) when is_binary(key), do: String.contains?(key, @registers)
   defp registers?(_node), do: false
 
@@ -165,7 +171,7 @@ defmodule SdmapJavaArchive.Reflection do
   defp at(key, known), do: Map.merge(known.flows[key], %{key: key, known: known})
 
   defp followed(%{"nodes" => nodes} = flow, at) do
-    new = for {node, i} <- Enum.with_index(nodes), do: node(node, i, at)
+    new = nodes |> Enum.with_index() |> Enum.map(fn {node, i} -> node(node, i, at) end)
 
     if new == nodes do
       flow
@@ -182,7 +188,7 @@ defmodule SdmapJavaArchive.Reflection do
       node["indirect"] == true ->
         indirect(node, at)
 
-      calls?(node, @loads) or key =~ @gives ->
+      calls?(node, @loads) or gives?(key) ->
         given(node, at)
 
       registers?(node) ->
@@ -523,17 +529,38 @@ defmodule SdmapJavaArchive.Reflection do
   defp invoke(class, at),
     do: class |> inherited(at, &({&1.name, &1.descriptor} == @handles)) |> List.first()
 
-  # The flow without the names of class constants.
-  defp plain(%{"nodes" => nodes, "edges" => edges} = flow) do
-    plain = fn named -> for(at <- named, do: Map.new(at, &plain_value/1)) end
-    %{flow | "nodes" => plain.(nodes), "edges" => plain.(edges)}
+  # The flow without the names of class constants. Most nodes have none and stay as they
+  # are, which takes less time and memory than to make them anew.
+  defp plain(flow) do
+    for key <- ["nodes", "edges"], Enum.any?(flow[key], &named_at?/1), reduce: flow do
+      flow -> %{flow | key => Enum.map(flow[key], &plain_at/1)}
+    end
   end
 
-  defp plain_value({at, value})
-       when at in ["on", "of", "value", "from", "same_as", "throws_if", "when"],
-       do: {at, unnamed(value)}
+  defp plain_at(at) do
+    Map.new(at, fn
+      {key, value} when key in @valued -> {key, unnamed(value)}
+      other -> other
+    end)
+  end
 
-  defp plain_value(entry), do: entry
+  defp named_at?(at) do
+    Enum.any?(@valued, fn key ->
+      case at do
+        %{^key => value} -> named?(value)
+        _ -> false
+      end
+    end)
+  end
+
+  # Whether `unnamed/1` may change a value.
+  defp named?(values) when is_list(values), do: Enum.any?(values, &named?/1)
+  defp named?(%{"constant" => _} = value), do: is_map_key(value, "class")
+  defp named?(%{"of" => of}), do: named?(of)
+  defp named?(%{"tests" => tested}), do: named?(tested)
+  defp named?(%{"computed" => values}), do: named?(values)
+  defp named?(%{"one_of" => _}), do: true
+  defp named?(_value), do: false
 
   defp unnamed(values) when is_list(values), do: Enum.map(values, &unnamed/1)
   defp unnamed(%{"constant" => text, "class" => _}), do: %{"constant" => text}

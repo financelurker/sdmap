@@ -1025,10 +1025,7 @@ defmodule SdmapCore.Build do
            ),
          :ok <-
            check(
-             Enum.all?(
-               c.elements,
-               &(&1.id == SdmapSpec.Id.element_id(&1.type, &1.source, &1.key))
-             ),
+             c.elements |> Parallel.map(nil, &named_by_content?/2) |> Enum.all?(),
              "an element id does not match its type, source and key",
              loc
            ),
@@ -1059,6 +1056,9 @@ defmodule SdmapCore.Build do
              loc
            )
   end
+
+  defp named_by_content?(element, _),
+    do: element.id == SdmapSpec.Id.element_id(element.type, element.source, element.key)
 
   # Applies the enrichments to the elements of earlier analyzers and returns
   # the changed elements, or an error if one of them would change what is

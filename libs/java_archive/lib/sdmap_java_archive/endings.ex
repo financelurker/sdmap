@@ -32,6 +32,7 @@ defmodule SdmapJavaArchive.Endings do
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor, Exceptions, Hierarchy}
+  alias SdmapSdk.Parallel
 
   @exits ["java.lang.System#exit(I)V"] ++
            for(name <- ["exit", "halt"], do: "java.lang.Runtime##{name}(I)V")
@@ -52,11 +53,13 @@ defmodule SdmapJavaArchive.Endings do
   @spec apply([ClassFile.t()], %{Hierarchy.ref() => term()}, Hierarchy.t()) :: [ClassFile.t()]
   def apply(classes, resolved, hierarchy) do
     methods =
-      for c <- classes,
-          m <- c.methods,
-          %{"truncated" => false} = flow <- [m.control_flow],
-          into: %{},
-          do: {key({c.name, m.name, m.descriptor}), method(flow)}
+      classes
+      |> Parallel.map(nil, fn c, _ ->
+        for %{control_flow: %{"truncated" => false} = flow} = m <- c.methods,
+            do: {key({c.name, m.name, m.descriptor}), method(flow)}
+      end)
+      |> Enum.concat()
+      |> Map.new()
 
     ctx = %{
       supers: Map.new(classes, &{&1.name, &1.super}),
@@ -68,31 +71,34 @@ defmodule SdmapJavaArchive.Endings do
     ended = ended(methods, ctx)
 
     changed =
-      for {key, method} <- methods,
-          (method.throws != [] and method.flow["regions"] != []) or
-            is_map_key(method.flow, "tested") or ends?(method, ended),
-          into: %{},
-          do: {key, connect(method, ended, ctx)}
+      for({_key, method} = keyed <- methods, changes?(method, ended), do: keyed)
+      |> Parallel.map({ended, ctx}, fn {key, method}, {ended, ctx} ->
+        {key, connect(method, ended, ctx)}
+      end)
+      |> Map.new()
 
     for c <- classes do
       %{c | methods: Enum.map(c.methods, &changed(&1, c.name, changed))}
     end
   end
 
-  # The numbers of the throws and of the calls of a method, these with what
-  # they call.
-  defp method(%{"nodes" => nodes} = flow) do
-    {throws, calls} =
-      nodes
-      |> Enum.with_index()
-      |> Enum.reduce({[], []}, fn
-        {%{"kind" => "throw"}, i}, {throws, calls} -> {[i | throws], calls}
-        {%{"lambda" => true}, _i}, acc -> acc
-        {%{"method" => key}, i}, {throws, calls} -> {throws, [{i, key} | calls]}
-        _node, acc -> acc
-      end)
+  defp changes?(%{flow: flow} = method, ended) do
+    (method.throws != [] and flow["regions"] != []) or is_map_key(flow, "tested") or
+      ends?(method, ended)
+  end
 
-    %{flow: flow, throws: throws, calls: calls}
+  # The numbers of the returns, the throws and the calls of a method, the last
+  # with what they call.
+  defp method(%{"nodes" => nodes} = flow) do
+    nodes
+    |> Enum.with_index()
+    |> Enum.reduce(%{flow: flow, returns: [], throws: [], calls: []}, fn
+      {%{"kind" => "return"}, i}, m -> %{m | returns: [i | m.returns]}
+      {%{"kind" => "throw"}, i}, m -> %{m | throws: [i | m.throws]}
+      {%{"lambda" => true}, _i}, m -> m
+      {%{"method" => key}, i}, m -> %{m | calls: [{i, key} | m.calls]}
+      _node, m -> m
+    end)
   end
 
   defp ends?(method, ended),
@@ -138,29 +144,28 @@ defmodule SdmapJavaArchive.Endings do
 
   # What the calls that never return throw, by the reference they name. A
   # method without a return never returns; its calls may leave the methods
-  # that make them without one.
+  # that make them without one. Each round looks at the methods that call what
+  # the round before found.
   defp ended(methods, ctx) do
     exits = Map.new(@exits, &{&1, []})
 
     never =
-      for {key, m} <- methods, not returns?(m.flow) or never?(m, exits, ctx), into: %{} do
+      for {key, m} <- methods, m.returns == [] or never?(m, exits, ctx), into: %{} do
         {key, []}
       end
 
     {never, ended} = more(never, exits, methods, ctx)
-    thrown(never, ended, methods, ctx)
+    thrown(never, ended, {Map.take(methods, Map.keys(never)), Map.keys(never)}, ctx)
   end
 
-  # Whether a method, or a graph with its dead nodes, still returns.
-  defp returns?({flow, dead, _behind}) do
-    returns = for {%{"kind" => "return"}, i} <- Enum.with_index(flow["nodes"]), do: i
-    returns -- dead != []
+  # Whether a method no longer reaches any of its returns.
+  defp never?(%{flow: flow, returns: returns} = method, ended, ctx) do
+    ends?(method, ended) and
+      (
+        {_ways, _now, unreached} = cut(flow, endings(method, ended), closed(flow, ctx), ctx)
+        Enum.all?(returns, &(&1 in unreached))
+      )
   end
-
-  defp returns?(flow), do: Enum.any?(flow["nodes"], &(&1["kind"] == "return"))
-
-  defp never?(method, ended, ctx),
-    do: ends?(method, ended) and not (method |> connect(ended, ctx) |> returns?())
 
   defp more(never, ended, methods, ctx) do
     called =
@@ -176,25 +181,33 @@ defmodule SdmapJavaArchive.Endings do
       ended = Map.merge(ended, called)
 
       new =
-        for {key, m} <- methods, not is_map_key(never, key), never?(m, ended, ctx), into: %{} do
-          {key, []}
-        end
+        for {key, m} <- methods,
+            not is_map_key(never, key) and ends?(m, called) and never?(m, ended, ctx),
+            into: %{},
+            do: {key, []}
 
       never |> Map.merge(new) |> more(ended, methods, ctx)
     end
   end
 
-  # What each of them throws, with what the ones it calls throw.
-  defp thrown(never, ended, methods, ctx) do
-    next = Map.new(never, fn {key, _} -> {key, leaving(methods[key], ended, ctx)} end)
+  # What each of them throws, with what the ones it calls throw. Each round looks
+  # again at those that call what now throws something else.
+  defp thrown(never, ended, {methods, again}, ctx) do
+    next = Map.merge(never, Map.new(again, &{&1, leaving(methods[&1], ended, ctx)}))
 
-    ended =
+    now =
       Map.new(ended, fn {called, _} ->
         types = Enum.flat_map(Map.get(ctx.targets, called, []), &Map.get(next, &1, []))
         {called, types |> Enum.uniq() |> Enum.sort()}
       end)
 
-    if next == never, do: ended, else: thrown(next, ended, methods, ctx)
+    case Map.reject(now, fn {called, types} -> ended[called] == types end) do
+      other when other == %{} ->
+        now
+
+      other ->
+        thrown(next, now, {methods, for({key, m} <- methods, ends?(m, other), do: key)}, ctx)
+    end
   end
 
   defp leaving(method, ended, ctx) do
@@ -235,7 +248,17 @@ defmodule SdmapJavaArchive.Endings do
         do: {{i, guard}, true}
   end
 
-  defp connect_at(%{"edges" => edges} = flow, endings, closed, ctx) do
+  defp connect_at(flow, endings, closed, ctx) do
+    {ways, now, unreached} = cut(flow, endings, closed, ctx)
+
+    if ways == [] and MapSet.size(unreached) == 0 and closed == %{},
+      do: {flow, [], []},
+      else: ended(flow, now, unreached, thrown_by_calls(flow, endings))
+  end
+
+  # The edges from the endings, all edges with these, and the nodes that
+  # nothing reaches any more.
+  defp cut(%{"edges" => edges} = flow, endings, closed, ctx) do
     ways = ways(flow, endings, ctx)
 
     now =
@@ -243,11 +266,7 @@ defmodule SdmapJavaArchive.Endings do
         is_map_key(endings, from) or is_map_key(closed, {from, edge["guard"]})
       end) ++ ways
 
-    unreached = MapSet.difference(all(edges, flow), reached(now, flow, ctx))
-
-    if ways == [] and MapSet.size(unreached) == 0 and closed == %{},
-      do: {flow, [], []},
-      else: ended(flow, now, unreached, thrown_by_calls(flow, endings))
+    {ways, now, MapSet.difference(all(edges, flow), reached(now, flow, ctx))}
   end
 
   defp ended(flow, now, unreached, calls) do
