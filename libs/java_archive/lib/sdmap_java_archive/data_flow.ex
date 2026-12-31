@@ -62,7 +62,7 @@ defmodule SdmapJavaArchive.DataFlow do
   arguments, and the class that the code casts its result to; or, for a return of a value, the value it returns, and for
   a store to a field, the value it stores, with the field if it is static.
   For a read of or a store to a field of an object, that `object`; for a
-  conditional jump, the values that it `tests`, where a field that was read
+  conditional jump, a switch or `equals`, the values that it `tests`, where a field that was read
   is the result of the read: it may hold another value since.
   """
   @type use ::
@@ -73,7 +73,7 @@ defmodule SdmapJavaArchive.DataFlow do
               optional(:object) => value()
             }
           | %{object: value()}
-          | %{tests: [value()]}
+          | %{:tests => [value()], optional(:on) => value() | nil, optional(:from) => [value()]}
           | %{loaded: value()}
 
   @typedoc """
@@ -132,12 +132,21 @@ defmodule SdmapJavaArchive.DataFlow do
 
   # The uses with the values of jumps by the reads that gave them (`reads`).
   defp tested(uses, reads) do
-    if Enum.any?(uses, &(match?({_pc, %{tests: [_ | _]}}, &1) and field?(elem(&1, 1).tests))) do
-      for {pc, %{tests: _} = use} <- reads.(), into: uses, do: {pc, use}
+    tests = for {_pc, %{tests: tests}} <- uses, do: tests
+    # A field of an object that is not known is not known either, but the read is.
+    hidden? = Enum.any?(tests, &(:unknown in &1)) and Enum.any?(uses, &unknown_object?/1)
+
+    if hidden? or Enum.any?(tests, &field?/1) do
+      for {pc, %{tests: tests}} <- reads.(), use = uses[pc], into: uses do
+        {pc, %{use | tests: tests}}
+      end
     else
       uses
     end
   end
+
+  defp unknown_object?({_pc, %{object: of} = use}), do: of == :unknown and map_size(use) == 1
+  defp unknown_object?(_use), do: false
 
   defp field?(values) do
     Enum.any?(values, fn
@@ -339,6 +348,7 @@ defmodule SdmapJavaArchive.DataFlow do
     case {name, on} do
       {"<init>", {:result, at}} -> {s, Map.put(u, at, %{on: nil, from: args})}
       {"<init>", _} -> {s, Map.put(u, pc, %{on: nil, from: args})}
+      {"equals", _} -> {push_result(s, descriptor, pc), Map.put(u, pc, equals(on, args))}
       _ -> {push_result(s, descriptor, pc), Map.put(u, pc, %{on: on, from: args})}
     end
   end
@@ -441,6 +451,10 @@ defmodule SdmapJavaArchive.DataFlow do
 
   defp step({:goto, _}, _pc, s, u), do: {s, u}
   defp step(_other, _pc, s, u), do: {forget(s), u}
+
+  # It asks for the same of two values as a jump may do.
+  defp equals(nil, args), do: %{on: nil, from: args, tests: args}
+  defp equals(on, args), do: %{on: on, from: args, tests: [given(on) | args]}
 
   defp push_result(s, descriptor, pc),
     do: if(String.ends_with?(descriptor, ")V"), do: s, else: push(s, {:result, pc}))

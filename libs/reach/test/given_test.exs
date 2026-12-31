@@ -100,6 +100,16 @@ defmodule SdmapReach.GivenTest do
     assert found[keep] == ["A#close"]
   end
 
+  test "a question that no constant decides makes no variant" do
+    code = %{"field" => "code", "of" => %{"static" => "x.S#PAID"}}
+    finish = branch("A#finish", "A#remove", "A#close", &%{truth(&1) | &1 => [code]})
+    drop = method("A#drop", [call("A#finish", %{"from" => [%{"constant" => "1"}]})])
+
+    assert called([class("A"), finish, drop], [calls(drop, finish)]) == %{
+             "A#drop" => ["A#finish"]
+           }
+  end
+
   test "what a variant does is sure, and the code of the caller names it" do
     {elements, links} = finishing()
     given = CallTargets.given(CallTargets.find(elements, links))

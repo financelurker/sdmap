@@ -16,8 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapJavaArchive.Concurrent.apart?/1`: whether a node of a `control_flow` runs what it gets in
   a thread of its own.
-- The edges of a decision or a `switch` on a parameter or a field of `this` say for which
-  constants the code goes that way (`given`).
+- The edges of a decision on a parameter or a field of `this` say for which constants the code
+  goes that way (`given`), where `when` cannot say what holds of the value from then on.
+- `SdmapJavaArchive.ControlFlow` tells which questions code asks on the way to a value that it
+  returns (`by_way`), so a caller of `isPaid()` knows what the answer means. It reads
+  questions by `==`, `equals`, `Objects.equals` and `switch`, also about numbers and texts, and
+  which call only wraps a value (`same_as`).
 - `SdmapJavaArchive.TextFlow.substitute/2`: a value with what a call passes in place of the
   parameters, moved from `SdmapJavaFlow.Texts`.
 - `SdmapJavaArchive.Implied` knows that a sorted collection made of another one compares its

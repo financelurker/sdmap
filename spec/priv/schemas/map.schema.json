@@ -633,6 +633,20 @@
         "of": {"$ref": "#/$defs/flow_value"},
         "same_as": {"$ref": "#/$defs/flow_value"},
         "throws_if": {"$ref": "#/$defs/flow_test"},
+        "by_way": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["value", "when"],
+            "additionalProperties": false,
+            "properties": {
+              "value": {"$ref": "#/$defs/flow_value"},
+              "when": {"type": "array", "items": {"$ref": "#/$defs/flow_test"}},
+              "cut": {"const": true}
+            }
+          }
+        },
         "outcome": {"const": "error"},
         "undoes": {"const": "possible"},
         "objects": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/flow_value"}},
@@ -862,10 +876,23 @@
       }
     },
     "stored_constant": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {"static": {"$ref": "#/$defs/text"}, "constant": {"$ref": "#/$defs/text"}},
-      "oneOf": [{"required": ["static"]}, {"required": ["constant"]}]
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["static"],
+          "additionalProperties": false,
+          "properties": {
+            "static": {"$ref": "#/$defs/text"},
+            "same": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["constant"],
+          "additionalProperties": false,
+          "properties": {"constant": {"$ref": "#/$defs/text"}}
+        }
+      ]
     },
     "stored_constants": {
       "type": "array",
@@ -910,6 +937,7 @@
             "constant": {"$ref": "#/$defs/text"},
             "class": {"$ref": "#/$defs/text"},
             "static": {"$ref": "#/$defs/text"},
+            "each": {"$ref": "#/$defs/text"},
             "field": {"$ref": "#/$defs/text"},
             "of": {"$ref": "#/$defs/flow_value"},
             "in": {"$ref": "#/$defs/text"},

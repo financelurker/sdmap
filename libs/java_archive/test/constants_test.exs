@@ -42,12 +42,37 @@ defmodule SdmapJavaArchive.ConstantsTest do
 
     # Compared with it, or read before it changed.
     assert [_ | _] = asked(asks, "changing")
-    assert asked(both, "changing") == []
+    assert Enum.all?(asked(both, "changing"), &(&1["tests"] == %{"parameter" => 0}))
 
     # Nothing tells whether it is final.
     alone = Constants.only_final(asks)
     assert asked(alone, "pay") == []
     assert asked(alone, "chosen") == asked(asks, "chosen")
+  end
+
+  test "a constant that only its own equals knows tells where one goes that a caller gives" do
+    unit =
+      &Element.new("unit", "app", "x.Modes",
+        attributes: %{"fields" => [%{"name" => "FULL", "access" => ["static" | &1]}]}
+      )
+
+    told = fn tests, access ->
+      asked = %{"tests" => tests, "in" => [%{"static" => "x.Modes#FULL", "equal" => true}]}
+      nodes = [%{"kind" => "read", "field" => "mode", "of" => %{"this" => true}}]
+      flow = %{"nodes" => nodes, "edges" => [%{"from" => 1, "to" => 2, "when" => asked}]}
+      code = Element.new("function", "app", "x.C#m()V", attributes: %{"control_flow" => flow})
+      [%{attributes: %{"control_flow" => flow}} | _] = Constants.only_final([code, unit.(access)])
+      flow["edges"] |> hd() |> Map.drop(["from", "to"])
+    end
+
+    for tests <- [%{"parameter" => 0}, %{"node" => 0}] do
+      given = %{"tests" => tests, "in" => [%{"static" => "x.Modes#FULL"}]}
+      assert told.(tests, ["final"]) == %{"given" => given}
+      assert told.(tests, []) == %{}
+      assert told.(tests, ["final", "enum"]) == %{"when" => given}
+    end
+
+    assert told.(%{"unknown" => true}, ["final"]) == %{}
   end
 
   test "every class of the name has to agree, and the constants of the JDK are final" do
@@ -56,7 +81,7 @@ defmodule SdmapJavaArchive.ConstantsTest do
 
     kept? = fn static, units ->
       holds = %{"tests" => %{"node" => 1}, "in" => [%{"static" => static}]}
-      flow = %{"edges" => [%{"from" => 1, "to" => 2, "when" => holds}]}
+      flow = %{"nodes" => [], "edges" => [%{"from" => 1, "to" => 2, "when" => holds}]}
       code = Element.new("function", "app", "x.C#m()V", attributes: %{"control_flow" => flow})
 
       [%{attributes: %{"control_flow" => %{"edges" => [edge]}}} | _] =

@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calls: whether and when the library calls them is not known.
 - `new TreeSet<>(items)` leads to the `compareTo` of the items, and `convert` of Spring's
   `ConversionService` to the converters to the class asked for.
+- The `control_flow` tells which values code asked for before it returns a value (`by_way`),
+  and enums tell what their constants hold (`holds`), such as a number or a text.
 - The `control_flow` marks a lambda that surely has run when the call that gets it returns
   (`awaited`), such as that of a `TransactionTemplate`, a `RetryTemplate` or a `CircuitBreaker`.
 - Calls of a bean whose type is one of a library lead to its code: `cleanUp.run()` of an

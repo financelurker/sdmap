@@ -237,6 +237,13 @@ defmodule SdmapSpecTest do
       both = %{"tests" => null, "in" => [null], "not_in" => [null]}
       assert {:error, _} = SdmapSpec.validate(:map, asks.(both))
 
+      # What a call returns, by what the code asked for.
+      returns = &with_flow.(update.(%{"kind" => "call", "method" => "x", "by_way" => &1}))
+      way = %{"value" => %{"each" => "x.S"}, "when" => [%{"tests" => null, "in" => [null]}]}
+      assert SdmapSpec.validate(:map, returns.([way, Map.put(way, "cut", true)])) == :ok
+      assert {:error, _} = SdmapSpec.validate(:map, returns.([]))
+      assert {:error, _} = SdmapSpec.validate(:map, returns.([Map.delete(way, "when")]))
+
       cleanups = &with_flow.(Map.put(flow, "cleanups", [%{"copies" => &1}]))
       assert SdmapSpec.validate(:map, cleanups.([[1], [2]])) == :ok
       assert {:error, _} = SdmapSpec.validate(:map, cleanups.([[1]]))

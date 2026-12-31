@@ -339,16 +339,22 @@ defmodule SdmapJavaArchive.Switches do
     names =
       for {%{"enum" => enum}, i} <- Enum.with_index(nodes),
           into: %{},
-          do: {i, {elem(enum, 0), constants(enum, classes)}}
+          do: {i, constants(enum, classes)}
 
     if names == %{} do
       method
     else
-      nodes = Enum.map(nodes, &Map.delete(&1, "enum"))
+      fields =
+        for {i, names} <- names, {number, name} <- names, into: %{} do
+          {enum, _map} = Enum.at(nodes, i)["enum"]
+          {"#{enum}##{number}", "#{enum}##{name}"}
+        end
+
+      nodes = Enum.map(nodes, &(&1 |> Map.delete("enum") |> with_fields(fields)))
 
       edges =
         edges
-        |> Enum.map(&named_case(&1, names[&1["from"]]))
+        |> Enum.map(&(&1 |> named_case(names[&1["from"]]) |> with_fields(fields)))
         |> Enum.sort_by(&{&1["from"], &1["to"], &1["guard"] || ""})
 
       %{method | control_flow: %{flow | "nodes" => nodes, "edges" => edges}}
@@ -357,33 +363,40 @@ defmodule SdmapJavaArchive.Switches do
 
   defp named(method, _classes), do: method
 
-  defp named_case(edge, nil), do: edge
+  defp named_case(%{"guard" => "case " <> numbers} = edge, %{} = names) do
+    labels = numbers |> String.split(", ") |> Enum.map_join(", ", &Map.get(names, &1, &1))
+    %{edge | "guard" => "case " <> labels}
+  end
 
-  defp named_case(edge, {enum, names}) do
-    edge = given(edge, enum, names)
+  defp named_case(edge, _names), do: edge
 
-    case edge do
-      %{"guard" => "case " <> numbers} ->
-        labels = numbers |> String.split(", ") |> Enum.map_join(", ", &Map.get(names, &1, &1))
-        %{edge | "guard" => "case " <> labels}
-
-      _ ->
-        edge
+  # What is asked of a value (`when`), with the constants by their names, or nothing if
+  # one of them has none. No field is named like a number.
+  defp with_fields(%{"when" => %{} = asked} = at, fields) do
+    case named_answers(asked, fields) do
+      nil -> Map.delete(at, "when")
+      asked -> %{at | "when" => asked}
     end
   end
 
-  # The constants of an enum that a caller gives, by their names, if all are known.
-  defp given(%{"given" => given} = edge, enum, names) do
-    how = if is_map_key(given, "in"), do: "in", else: "not_in"
-    constants = for %{"constant" => number} <- given[how], do: names[number]
+  defp with_fields(%{"when" => asked} = at, fields),
+    do: %{at | "when" => for(q <- asked, named = named_answers(q, fields), do: named)}
 
-    if nil in constants,
-      do: Map.delete(edge, "given"),
-      else:
-        put_in(edge["given"][how], for(name <- constants, do: %{"static" => "#{enum}##{name}"}))
+  defp with_fields(%{"by_way" => ways} = at, fields),
+    do: %{at | "by_way" => Enum.map(ways, &with_fields(&1, fields))}
+
+  defp with_fields(at, _fields), do: at
+
+  defp named_answers(question, fields) do
+    how = if is_map_key(question, "in"), do: "in", else: "not_in"
+    named = Enum.map(question[how], &named_answer(&1, fields))
+    if %{"static" => nil} not in named, do: %{question | how => named}
   end
 
-  defp given(edge, _enum, _names), do: edge
+  defp named_answer(%{"static" => field} = answer, fields),
+    do: if(field =~ ~r/#\d/, do: %{"static" => fields[field]}, else: answer)
+
+  defp named_answer(answer, _fields), do: answer
 
   # The constants by their number: the order of the enum's fields, or that
   # in which the class of the map numbers them, from 1.

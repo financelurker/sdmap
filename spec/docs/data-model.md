@@ -158,7 +158,7 @@ strings, as are integers beyond the range of attribute values.
 | `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest), `containers` |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `bundled: false`, without `path`, `sha256` and `size`, if the artifact needs the library but does not contain it; `licenses`, as its POM names them, each with a `name`, a `url` or both; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `namespace` | the package name, or `(default package)` | `annotations` (from `package-info`) |
-| `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`, and `objects` and `injected` where known, see below), `stored_as` |
+| `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`, and `objects`, `injected` and `holds` where known, see below), `stored_as` |
 | `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `injected`, `control_flow`, `steps`, `errors`, `inherited` |
 | `resource_file` | the file's path below the classpath root (`BOOT-INF/classes/`, `WEB-INF/classes/` or the root of a plain JAR), such as `templates/owners/details.html`; for a file of a web application outside `WEB-INF/classes/`, `WEB-INF/lib/` and `META-INF/`, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp`. Every file but class files, `META-INF/maven/` and the manifest; none in an EAR, whose files are in its modules | `path` (the full path in the JAR), `size`, `sha256`, `media_type`; layer `resources` |
 
@@ -297,6 +297,17 @@ A function lists its parameters: `[{"parameter": <index from 0>, "beans": [<key>
 sorted. Several keys mean that the analyzer does not know which one arrives, or that all
 do, as in a `List<Runnable>`. For a type of the application, `injects` links tell it.
 
+The field of an enum constant has `holds`: what the constant holds in the fields that
+never change, and what its methods return that only read one. For
+`PAID(2); final int code; int getCode() { return code; }`:
+
+```json
+"holds": {"code": {"constant": "2"}, "getCode()": {"constant": "2"},
+          "name()": {"constant": "\"PAID\""}}
+```
+
+The values are written as in [Data flow](#data-flow-of-calls). What is not listed is not known.
+
 #### Control flow
 
 `control_flow` is the control flow of a method or function with code, as
@@ -381,15 +392,20 @@ escaped).
 
 ##### What a value is on a way
 
-A `condition` is a text to read. Where a decision compares a value with
-`null` or with a constant in a static field, such as one of an enum, the
-edges out of it have the same as data in `when`:
+A `condition` is a text to read. Where a decision asks whether a value is
+another one, the edges out of it have the same as data in `when`. How the code
+writes the question makes no difference: in Java, `==`, `equals`,
+`Objects.equals` and a `switch` ask the same.
 
 - `tests`: the value that is compared (see [Data flow](#data-flow-of-calls)).
   A value that came from a field is `{"node": n}`, the `read` that gave it:
   the field may hold another value by the time it is compared,
 - `in`: on this way it is one of these values, or
 - `not_in`: on this way it is none of these values.
+
+A value it is compared with is `null`, a number, a text, a constant in a static
+field, such as one of an enum, or one that the code reads, such as the `code` of a
+constant (`{"field": "code", "of": {"static": "shop.OrderStatus#PAID"}}`).
 
 After `if (order.status != OrderStatus.NEW)`, where node 3 reads `status`:
 
@@ -401,22 +417,64 @@ After `if (order.status != OrderStatus.NEW)`, where node 3 reads `status`:
 A static field is a constant only where the map has its class and says that
 it is final, or it is one of the JDK's, but not a number, a date or the like
 (`Boolean.TRUE`, `BigDecimal.ZERO`, `Integer.TYPE`). An edge without `when` says nothing
-about a value: the decision compares something else (numbers, texts, two
-values that are not constants, `equals`), is a `switch`, or its value is not
-known. The two edges of a decision both have it or both do not.
+about a value: the decision asks something else, such as whether a number is
+greater, a value is not known, or both ways lead to the same step. Mostly,
+the two edges of a decision both have it or both do not. Where Java compares two
+objects by `==`, such as two texts, only the way on which they are the same has it: two
+others may still be equal, unless they are constants of an enum.
+
+Code often puts such a question into a method, or turns one value into another:
+
+```java
+boolean isOpen(Order o) { return o.status == NEW || o.status == PAID; }
+static OrderStatus of(int code) {
+  for (OrderStatus s : values()) if (s.code == code) return s;
+  return null;
+}
+```
+
+A `return` then has `by_way`: what it returns, and what holds if it returns that. In
+Java, `true` is the number `1` and `false` is `0`, as in the bytecode.
+Each entry has a `value` and in `when` the questions, as on an edge, that all hold
+for it. Several entries may have the same `value`:
+
+```json
+"by_way": [
+  {"value": {"constant": "0"},
+   "when": [{"tests": {"node": 1}, "not_in": [{"static": "shop.OrderStatus#NEW"}]},
+            {"tests": {"node": 3}, "not_in": [{"static": "shop.OrderStatus#PAID"}]}]},
+  {"value": {"constant": "1"},
+   "when": [{"tests": {"node": 1}, "in": [{"static": "shop.OrderStatus#NEW"}]}]},
+  {"value": {"constant": "1"},
+   "when": [{"tests": {"node": 1}, "not_in": [{"static": "shop.OrderStatus#NEW"}]},
+            {"tests": {"node": 3}, "in": [{"static": "shop.OrderStatus#PAID"}]}]}]
+```
+
+`{"each": <class>}` stands for any constant of an enum, and for the same one in
+`value` and `when`: `of` returns `{"each": "shop.OrderStatus"}` when
+`{"tests": {"parameter": 0}, "in": [{"field": "code", "of": {"each": "shop.OrderStatus"}}]}`.
+A `call` whose code the map does not have has `by_way` as well where the language says
+what it returns, such as `OrderStatus.valueOf(text)`.
+
+The entries are all that the `return` can return. They are read in one direction only: if it
+returned the `value` of an entry, all of `when` holds for one of the entries with that
+`value`. That all of `when` holds does not tell that it returns that value: the code may
+ask for more, as in `status == PAID && isDue()`, of which the map only has the first part.
+`cut: true` marks an entry that leaves out more than that: past 8 ways, 8 questions on
+one way or 32 values of one question, SDMap joins entries of the same value and leaves
+out questions. Without `by_way`, nothing is said.
 
 `given` has the same members where a decision compares a parameter, or what it reads from a
-field of `this`, with any other constant: a number, a truth value (`0` for `false`), a text
-or a class, also by `equals` or in a `switch`, whose edge `default` then has `not_in` with
-all cases. It is there to follow a call that gives a constant (see
-[What a call gives](#what-a-call-gives)). It does not say what else the code knows of the
-value on that way. An edge has at most one of the two.
+field of `this`, with a constant, but does not tell what else the code knows of the value on
+that way: a class, or an object whose own `equals` decides. It is there to follow a call that
+gives a constant (see [What a call gives](#what-a-call-gives)), as `when` is. An edge has at
+most one of the two.
 
-After `if (full)` with the parameter `full`:
+After `if (mode.equals(Modes.FULL))` with the parameter `mode`, where `Modes` is no enum:
 
 ```json
 {"from": 1, "to": 2, "guard": "true",
- "given": {"tests": {"parameter": 0}, "not_in": [{"constant": "0"}]}}
+ "given": {"tests": {"parameter": 0}, "in": [{"static": "shop.Modes#FULL"}]}}
 ```
 
 A `call` that hands on what a container holds and throws if it holds nothing
@@ -424,7 +482,9 @@ has two fields. Java's `Optional.orElseThrow` and `Optional.get` have them:
 
 - `same_as`: the value that the call hands on, here the `Optional`. An
   `Optional` counts as what it holds, and an empty one as `null`. An
-  `Optional` that a field holds has neither, as it may be another one by then,
+  `Optional` that a field holds has neither, as it may be another one by then.
+  A call that turns a number into an object of the same number, such as
+  `Integer.valueOf`, has `same_as` alone,
 - `throws_if`: when the call throws instead of returning, as `when`:
   `{"tests": {"node": 1}, "in": [{"constant": "null"}]}`.
 
@@ -622,6 +682,7 @@ fields of an object a builder fills. Each is a value:
 | `{"this": true}` | the object that runs the method |
 | `{"constant": c}` | a constant: an `int` number, a string as the language writes it (`"open"`, written as in `arguments` above), or `null`; `…` for any other constant |
 | `{"static": f}` | the static field `f` (class name, `#`, field name), such as an enum constant |
+| `{"each": c}` | any constant of the enum `c`; only in [`by_way`](#what-a-value-is-on-a-way) |
 | `{"field": f, "of": v}` | the field `f` read from the value `v`; with `"in": c` where the class of `v` may declare a field of the same name that hides it: the class `c` declares the field that is read, as in `((Base) order).port` or `super.port` |
 | `{"computed": [v, …]}` | a value computed from these values, such as by arithmetic or string concatenation, or a list or array the code fills with them and hands on; a cast keeps the value as it is |
 | `{"one_of": [v, …]}` | one of these values, by the path the code took |
@@ -2756,8 +2817,14 @@ the map has no others.
 A function that reaches too much of the stored data names only a part of it.
 What it left out has `more`.
 
+A field of numbers or texts counts as a status if the code gives it numbers or texts of at
+least two constants of an enum (`order.setStatus(PAID.getCode())`), or at least two fixed
+texts and no other ones.
+
 A value is a constant as in [Data flow](#data-flow-of-calls), such as
-`{"static": "shop.Status#PAID"}`. `{"absent": true}` stands for no record:
+`{"static": "shop.Status#PAID"}`, also where the field stores the number of that
+constant. If other constants stand for the same number, `same` lists them:
+`{"static": "shop.Status#NEW", "same": ["shop.Status#OPEN"]}`. `{"absent": true}` stands for no record:
 before a change, the entry creates it, after it, the entry deletes it.
 `{"any": true}` before a change is any value, but for those in `except`, and
 `{"unknown": true}` is one that the map does not tell, such as one from the
@@ -2787,7 +2854,7 @@ that gets there. Where one thing is the cause, `reason` names it, and
 | `outside` | code outside the map gets the object, and may change it |
 | `recursion` | the function calls itself, by itself or through others |
 | `rejected` | an exception or an error answer always follows, so an entry that ends without one did not write this |
-| `size` | the function is too large to follow, or touches too much |
+| `size` | the function is too large to follow, touches too much, or asks for more than the map has (`cut`) |
 | `transaction` | the code writes in a transaction that only reads or that the code may roll back, or once it has ended (`persists`, see [Links](#links)), so what it writes may not be stored |
 | `unsaved` | the code sets the value on the object, and nothing in the map saves it |
 
