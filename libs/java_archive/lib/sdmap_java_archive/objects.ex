@@ -18,14 +18,15 @@ defmodule SdmapJavaArchive.Objects do
   A container counts as long as the code in sight has it to itself. Lambdas
   and methods that only this code can call may get it or return it. Once it
   is stored elsewhere or passed to other code, or gets something that is
-  not known, nothing is said about it. An object from another method is
+  not known, nothing is said about it. What is taken out again before the code reads the
+  container (`SdmapJavaArchive.Lasting`) is not there. An object from another method is
   named by its class.
 
   A lambda or method reference that a method of the JDK gets has as
   `receives` what that method gives it (see `SdmapJavaArchive.Given`).
   """
 
-  alias SdmapJavaArchive.{Descriptor, Given, Holders}
+  alias SdmapJavaArchive.{Descriptor, Given, Holders, Lasting}
   alias SdmapSdk.Parallel
 
   @max_rounds 8
@@ -120,6 +121,7 @@ defmodule SdmapJavaArchive.Objects do
         parameters: parameters(m.descriptor),
         nodes: List.to_tuple(flow["nodes"]),
         uses: uses(all),
+        lasting: Lasting.read(m.control_flow),
         whole?: flow["truncated"] == false
       }
       |> Map.merge(asked(all, tells, single))
@@ -767,7 +769,7 @@ defmodule SdmapJavaArchive.Objects do
     all(users, fn at ->
       if at.lost?,
         do: :unknown,
-        else: at |> using(keys) |> all(&change(&1, at, mine?, ctx, steps))
+        else: at |> lasting(keys) |> all(&change(&1, at, mine?, ctx, steps))
     end)
   end
 
@@ -795,6 +797,9 @@ defmodule SdmapJavaArchive.Objects do
   defp lost?(_node, _tells), do: false
 
   defp parameters_of(key), do: key |> String.split(")") |> hd()
+
+  defp lasting(at, keys),
+    do: for({_node, i} = use <- using(at, keys), at.lasting[i] != :gone, do: use)
 
   defp change({node, i}, at, mine?, ctx, steps) do
     from = List.wrap(node["from"])

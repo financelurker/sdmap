@@ -1782,7 +1782,8 @@ A `listens` link may carry attributes that say when the listener runs:
   broker.
 - `phase`: the step of the sender's transaction after which the listener
   runs, as the framework names it in lower case, such as `after_commit`
-  (`@TransactionalEventListener`).
+  (`@TransactionalEventListener`). With `runs: possible`, that step may not come for a
+  message: the sender has no transaction, or one that ends in another way.
 - `condition`: the condition under which the listener runs, as written in
   the code (such as a SpEL expression); it is not evaluated.
 - `runs: possible`: the framework gives each message to one of several

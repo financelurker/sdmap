@@ -6,7 +6,8 @@
 # its classes to code of the JDK, which calls them back: as an argument
 # (a named class, an anonymous class, this), by a method that the class
 # inherits from the JDK, and through an interface of the JDK. One class
-# keeps lambdas in its fields and calls them later, one keeps them in
+# keeps lambdas in its fields and calls them later, one takes back what it
+# kept before it runs, one keeps them in
 # objects of the JDK, one runs code by its name (reflection, a service, a
 # proxy, a management bean), and one makes Java call methods by itself
 # (`"" + order`), one gives lambdas to objects of the

@@ -20,4 +20,6 @@ public @interface TransactionalEventListener {
     Class<?>[] classes() default {};
 
     String condition() default "";
+
+    boolean fallbackExecution() default false;
 }

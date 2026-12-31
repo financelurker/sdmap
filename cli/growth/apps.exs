@@ -422,12 +422,13 @@ defmodule SdmapCli.Growth.Apps do
     ]
   end
 
-  # Asynchronous methods, beans that could be their executor, and streams that one method
-  # hands to the next.
+  # Asynchronous methods, beans that could be their executor, streams that one method
+  # hands to the next, and events that wait for the end of a transaction.
   defp sources(:async, n) do
     [
       {"app.Main",
-       "#{@configuration} @#{@spring}.scheduling.annotation.EnableAsync public class Main {}"}
+       "#{@configuration} @#{@spring}.scheduling.annotation.EnableAsync " <>
+         "@#{@spring}.transaction.annotation.EnableTransactionManagement public class Main {}"}
       | Enum.flat_map(1..n, fn i ->
           [
             {"app.S#{i}",
@@ -459,6 +460,25 @@ defmodule SdmapCli.Growth.Apps do
                static Stream<Integer> give() { return #{if rem(i, 10) == 1, do: "make", else: "L#{i - 1}.give"}().map(x -> x + 1); }
                static void use() { give().toList(); }
                static void leave() { make(); L#{other(i)}.give(); }
+             }
+             """},
+            {"app.V#{i}",
+             ~s"""
+             import #{@spring}.transaction.event.*;
+             #{@service} public class V#{i} {
+               public record Done(int x) { }
+               #{@spring}.context.ApplicationEventPublisher events;
+               V#{other(i)} other;
+               @#{@spring}.transaction.annotation.Transactional public void run(int x) {
+                 java.util.List<Runnable> steps = new java.util.ArrayList<>();
+                 steps.add(() -> tell(x));
+                 steps.clear();
+                 steps.add(() -> tell(x + 1));
+                 steps.forEach(Runnable::run);
+                 other.tell(x);
+               }
+               public void tell(int x) { events.publishEvent(new Done(x)); }
+               @TransactionalEventListener public void done(Done d) { System.out.println(d); }
              }
              """},
             {"app.C#{i}",
@@ -966,6 +986,14 @@ defmodule SdmapCli.Growth.Apps do
         annotation("#{@spring}.beans.factory.annotation.Value", "String value();"),
         annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
         annotation("#{@spring}.core.annotation.Order", "int value();"),
+        {"#{@spring}.context.ApplicationEventPublisher",
+         "public interface ApplicationEventPublisher { void publishEvent(Object e); }"},
+        {"#{@spring}.transaction.event.TransactionPhase",
+         "public enum TransactionPhase { AFTER_COMMIT }"},
+        annotation(
+          "#{@spring}.transaction.event.TransactionalEventListener",
+          "TransactionPhase phase() default TransactionPhase.AFTER_COMMIT;"
+        ),
         {"#{@spring}.transaction.support.TransactionTemplate",
          "public class TransactionTemplate { " <>
            "public void executeWithoutResult(java.util.function.Consumer<Object> c) {} }"},

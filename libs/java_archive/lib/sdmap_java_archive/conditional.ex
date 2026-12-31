@@ -6,11 +6,13 @@ defmodule SdmapJavaArchive.Conditional do
   Which lambdas and method references of a method surely run, which may not, and which
   never do, although the method gives them to code that runs them.
 
-  Two questions decide it for `Optional`, collections, streams and the publishers of
+  Three questions decide it for `Optional`, collections, streams and the publishers of
   Reactor alike:
 
     * **Is there an element?** `Optional.of(order).ifPresent(λ)` has one,
       `Optional.empty()` none (`SdmapJavaArchive.Held`).
+    * **Is it still there?** `tasks.add(λ); tasks.clear(); tasks.forEach(Runnable::run)`
+      runs nothing (`SdmapJavaArchive.Lasting`).
     * **Does something fetch it?** `stream.map(λ)` runs nothing before `toList()`, and
       `Mono.fromRunnable(λ)` nothing before `block()` (`SdmapJavaArchive.Fetched`).
 
@@ -24,7 +26,7 @@ defmodule SdmapJavaArchive.Conditional do
   here: `inside?` tells which nodes call one.
   """
 
-  alias SdmapJavaArchive.{Callbacks, Fetched, Held, Later, Publishers, Streams}
+  alias SdmapJavaArchive.{Callbacks, Fetched, Held, Lasting, Later, Publishers, Streams}
 
   # What gives an object that calls the lambda when something else uses it.
   @holding ~r/^java\.util\.Comparator#|^java\.util\.stream\.Collectors#/
@@ -46,20 +48,24 @@ defmodule SdmapJavaArchive.Conditional do
   @type by_use :: {Fetched.fetched(), Fetched.fetched(), Fetched.fetched()}
 
   @doc """
-  Whether each lambda of the `nodes` of a control flow runs, by the number of its node, and
+  Whether each lambda of a control flow runs, by the number of its node, and
   how far each stream and publisher is fetched that a call or a lambda gives (`results`).
   `returned` says what methods and lambdas return.
   """
-  @spec read([map()], inside(), Held.returned()) :: %{
+  @spec read(map(), inside(), Held.returned()) :: %{
           lambdas: %{non_neg_integer() => runs()},
           results: %{non_neg_integer() => by_use()}
         }
-  def read(nodes, inside?, returned \\ fn _node -> nil end) do
+  def read(%{"nodes" => nodes} = flow, inside?, returned \\ fn _node -> nil end) do
     lambda? = Enum.any?(nodes, &(&1["lambda"] == true))
     lazy? = Enum.any?(nodes, &(is_binary(&1["method"]) and Fetched.lazy?(&1["method"])))
 
     if lambda? or lazy?,
-      do: nodes |> Fetched.new(Held.read(nodes, returned)) |> decided(inside?),
+      do:
+        nodes
+        |> Fetched.new(Held.read(nodes, returned))
+        |> Map.put(:lasting, if(lambda?, do: Lasting.read(flow), else: %{}))
+        |> decided(inside?),
       else: %{lambdas: %{}, results: %{}}
   end
 
@@ -106,9 +112,9 @@ defmodule SdmapJavaArchive.Conditional do
   defp together(_none, _start, _whole), do: :possible
 
   @doc "The numbers of the nodes that make a lambda which may not run."
-  @spec lambdas([map()], inside()) :: MapSet.t(non_neg_integer())
-  def lambdas(nodes, inside?) do
-    for {i, runs} <- read(nodes, inside?).lambdas, runs != :sure, into: MapSet.new(), do: i
+  @spec lambdas(map(), inside()) :: MapSet.t(non_neg_integer())
+  def lambdas(flow, inside?) do
+    for {i, runs} <- read(flow, inside?).lambdas, runs != :sure, into: MapSet.new(), do: i
   end
 
   @doc """
@@ -176,12 +182,22 @@ defmodule SdmapJavaArchive.Conditional do
     value = %{"node" => i}
     at_arguments = for {^value, n} <- Enum.with_index(List.wrap(node["from"])), do: n
 
-    if node["lambda"] == true or at_arguments == [] or i in Held.places([node["on"]]),
-      do: [:sure],
-      else: for(n <- at_arguments, do: given(node, at, n, calls, ctx))
+    cond do
+      node["lambda"] == true or node["on"] == value -> [:sure]
+      at_arguments != [] -> for(n <- at_arguments, do: given(node, at, n, calls, ctx))
+      Enum.any?([node["on"] | List.wrap(node["from"])], &one_of?(&1, value)) -> [:possible]
+      true -> [:sure]
+    end
   end
 
   defp run(_use, _i, _calls, _ctx), do: [:sure]
+
+  # One of the values that a variable may have: `(late ? this::first : this::second).run()`.
+  defp one_of?(%{"one_of" => values}, value), do: value in values
+  defp one_of?(_value, _one), do: false
+
+  defp given(_node, at, _n, _calls, %{lasting: lasting}) when is_map_key(lasting, at),
+    do: if(lasting[at] == :gone, do: :never, else: :possible)
 
   defp given(%{"method" => "java." <> _ = key} = node, at, n, calls, ctx),
     do: jdk(Later.only_on(key, n), node, at, n, calls, ctx)

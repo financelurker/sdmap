@@ -342,8 +342,9 @@ defmodule SdmapJar.Kept do
   defp elements(%{"node" => i} = value, ctx, depth)
        when depth > 0 and i < tuple_size(ctx.nodes) do
     added =
-      for %{"on" => ^value, "method" => key, "from" => from} <- Tuple.to_list(ctx.nodes),
-          name(key) in @adders,
+      for {%{"on" => ^value, "method" => key, "from" => from}, at} <-
+            ctx.nodes |> Tuple.to_list() |> Enum.with_index(),
+          name(key) in @adders and ctx.lasting[at] != :gone,
           given <- from,
           entry <- made(given, ctx, depth - 1),
           do: element(entry)

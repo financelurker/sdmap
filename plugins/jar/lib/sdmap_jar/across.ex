@@ -35,7 +35,7 @@ defmodule SdmapJar.Across do
 
   alias SdmapJar.{Handed, Kept}
   alias SdmapJavaArchive.{Concurrent, Conditional, Hierarchy}
-  alias SdmapSdk.{ControlFlow, Element, Link}
+  alias SdmapSdk.{Element, Link}
 
   @typedoc """
   What a source contributes: its id, the ids of all sources that it stands for, its classes with what the hierarchy
@@ -74,9 +74,9 @@ defmodule SdmapJar.Across do
     possible =
       for %Element{id: id, attributes: a} <- elements,
           is_map_key(names, id),
-          nodes = ControlFlow.nodes(a["control_flow"]),
+          %{"nodes" => nodes} = flow <- [a["control_flow"]],
           into: %{},
-          do: {id, Conditional.methods(nodes, Conditional.lambdas(nodes, &own?(&1, known)))}
+          do: {id, Conditional.methods(nodes, Conditional.lambdas(flow, &own?(&1, known)))}
 
     elements = for e <- elements, not is_map_key(moved, e.id), do: renamed(e, names[e.id])
 

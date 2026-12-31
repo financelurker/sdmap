@@ -54,14 +54,14 @@ defmodule SdmapJavaFlow.CallPlaces do
 
   # What is known of the method last asked for is kept in the process: who asks
   # for one call mostly asks for the others next.
-  defp known(%Element{attributes: %{"control_flow" => %{"nodes" => nodes}}})
+  defp known(%Element{attributes: %{"control_flow" => %{"nodes" => nodes} = flow}})
        when is_list(nodes) do
     case Process.get(__MODULE__) do
       {^nodes, known} ->
         known
 
       _ ->
-        known = {index(nodes), with_calls(Conditional.lambdas(nodes, &inside?/1), nodes)}
+        known = {index(nodes), with_calls(Conditional.lambdas(flow, &inside?/1), nodes)}
         Process.put(__MODULE__, {nodes, known})
         known
     end

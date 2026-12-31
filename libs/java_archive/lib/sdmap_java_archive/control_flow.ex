@@ -95,6 +95,8 @@ defmodule SdmapJavaArchive.ControlFlow do
       `try` (see `SdmapJavaArchive.Cleanups`), each with the nodes of its
       `"copies"`. A graph that was cut has none;
     * `"truncated"`: whether the graph was cut at 5,000 nodes.
+    * `"unused"` of a lambda, for `SdmapJar.Lambdas`: the variable that gets it is never
+      read again (see `SdmapJavaArchive.Overwritten`);
     * `"woven"` of a node, for `SdmapJar.Woven`: the `places` of `flow` that
       it stands for, each as `[pc, at?]`: whether it is the instruction
       there, or the first step behind it.
@@ -118,7 +120,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   `SdmapJavaArchive.ClassFile.parse/2` turns into an error.
   """
 
-  alias SdmapJavaArchive.{Cleanups, Fetched, SourceLines, Switches}
+  alias SdmapJavaArchive.{Cleanups, Fetched, Overwritten, SourceLines, Switches}
   alias SdmapSpec.ConfigValue
 
   # The types whose values hold no other object.
@@ -226,6 +228,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   def build(instructions, code_size, handlers, lines, locals, this? \\ false, flow \\ nil) do
     pcs = MapSet.new(instructions, &elem(&1, 0))
     validate(instructions, code_size, handlers, pcs)
+    unused = Overwritten.read(instructions, handlers)
     {cleanups, instructions} = Cleanups.read(instructions, handlers)
     {instructions, handlers} = Switches.read({instructions, handlers}, flow[:class], locals)
 
@@ -255,6 +258,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       incoming: incoming(succs, real, resolved, entry, starts(handlers, block_at)),
       block_at: block_at,
       lines: SourceLines.new(lines),
+      unused: unused,
       uses: uses
     }
     |> graph(handlers, cleanups, flow || %{})
@@ -942,6 +946,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       "nodes" =>
         for {{pc, n}, i} <- Enum.with_index(nodes) do
           n = with_line(n, pc, ctx.lines)
+          n = if n["lambda"] && pc in ctx.unused, do: Map.put(n, "unused", true), else: n
           if at = woven[i], do: Map.put(n, "woven", Enum.sort(at)), else: n
         end,
       "edges" => edges,

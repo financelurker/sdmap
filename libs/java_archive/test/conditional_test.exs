@@ -17,7 +17,10 @@ defmodule SdmapJavaArchive.ConditionalTest do
     Map.merge(%{"kind" => "call", "method" => method, "from" => from}, on)
   end
 
-  defp lambdas(nodes), do: Conditional.lambdas(nodes, &String.starts_with?(&1["method"], "shop."))
+  defp lambdas(nodes),
+    do: Conditional.lambdas(flow(nodes), &String.starts_with?(&1["method"], "shop."))
+
+  defp flow(nodes), do: %{"nodes" => nodes, "edges" => [], "truncated" => false}
 
   # Whether the lambda, node 0, may not run in the method with the nodes.
   defp conditional?(nodes), do: 0 in lambdas([@lambda | nodes])
@@ -188,7 +191,7 @@ defmodule SdmapJavaArchive.ConditionalTest do
     end
 
     test "what the method returns runs only if its caller uses that" do
-      runs = fn nodes -> Conditional.read(nodes, fn _node -> false end) end
+      runs = fn nodes -> Conditional.read(flow(nodes), fn _node -> false end) end
       made = mono("fromCallable", nil, [0])
       return = %{"kind" => "return", "value" => %{"node" => 2}}
       read = runs.([@lambda, made, mono("map", 1), return])
@@ -224,6 +227,13 @@ defmodule SdmapJavaArchive.ConditionalTest do
 
       assert count.(400) <= 2.1 * count.(200)
     end
+  end
+
+  test "one of the values of a variable is possible" do
+    either = %{"one_of" => [%{"node" => 0}, %{"node" => 1}]}
+    run = Map.put(call("java.lang.Runnable#run()V"), "on", either)
+    read = Conditional.read(flow([@lambda, @lambda, run]), fn _node -> false end)
+    assert read.lambdas == %{0 => :possible, 1 => :possible}
   end
 
   test "the work grows with the size of the method" do
