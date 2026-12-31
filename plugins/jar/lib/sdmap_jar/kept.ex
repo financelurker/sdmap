@@ -65,7 +65,8 @@ defmodule SdmapJar.Kept do
   The entries in each field, by class and field name; what the methods
   return, by key: objects and fields; what a method does with its
   parameters (`t:use/0`), by key and index; and what Spring passes for these
-  (`injected`), and the beans by name (`named`).
+  (`injected`), and the beans by name (`named`); the classes of the fields
+  (`declared`), and those of tasks (`tasks`), by name and by the fields.
   """
   @type t :: %{
           fields: %{{String.t(), String.t()} => [entry()]},
@@ -73,7 +74,9 @@ defmodule SdmapJar.Kept do
           parameters: %{{String.t(), non_neg_integer()} => [use()]},
           injected: %{{String.t(), non_neg_integer()} => [entry()]},
           named: %{String.t() => [entry()]},
-          on_parameters: tuple()
+          on_parameters: tuple(),
+          declared: [{{String.t(), String.t()}, [String.t()]}],
+          tasks: %{(String.t() | {String.t(), String.t()}) => [String.t()]}
         }
 
   @typedoc """
@@ -138,13 +141,17 @@ defmodule SdmapJar.Kept do
     on_parameters = {grouped[:calls] || [], grouped[:given] || [], passing}
     fields = direct ++ in_fields ++ beans.(injected.fields)
 
+    declared = declared_fields(classes)
+
     kept = %{
       fields: by_key(fields),
       returns: by_key(grouped[:returns]),
       injected: by_key(given ++ in_lambdas),
       named: by_key(beans.(injected.named)),
       parameters: uses(on_parameters, own),
-      on_parameters: on_parameters
+      on_parameters: on_parameters,
+      declared: declared,
+      tasks: tasks(declared, hierarchy)
     }
 
     # The same for what the methods take from the fields known now.
@@ -317,6 +324,42 @@ defmodule SdmapJar.Kept do
         do: name
   end
 
+  # The fields declared with a class that no known library has.
+  defp declared_fields(classes) do
+    for %{name: class, fields: fields} <- classes,
+        field <- fields,
+        type = own_class(field.descriptor),
+        do: {{class, field.name}, [type]}
+  end
+
+  @doc "The class of a descriptor, `nil` for a primitive, an array and a type of the JDK."
+  @spec own_class(String.t()) :: String.t() | nil
+  def own_class("Ljava" <> _), do: nil
+  def own_class("L" <> _ = descriptor), do: class_name(descriptor)
+  def own_class(_descriptor), do: nil
+
+  # The classes that no other extends with the code of a task, `run()` or `call()`: what a
+  # field or parameter declared with one holds is known without what puts it there.
+  defp tasks(declared, hierarchy) do
+    extended = for {_, class} <- hierarchy.classes, into: MapSet.new(), do: class.super
+
+    tasks =
+      for {name, %{kind: "class"}} <- hierarchy.classes,
+          name not in extended,
+          Enum.any?(["run()V", "call()Ljava/lang/Object;"], &(method(hierarchy, name, &1) != [])),
+          into: %{},
+          do: {name, [name]}
+
+    for {field, [type]} <- declared, is_map_key(tasks, type), into: tasks, do: {field, [type]}
+  end
+
+  defp class_name(descriptor) do
+    descriptor
+    |> String.trim_leading("L")
+    |> String.trim_trailing(";")
+    |> String.replace("/", ".")
+  end
+
   # The object of a lambda is none of its parameters.
   defp without_this([%{"this" => true} | from]), do: from
   defp without_this(from), do: List.wrap(from)
@@ -331,13 +374,16 @@ defmodule SdmapJar.Kept do
 
   @doc """
   What several sources keep, together: a parameter that a method passes to one of
-  another source is followed there. `names` are the classes of all of them.
+  another source is followed there. `names` are the classes of all of them, which the
+  hierarchy knows.
   """
-  @spec merge([t()], MapSet.t(String.t())) :: t()
-  def merge(all, names) do
+  @spec merge([t()], MapSet.t(String.t()), Hierarchy.t()) :: t()
+  def merge(all, names, hierarchy) do
     join = fn part ->
       by_key(for kept <- all, {at, found} <- kept[part], one <- found, do: {at, one})
     end
+
+    declared = Enum.flat_map(all, & &1.declared)
 
     on_parameters =
       List.to_tuple(for i <- 0..2, do: Enum.flat_map(all, &elem(&1.on_parameters, i)))
@@ -348,7 +394,9 @@ defmodule SdmapJar.Kept do
       injected: join.(:injected),
       named: join.(:named),
       parameters: uses(on_parameters, names),
-      on_parameters: on_parameters
+      on_parameters: on_parameters,
+      declared: declared,
+      tasks: tasks(declared, hierarchy)
     }
   end
 
@@ -359,7 +407,9 @@ defmodule SdmapJar.Kept do
   @spec giving(t(), MapSet.t(String.t())) :: MapSet.t({String.t(), String.t()} | String.t())
   def giving(kept, classes) do
     fields = giving(kept.fields, fn _field -> false end, classes)
-    MapSet.union(fields, giving(kept.returns, &(&1 in fields), classes))
+    returns = giving(kept.returns, &(&1 in fields), classes)
+    tasks = for {at, [class]} <- kept.tasks, class in classes, into: fields, do: at
+    MapSet.union(tasks, returns)
   end
 
   defp giving(given, field?, classes) do
@@ -634,11 +684,7 @@ defmodule SdmapJar.Kept do
       end
 
     for {at, type} <- fields ++ parameters,
-        name =
-          type
-          |> String.trim_leading("L")
-          |> String.trim_trailing(";")
-          |> String.replace("/", "."),
+        name = class_name(type),
         name in leaves,
         into: %{},
         do: {at, name}

@@ -34,7 +34,7 @@ defmodule SdmapJar.Across do
   """
 
   alias SdmapJar.{Handed, Kept}
-  alias SdmapJavaArchive.{Concurrent, Conditional, Hierarchy}
+  alias SdmapJavaArchive.{Concurrent, Conditional, Descriptor, Hierarchy}
   alias SdmapSdk.{Element, Link}
 
   @typedoc """
@@ -101,7 +101,13 @@ defmodule SdmapJar.Across do
   # The calls that methods gain by handing over objects whose class, or a super
   # class of it, another source has.
   defp handed_over(elements, links, known) do
-    kept = Kept.merge(Enum.map(known.sources, & &1.kept), MapSet.new(Map.keys(known.owner)))
+    kept =
+      Kept.merge(
+        Enum.map(known.sources, & &1.kept),
+        MapSet.new(Map.keys(known.owner)),
+        known.hierarchy
+      )
+
     far = far(kept, known)
     {_calls, _given, passing} = kept.on_parameters
 
@@ -248,15 +254,18 @@ defmodule SdmapJar.Across do
   end
 
   @doc """
-  What each method of `classes` creates an object of, or gives one of as `this`,
-  and the fields that it reads or gives.
+  What each method of `classes` creates an object of, or gives one of as `this` or as a
+  field or parameter declared with it, and the fields that it reads or gives.
   """
   @spec uses([map()]) :: [{String.t() | {String.t(), String.t()}, String.t()}]
   def uses(classes) do
     for class <- classes,
+        fields = for(f <- class.fields, type = Kept.own_class(f.descriptor), do: {f.name, type}),
+        fields = Map.new(fields),
         %{control_flow: %{"nodes" => nodes}} = method <- class.methods,
+        self = {class.name, fields, List.to_tuple(types(method.descriptor))},
         own = key({class.name, method.name, method.descriptor}),
-        used <- nodes |> Enum.flat_map(&used(&1, class.name)) |> Enum.uniq(),
+        used <- nodes |> Enum.flat_map(&used(&1, self)) |> Enum.uniq(),
         do: {used, own}
   end
 
@@ -271,11 +280,21 @@ defmodule SdmapJar.Across do
   defp made(%{"constructor" => true, "method" => key}), do: [key |> ref() |> elem(0)]
   defp made(_node), do: []
 
-  defp value(%{"this" => true}, self), do: [self]
+  defp types(descriptor) do
+    case Descriptor.method(descriptor) do
+      {:ok, {types, _returns}} -> types
+      :error -> []
+    end
+  end
+
+  defp value(%{"this" => true}, {self, _fields, _parameters}), do: [self]
   defp value(%{"static" => at}, _self), do: [at |> String.split("#", parts: 2) |> List.to_tuple()]
 
-  defp value(%{"field" => field, "of" => %{"this" => true}} = value, self),
-    do: [{value["in"] || self, field}]
+  defp value(%{"field" => field, "of" => %{"this" => true}} = value, {self, fields, _parameters}),
+    do: [{value["in"] || self, field} | List.wrap(fields[field])]
+
+  defp value(%{"parameter" => n}, {_self, _fields, parameters}) when n < tuple_size(parameters),
+    do: [elem(parameters, n)]
 
   defp value(_value, _self), do: []
 

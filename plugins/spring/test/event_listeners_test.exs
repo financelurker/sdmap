@@ -70,6 +70,44 @@ defmodule SdmapSpring.EventListenersTest do
     assert synchronous.([], [async]) == [false]
   end
 
+  test "a multicaster of the application with an executor runs listeners without a phase aside" do
+    bean = %{"type" => "org.springframework.context.annotation.Bean", "values" => %{}}
+    late = "org.springframework.transaction.event.TransactionalEventListener"
+    config = class("Config", %{})
+    shop = class("Shop", %{})
+    set = "org.springframework.context.event.SimpleApplicationEventMulticaster#setTaskExecutor("
+    task = "org.springframework.core.task."
+
+    synchronous = fn name, executor ->
+      nodes = [
+        %{"kind" => "create", "class" => executor},
+        %{"kind" => "call", "method" => set <> "L;)V", "from" => [%{"node" => 0}]}
+      ]
+
+      elements = [
+        method(config, name <> "()V", %{
+          "annotations" => [bean],
+          "control_flow" => %{"nodes" => nodes}
+        }),
+        method(shop, on("Placed"), %{"annotations" => [@listener]}),
+        method(shop, on("Paid"), %{"annotations" => [%{"type" => late, "values" => %{}}]})
+      ]
+
+      artifact = Element.new("artifact", "app", "app")
+      java = Java.of(Java.base([artifact, config, shop | elements]), artifact)
+
+      for l <- Events.listeners(java, Java.classes(java)),
+          into: %{},
+          do: {String.replace(l.event, @p, ""), l.synchronous}
+    end
+
+    name = "applicationEventMulticaster"
+    plain = synchronous.("other", task <> "SimpleAsyncTaskExecutor")
+    assert plain["Placed"]
+    assert synchronous.(name, task <> "SyncTaskExecutor") == plain
+    assert synchronous.(name, task <> "SimpleAsyncTaskExecutor") == %{plain | "Placed" => false}
+  end
+
   test "which of several listeners comes first is the number of its @Order" do
     order =
       &%{"type" => "org.springframework.core.annotation.Order", "values" => %{"value" => &1}}

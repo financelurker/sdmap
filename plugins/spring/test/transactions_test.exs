@@ -171,7 +171,8 @@ defmodule SdmapSpring.TransactionsTest do
 
   # The `persists` of what methods write and call, where each runs these calls in turn, the
   # last one returns, and `if` goes on or returns at once. `settings` are the methods in a
-  # transaction, or with `:async`, and `events` who publishes to whom, with the listener's phase.
+  # transaction, or with `:async`, and `events` who publishes to whom, with the listener's phase,
+  # or `:aside` in a thread of its own.
   defp stored(methods, settings \\ [], events \\ []) do
     artifact = element("artifact", "artifact", nil, %{})
     class = element("unit", "C", "artifact", %{"kind" => "class", "access" => []})
@@ -226,11 +227,11 @@ defmodule SdmapSpring.TransactionsTest do
 
   defp heard(methods, {from, to, phase}) do
     at = Enum.find_index(methods[from], &(&1 == @publish))
-    phase = if phase, do: %{"phase" => phase}, else: %{"synchronous" => true}
+    how = if is_binary(phase), do: %{"phase" => phase}, else: %{"synchronous" => phase != :aside}
 
     [
       link("publishes", "C##{from}()V", from, %{"nodes" => [at]}),
-      link("listens", "C##{to}()V", from, phase)
+      link("listens", "C##{to}()V", from, how)
     ]
   end
 
@@ -349,6 +350,7 @@ defmodule SdmapSpring.TransactionsTest do
 
     assert stored(methods.([fails]), [a: %{}], [{:a, :b, nil}]) == %{"b" => "possible"}
     assert stored(methods.([fails]), [a: %{}, b: :async], [{:a, :b, nil}]) == %{}
+    assert stored(methods.([fails]), [a: %{}], [{:a, :b, :aside}]) == %{}
     assert stored(methods.([]), [a: %{}], [{:a, :b, nil}, {:a, :c, nil}]) == %{}
 
     # JPA stores an entity at the end of a transaction, which is over.

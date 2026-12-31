@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `TaskDecorator` of an executor bean runs before each task that the code hands it
+  (`executor.execute(() -> work())`, `CompletableFuture.runAsync(task, executor)`), not only
+  before `@Async` methods. The code that it gives back in the place of the task runs `around`
+  it, so that what stands behind `task.run()` comes after the task.
+- A listener without a phase is not `synchronous` where the application gives its own
+  `applicationEventMulticaster` an executor, and what it writes does not belong to the
+  transaction of the publisher.
 - Events are found where they go over a stop: `order.pullEvents().forEach(events::publishEvent)`,
   `order.done(events::publishEvent)`, events in a record that a service returns, and an own
   interface behind which a `@Bean` method puts `publisher::publishEvent`. They were missing.

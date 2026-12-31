@@ -862,7 +862,7 @@ defmodule SdmapJar.AnalyzerTest do
           do: {from |> String.split("(") |> hd(), to, a["handed"] == true}
 
     assert runs == [
-             {"kept", @remember, true},
+             {"kept", @remember, false},
              {"made", pool <> "reminder()Ljava/lang/Runnable;", false},
              {"made", @remember, true},
              {"passed", @run, true},
@@ -1794,6 +1794,43 @@ defmodule SdmapJar.AnalyzerTest do
       # Nothing keeps it: only the method that makes it leads there.
       callers = for {from, to, _} <- calls_by_key(c), to =~ "Posted#never", do: from
       assert callers == [posted <> "#register()V"]
+    end
+
+    test "an executor runs a task that a field or parameter holds, and its own code around it" do
+      c = handed_app()
+      pools = "io.sdmap.handed.Pools"
+
+      ran = fn method ->
+        for {to, a} <- calls_of(c, pools <> "#" <> method), String.starts_with?(to, pools) do
+          name = to |> String.replace_prefix(pools, "") |> String.replace(~r/\(.*/, "")
+          {name, is_map_key(a, "handed")}
+        end
+        |> Enum.sort()
+      end
+
+      assert ran.("own()V") == [
+               {"$Pool#afterExecute", false},
+               {"$Pool#beforeExecute", false},
+               {"$Pool#execute", false},
+               {"$Work#run", false}
+             ]
+
+      own = Enum.find(c.elements, &(&1.key == pools <> "#own()V"))
+
+      assert [["$Pool#beforeExecute", "$Work#run", "$Pool#afterExecute"]] =
+               for(
+                 %{"handed" => keys} <- own.attributes["control_flow"]["nodes"],
+                 do:
+                   Enum.map(
+                     keys,
+                     &(&1 |> String.replace(pools, "") |> String.replace(~r/\(.*/, ""))
+                   )
+               )
+
+      assert ran.("field()V") == [{"$Job#call", false}]
+      assert ran.("parameter(Lio/sdmap/handed/Pools$Work;)V") == [{"$Work#run", false}]
+      assert ran.("none(Lio/sdmap/handed/Pools$Work;)I") == []
+      assert ran.("size()I") == [{"$Pool#getPoolSize", false}, {"$Pool#getQueue", false}]
     end
 
     test "a call may run the code that an object of the JDK in a field holds" do

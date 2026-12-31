@@ -677,6 +677,88 @@ defmodule SdmapSpring.AnnotationCodeTest do
                async([decorator, method("Mark", "decorate", [@object], @object)])
     end
 
+    # What runs around the task `work$0` that a method hands to a call on the field `pool`,
+    # into which Spring puts the beans `injected`.
+    defp around(pools, call, on, from, injected) do
+      nodes = [
+        lambda("a.Shop#work$0()V"),
+        %{"kind" => "call", "method" => call, "on" => on, "from" => from}
+      ]
+
+      fields = [%{"name" => "pool", "injected" => injected}]
+      task = %{method("Shop", "work$0") | key: "a.Shop#work$0()V"}
+      go = method("Shop", "go", [], "void", %{"control_flow" => %{"nodes" => nodes}})
+      {java, classes} = world([class("Shop", %{"fields" => fields}), go, task, pools], [])
+      java = Map.put(java, :callers, %{})
+      code = AnnotationCode.context(java, Proxied.find(java, classes), fn _ -> :error end)
+      code |> AnnotationCode.around_tasks(classes) |> Enum.map(&{&1.to, call(&1)}) |> Enum.sort()
+    end
+
+    test "is not needed for the decorator of an executor that the code hands a task" do
+      pools = [component("Pools"), bean_pool("fast"), bean_pool("slow")]
+      [fast, slow] = for name <- ~w(fast slow), do: hd(bean_pool(name)).key
+      field = %{"field" => "pool", "of" => %{"this" => true}}
+      task = %{"node" => 0}
+      execute = @pool <> "#execute(Ljava/lang/Runnable;)V"
+
+      async =
+        "java.util.concurrent.CompletableFuture#runAsync(Ljava/lang/Runnable;" <>
+          "Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;"
+
+      sure = [{"Shop#work$0/0", {"Pools#decorate$fast/1", "before", nil, false}}]
+      assert around(pools, execute, field, [task], [fast]) == sure
+      assert around(pools, async, nil, [task, field], [fast]) == sure
+
+      assert [
+               {_, {"Pools#decorate$fast/1", _, _, true}},
+               {_, {"Pools#decorate$slow/1", _, _, true}}
+             ] =
+               around(pools, execute, field, [task], [fast, slow])
+
+      assert around(pools, @pool <> "#initialize()V", field, [], [fast]) == []
+      assert around(pools, execute, %{field | "field" => "other"}, [task], [fast]) == []
+    end
+
+    test "runs the code that a decorator gives back around the task" do
+      runnable = "java.lang.Runnable"
+      code = "a.Pools#code(L;Ljava/lang/Runnable;)V"
+      run = %{"kind" => "call", "method" => runnable <> "#run()V", "on" => %{"parameter" => 1}}
+
+      give = fn extra ->
+        nodes = [
+          %{
+            "kind" => "call",
+            "lambda" => true,
+            "method" => code,
+            "from" => [%{"this" => true}, %{"parameter" => 1}, %{"parameter" => 0}]
+          },
+          %{"kind" => "return", "value" => %{"node" => 0}}
+        ]
+
+        [bean, decorate] = bean_pool("fast")
+        parameters = [@object, runnable]
+        flow = %{"nodes" => nodes ++ extra, "edges" => [%{"from" => 0, "to" => 1}]}
+        decorate = put_in(decorate.attributes["control_flow"], flow)
+
+        [
+          component("Pools"),
+          bean,
+          put_in(decorate.attributes["parameters"], parameters),
+          %{
+            method("Pools", "code", [@object, runnable], "void", %{
+              "control_flow" => %{
+                "nodes" => [%{"kind" => "initial"}, run, %{"kind" => "return"}],
+                "edges" => [%{"from" => 0, "to" => 1}, %{"from" => 1, "to" => 2}]
+              }
+            })
+            | key: code
+          }
+        ]
+      end
+
+      assert {[{"Pools#code/2", "around", @before, false}], []} = async(give.([]), "fast")
+    end
+
     test "takes what the AsyncConfigurer returns; its handler hears of a method without a result" do
       handler = method("Pools", "handle", List.duplicate(@object, 3), "void")
       nodes = [lambda(handler.key), %{"kind" => "return", "value" => %{"node" => 0}}]

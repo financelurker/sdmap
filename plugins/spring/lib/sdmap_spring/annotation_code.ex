@@ -117,7 +117,9 @@ defmodule SdmapSpring.AnnotationCode do
             configured: %{String.t() => [String.t()]},
             decorators: %{String.t() => [{String.t(), boolean()}]},
             beans_of: %{String.t() => [{String.t(), boolean()}]},
-            only_executor: [{Element.t(), boolean()} | String.t()]
+            only_executor: [{Element.t(), boolean()} | String.t()],
+            wraps: %{String.t() => Executors.wrap()},
+            runs_task: %{String.t() => [non_neg_integer()]}
           }
 
   @doc "The context for the beans of an artifact; `read` gives the bytes of a class."
@@ -157,8 +159,25 @@ defmodule SdmapSpring.AnnotationCode do
     }
 
     # The same for each `@Async` method that names no executor.
-    Map.put(context, :only_executor, only_executor(context))
+    context = Map.put(context, :only_executor, only_executor(context))
+    {wraps, runs} = Executors.wrapping(java, context.types, task_decorators(context))
+    Map.merge(context, %{wraps: wraps, runs_task: runs})
   end
+
+  defp task_decorators(ctx) do
+    named = for {_executor, all} <- ctx.decorators, {name, _sure?} <- all, do: name
+
+    for what <- [
+          {:every, @task_decorator, "decorate", 1} | Enum.map(named, &{:class, &1, "decorate", 1})
+        ],
+        {m, _sure?} <- find(ctx, nil, what),
+        uniq: true,
+        do: m
+  end
+
+  @doc "The nodes where the code around a task runs it, by the id of the method."
+  @spec runs_task(context()) :: %{String.t() => [non_neg_integer()]}
+  def runs_task(context), do: context.runs_task
 
   defp implementing(java, beans, conditional, types) do
     for %{kind: :class} = b <- beans,
@@ -176,6 +195,34 @@ defmodule SdmapSpring.AnnotationCode do
   @doc "The classes and lambdas of the beans of an interface, each with whether it is sure."
   @spec every(context(), String.t()) :: [{String.t(), boolean()}]
   def every(context, interface), do: context.beans_of[interface]
+
+  @doc """
+  The links from what runs around each task that the code hands to an executor bean
+  (`SdmapSpring.Executors.tasks/2`), as for an `@Async` method.
+  """
+  @spec around_tasks(context(), [Element.t()]) :: [Link.t()]
+  def around_tasks(%{decorators: decorators}, _classes) when decorators == %{}, do: []
+
+  def around_tasks(%{java: java} = context, classes) do
+    flow = SdmapJavaFlow.context(java, java.callers)
+
+    for {task, beans, sure?} <- Executors.tasks(flow, classes),
+        requests =
+          for(
+            name <- beans,
+            is_map_key(context.decorators, name),
+            do: %{what: {:executor, name}, phase: "before", order: nil, possible: not sure?}
+          ),
+        requests != [],
+        {links, _missing} =
+          links(context, task, requests,
+            mechanism: "pipeline",
+            stage: "invocation",
+            binding: "registration"
+          ),
+        link <- links,
+        do: link
+  end
 
   # The classes, or lambdas, of what the getters of the application's
   # configurers return, by the getter.
@@ -206,7 +253,9 @@ defmodule SdmapSpring.AnnotationCode do
           {[Link.t()], [Diagnostic.t()]}
   def links(context, element, requests, opts) do
     found =
-      for request <- requests, found <- find(context, element, request.what) do
+      for request <- requests,
+          found <- find(context, element, request.what),
+          {request, found} <- wrapped(context, request, found) do
         with {%Element{} = method, sure?} <- found do
           %{
             method: method,
@@ -239,6 +288,16 @@ defmodule SdmapSpring.AnnotationCode do
     {links,
      for(text <- missing |> Enum.uniq() |> Enum.sort(), do: not_found(context, element, text))}
   end
+
+  # A decorator gives back other code in the place of a task: that runs around it.
+  defp wrapped(%{wraps: wraps}, request, {%{id: id}, sure?} = found) when is_map_key(wraps, id) do
+    wrap = wraps[id]
+    around = Map.merge(request, %{phase: "around", proceeds: wrap.proceeds})
+    code = {around, {wrap.method, sure? and wrap.sure?}}
+    if wrap.beside?, do: [{request, found}, code], else: [code]
+  end
+
+  defp wrapped(_context, request, found), do: [{request, found}]
 
   defp not_found(%{java: java}, element, call) do
     Diagnostic.warning(
