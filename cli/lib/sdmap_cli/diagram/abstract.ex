@@ -19,7 +19,8 @@ defmodule SdmapCli.Diagram.Abstract do
       asynchronously (an open arrow), but synchronously to a listener whose
       `listens` link has `synchronous: true` (such as a Spring event
       listener), and then also to the channel; a listener that does not run
-      just as the message comes says when it does (`after commit`);
+      just as the message comes says when it does (`after commit`), and stands
+      where the transaction of the sender ends (`SdmapReach.Transaction`);
     * reading, writing or requiring a stored contract goes to it, also
       where a method further in does it.
 
@@ -51,7 +52,7 @@ defmodule SdmapCli.Diagram.Abstract do
 
   alias SdmapCli.Query.Impact
   alias SdmapCore.Query.Aspects, as: Runs
-  alias SdmapReach.{Blocks, Concurrent, Flow}
+  alias SdmapReach.{Blocks, Concurrent, Flow, Transaction}
   alias SdmapSdk.Element
   alias SdmapUml.{Aspects, Choices, Frames, Mermaid, Names, Sequence, Signature}
 
@@ -79,7 +80,8 @@ defmodule SdmapCli.Diagram.Abstract do
       noted: MapSet.new(),
       drawn: %{},
       home: home,
-      entered: entered(steps)
+      entered: entered(steps),
+      transaction: nil
     }
 
     {caller, state} = lifeline(state, :caller, "Caller")
@@ -88,7 +90,7 @@ defmodule SdmapCli.Diagram.Abstract do
       if contract?(start) do
         Enum.flat_map_reduce(tree, state, fn {offer, uses}, state ->
           {to, state} = shown_lifeline(state, offer)
-          {inner, state} = uses(uses, to, state, offer)
+          {inner, state} = in_scope(offer.scope, nil, state, &uses(uses, to, &1, offer))
           framed(offer, caller, [message(caller, to, "->>", start.name) | inner], state)
         end)
       else
@@ -140,8 +142,10 @@ defmodule SdmapCli.Diagram.Abstract do
           {[{step, attach(below), pending} | acc], []}
       end)
 
-    for {step, below, round} <- Enum.reverse(acc),
-        do: {Map.put(step, :frames, frames(Enum.reverse(round))), below}
+    for {step, below, round} <- Enum.reverse(acc) do
+      scope = Transaction.scope(for {%{link: link, element: code}, _} <- round, do: {link, code})
+      {Map.merge(step, %{frames: frames(Enum.reverse(round)), scope: scope}), below}
+    end
   end
 
   # Code that runs after a step joins the step before it; other code waits
@@ -279,14 +283,15 @@ defmodule SdmapCli.Diagram.Abstract do
   defp calls_before(places), do: Enum.flat_map(places, & &1.use.after)
 
   defp parallel({:parallel, [{:task, steps}]}, from, state),
-    do: arranged(steps, from, state, true)
+    do: in_scope(:none, nil, state, &arranged(steps, from, &1, true))
 
   defp parallel({:parallel, parts}, from, state) do
     {lines, state} =
       parts
       |> Enum.with_index()
       |> Enum.flat_map_reduce(state, fn {{kind, steps}, i}, state ->
-        {lines, state} = arranged(steps, from, state, kind != :rest)
+        scope = if kind != :rest, do: :none
+        {lines, state} = in_scope(scope, nil, state, &arranged(steps, from, &1, kind != :rest))
         {[Sequence.part(kind, i) | Frames.indent(lines)], state}
       end)
 
@@ -353,7 +358,10 @@ defmodule SdmapCli.Diagram.Abstract do
   # each method it calls there.
   defp at_node(places, context, state) do
     places
-    |> Enum.map(&%{&1 | path: tl(&1.path)})
+    |> Enum.map(fn %{path: [at | path]} = place ->
+      scope = at[:scope] || if(match?(%{method: nil}, at), do: place[:scope])
+      place |> Map.put(:path, path) |> Map.put(:scope, scope)
+    end)
     |> Enum.chunk_by(fn
       %{path: [%{method: nil, condition: condition} | _]} -> {:may, condition}
       %{path: [%{method: method} | _]} -> method.id
@@ -392,8 +400,10 @@ defmodule SdmapCli.Diagram.Abstract do
         {[note(context.from, "#{Signature.label(method)} as above")], state}
 
       _ ->
-        {lines, state} =
-          places |> places() |> in_blocks(context.from, state, fn _, state -> {[], state} end)
+        [%{path: left, scope: scope} | _] = places
+        no_note = fn _, state -> {[], state} end
+        draw = &(places |> places() |> in_blocks(context.from, &1, no_note))
+        {lines, state} = in_scope(scope, length(left), state, draw)
 
         long = if length(lines) > @repeated, do: :long, else: :short
         {lines, put_in(state.drawn[key], long)}
@@ -421,13 +431,15 @@ defmodule SdmapCli.Diagram.Abstract do
 
   defp under(condition, lines) do
     text = Mermaid.escape_wrapped(Flow.text(condition) || "condition unknown")
-    opt = "  opt #{text}"
 
     # Nothing but the same block inside says the same once.
-    if List.first(lines) == opt and Enum.find_index(lines, &(&1 == "  end")) == length(lines) - 1,
-      do: lines,
-      else: [opt] ++ Frames.indent(lines) ++ ["  end"]
+    if List.first(lines) == "  opt #{text}" and
+         Enum.find_index(lines, &(&1 == "  end")) == length(lines) - 1,
+       do: lines,
+       else: opt(text, lines)
   end
+
+  defp opt(text, lines), do: ["  opt #{text}"] ++ Frames.indent(lines) ++ ["  end"]
 
   ## One use
 
@@ -503,7 +515,8 @@ defmodule SdmapCli.Diagram.Abstract do
 
     text = use.element.name <> Aspects.mark(runs)
     {to, state} = shown_lifeline(state, offer)
-    {inner, state} = uses(uses, to, state, offer)
+    draw = &in_scope(offer.scope, nil, &1, fn state -> uses(uses, to, state, offer) end)
+    {inner, state} = in_scope(:none, nil, state, draw)
 
     framed(
       offer,
@@ -522,16 +535,8 @@ defmodule SdmapCli.Diagram.Abstract do
         {%{crossing: step}, []}, state ->
           unreached(step, channel, {"-)", "message", :on}, state)
 
-        {listener, uses}, state ->
-          {to, state} = shown_lifeline(state, listener)
-          {inner, state} = uses(uses, to, state, listener)
-
-          framed(
-            listener,
-            channel,
-            [message(channel, to, listen_arrow(listener), received(listener)) | inner],
-            state
-          )
+        listener, state ->
+          at_its_time(listener, use, channel, state)
       end)
 
     none =
@@ -544,7 +549,70 @@ defmodule SdmapCli.Diagram.Abstract do
     arrow =
       if Enum.any?(listeners, &(listen_arrow(elem(&1, 0)) == "->>")), do: "->>", else: "-)"
 
-    {[message(from, channel, arrow, "publish") | seen_note(use, channel)] ++ none ++ rest, state}
+    order =
+      if use.any_order,
+        do: ["  Note right of #{channel}: #{SdmapReach.Words.any_order()}"],
+        else: []
+
+    sent = [message(from, channel, arrow, "publish") | seen_note(use, channel)]
+    {sent ++ none ++ order ++ rest, state}
+  end
+
+  # A listener that waits for the end of the sender's transaction is drawn there, if the
+  # diagram has it.
+  defp at_its_time({%{link: link}, _} = listener, use, channel, %{transaction: %{} = t} = state) do
+    way = if t.left, do: Enum.take(use.path, -t.left), else: use.path
+    maybe? = t.maybe or Enum.any?(way, &(&1.condition != :always))
+    inside = %{state | transaction: %{t | left: nil, maybe: maybe?}}
+
+    case Transaction.end_of(link) do
+      nil ->
+        if Concurrent.at_once?(link),
+          do: listened(listener, channel, inside) |> back_in(t),
+          else: in_scope(:none, nil, state, &listened(listener, channel, &1))
+
+      at ->
+        {lines, state} =
+          if at == :before,
+            do: listened(listener, channel, inside) |> back_in(t),
+            else: in_scope(:none, nil, state, &listened(listener, channel, &1))
+
+        lines =
+          if maybe?,
+            do: opt(Mermaid.escape_wrapped("if #{use.element.name} was sent"), lines),
+            else: lines
+
+        {[], update_in(state.transaction.waiting, &[{at, lines} | &1])}
+    end
+  end
+
+  defp at_its_time(listener, _use, channel, state), do: listened(listener, channel, state)
+
+  defp back_in({lines, state}, %{left: left, maybe: maybe?}),
+    do: {lines, %{state | transaction: %{state.transaction | left: left, maybe: maybe?}}}
+
+  defp listened({listener, uses}, channel, state) do
+    {to, state} = shown_lifeline(state, listener)
+    {inner, state} = in_scope(listener.scope, nil, state, &uses(uses, to, &1, listener))
+    lines = [message(channel, to, listen_arrow(listener), received(listener)) | inner]
+    framed(listener, channel, lines, state)
+  end
+
+  # What `draw` gives in the transaction that a call with this scope runs in, and behind it
+  # what waits for its end, if it begins one. `left` is how many places of a path (`path` of
+  # a use) lie within the call, `nil` for all.
+  defp in_scope(scope, left, %{transaction: outer} = state, draw) do
+    if Transaction.opens?(scope, outer != nil) do
+      {lines, state} =
+        draw.(%{state | transaction: %{left: left, maybe: false, waiting: []}})
+
+      waiting = state.transaction.waiting |> Enum.reverse() |> Enum.uniq()
+
+      {lines ++ Enum.concat(Transaction.in_order(waiting)), %{state | transaction: outer}}
+    else
+      {lines, state} = draw.(if scope == :none, do: %{state | transaction: nil}, else: state)
+      {lines, if(scope == :none, do: %{state | transaction: outer}, else: state)}
+    end
   end
 
   # The listeners in other maps take the place of the step into them.

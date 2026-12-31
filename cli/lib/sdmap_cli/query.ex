@@ -1887,6 +1887,7 @@ defmodule SdmapCli.Query do
       "then" => step.then && step.then.id,
       "while" => Enum.map(step.while, &if(is_binary(&1), do: &1, else: &1.id)),
       "end" => step.end,
+      "any_order" => step.any_order,
       "calls" => step.calls
     }
   end
@@ -2132,6 +2133,7 @@ defmodule SdmapCli.Query do
       if(step.after != [], do: "after " <> Enum.map_join(step.after, ", ", &text/1)),
       if(step.then, do: "then, after " <> text(step.then.name)),
       while_text(step.while),
+      if(step.any_order, do: "(#{Words.any_order()})"),
       end_text(step)
     ]
     |> Enum.reject(&is_nil/1)

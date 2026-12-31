@@ -31,7 +31,7 @@ defmodule SdmapWebmap.Activity.Aspects do
   interceptor, and what it intercepts names only the interceptor.
   """
 
-  alias SdmapReach.{Concurrent, Interceptions, Passing}
+  alias SdmapReach.{Concurrent, Interceptions, Passing, Transaction}
   alias SdmapSdk.Aspect.Index
   alias SdmapUml.{Aspects, Interceptors}
 
@@ -187,6 +187,16 @@ defmodule SdmapWebmap.Activity.Aspects do
   @doc "What runs round a method's whole activity: what intercepts it and the contracts it offers."
   @spec own(t(), String.t()) :: place()
   def own(index, method_id), do: place(index, Interceptors.own(index, method_id), [])
+
+  @doc "Whether a method runs in a transaction that begins with it, if its caller has none."
+  @spec begins?(t(), String.t()) :: boolean()
+  def begins?(index, method_id) do
+    index
+    |> Interceptors.own(method_id)
+    |> Enum.map(&{&1.link, index.elements[&1.link.from]})
+    |> Transaction.scope()
+    |> Transaction.opens?(false)
+  end
 
   defp place(index, entries, callbacks, outgoing \\ {[], nil}) do
     {steps, also} = Aspects.placed(entries, callbacks)

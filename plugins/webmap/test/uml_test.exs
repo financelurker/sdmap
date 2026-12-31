@@ -1301,6 +1301,40 @@ defmodule SdmapWebmap.UmlTest do
 
     assert ["request", _, "", [[^handler_number, _]]] =
              List.last(elements["#{number.(run)}"]["calls"])
+
+    # Each of two gets the event: no choice of one of them. Their order is only known where
+    # the map gives it.
+    for {first, second, known} <- [
+          {%{}, %{}, []},
+          {%{"precedence" => 2}, %{"precedence" => 1}, [true]}
+        ] do
+      at_once = fn m, more ->
+        Link.new("listens", m.id, event.id, Map.put(more, "synchronous", true))
+      end
+
+      {_files, elements} =
+        built.([at_once.(handler, first), at_once.(y, second), sends | links])
+
+      assert ["request", _, "", handlers, nil, [], true, false | ^known] =
+               List.last(elements["#{number.(run)}"]["calls"])
+
+      assert length(handlers) == 2
+      if known != [], do: assert(hd(hd(handlers)) == number.(y))
+    end
+
+    # What waits for the end of a transaction says so, and the sender whether one begins with it.
+    late = %{"synchronous" => true, "phase" => "after_commit"}
+
+    round =
+      Link.new("intercepts", handler.id, run.id, %{"phase" => "around", "transaction" => %{}})
+
+    {_files, elements} = built.([Link.new("listens", y.id, event.id, late), round, sends | links])
+    page = elements["#{number.(run)}"]
+
+    assert ["request", _, "", [_], [" (after commit)"], [], true, _, true, ["behind"]] =
+             List.last(page["calls"])
+
+    assert page["aspects"]["transaction"]
   end
 
   test "a dispatched call of an extension point lists the methods it may reach" do

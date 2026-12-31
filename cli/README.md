@@ -397,7 +397,9 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   task that the code starts itself (it may then happen later than what follows
   it in the list; in JSON, `later`). What lies behind has this too, also in another
   map, and an entry under `triggered by` if it sets the element off only so. An
-  effect that is reached at once as surely, on a way behind the same contract, has none.
+  effect that is reached at once as surely, on a way behind the same contract, has none. An
+  event says `(listeners in any order)` if several run one after another and nothing
+  fixes which one first (in JSON, `any_order`).
   An effect has
   `(no listener in the map)` or `(no provider in the map)` if no code of
   the map receives the message or the request. The search visits every

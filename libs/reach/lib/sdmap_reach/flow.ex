@@ -57,7 +57,7 @@ defmodule SdmapReach.Flow do
     surely = Surely.read(flow)
 
     %{
-      calls: Order.calls(flow),
+      calls: Order.calls_and_creates(flow),
       lines: Order.lines(flow),
       graph: graph,
       surely: surely
@@ -65,8 +65,8 @@ defmodule SdmapReach.Flow do
   end
 
   @doc """
-  The nodes that call the method with key `key`, in the order of the code
-  (see `SdmapReach.Order.calls_to/2`).
+  The nodes that call the method with key `key`, or create an object with it as the
+  constructor, in the order of the code (see `SdmapReach.Order.calls_and_creates/1`).
   """
   @spec calls_to(t(), String.t()) :: [non_neg_integer()]
   def calls_to(read, key), do: Map.get(read.calls, key, [])

@@ -136,10 +136,11 @@ defmodule SdmapUml.Sequence do
   map does not contain is not shown.
   """
 
-  alias SdmapReach.{Blocks, CallTargets, Concurrent, Interceptions, Order, Passing, Words}
+  alias SdmapReach.{Blocks, CallTargets, Concurrent, Interceptions, Order, Passing}
+  alias SdmapReach.{Transaction, Words}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
-  alias SdmapUml.{Aspects, Choices, Frames, Gaps, Mermaid, Names, Signature}
+  alias SdmapUml.{Aspects, Choices, Commits, Frames, Gaps, Mermaid, Names, Signature}
 
   @max_messages 500
   @max_provided 5
@@ -183,7 +184,9 @@ defmodule SdmapUml.Sequence do
               required(:async) => boolean(),
               required(:synchronous) => MapSet.t(String.t()),
               required(:calls) => [call()],
-              optional(:frames) => [frame()]
+              optional(:frames) => [frame()],
+              optional(:delivered) => true,
+              optional(:maybe) => boolean()
             }
           | %{
               required(:alternatives) => [call()],
@@ -582,6 +585,9 @@ defmodule SdmapUml.Sequence do
           into: %{},
           do: {m.id, said}
         ),
+      ends: for({l, m, _} <- offerers, at = Transaction.end_of(l), into: %{}, do: {m.id, at}),
+      event: use.type == "publishes",
+      any_order: Transaction.any_order?(Enum.map(offerers, &elem(&1, 0))),
       fails: Order.after_method(use) == "after_throwing",
       possible: for({_, m, true} <- offerers, into: MapSet.new(), do: m.id)
     }
@@ -1190,6 +1196,8 @@ defmodule SdmapUml.Sequence do
         contract: use.contract,
         async: use.async,
         synchronous: use.synchronous,
+        event: use.event,
+        any_order: use.any_order,
         fails: use.fails,
         calls: for(h <- handlers, do: h |> likely(use) |> received(use))
       }
@@ -1209,8 +1217,10 @@ defmodule SdmapUml.Sequence do
   defp likely(call, _use), do: call
 
   # When a handler runs, if not just as the message comes.
-  defp received(%{method: %{id: id}} = call, %{received: said}) when is_map_key(said, id),
-    do: Map.put(call, :received, said[id])
+  defp received(%{method: %{id: id}} = call, %{received: said} = use) when is_map_key(said, id) do
+    call = Map.put(call, :received, said[id])
+    if at = use.ends[id], do: Map.put(call, :end_of, at), else: call
+  end
 
   defp received(call, _use), do: call
 
@@ -1383,6 +1393,7 @@ defmodule SdmapUml.Sequence do
       {Map.merge(node, %{
          frames: frames,
          async: Enum.any?(links, &Concurrent.async?(by_id[&1.from])),
+         scope: Transaction.scope(for l <- links, do: {l, by_id[l.from]}),
          runs: runs
        }), count}
     end
@@ -1627,8 +1638,11 @@ defmodule SdmapUml.Sequence do
 
   defp drawn(%{element: element, method: method} = entry, depth, by_id, graph, max) do
     {tree, cut?} = cut_tree(method, depth, by_id, graph, max)
-    {entry_frames, runs} = entry_frames(entry, depth, by_id, graph)
-    {tree, cut?} = if runs == :never, do: {[], false}, else: {tree, cut?}
+    {entry_frames, runs, scope} = entry_frames(entry, depth, by_id, graph)
+
+    {tree, cut?} =
+      if runs == :never, do: {[], false}, else: {Commits.at_the_end(tree, scope), cut?}
+
     first = class_of(method, by_id)
 
     lifelines =
@@ -1692,7 +1706,7 @@ defmodule SdmapUml.Sequence do
     graph = graph(element, calls, crossings, dispatches, builders, aspects)
     graph = entry_graph(graph, entry)
     {tree, _text} = fitting(entry, depth, by_id, graph)
-    {entry_frames, _runs} = entry_frames(entry, depth, by_id, graph)
+    {entry_frames, _runs, _scope} = entry_frames(entry, depth, by_id, graph)
 
     [method | called([%{method: method, calls: tree, frames: entry_frames}])]
     |> Enum.reject(&(&1 == :proceed))
@@ -1728,7 +1742,7 @@ defmodule SdmapUml.Sequence do
 
   # The frames round the whole diagram: what intercepts the entry method
   # and the entry element (with side "in"), and whether they let it run.
-  defp entry_frames(_entry, _depth, _by_id, {_, _, _, _, nil, _}), do: {[], :always}
+  defp entry_frames(_entry, _depth, _by_id, {_, _, _, _, nil, _}), do: {[], :always, nil}
 
   defp entry_frames(%{method: method} = entry, depth, by_id, {_, _, _, _, aspects, _} = graph) do
     interceptors = interceptors(aspects)
@@ -1742,7 +1756,7 @@ defmodule SdmapUml.Sequence do
       Passing.through(interceptors.(method.id), at, nil, class_id(method, by_id)) ++ contract
 
     {frames, _} = frames(links, depth, [method.id], by_id, graph, 0)
-    {frames, runs(links, aspects)}
+    {frames, runs(links, aspects), Transaction.scope(for l <- links, do: {l, by_id[l.from]})}
   end
 
   defp called(tree) do
@@ -1856,10 +1870,27 @@ defmodule SdmapUml.Sequence do
       %{step: true, frames: frames} ->
         frame_lines(frames, ids[from], from, ids, by_id, [])
 
+      %{delivered: true, contract: contract} = use ->
+        lines = handled(use, contract, ids, by_id)
+
+        if use.maybe,
+          do:
+            ["  opt #{label("if #{contract.name} was sent")}"] ++
+              Frames.indent(lines) ++ ["  end"],
+          else: lines
+
       %{contract: contract} = use ->
         arrow = if use.async, do: "-)", else: "->>"
         line = "  #{ids[from]}#{arrow}#{ids[contract.id]}: #{label(contract.name)}"
-        inner = [line | above(use, ids[contract.id])] ++ handled(use, contract, ids, by_id)
+
+        order =
+          if use.any_order and use[:above] == nil,
+            do: ["  Note right of #{ids[contract.id]}: #{Words.any_order()}"],
+            else: []
+
+        inner =
+          [line | above(use, ids[contract.id])] ++ order ++ handled(use, contract, ids, by_id)
+
         lines = frame_lines(Map.get(use, :frames, []), ids[from], contract.id, ids, by_id, inner)
         if use.fails, do: ["  opt if it fails"] ++ Frames.indent(lines) ++ ["  end"], else: lines
 

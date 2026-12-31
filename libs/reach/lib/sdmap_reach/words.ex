@@ -123,6 +123,10 @@ defmodule SdmapReach.Words do
 
   def received(_link), do: []
 
+  @doc "What an event says whose listeners `SdmapReach.Transaction.any_order?/1` is true for."
+  @spec any_order() :: String.t()
+  def any_order, do: "listeners in any order"
+
   @doc """
   As `received/1`, and whether the sender does not wait: for a reader that does not see
   that in the kind of an arrow.

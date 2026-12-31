@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `diagram sequence` shows a listener that waits for the transaction where that ends, behind
+  what the sender does after it sent the event. It, `query chain` and `query impact` say
+  `listeners in any order` where nothing fixes that (`any_order` in JSON), and show what a
+  constructor does where the object is made, with its condition instead of
+  `condition unknown`.
 - `query impact`, `query chain` and `query path` say of each effect that it happens in another
   thread (`asynchronous`) or in a phase of a transaction (`after commit`), also of what the
   code starts itself, such as with `@Async`, an executor or a `CompletableFuture`, unless it waits

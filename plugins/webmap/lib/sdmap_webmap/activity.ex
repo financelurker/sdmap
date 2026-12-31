@@ -197,7 +197,7 @@ defmodule SdmapWebmap.Activity do
       any: the request coming in, the response going out
   """
 
-  alias SdmapReach.{Chains, Concurrent, Interceptions, Places}
+  alias SdmapReach.{Chains, Concurrent, Interceptions, Places, Words}
   alias SdmapReach.Effects, as: Reached
   alias SdmapSdk.{ClassName, ControlFlow}
   alias SdmapWebmap.Activity.{Aspects, EffectSets, Kept, Known, Parallel, Pipeline, Shared}
@@ -1909,7 +1909,9 @@ defmodule SdmapWebmap.Activity do
         request.(handler)
 
       handlers ->
-        {:dispatch, line, contract <> mark,
+        order = if ask(env, {:order, links}) == :any, do: " (#{Words.any_order()})", else: ""
+
+        {:dispatch, line, contract <> mark <> order,
          for({h, _, _} = handler <- handlers, do: {class_label(h, env), request.(handler), nil})}
     end
   end

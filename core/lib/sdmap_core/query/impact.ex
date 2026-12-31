@@ -44,7 +44,7 @@ defmodule SdmapCore.Query.Impact do
   """
 
   alias SdmapCore.Query.{Aspects, Index, Steps, Ways}
-  alias SdmapReach.{Concurrent, Flow}
+  alias SdmapReach.{Concurrent, Flow, Transaction}
   alias SdmapSdk.{Element, Link}
 
   @max_expansions 100_000
@@ -120,7 +120,7 @@ defmodule SdmapCore.Query.Impact do
   (`SdmapCore.Query.Aspects.runs/1`), or through a `matches` link
   (`possible`) and, for a request or a message,
   whether a method of the map receives it (`received`; `true` for other
-  links). `later` says what every way to it at this place (`through`) that is as sure goes
+  links) and whether nothing says in which order its listeners run (`any_order`). `later` says what every way to it at this place (`through`) that is as sure goes
   by, if it does not happen while the code at the start waits (`t:SdmapReach.Concurrent.later/0`): the phases of
   transactions after which listeners run (such as `after_commit`), and `asynchronous` for a
   listener that does not run in the thread of the sender, and for a call or request that
@@ -134,6 +134,7 @@ defmodule SdmapCore.Query.Impact do
           possible: boolean(),
           conditional: boolean(),
           received: boolean(),
+          any_order: boolean(),
           later: Concurrent.later()
         }
 
@@ -232,6 +233,7 @@ defmodule SdmapCore.Query.Impact do
           possible: happens == :possible,
           conditional: happens == :conditional,
           received: received?(type, element, access),
+          any_order: type == "publishes" and any_order?(element, access),
           later: later[{e.through, key}]
         }
       end)
@@ -725,6 +727,9 @@ defmodule SdmapCore.Query.Impact do
   end
 
   defp received?(_type, _contract, _access), do: true
+
+  defp any_order?(contract, access),
+    do: Transaction.any_order?(for {link, _} <- access.receivers.(contract), do: link)
 
   defp flat(steps),
     do: Enum.flat_map(steps, fn {link, method, p, inner} -> [{link, method, p} | flat(inner)] end)

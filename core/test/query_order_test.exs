@@ -216,6 +216,94 @@ defmodule SdmapCore.QueryOrderTest do
     end
   end
 
+  test "chain and impact: whether the listeners of an event have an order, and the order" do
+    start = contract("operation", "http", "GET /both")
+    event = contract("channel", "spring_event", "E")
+    tables = for name <- ~w(t u), do: contract("dataset", "sql", name)
+    send = method("Shop", "send", [call("events", 10)])
+    on = for c <- ~w(A B), do: method(c, "on", [call("jdbc", 20)])
+
+    asked = fn heard ->
+      links =
+        [
+          Link.new("exposes", send.id, start.id),
+          Link.new("publishes", send.id, event.id, %{"lines" => [10]})
+        ] ++
+          for {m, t, more} <- Enum.zip([on, tables, heard]),
+              link <- [
+                Link.new("listens", m.id, event.id, Map.put(more, "synchronous", true)),
+                Link.new("writes", m.id, t.id, %{"lines" => [20]})
+              ],
+              do: link
+
+      elements = [start, event, send | on ++ tables]
+      {:ok, r} = Query.impact(elements, links, "GET /both", [])
+      {:ok, _, page} = Query.chain(elements, links, "GET /both", abstract: fn _ -> nil end)
+      [sent] = for s <- page.items, s.link.type == "publishes", do: s.any_order
+      assert [%{link: %{type: "publishes"}, any_order: ^sent} | writes] = r.downstream
+      refute Enum.any?(writes, & &1.any_order)
+      written = for s <- page.items, s.link.type == "writes", do: s.element.name
+      assert written == Enum.map(writes, & &1.element.name)
+      {sent, written}
+    end
+
+    assert asked.([%{}, %{}]) == {true, ~w(t u)}
+    assert asked.([%{"precedence" => 2}, %{"precedence" => 1}]) == {false, ~w(u t)}
+    assert asked.([%{"phase" => "after_commit"}, %{}]) == {false, ~w(u t)}
+  end
+
+  test "chain: what a constructor does stands where the object is made, under its condition" do
+    start = contract("operation", "http", "GET /new")
+    tables = for name <- ~w(t u), do: contract("dataset", "sql", name)
+
+    new =
+      put_in(method("Order", "<init>", nil).attributes["kind"], "constructor")
+
+    straight = %{
+      "nodes" => [%{"kind" => "initial"}, call("jdbc", 5), %{"kind" => "final"}],
+      "edges" => [%{"from" => 0, "to" => 1}, %{"from" => 1, "to" => 2}]
+    }
+
+    new = put_in(new.attributes["control_flow"], straight)
+
+    nodes = [
+      %{"kind" => "initial"},
+      %{"kind" => "decision", "condition" => "express", "line" => 9},
+      %{"kind" => "create", "method" => new.key, "line" => 10},
+      call("jdbc", 11),
+      %{"kind" => "final"}
+    ]
+
+    edges = [
+      %{"from" => 0, "to" => 1},
+      %{"from" => 1, "to" => 2, "guard" => "true"},
+      %{"from" => 1, "to" => 3, "guard" => "false"},
+      %{"from" => 2, "to" => 3},
+      %{"from" => 3, "to" => 4}
+    ]
+
+    go =
+      put_in(method("Shop", "go", []).attributes["control_flow"], %{
+        "nodes" => nodes,
+        "edges" => edges
+      })
+
+    [t, u] = tables
+
+    links = [
+      Link.new("exposes", go.id, start.id),
+      Link.new("calls", go.id, new.id),
+      Link.new("writes", new.id, t.id, %{"lines" => [5]}),
+      Link.new("writes", go.id, u.id, %{"lines" => [11]})
+    ]
+
+    elements = [start, go, new | tables]
+    {:ok, _, page} = Query.chain(elements, links, "GET /new", abstract: fn _ -> nil end)
+
+    assert for(s <- page.items, s.link.type == "writes", do: {s.element.name, s.condition}) ==
+             [{"t", ["if express"]}, {"u", :always}]
+  end
+
   defp steps({:ok, _start, page}),
     do: for(s <- page.items, do: {s.depth, s.link.type, s.element.name})
 

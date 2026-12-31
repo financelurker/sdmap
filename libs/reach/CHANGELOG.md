@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Transaction`: where the transaction of a sender ends, and whether the listeners
+  of an event have an order. `SdmapReach.offerers/2` gives listeners in the order in which
+  they run, by phase and `precedence`.
+- `Flow` and `Order` know where a method makes an object, so the constructor has its place
+  and its condition.
 - `SdmapReach.Concurrent` says when a step runs that nobody waits for: `waiting/3` marks the
   steps of a method, `along/2` follows them on a way through the code, and `later/1` gives
   the phases and threads on it in order, now as a list. `Effects.reached/4` says which effects

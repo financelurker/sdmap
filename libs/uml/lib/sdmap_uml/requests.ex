@@ -40,7 +40,7 @@ defmodule SdmapUml.Requests do
   and links.
   """
 
-  alias SdmapReach.{Order, Words}
+  alias SdmapReach.{Order, Transaction, Words}
   alias SdmapSdk.{ControlFlow, Element, Link}
 
   @placed ~w(requests publishes)
@@ -190,19 +190,58 @@ defmodule SdmapUml.Requests do
   @doc """
   The code that handles what `links` lead to (see `SdmapReach.offerers/2`),
   each once, with whether it is only possible and when it gets that
-  (`SdmapReach.Words.received/1`), sorted by whether it is only possible, then key
-  and id.
+  (`SdmapReach.Words.received/1`), those of one contract in the order in which they run, else
+  sorted by whether it is only possible, then key and id.
   """
   @spec handlers([Link.t()], t()) :: [{Element.t(), boolean(), [String.t()]}]
   def handlers(links, index) do
-    for l <- links,
-        contract = index.by_id[l.to],
-        contract != nil,
-        {offer, code, possible} <- SdmapReach.offerers(contract, index.reach) do
-      {code, possible, Words.received(offer)}
+    handlers =
+      for offers <- offers(links, index), {offer, code, possible} <- offers do
+        {code, possible, Words.received(offer)}
+      end
+
+    handlers =
+      if match?([_], Enum.uniq_by(links, & &1.to)),
+        do: handlers,
+        else: Enum.sort_by(handlers, fn {code, possible, _} -> {possible, code.key, code.id} end)
+
+    Enum.uniq_by(handlers, fn {code, _, _} -> code.id end)
+  end
+
+  @doc """
+  Whether the listeners of what `links` send run in an order that nothing fixes, `:any`
+  (`SdmapReach.Transaction.any_order?/1`), one after another, `:fixed`, or beside each other,
+  `nil`.
+  """
+  @spec order([Link.t()], t()) :: :any | :fixed | nil
+  def order(links, index) do
+    listens =
+      for offers <- offers(links, index), do: for({offer, _code, _possible} <- offers, do: offer)
+
+    cond do
+      Enum.any?(listens, &Transaction.any_order?/1) -> :any
+      match?([_], listens) and Transaction.in_turn?(hd(listens)) -> :fixed
+      true -> nil
     end
-    |> Enum.sort_by(fn {code, possible, _} -> {possible, code.key, code.id} end)
-    |> Enum.uniq_by(fn {code, _, _} -> code.id end)
+  end
+
+  @doc """
+  The listeners of what `links` send that wait for the end of the sender's transaction, by
+  their id (`SdmapReach.Transaction.end_of/1`).
+  """
+  @spec ends([Link.t()], t()) :: %{String.t() => :before | :behind}
+  def ends(links, index) do
+    for offers <- offers(links, index),
+        {offer, code, _possible} <- offers,
+        at = Transaction.end_of(offer),
+        into: %{},
+        do: {code.id, at}
+  end
+
+  defp offers(links, index) do
+    for to <- links |> Enum.map(& &1.to) |> Enum.uniq(),
+        contract = index.by_id[to],
+        do: SdmapReach.offerers(contract, index.reach)
   end
 
   @doc """

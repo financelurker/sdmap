@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sequence diagrams show a listener that waits for the transaction where that ends, behind
+  what the sender does after it sent the event, and in `opt if … was sent` if it only
+  sends it sometimes. Where nothing fixes the order of several listeners, a note says so.
+  `SdmapUml.Requests.order/2` tells it, `ends/2` which wait, and `handlers/2` gives listeners in their order.
 - `SdmapUml.Requests.place/2` also says at which steps a method itself reads and writes
   data (`accesses`) and what the framework sends once it is over (`returned`, `ended`).
   `handlers/2` says when each handler gets a message.

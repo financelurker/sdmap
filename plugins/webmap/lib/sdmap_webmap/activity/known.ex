@@ -132,6 +132,7 @@ defmodule SdmapWebmap.Activity.Known do
 
   defp answer({:requests?}, t), do: is_map(t[:requests])
   defp answer({:handlers, links}, t), do: SdmapUml.Requests.handlers(links, t.requests)
+  defp answer({:order, links}, t), do: SdmapUml.Requests.order(links, t.requests)
 
   # What intercepts code (see `SdmapWebmap.Activity.Aspects`).
   defp answer({:aspects?}, t), do: is_map(t[:aspects])

@@ -1667,14 +1667,17 @@ defmodule SdmapWebmap.Uml do
     sent = Enum.flat_map(contracts, &(get_in(env.messages, [&1.id, :in]) || []))
     received = Enum.flat_map(contracts, &(get_in(env.messages, [&1.id, :out]) || []))
 
+    ends = SdmapUml.Requests.ends(links, env.requests)
+
     handlers =
       for {h, possible, received} <- SdmapUml.Requests.handlers(links, env.requests),
           id = shown(h.id, env),
           c <- call_json(id, env, beans),
           uniq: true,
-          do: {c, received_mark(possible and not unsure?, received)}
+          do: {c, received_mark(possible and not unsure?, received), to_string(ends[h.id])}
 
     marks = Enum.map(handlers, &elem(&1, 1))
+    ends = if ends != %{}, do: Enum.map(handlers, &elem(&1, 2))
     handlers = Enum.map(handlers, &elem(&1, 0))
 
     [
@@ -1690,7 +1693,7 @@ defmodule SdmapWebmap.Uml do
           if(Enum.any?(marks, &(&1 != "")), do: marks),
           contracts,
           Enum.all?(links, &one_way?(&1, env)),
-          env.numbers
+          {env.numbers, SdmapUml.Requests.order(links, env.requests), ends}
         )
     ]
   end
@@ -1732,20 +1735,25 @@ defmodule SdmapWebmap.Uml do
   # Where one of the handlers may not get the request; with none in the map,
   # the numbers of its contracts, by which the page finds where it goes on in other
   # maps (`uml/across.json`); whether it sends a message; and whether nothing comes
-  # back. What is empty at the end is left out if the map has a handler.
-  defp request_tail(handlers, possible, contracts, unanswered?, numbers) do
+  # back; whether several listeners run one after another in a known order; and which wait
+  # for the end of the transaction, "before" it or "behind" it, each or "". What is empty
+  # at the end is left out if the map has a handler.
+  defp request_tail([], _possible, contracts, unanswered?, {numbers, _order, _ends}) do
     message? = Enum.any?(contracts, &(&1.type == "channel"))
+    contracts = Enum.sort_by(contracts, &{&1.name, &1.id})
+    [nil, for(c <- contracts, n = numbers[c.id], do: n), message?, unanswered?]
+  end
+
+  defp request_tail(handlers, possible, contracts, unanswered?, {_numbers, order, ends}) do
+    message? = Enum.any?(contracts, &(&1.type == "channel"))
+    tail = [possible, [], message?, unanswered?]
+
+    several? = message? and match?([_, _ | _], handlers)
 
     cond do
-      handlers == [] ->
-        contracts = Enum.sort_by(contracts, &{&1.name, &1.id})
-        [nil, for(c <- contracts, n = numbers[c.id], do: n), message?, unanswered?]
-
-      unanswered? ->
-        [possible, [], message?, true]
-
-      true ->
-        List.wrap(possible && [possible])
+      ends != nil -> tail ++ [order == :fixed, ends]
+      several? or unanswered? -> if(order == :fixed, do: tail ++ [true], else: tail)
+      true -> List.wrap(possible && [possible])
     end
   end
 
@@ -2124,9 +2132,15 @@ defmodule SdmapWebmap.Uml do
 
     json = if effects == [], do: json, else: Map.put(json, "effects", effects)
 
-    if own == nil and placed == [],
-      do: json,
-      else: Map.put(json, "aspects", %{"own" => own, "calls" => placed})
+    if own == nil and placed == [] do
+      json
+    else
+      # Whether what the method sends waits for the end of its transaction.
+      begins =
+        if Activity.Aspects.begins?(env.aspects, e.id), do: %{"transaction" => true}, else: %{}
+
+      Map.put(json, "aspects", Map.merge(%{"own" => own, "calls" => placed}, begins))
+    end
   end
 
   defp with_aspects(json, _element, _calls, _ctx), do: json

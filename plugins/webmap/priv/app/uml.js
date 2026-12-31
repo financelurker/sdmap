@@ -1398,6 +1398,8 @@
   // last step, and `round` for code that goes round them, or `part` for a
   // part of a fragment (`name`: such as `opt` or `par`, or `alt` with the called
   // method), with how many parts it is in and has inside.
+  // Listeners that wait for the end of a transaction that begins with the method
+  // stand behind its steps.
   function flowModel(starts, own, behaviours, bare) {
     var lanes = [own], steps = [], more = false, complete = true, spans = [], left = {}, here = inOther || data.name;
     // Each helper is followed into once in a row of steps, and the walk stops
@@ -1417,6 +1419,9 @@
     // (`path`). One without a step (`silent`) has none until the walk is out of
     // the next helper with steps; `led` counts calls of what stands above.
     var silent = {}, quiet = [], led = 0;
+    // What waits for the end of the transaction, if there is one: `run` says whether it
+    // is only sent on some ways (`maybe`), or in another thread (`apart`).
+    var waiting = null;
     function again(run) {
       run.followed = {};
       run.path.forEach(function (n) { run.followed[n] = true; });
@@ -1482,7 +1487,13 @@
         // has the helpers again that were followed into before.
         if (c[0] === "frame") {
           fragment(c[1], c[2].map(function (part) {
-            return ["[" + part[0] + "]", function () { again(run); walk(part[1], method, Object.create(run)); }];
+            return ["[" + part[0] + "]", function () {
+              var inner = Object.create(run);
+              if (c[1] !== "par") inner.maybe = run.maybe || c[1] !== "critical" || part !== c[2][0];
+              else if (part[0] !== "meanwhile") inner.apart = true;
+              again(run);
+              walk(part[1], method, inner);
+            }];
           }));
           again(run);
           continue;
@@ -1515,14 +1526,23 @@
             else push({ kind: "note", to: own, text: c[1] + " → no provider in the map" });
             continue;
           }
-          var sent = function (to, h, k) {
+          var sent = function (c, h, to) {
+            var k = c[3].indexOf(h);
             push({ kind: "msg", to: to, text: c[1], method: h[0], open: c[7] });
-            push({ kind: "ref", to: to, method: h[0], mark: may(k), effects: effectsAt(method, h[0]) });
+            push({ kind: "ref", to: to, method: h[0], mark: c[4] && c[4][k] || "", effects: effectsAt(method, h[0]) });
+            if (!c[7]) push({ kind: "reply", to: to, text: c[2] });
           };
           var laneOf = function (h) { return lane(has(h[2]) ? h[2] : h[1]); };
+          if (waiting && !run.apart && c[9]) {
+            hs = hs.filter(function (h, k) {
+              if (c[9][k]) waiting.push({ at: c[9][k], text: c[1], maybe: run.maybe, add: sent.bind(null, c, h), lane: laneOf.bind(null, h) });
+              return !c[9][k];
+            });
+            if (!hs.length) { push({ kind: "prepare", to: own, text: c[1] }); continue; }
+          }
           if (hs.length > 1 && c[6]) {
-            fragment("par one or each of, order not fixed", hs.map(function (h, k) {
-              return ["[" + (nameFor(h[1]) || "…") + "]", function () { sent(laneOf(h), h, k); }];
+            fragment(c[8] ? "par one or each of" : "par one or each of, order not fixed", hs.map(function (h) {
+              return ["[" + (nameFor(h[1]) || "…") + "]", function () { sent(c, h, laneOf(h)); }];
             }));
             continue;
           }
@@ -1534,9 +1554,7 @@
             }
             continue;
           }
-          var at = laneOf(hs[0]);
-          sent(at, hs[0], 0);
-          if (!c[7]) push({ kind: "reply", to: at, text: c[2] });
+          sent(c, hs[0], laneOf(hs[0]));
           continue;
         }
         if (typeof c[0] === "string") {
@@ -1687,6 +1705,8 @@
       if (more) return;
       var run = { own: own, followed: {}, path: [st[0]] }, placed = !bare && ownAspects(st[0]) || [[null]];
       run.followed[st[0]] = true;
+      var e = elementOf(st[0]);
+      waiting = e && e.aspects && e.aspects.transaction ? [] : null;
       around(placed[0], true, function () {
         push({ kind: "call", to: own, method: st[0], also: placed[1] });
         var at = steps.length, known = calls(st[0], st[1]) !== null;
@@ -1695,6 +1715,13 @@
         // (by the effects of its call, st[3]) goes on where other maps
         // take that.
         if (known && steps.length === at && st[3]) crossed(contractText(st[3]), st[3]);
+      });
+      ["before", "behind"].forEach(function (at) {
+        (waiting || []).forEach(function (w) {
+          if (w.at !== at) return;
+          if (w.maybe) fragment("opt", [["[if " + w.text + " was sent]", function () { w.add(w.lane()); }]]);
+          else w.add(w.lane());
+        });
       });
     });
     // A full flow has no steps for what comes after it.
