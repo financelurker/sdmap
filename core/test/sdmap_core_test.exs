@@ -298,7 +298,7 @@ defmodule SdmapCoreTest do
     assert Enum.all?(report.diagnostics, &(&1.severity != :error))
   end
 
-  test "enrichments never change what is there nor add what the analyzer does not provide; such a contribution is left out",
+  test "enrichments never change what is there nor add what the analyzer does not provide; such ones are left out",
        %{
          tmp_dir: dir
        } do
@@ -317,12 +317,15 @@ defmodule SdmapCoreTest do
       {:ok, _} = SdmapCore.acquire(config, plugins(), now: now())
       assert {:ok, report} = SdmapCore.build(config, plugins())
 
-      assert [%{code: :invalid_contribution, location: %{"analyzer" => "enricher"}}] =
-               Enum.filter(report.diagnostics, &(&1.severity == :error)),
-             kind
+      errors = Enum.filter(report.diagnostics, &(&1.severity == :error))
+      assert errors != [], kind
+
+      for e <- errors,
+          do: assert(%{code: :invalid_contribution, location: %{"analyzer" => "enricher"}} = e)
 
       for e <- report.map["elements"] do
-        refute Map.has_key?(e["attributes"], "role")
+        # Of two that set the same attribute, the first one counts.
+        assert is_map_key(e["attributes"], "role") == (kind == "twice" and e["type"] == "unit")
         refute "extra" in e["layers"]
         refute e["attributes"]["content"] == "changed"
       end
@@ -338,10 +341,11 @@ defmodule SdmapCoreTest do
     keys = for %{"type" => "unit"} = e <- report.map["elements"], do: e["key"]
     refute Enum.any?(keys, &String.ends_with?(&1, "$"))
 
-    assert [%{code: :invalid_contribution, message: message}] =
-             Enum.filter(report.diagnostics, &(&1.severity == :error))
+    errors = Enum.filter(report.diagnostics, &(&1.severity == :error))
+    assert Enum.all?(errors, &(&1.code == :invalid_contribution))
 
-    assert message =~ "elements without a name: #{inspect(hd(Enum.sort(keys)) <> "$")}"
+    assert Enum.sort(Enum.map(errors, & &1.message)) ==
+             for(key <- Enum.sort(keys), do: "left out (it has no name): the unit #{key}$")
   end
 
   test "enrichments add entries to diagnostics, joined and sorted", %{tmp_dir: dir} do
@@ -380,10 +384,11 @@ defmodule SdmapCoreTest do
           end
 
         "invalid" ->
-          assert [%{code: :invalid_contribution, location: %{"analyzer" => "diagnoser"}}] =
+          assert [%{code: :invalid_contribution, location: %{"analyzer" => "diagnoser"}} | _] =
                    Enum.filter(report.diagnostics, &(&1.severity == :error))
 
-          assert Enum.all?(screens, &(length(&1["attributes"]["diagnostics"]) == 1))
+          codes = for s <- screens, d <- s["attributes"]["diagnostics"], do: d["code"]
+          assert Enum.uniq(codes) == ~w(invalid_contribution malformed_markup)
       end
     end
   end
@@ -414,7 +419,8 @@ defmodule SdmapCoreTest do
       for %{"attributes" => %{"graph" => graph}} <- datasets,
           do: assert(Enum.map(graph["properties"], & &1["name"]) == properties)
 
-      assert for(%{severity: :error, code: code} <- report.diagnostics, do: code) == errors
+      codes = for %{severity: :error, code: code} <- report.diagnostics, do: code
+      assert Enum.uniq(codes) == errors
     end
   end
 
@@ -457,7 +463,8 @@ defmodule SdmapCoreTest do
     assert Enum.all?(datasets, &(&1["attributes"]["usage"] == usage))
   end
 
-  test "a map that breaks its schema fails the build and says where", %{tmp_dir: dir} do
+  test "an attribute that breaks the specification is left out alone, and the build says where",
+       %{tmp_dir: dir} do
     plugins = plugins() ++ [SdmapCore.Test.Flows, SdmapCore.Test.MoreSteps]
 
     config = fn nodes ->
@@ -471,14 +478,36 @@ defmodule SdmapCoreTest do
     end
 
     {:ok, _} = SdmapCore.acquire(config.([1, 2]), plugins, now: now())
-    {:ok, report} = SdmapCore.build(config.([1, 2]), plugins)
-    at = Enum.find_index(report.map["elements"], &(&1["type"] == "function"))
+    {:ok, valid} = SdmapCore.build(config.([1, 2]), plugins)
 
-    error = assert_raise RuntimeError, fn -> SdmapCore.build(config.([-1]), plugins) end
-    assert error.message =~ "violates the specification"
+    # From the cache as from the analysis.
+    for _ <- 1..2 do
+      {:ok, report} = SdmapCore.build(config.([-1]), plugins)
 
-    assert error.message =~
-             ~r|"/elements/#{at}/attributes/steps/\d/nodes/0", "must be at least 0"|
+      errors = for %{severity: :error} = d <- report.diagnostics, do: d
+      functions = for %{"type" => "function"} = e <- report.map["elements"], do: e
+      assert Enum.map(errors, & &1.location["element"]) == Enum.map(functions, & &1["id"])
+
+      for error <- errors do
+        assert %{code: :invalid_contribution, location: %{"analyzer" => "more_steps"}} = error
+
+        assert error.message =~
+                 ~r"^\S+: left out \(attributes/steps/\d/nodes/0 must be at least 0\): its attribute steps$"
+      end
+
+      for f <- functions do
+        assert [%{"code" => "invalid_contribution", "analyzer" => "more_steps"}] =
+                 f["attributes"]["diagnostics"]
+      end
+
+      without = fn map ->
+        for e <- map["elements"],
+            do: %{e | "attributes" => Map.drop(e["attributes"], ~w(steps diagnostics))}
+      end
+
+      assert without.(report.map) == without.(valid.map)
+      assert report.map["links"] == valid.map["links"]
+    end
   end
 
   test "enrichments add containers; what contradicts them is left out; an entity stays one", %{

@@ -52,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An element, a link or an enrichment of an analyzer that breaks the specification is left out
+  alone, with the error `invalid_contribution` that names the analyzer, the place and the rule,
+  also in the map at the element beside it. The rest of the map is built. Before, it stopped the
+  whole build, or cost everything that the analyzer had found.
 - `chain/4`, `impact/4` and `path/5` leave out what a method does not do for the constants that a
   call gives it, such as the `else` of `finish(id, true)` or the table of another
   `new Writer("audit")`. What is left is no longer conditional or possible because of them.

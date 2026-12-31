@@ -36,9 +36,11 @@ defmodule SdmapCore.Build do
      `graph`, `steps`, `containers` and `stored_as` (see `SdmapSdk.Enrichment`). Every element
      type, link type and enriched attribute or layer must be one the analyzer provides
      (`c:SdmapSdk.Analyzer.provides/0`). A
-     failing or crashing analyzer (`SdmapCore.Isolated`), or an invalid
-     contribution, is reported and left out; the build goes on. Analyzers
-     that require it are skipped. What an analyzer reports about the
+     failing or crashing analyzer (`SdmapCore.Isolated`), or one that adds a
+     kind it does not provide, is reported and left out; the build goes on. Analyzers
+     that require it are skipped. Of any other invalid contribution, only the
+     elements, links and enrichments that are invalid are left out, each with an
+     error (`SdmapCore.LeftOut`). What an analyzer reports about the
      application is entered at the element it is about (`SdmapCore.Gaps`).
 
      Steps 2 and 3 are skipped if the map cache (`SdmapCore.MapCache`) has
@@ -48,7 +50,9 @@ defmodule SdmapCore.Build do
      sources do not say for certain (`SdmapCore.Infer`); their estimates go
      into the map's `inferences`, apart from the facts. Without listed
      inferencers, the map has neither `inferencers` nor `inferences`.
-  4. The map is checked against the specification.
+  4. The map is checked against the specification. An element, an attribute of
+     one or a link of an analyzer that breaks it is left out too, with an error, and
+     what is left is checked again.
   5. Each output gets the whole map and the views (see `views/3`).
      `SdmapCore.Writer` writes the files. An output that would write the
      same files again, which its directory still holds, is kept as it is
@@ -58,7 +62,6 @@ defmodule SdmapCore.Build do
 
   require Logger
 
-  @layer_name ~r/\A[a-z][a-z0-9_-]{0,63}\z/
   # The attributes that an enrichment may add to (see `SdmapSdk.Enrichment`).
   @appendable "diagnostics"
   @joined "graph"
@@ -75,6 +78,7 @@ defmodule SdmapCore.Build do
     Gaps,
     Infer,
     Isolated,
+    LeftOut,
     MapCache,
     Matches,
     Order,
@@ -225,15 +229,9 @@ defmodule SdmapCore.Build do
          {:ok, sources} <- snapshot_sources(config, manifest),
          {:ok, analysis, origin, cache_diagnostics} <-
            analysis(config, plugins, manifest, sources, opts) do
-      %{elements: elements, links: links} = analysis
       if match?({:cache, _key}, origin), do: progress(opts).({:map, :started})
-
-      map =
-        timed("map document", fn ->
-          map_document(config, manifest, analysis, elements, links)
-        end)
-
-      put_warnings = check_and_put(map, analysis, origin, config, progress(opts))
+      {map, analysis, put_warnings} = checked(config, manifest, analysis, origin, progress(opts))
+      %{elements: elements, links: links} = analysis
 
       diagnostics =
         cache_diagnostics ++
@@ -261,20 +259,52 @@ defmodule SdmapCore.Build do
   defp map_key({_cache_or_analyzed, key}), do: key
   defp map_key(:analyzed), do: nil
 
+  # The map document once it is checked, with the analysis that it shows and the cache's
+  # warnings. What an analyzer found and the specification does not allow is left out, and
+  # the rest is checked again, a few times at most, if something counted on it.
+  defp checked(config, manifest, analysis, origin, progress, again \\ 5) do
+    {without, analysis} = Map.pop(analysis, :without)
+
+    map =
+      timed("map document", fn ->
+        map_document(config, manifest, analysis, analysis.elements, analysis.links)
+      end)
+
+    case check_and_put(map, analysis, origin, config, progress) do
+      {:ok, warnings} ->
+        {map, analysis, warnings}
+
+      {:error, errors} ->
+        case again > 0 and without.(map, errors) do
+          %{} = analysis -> checked(config, manifest, analysis, origin, progress, again - 1)
+          _ -> broken(errors)
+        end
+    end
+  end
+
+  # The core guarantees what no analyzer gave; a failure here is a bug.
+  defp broken(errors) do
+    raise "internal error: the map violates the specification: #{inspect(Enum.take(errors, 5))}"
+  end
+
   # A map from the cache was checked before it was put there; only its head,
   # which comes from the configuration and the snapshot, is new.
   defp check_and_put(map, _analysis, {:cache, _key}, _config, progress) do
     head = %{Map.delete(map, "inferences") | "elements" => [], "links" => []}
-    :ok = timed("map check", fn -> check_map(head, false, progress) end)
-    []
+
+    case timed("map check", fn -> validate_map(head, false, progress) end) do
+      :ok -> {:ok, []}
+      {:error, errors} -> broken(errors)
+    end
   end
 
   # Only a checked map goes into the cache. If another process copies little of
   # it, it is packed while it is checked.
   defp check_and_put(map, analysis, origin, config, progress) do
     packing = Parallel.async(fn -> pack(origin, analysis) end, analysis.shared?)
-    :ok = timed("map check", fn -> check_map(map, analysis.shared?, progress) end)
-    put(config, origin, Parallel.await(packing))
+    checked = timed("map check", fn -> validate_map(map, analysis.shared?, progress) end)
+    packed = Parallel.await(packing)
+    with :ok <- checked, do: {:ok, put(config, origin, packed)}
   end
 
   defp pack({:analyzed, key}, analysis), do: MapCache.pack(key, analysis)
@@ -377,14 +407,22 @@ defmodule SdmapCore.Build do
     read = reader(config.snapshot_dir, manifest, read_cache)
     readers = {read, file_reader(plugins, sources, read)}
 
-    {elements, links, targets, shared?, analyzers, diagnostics} =
+    {state, analyzers} =
       try do
         analyze(config, plugins, sources, readers, progress)
       after
         :ets.delete(read_cache)
       end
 
+    analysis = analysis_of(state, analyzers, config, plugins)
     Logger.info("analyzed the snapshot in #{System.monotonic_time(:millisecond) - started} ms")
+    analysis
+  end
+
+  # What was found, with `without`: the same without what the errors of the check of the
+  # map are about, or `:none` if an analyzer gave nothing of it.
+  defp analysis_of(state, analyzers, config, plugins) do
+    {elements, links, targets, shared?, diagnostics} = settle(state)
     inferred = Infer.run(config, plugins, elements, links)
 
     %{
@@ -395,7 +433,25 @@ defmodule SdmapCore.Build do
       analyzers: analyzers,
       inferencers: inferred.inferencers,
       inferences: inferred.inferences,
-      diagnostics: diagnostics ++ inferred.diagnostics
+      diagnostics: diagnostics ++ inferred.diagnostics,
+      without: fn map, errors ->
+        with {%Found{} = found, left_out} <-
+               LeftOut.invalid(state.found, map, errors, Enum.reverse(state.given)) do
+          gaps = for %{location: %{"analyzer" => type}} = d <- left_out, do: {d, type}
+
+          analysis_of(
+            %{
+              state
+              | found: found,
+                diagnostics: state.diagnostics ++ left_out,
+                gaps: gaps ++ state.gaps
+            },
+            analyzers,
+            config,
+            plugins
+          )
+        end
+      end
     }
   end
 
@@ -549,6 +605,7 @@ defmodule SdmapCore.Build do
       found: %Found{},
       diagnostics: [],
       gaps: [],
+      given: [],
       done: MapSet.new(),
       status: Map.new(disabled, &{&1.type, :excluded}),
       progress: progress
@@ -575,8 +632,12 @@ defmodule SdmapCore.Build do
         %{type: type, version: version(Map.fetch!(plugins.analyzers, type)), status: status}
       end
 
-    # What each entry runs is known once every analyzer has found its links.
-    progress.({:map, :started})
+    {state, analyzers}
+  end
+
+  # What each entry runs is known once every analyzer has found its links.
+  defp settle(state) do
+    state.progress.({:map, :started})
     %Found{elements: elements, links: links, by_id: by_id} = state.found
 
     shared? = shared?(state)
@@ -597,7 +658,7 @@ defmodule SdmapCore.Build do
     targets = SdmapReach.CallTargets.with_conditional(targets, Parallel.await(conditional))
     cut = Enum.map(cut, &cut(&1, by_id))
     elements = Gaps.put(elements, Enum.map(cut, &{&1, "core"}) ++ state.gaps)
-    {elements, links, targets, shared?, analyzers, state.diagnostics ++ cut}
+    {elements, links, targets, shared?, state.diagnostics ++ cut}
   end
 
   defp cut(%Link{from: from, to: to}, by_id) do
@@ -883,8 +944,9 @@ defmodule SdmapCore.Build do
     loc = location(analyzer)
 
     with {:ok, contribution} <- result,
-         :ok <- check_contribution(contribution, state.found.by_id, source_ids, loc),
-         {:ok, enriched, left_out} <- enrich(contribution.enrichments, state.found.by_id, loc),
+         :ok <- check_contribution(contribution, loc),
+         {contribution, invalid} =
+           LeftOut.contribution(contribution, state.found.by_id, source_ids),
          :ok <-
            check_provided(
              contribution,
@@ -892,14 +954,17 @@ defmodule SdmapCore.Build do
              state.found,
              loc
            ) do
-      found = Enum.map(contribution.diagnostics, &locate(&1, loc)) ++ left_out
+      {enriched, left_out} = enrich(contribution.enrichments, state.found.by_id, loc)
+      own = invalid ++ contribution.diagnostics
+      found = Enum.map(own, &locate(&1, loc)) ++ left_out
       report.({:analyzer, type, {:done, found}})
 
       %{
         state
         | found: Found.add(state.found, contribution.elements, enriched, contribution.links),
           diagnostics: state.diagnostics ++ found,
-          gaps: for(d <- contribution.diagnostics, do: {d, type}) ++ state.gaps,
+          gaps: for(d <- own, do: {d, type}) ++ state.gaps,
+          given: [{type, contribution} | state.given],
           done: MapSet.put(state.done, analyzer.type),
           status: Map.put(state.status, analyzer.type, :ran)
       }
@@ -1003,7 +1068,8 @@ defmodule SdmapCore.Build do
     end
   end
 
-  defp check_contribution(c, existing, source_ids, loc) do
+  # What cannot be told apart from anything else makes the whole contribution useless.
+  defp check_contribution(c, loc) do
     with :ok <-
            check(
              Enum.all?(c.elements, &match?(%Element{}, &1)),
@@ -1014,136 +1080,33 @@ defmodule SdmapCore.Build do
            check(Enum.all?(c.links, &match?(%Link{}, &1)), "a link is not an SdmapSdk.Link", loc),
          :ok <-
            check(
-             Enum.all?(c.diagnostics, &match?(%Diagnostic{}, &1)),
-             "a diagnostic is not an SdmapSdk.Diagnostic",
-             loc
-           ),
-         new = Map.new(c.elements, &{&1.id, &1}),
-         :ok <- check(map_size(new) == length(c.elements), "two elements have the same id", loc),
-         :ok <-
-           check(
-             Enum.all?(c.elements, &(not Map.has_key?(existing, &1.id))),
-             "an element already exists",
-             loc
-           ),
-         :ok <-
-           check(
-             c.elements |> Parallel.map(nil, &named_by_content?/2) |> Enum.all?(),
-             "an element id does not match its type, source and key",
-             loc
-           ),
-         nameless = for(e <- c.elements, e.name in [nil, ""], do: inspect(e.key)),
-         :ok <-
-           check(
-             nameless == [],
-             "elements without a name: #{nameless |> Enum.sort() |> Enum.take(5) |> Enum.join(", ")}",
-             loc
-           ),
-         :ok <-
-           check(
-             Enum.all?(c.elements, &MapSet.member?(source_ids, &1.source)),
-             "an element names a source that is not configured",
-             loc
-           ),
-         all = Map.merge(existing, new),
-         :ok <-
-           check(
-             Enum.all?(c.elements, &(is_nil(&1.parent) or Map.has_key?(all, &1.parent))),
-             "an element's parent does not exist",
+             is_list(c.enrichments) and
+               Enum.all?(
+                 c.enrichments,
+                 &match?(%Enrichment{layers: l, attributes: %{}} when is_list(l), &1)
+               ),
+             "an enrichment is not an SdmapSdk.Enrichment",
              loc
            ),
          do:
            check(
-             Enum.all?(c.links, &(Map.has_key?(all, &1.from) and Map.has_key?(all, &1.to))),
-             "a link's end does not exist",
+             Enum.all?(c.diagnostics, &match?(%Diagnostic{}, &1)),
+             "a diagnostic is not an SdmapSdk.Diagnostic",
              loc
            )
   end
 
-  defp named_by_content?(element, _),
-    do: element.id == SdmapSpec.Id.element_id(element.type, element.source, element.key)
-
   # Applies the enrichments to the elements of earlier analyzers and returns
-  # the changed elements, or an error if one of them would change what is
-  # already there. Entries of `diagnostics` are only added: they are joined
+  # the changed elements. Entries of `diagnostics` are only added: they are joined
   # with those the element has, without repeats and sorted. So are steps;
   # those that cross one that is there are left out, with a warning, as is
   # what contradicts the `containers` that are there. A class that one
   # analyzer calls an entity stays one (`stored_as`).
   defp enrich(enrichments, existing, loc) do
-    with :ok <-
-           check(
-             is_list(enrichments) and Enum.all?(enrichments, &match?(%Enrichment{}, &1)),
-             "an enrichment is not an SdmapSdk.Enrichment",
-             loc
-           ),
-         :ok <-
-           check(
-             Enum.all?(enrichments, &Map.has_key?(existing, &1.element)),
-             "an enrichment names an element that earlier analyzers did not find",
-             loc
-           ),
-         :ok <-
-           check(
-             Enum.all?(
-               enrichments,
-               &(is_list(&1.layers) and
-                   Enum.all?(&1.layers, fn l -> is_binary(l) and Regex.match?(@layer_name, l) end))
-             ),
-             "an enrichment has an invalid layer name",
-             loc
-           ),
-         :ok <-
-           check(
-             Enum.all?(enrichments, &is_map(&1.attributes)),
-             "an enrichment's attributes are not a map",
-             loc
-           ),
-         :ok <-
-           check(
-             Enum.all?(
-               for(e <- enrichments, key <- [@appendable, @steps], do: e.attributes[key] || []),
-               &is_list/1
-             ),
-             "an enrichment's #{@appendable} or #{@steps} are not a list",
-             loc
-           ),
-         :ok <-
-           check(
-             Enum.all?(enrichments, &is_map(Map.get(&1.attributes, @containers, %{}))),
-             "an enrichment's #{@containers} are not a map",
-             loc
-           ),
-         :ok <-
-           check(
-             Enum.all?(enrichments, &joinable?(&1.attributes, existing[&1.element])),
-             "an enrichment's #{@joined} is not of the kind that the element has",
-             loc
-           ),
-         set =
-           for(
-             e <- enrichments,
-             key <- Map.keys(e.attributes),
-             key not in [@appendable, @joined, @steps, @containers, @stored_as],
-             do: {e.element, key}
-           ),
-         :ok <-
-           check(
-             length(Enum.uniq(set)) == length(set),
-             "two enrichments set the same attribute of an element",
-             loc
-           ),
-         :ok <-
-           check(
-             Enum.all?(set, fn {id, key} -> not Map.has_key?(existing[id].attributes, key) end),
-             "an enrichment sets an attribute that the element already has",
-             loc
-           ) do
-      {enriched, left_out} =
-        Enum.reduce(enrichments, {%{}, []}, &apply_enrichment(&1, &2, existing))
+    {enriched, left_out} =
+      Enum.reduce(enrichments, {%{}, []}, &apply_enrichment(&1, &2, existing))
 
-      {:ok, enriched, Enum.map(left_out, &left_out(&1, loc))}
-    end
+    {enriched, Enum.map(left_out, &left_out(&1, loc))}
   end
 
   defp left_out({element, name}, loc) when is_binary(name) do
@@ -1162,11 +1125,6 @@ defmodule SdmapCore.Build do
       Map.merge(loc, %{"source" => element.source, "element" => element.id})
     )
   end
-
-  defp joinable?(%{@joined => %{"kind" => kind}}, element),
-    do: match?(%{"kind" => ^kind}, Map.get(element.attributes, @joined, %{"kind" => kind}))
-
-  defp joinable?(attributes, _element), do: not Map.has_key?(attributes, @joined)
 
   defp apply_enrichment(enrichment, {acc, left_out}, existing) do
     element = Map.get(acc, enrichment.element, existing[enrichment.element])
@@ -1273,17 +1231,6 @@ defmodule SdmapCore.Build do
   # Only a configuration that names services gives the map `services`.
   defp services(services) when map_size(services) == 0, do: %{}
   defp services(services), do: %{"services" => services}
-
-  # The steps above guarantee a valid map; a failure here is a bug.
-  defp check_map(map, shared?, progress) do
-    case validate_map(map, shared?, progress) do
-      :ok ->
-        :ok
-
-      {:error, errors} ->
-        raise "internal error: the map violates the specification: #{inspect(Enum.take(errors, 5))}"
-    end
-  end
 
   # `SdmapSpec.validate(:map, map)`, one element and link at a time so that
   # it can report its progress: the map without them against the schema,
