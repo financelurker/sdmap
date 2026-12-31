@@ -580,6 +580,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Queries and diagrams no longer show what follows the sending of an event as sure to happen if a
+  synchronous listener always throws. They show the handler that catches the error of a listener.
 - What one call reads is shown before what it writes: a removal reads the lines of an order
   before it deletes them.
 - `query impact`, `path` and `chain` no longer say that code which uses a generic service

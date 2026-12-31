@@ -153,6 +153,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Returns`: after an event with a synchronous listener that always throws, the sender does not go
+  on, and neither does its caller. A sender that catches the error goes on in its handler.
+  `Returns.after_events/2` tells the same before all links are known.
+- `Errors`: an error of a synchronous listener, or of one before the commit, reaches the code
+  that sent the event, and so the handlers of its callers.
 - What one call reads is shown before what it writes: a removal reads the lines of an order
   before it deletes them.
 - Where a generic service may call the method of several repositories, a caller has chosen

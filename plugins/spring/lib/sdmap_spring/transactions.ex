@@ -143,7 +143,12 @@ defmodule SdmapSpring.Transactions do
   """
   @spec new(Java.t(), [Link.t()], settings(), in_code(), MapSet.t(), Classes.in_fields()) :: t()
   def new(java, links, settings, in_code, requested \\ MapSet.new(), injected \\ %{}) do
-    methods = for {_, methods} <- java.methods_of, m <- methods, into: %{}, do: {m.id, m}
+    # Those of `by_id` tell where a method goes on after its events.
+    methods =
+      for {_, methods} <- java.methods_of,
+          m <- methods,
+          into: %{},
+          do: {m.id, Map.get(java.by_id, m.id, m)}
 
     calls =
       for %{type: "calls", from: from, to: to} <- links,

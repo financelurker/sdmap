@@ -143,6 +143,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- What a transactional method writes may not be stored if it publishes an event with a
+  synchronous listener that always throws.
 - A transaction belongs to its thread: what runs in one of its own (`@Async`, `new Thread`,
   `runAsync`, an executor) no longer counts as part of the caller's. A synchronous listener runs in
   the transaction of the publisher.

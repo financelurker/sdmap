@@ -9,6 +9,7 @@ defmodule SdmapSpring.TransactionsTest do
 
   import SdmapSpring.TestHelper
 
+  alias SdmapReach.Returns
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapSpring.{Analyzer, Java, Transactions}
 
@@ -193,6 +194,7 @@ defmodule SdmapSpring.TransactionsTest do
     aspects = Enum.map(settings, &aspect(artifact, &1))
     events = Enum.flat_map(events, &heard(methods, &1))
     settings = Transactions.settings(java, aspects)
+    java = %{java | by_id: Returns.after_events(java.by_id, links ++ events)}
 
     transactions =
       Transactions.new(java, links ++ events, settings, Transactions.in_code(functions))
@@ -224,7 +226,7 @@ defmodule SdmapSpring.TransactionsTest do
 
   defp heard(methods, {from, to, phase}) do
     at = Enum.find_index(methods[from], &(&1 == @publish))
-    phase = if phase, do: %{"phase" => phase}, else: %{}
+    phase = if phase, do: %{"phase" => phase}, else: %{"synchronous" => true}
 
     [
       link("publishes", "C##{from}()V", from, %{"nodes" => [at]}),
@@ -244,7 +246,14 @@ defmodule SdmapSpring.TransactionsTest do
     nodes = for {step, i} <- Enum.with_index(steps), do: step |> call() |> given(i)
     thrown = for {{:throw, _}, i} <- Enum.with_index(steps), do: %{"value" => %{"node" => i}}
     nodes = nodes ++ [%{"kind" => "return"}]
-    %{"nodes" => nodes, "edges" => edges, "thrown" => thrown, "truncated" => false}
+
+    %{
+      "nodes" => nodes,
+      "edges" => edges,
+      "thrown" => thrown,
+      "regions" => [],
+      "truncated" => false
+    }
   end
 
   # A template gets the lambda before it.
@@ -357,6 +366,31 @@ defmodule SdmapSpring.TransactionsTest do
     assert stored(methods, [a: %{}], [{:a, :b, nil}]) == %{"a" => "possible"}
     assert stored(methods, [a: %{}], [{:a, :b, "after_commit"}]) == %{}
     assert stored(methods, [a: %{}, b: :async], [{:a, :b, nil}]) == %{}
+  end
+
+  test "a listener that always throws undoes what the publisher and its callers wrote" do
+    methods = [
+      go: [:save, :send],
+      send: [:save, @publish],
+      on: [{:throw, "java.lang.IllegalStateException"}]
+    ]
+
+    event = &[{:send, :on, &1}]
+    lost = %{"go" => "possible", "send" => "possible", {"go", "send"} => "possible"}
+
+    assert stored(methods, [go: %{}], event.(nil)) == lost
+    assert stored(methods, [go: %{}, send: %{}], event.(nil)) == lost
+
+    assert stored(methods, [send: %{}], event.(nil)) |> Map.delete({"go", "send"}) |> Map.keys() ==
+             ["send"]
+
+    assert stored(methods, [go: %{}], event.("after_commit")) == %{}
+
+    assert stored(
+             [on: [:save]] |> Keyword.merge(Keyword.delete(methods, :on)),
+             [go: %{}],
+             event.(nil)
+           ) == %{}
   end
 
   test "the work grows with the publishers and the listeners of an event" do

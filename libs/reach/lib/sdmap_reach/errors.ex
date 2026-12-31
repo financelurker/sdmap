@@ -10,7 +10,8 @@ defmodule SdmapReach.Errors do
   An error whose class the map has, with a constructor, occurs only where the
   code creates one, or one of a class below it, and nothing on the way to the
   method catches it (`SdmapReach.Escapes`). It counts for each method that leads
-  there: by its calls, or by the code that intercepts it or what it calls. Two
+  there: by its calls, by the code that intercepts it or what it calls, or by an event
+  that code listens to before the method goes on. Two
   ways to get an error are not in the calls: one that a static initializer
   creates may be thrown anywhere, and a method that hands on the class of an error,
   as in `orElseThrow(Missing.class)`, counts as one that creates it.
@@ -40,6 +41,7 @@ defmodule SdmapReach.Errors do
 
   alias SdmapReach.{
     CallTargets,
+    Concurrent,
     Dispatch,
     Effects,
     Escapes,
@@ -225,8 +227,17 @@ defmodule SdmapReach.Errors do
           Aspect.provided?(by_id[to]),
           do: {to, code, nil}
 
-    calls ++ beside ++ for({id, _link, {code, _runs}} <- follow.callbacks, do: {id, code, nil})
+    calls ++
+      beside ++
+      for({id, link, {code, _runs}} <- follow.callbacks, do: {id, code, thrown_at(link)})
   end
+
+  defp before_commit?(%{attributes: a}),
+    do: a["phase"] == "before_commit" and a["synchronous"] != false
+
+  # An error of a listener comes to where the code sends the event.
+  defp thrown_at(%{type: "publishes"} = link), do: link
+  defp thrown_at(_link), do: nil
 
   # The methods that leave the code of the map: for the standard library, any
   # other, or an error that they create; what the map has no code of may do anything.
@@ -314,7 +325,8 @@ defmodule SdmapReach.Errors do
 
   defp short(class), do: class |> String.split([".", "$"]) |> List.last()
 
-  # The code that intercepts methods and what they use, as if they called it.
+  # The code that intercepts methods and what they use, and that listens to their events in
+  # the same transaction, as if they called it.
   defp alongside(links, by_id) do
     places = Interceptions.places(by_id, links)
 
@@ -328,8 +340,29 @@ defmodule SdmapReach.Errors do
         for({id, round} <- places.within, {_key, codes} <- round, code <- codes, do: {id, code}) ++
         entered
 
-    for {id, code} <- Enum.uniq(pairs),
-        do: {id, %Link{type: "intercepts", from: code, to: id}, {code, :possible}}
+    beside =
+      for {id, code} <- Enum.uniq(pairs),
+          do: {id, %Link{type: "intercepts", from: code, to: id}, {code, :possible}}
+
+    beside ++ heard(links)
+  end
+
+  # Senders lead to the contract of an event, and that to its listeners.
+  defp heard(links) do
+    heard =
+      for %{type: "listens"} = l <- links,
+          before_commit?(l) or Concurrent.at_once?(l),
+          do: l
+
+    # Before the commit, the code that sent the event has left its handlers.
+    contracts = MapSet.new(heard, & &1.to)
+    later = for %{attributes: %{"phase" => _}} = l <- heard, into: MapSet.new(), do: l.to
+
+    for(l <- heard, do: {l.to, l, {l.from, :possible}}) ++
+      for %{type: "publishes"} = l <- links, l.to in contracts do
+        attributes = if l.to in later, do: %{}, else: Map.take(l.attributes, ["nodes"])
+        {l.from, %{l | attributes: attributes}, {l.to, :possible}}
+      end
   end
 
   # Of these methods, those that code intercepts that may catch the error.
