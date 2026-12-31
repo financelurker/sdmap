@@ -44,6 +44,8 @@ Where that is not possible, the results say less instead of something wrong:
 `SdmapLifecycle.Report.sections/2` turns `usage` and `runs_after` into the
 sections that `sdmap query impact`, the web map and the Mermaid output show:
 `accesses` and `values of <field>` for a dataset, `runs after` for an entry.
+More than 5 lines of a dataset that differ only in the entry are one line
+with these entries below it. The map keeps each entry for itself.
 
 ## Growth
 

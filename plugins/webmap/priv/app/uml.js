@@ -3296,14 +3296,15 @@
   }
 
   // What the entries do to a dataset, or what an entry runs after (see
-  // SdmapLifecycle.Report): each line is [text, entry, notes, lines below].
+  // SdmapLifecycle.Report): each line is [text, entry, notes, lines below,
+  // whether these are the many entries that it holds for].
   function lifecycleLists(f) {
     return f.lifecycle.map(function (s) {
       return lists.list({
         title: s[0], head: "lifecycle", items: s[1],
         groups: [function (it) { return it[0]; }], text: lifecycleText, html: lifecycleLine,
         names: function (it) { return it[1] ? namesOf(it[1]) : [""]; },
-        below: function (it) { return it[3]; }
+        below: function (it) { return it[3]; }, fold: function (it) { return it[4]; }, each: true
       }) + (s[2] ? '<p class="hint">' + escapeHtml(s[2]) + "</p>" : "");
     }).join("");
   }
@@ -3312,7 +3313,8 @@
 
   function lifecycleLine(it, name) {
     return escapeHtml(it[0]) + (it[0] && it[1] ? ": " : "") + (it[1] ? refLink(it[1], name) : "") +
-      (it[2].length ? ' <span class="type">(' + escapeHtml(it[2].join("; ")) + ")</span>" : "");
+      (it[2].length ? ' <span class="type">(' + escapeHtml(it[2].join("; ")) + ")</span>" : "") +
+      (it[4] ? ' <span class="type">' + it[3].length + "</span>" : "");
   }
 
   // Producers or consumers: each entry, how it is linked (a read also how
@@ -6981,7 +6983,7 @@
       });
       if (e.gaps) html += lists.list({
         // Many places in one line are [line, places] (see SdmapUml.Gaps).
-        title: "Notes of the analysis", items: e.gaps, text: String, fold: true,
+        title: "Notes of the analysis", items: e.gaps, text: String, fold: Array.isArray,
         html: function (g) { return escapeHtml(Array.isArray(g) ? g[0] : g); },
         below: function (g) { return Array.isArray(g) ? g[1] : []; }
       });

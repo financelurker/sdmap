@@ -423,7 +423,8 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   record (`create or update: «http» POST /orders/{id}`), and `values of
   status` from which value to which it takes a field that holds one of a
   list of values (`NEW → PAID: «http» POST /orders/{id}/pay`), or which it
-  needs. For an entry, `runs after` lists the data that it needs before it
+  needs. Where more than 5 entries do the same, one line tells it, with the first 3
+  below it and how many more there are; `--details` lists all. For an entry, `runs after` lists the data that it needs before it
   can get to its end, with the entries that store it and what those need in
   turn, up to 20 needs and 5 entries for each. A line says `(possible: …)`
   with the reason where it may not happen although the entry gets to its

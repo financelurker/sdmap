@@ -100,18 +100,40 @@ test("the items below a folded item show once it is unfolded or the filter finds
     const body = document.getElementById("uml-panel-body");
     const lists = SDMAP_LIST.create(document.getElementById("uml-panel"), document.getElementById("uml-filter"), body);
     lists.show("notes", () => lists.list({
-      title: "Notes", items: ["no SQL", ["2 libraries", ["calls a", "calls b"]]], text: String, fold: true,
+      title: "Notes", items: ["no SQL", ["2 libraries", ["calls x", "calls y"]]], text: String, fold: Array.isArray,
       html: (it) => "<b>" + (Array.isArray(it) ? it[0] : it) + "</b>", below: (it) => Array.isArray(it) ? it[1] : []
     }));
   });
   expect(await texts(page, "li b")).toEqual(["no SQL", "2 libraries"]);
   await page.click("summary");
   // The browser tells the page of it a moment later.
-  await expect(page.locator("li b")).toHaveText(["no SQL", "2 libraries", "calls a", "calls b"]);
+  await expect(page.locator("li b")).toHaveText(["no SQL", "2 libraries", "calls x", "calls y"]);
   await page.click("summary");
-  await page.fill("#uml-filter", "calls b");
-  expect(await texts(page, "li b")).toEqual(["2 libraries", "calls a", "calls b"]);
+  await page.fill("#uml-filter", "calls y");
+  expect(await texts(page, "li b")).toEqual(["2 libraries", "calls y"]);
   await expect(page.locator("#uml-panel-body details")).toHaveCount(0);
+  // Where no item below has all the words, each of them stays.
+  await page.fill("#uml-filter", "x,calls y");
+  expect(await texts(page, "li b")).toEqual(["2 libraries", "calls x", "calls y"]);
+});
+
+test("items that are folded below one count each for itself", async ({ page }) => {
+  await panel(page, 1, 1);
+  await page.evaluate(() => {
+    const body = document.getElementById("uml-panel-body");
+    const lists = SDMAP_LIST.create(document.getElementById("uml-panel"), document.getElementById("uml-filter"), body);
+    const items = [["reads", Array.from({ length: 60 }, (_, i) => ["GET /" + i, []])], ["reads one", []], ["writes", []]];
+    const text = (it) => it[0] + " " + it[1].map(text).join(" ");
+    lists.show("accesses", () => lists.list({
+      title: "accesses", items, text, html: (it) => "<b>" + it[0] + "</b>", groups: [(it) => it[0].slice(0, 5)],
+      below: (it) => it[1], fold: (it) => it[1].length > 0, each: true
+    }));
+  });
+  expect(await texts(page, "h3")).toEqual(["accesses (62)"]);
+  expect(await texts(page, "summary")).toEqual(["reads 61", "write 1"]);
+  await page.fill("#uml-filter", "reads /7");
+  expect(await texts(page, "h3")).toEqual(["accesses (1 of 62)"]);
+  expect(await texts(page, "li b")).toEqual(["reads", "GET /7"]);
 });
 
 // Shows entries [name, class] in a list with names, and returns how often it

@@ -144,6 +144,43 @@ defmodule SdmapLifecycle.ReportTest do
            ]
   end
 
+  test "many entries of which the same holds are one line" do
+    many = for n <- 1..7, do: "E#{n}"
+    in_loop = &because("loop", %{"entry" => id(&1), "sets" => [status("PAID")]})
+
+    changes =
+      for(n <- many, do: change(n, status("NEW"), status("PAID"))) ++
+        for(n <- Enum.take(many, 5), do: change(n, status("NEW"), status("LOST"))) ++
+        [change("E8", status("NEW"), status("PAID"), %{"runs" => "possible"})]
+
+    fields = [%{"field" => "status", "changes" => changes, "open" => Enum.map(many, in_loop)}]
+    reads = for n <- many, do: access(n, ["read"])
+    stays = %{"stays" => %{"function" => @run.id, "line" => 9}}
+    creates = [access("E1", ["create"], stays) | Enum.map(many, &access(&1, ["create"]))]
+    orders = dataset(reads ++ creates, fields)
+    by_id = Map.new([orders, @service, @run | Enum.map(["E8" | many], &entry/1)], &{&1.id, &1})
+    [%{items: accesses}, %{items: items}] = Report.sections(orders, Report.access(by_id, []))
+
+    few = for n <- 1..5, do: "- NEW → LOST: E#{n}"
+    alone = "- NEW → PAID: E8 (possible)"
+    all = for n <- many, do: "  - " <> n
+
+    # That a write stays is a line of its own.
+    assert Report.lines(accesses, & &1, & &1.name) ==
+             ["- create" | all] ++
+               ["- create: E1 (stays even if an error follows, App.java:9)", "- read" | all]
+
+    place = "(in a loop, App.java:7)"
+
+    assert Report.lines(items, & &1, & &1.name) ==
+             few ++ ["- NEW → PAID" | all] ++ [alone, "- sets PAID " <> place | all]
+
+    first = Enum.take(all, 3) ++ ["  - … and 4 more, list them with --all"]
+
+    assert items |> Report.brief("--all") |> Report.lines(& &1, & &1.name) ==
+             few ++ ["- NEW → PAID" | first] ++ [alone, "- sets PAID " <> place | first]
+  end
+
   # A save is there in both, but it does not store the value.
   test "a value that no save stores is told as such, whatever else is saved" do
     pay = [{:find, :a}, {:set, :a, "PAID"}, {:save, :a}]

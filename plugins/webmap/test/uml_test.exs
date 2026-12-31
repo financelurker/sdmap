@@ -231,11 +231,11 @@ defmodule SdmapWebmap.UmlTest do
     assert %{"orders" => {_, of_orders}, "POST /pay" => {n, of_pay}} = shown
 
     assert of_orders == [
-             ["accesses", [["update", [n, "POST /pay"], [], []]], nil],
-             ["values of status", [["NEW → PAID", [n, "POST /pay"], [], []]], nil]
+             ["accesses", [["update", [n, "POST /pay"], [], [], false]], nil],
+             ["values of status", [["NEW → PAID", [n, "POST /pay"], [], [], false]], nil]
            ]
 
-    assert [["runs after", [[need, nil, [], []]], "the data" <> _]] = of_pay
+    assert [["runs after", [[need, nil, [], [], false]], "the data" <> _]] = of_pay
     assert need == "orders.status = NEW: no entry in the map sets it"
   end
 

@@ -52,7 +52,8 @@ defmodule SdmapCli.Query.Impact do
   @doc """
   The text of an answer of `impact`, as Markdown: the sections
   `element`, `triggered by`, `effects`, for data `shown to users`, and
-  those of `SdmapLifecycle.Report`, each only if it has items, cut to
+  those of `SdmapLifecycle.Report` (many equal lines are one, which names all
+  its entries with `details`), each only if it has items, cut to
   `limit` items each. An effect that
   lies behind a request, a message or written data stands, indented,
   under the effect that leads there; where the code right behind another
@@ -142,7 +143,9 @@ defmodule SdmapCli.Query.Impact do
 
   defp lifecycle_lines(section, limit, st) do
     entry = &"«#{stereotype(&1)}» #{display(&1)}"
-    lines = section.items |> Enum.take(limit) |> Report.lines(&Query.text/1, entry)
+    items = Enum.take(section.items, limit)
+    items = if st.details, do: items, else: Report.brief(items, "--details")
+    lines = Report.lines(items, &Query.text/1, entry)
     note = if section.note, do: [paint(st, :dim, "# " <> section.note)], else: []
     lines ++ more_line(length(section.items), limit, "- ") ++ note
   end
@@ -1040,7 +1043,8 @@ defmodule SdmapCli.Query.Impact do
             result.downstream,
             entries,
             repeated,
-            Map.get(result, :gaps, []) | Enum.map(lifecycle, & &1.items)
+            Map.get(result, :gaps, [])
+            | for(s <- lifecycle, items <- [s.items | Enum.map(s.items, & &1.items)], do: items)
           ]
           |> Enum.any?(&(length(&1) > limit))
     })
@@ -1072,16 +1076,16 @@ defmodule SdmapCli.Query.Impact do
   defp then_json({:error, _reason}, _limit), do: "not_built"
 
   defp section_json(section, limit) do
-    items = section.items |> Enum.take(limit) |> Enum.map(&report_json/1)
+    items = section.items |> Enum.take(limit) |> Enum.map(&report_json(&1, limit))
     %{"title" => section.title, "items" => items, "note" => section.note}
   end
 
-  defp report_json(item) do
+  defp report_json(item, limit) do
     %{
       "text" => item.text,
       "entry" => item.entry && Query.summary(item.entry),
       "notes" => item.notes,
-      "items" => Enum.map(item.items, &report_json/1)
+      "items" => item.items |> Enum.take(limit) |> Enum.map(&report_json(&1, limit))
     }
   end
 

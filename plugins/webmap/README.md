@@ -388,7 +388,8 @@ its tables with their columns, types and primary keys.
   For a table, the panel also says which entry creates, updates, deletes
   or reads its records, and from which value to which it takes a field
   such as a status, `possible` where it may not although the entry gets to
-  its end; for an entry, what it runs after: the data it needs
+  its end. Where more than 5 entries do the same, one line tells it and
+  unfolds to all of them, and the filter finds each; for an entry, what it runs after: the data it needs
   first and the entries that store it (see
   [`libs/lifecycle`](../../libs/lifecycle/README.md)). A class lists the
   messages and methods whose

@@ -459,13 +459,13 @@ defmodule SdmapWebmap.Uml do
   end
 
   # What the entries do to a dataset, or what an entry runs after, each line
-  # as `[text, entry, notes, lines below]`.
+  # as `[text, entry, notes, lines below, whether these are a group]`.
   defp section_json(section, ctx),
     do: [section.title, Enum.map(section.items, &item_json(&1, ctx)), section.note]
 
   defp item_json(item, ctx) do
     entry = item.entry && [ctx.numbers[item.entry.id], label_of(item.entry)]
-    [item.text, entry, item.notes, Enum.map(item.items, &item_json(&1, ctx))]
+    [item.text, entry, item.notes, Enum.map(item.items, &item_json(&1, ctx)), item.group]
   end
 
   defp lifecycle(numbers, by_id, links) do

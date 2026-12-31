@@ -15,6 +15,9 @@ defmodule SdmapLifecycle.Report do
   The way back of `runs after` goes through each entry once and names at most
   #{20} needs and #{5} entries for each, so its size does not depend on the
   map. What is left out is counted.
+
+  More than #{5} lines on a dataset that differ only in the entry are one line
+  with the entries below it (`group`). `brief/2` leaves out most of these.
   """
 
   alias SdmapSdk.{Element, Link}
@@ -25,16 +28,20 @@ defmodule SdmapLifecycle.Report do
   @more_accesses "incomplete: more triggers may access it"
   @more_values "incomplete: more triggers may ask for it or set it"
   @max_entries 5
+  @max_equal 5
+  @shown_equal 3
 
   @typedoc """
   A line of a section: its `text` (`""` for none), the `entry` it is about or `nil`,
-  `notes` on it, and the `items` below it.
+  `notes` on it, and the `items` below it. In a `group`, these are the entries that
+  the line holds for.
   """
   @type item :: %{
           text: String.t(),
           entry: Element.t() | nil,
           notes: [String.t()],
-          items: [item()]
+          items: [item()],
+          group: boolean()
         }
 
   @typedoc "A section: its title, its lines and what holds for all of them."
@@ -92,6 +99,23 @@ defmodule SdmapLifecycle.Report do
   end
 
   @doc """
+  Items with only the first #{@shown_equal} entries of each group; `command` says how to
+  list the others.
+  """
+  @spec brief([item()], String.t()) :: [item()]
+  def brief(items, command) do
+    for item <- items do
+      if item.group do
+        {shown, left} = Enum.split(item.items, @shown_equal)
+        more = item("… and #{length(left)} more, list them with #{command}")
+        %{item | items: shown ++ [more]}
+      else
+        item
+      end
+    end
+  end
+
+  @doc """
   Items as the lines of a list. `text` escapes text of the map, `entry` names
   an entry.
   """
@@ -112,7 +136,7 @@ defmodule SdmapLifecycle.Report do
   defp section(title, items, note), do: %{title: title, items: items, note: note}
 
   defp item(text, entry \\ nil, notes \\ [], items \\ []),
-    do: %{text: text, entry: entry, notes: notes, items: items}
+    do: %{text: text, entry: entry, notes: notes, items: items, group: false}
 
   # ---- A dataset ----
 
@@ -167,6 +191,29 @@ defmodule SdmapLifecycle.Report do
     )
   end
 
+  # Many entries of which the same holds: one line, where the first of them stood.
+  defp grouped(items) do
+    equal = Enum.group_by(items, &alike/1, & &1.entry)
+    many = for {%{items: []} = line, entries} <- equal, length(entries) > @max_equal, do: line
+    many = MapSet.new(many)
+
+    {lines, _told} =
+      Enum.flat_map_reduce(items, MapSet.new(), fn item, told ->
+        line = alike(item)
+
+        cond do
+          line not in many -> {[item], told}
+          line in told -> {[], told}
+          true -> {[of_all(line, equal[line])], MapSet.put(told, line)}
+        end
+      end)
+
+    lines
+  end
+
+  defp alike(item), do: %{item | entry: nil}
+  defp of_all(line, entries), do: %{line | items: Enum.map(entries, &item("", &1)), group: true}
+
   defp changed(%{"from" => from, "to" => to} = change, access) do
     {rank, after_} =
       case {from, to} do
@@ -198,6 +245,7 @@ defmodule SdmapLifecycle.Report do
     ranked
     |> Enum.sort_by(fn {rank, i} -> {rank, i.text, i.entry.name, i.entry.id, i.notes} end)
     |> Enum.map(&elem(&1, 1))
+    |> grouped()
   end
 
   defp named(%{"entry" => entry}, access), do: access.element.(entry)
