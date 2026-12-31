@@ -90,6 +90,17 @@ class Later {
     future.completeExceptionally(new IllegalStateException());
   }
 
+  void failedCode() {
+    CompletableFuture.runAsync(() -> { throw new IllegalStateException(); })
+        .thenRun(() -> work())
+        .exceptionally(e -> null);
+    CompletableFuture.runAsync(this::broken).exceptionally(e -> null);
+  }
+
+  private void broken() {
+    throw new IllegalStateException();
+  }
+
   void completed() {
     CompletableFuture<String> future = new CompletableFuture<>();
     future.thenRun(() -> work());

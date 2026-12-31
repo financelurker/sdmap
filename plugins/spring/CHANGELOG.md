@@ -159,6 +159,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A listener of a phase that surely comes is no longer only possible: `after_rollback` where the
+  publisher always throws. One of a phase that never comes no longer counts as a listener of the
+  event, and the warning `unheard_event` names it.
+- What a listener writes in a transaction that one of the publishers loses may not be stored
+  (`persists` on `listens`), nor what a publisher writes if a listener before the commit always
+  throws.
 - What a transactional method writes may not be stored if it publishes an event with a
   synchronous listener that always throws.
 - A transaction belongs to its thread: what runs in one of its own (`@Async`, `new Thread`,

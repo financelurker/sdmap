@@ -12,20 +12,30 @@ defmodule SdmapJavaArchive.Held do
 
   `Optional`, collections, streams and the publishers of Reactor all hold elements,
   and most of their methods hand on what they hold. So one table says what the
-  methods of all of them do with it. What the functions that they get return, and
+  methods of all of them do with it. A `CompletableFuture` whose code always throws
+  has failed, as have those that wait for its result. What the functions that they get return, and
   what methods of the source return, is asked for (`returned`).
 
   Each node is read once, after those whose values it uses.
   """
 
-  alias SdmapJavaArchive.Descriptor
+  alias SdmapJavaArchive.{Descriptor, Later}
 
   @typedoc """
   What a value holds: `:none`, `:one`, `:several` (two or more), `:some` (at least
   one), or `:value`: it is not `null`, and what it holds, if anything, is not known.
-  `nil`: not known at all. `{:parameter, n}` is what the method got.
+  `nil`: not known at all. `{:parameter, n}` is what the method got. `:failed`: a future
+  that surely fails, or what code gives that always throws.
   """
-  @type held :: :none | :one | :several | :some | :value | {:parameter, non_neg_integer()} | nil
+  @type held ::
+          :none
+          | :one
+          | :several
+          | :some
+          | :value
+          | :failed
+          | {:parameter, non_neg_integer()}
+          | nil
 
   @typedoc "What the method that a node calls, or the code of a lambda, returns."
   @type returned :: (map() -> held())
@@ -48,6 +58,9 @@ defmodule SdmapJavaArchive.Held do
   @gives ~w(collectList count defaultIfEmpty hasElement hasElements thenReturn)
   # What gives what its function returns, for each element that it gets.
   @each ~w(concatMap flatMap flatMapMany flatMapSequential)
+  # What gives a future that fails if the one that it is called on does.
+  @keeps ~w(copy minimalCompletionStage orTimeout toCompletableFuture whenComplete
+            whenCompleteAsync)
   # What gives what its function returns.
   @made ~w(defer fromCallable fromSupplier)
 
@@ -64,8 +77,12 @@ defmodule SdmapJavaArchive.Held do
 
   @doc "What a method with the nodes, which hold what `known` says, returns."
   @spec returned([map()], %{non_neg_integer() => held()}) :: held()
-  def returned(nodes, known),
-    do: for(%{"kind" => "return"} = n <- nodes, do: of(n["value"], known)) |> either()
+  def returned(nodes, known) do
+    case for(%{"kind" => "return"} = n <- nodes, do: of(n["value"], known)) do
+      [] -> if Enum.any?(nodes, &(&1["kind"] == "throw")), do: :failed
+      several -> either(several)
+    end
+  end
 
   @doc "What a value holds."
   @spec of(term(), %{non_neg_integer() => held()}) :: held()
@@ -80,8 +97,6 @@ defmodule SdmapJavaArchive.Held do
   @doc "Whether there surely is an element."
   @spec filled?(held()) :: boolean()
   def filled?(held), do: held in @filled
-
-  defp either([]), do: nil
 
   defp either(several) do
     case Enum.uniq(several) do
@@ -119,12 +134,33 @@ defmodule SdmapJavaArchive.Held do
   defp given(%{"method" => key} = node, _i, known, ctx) when is_binary(key) do
     cond do
       key =~ @holder -> holder(name(key), node, known, ctx)
+      Later.future?(key) -> future(name(key), node, known, ctx)
       key =~ @value -> :value
       true -> with({:parameter, _} <- ctx.returned.(node), do: nil)
     end
   end
 
   defp given(_node, _i, _known, _ctx), do: nil
+
+  # The future of a call: whether it has surely failed.
+  defp future(name, node, known, ctx) do
+    failed? =
+      cond do
+        name == "failedFuture" ->
+          true
+
+        name in ~w(runAsync supplyAsync) ->
+          code(node, ctx) == :failed
+
+        name in @keeps or Later.only_on(node["method"], 0) == :result ->
+          of(node["on"], known) == :failed
+
+        true ->
+          false
+      end
+
+    if failed?, do: :failed
+  end
 
   @doc "The name of a method, by its key."
   @spec name(String.t()) :: String.t()
@@ -278,9 +314,12 @@ defmodule SdmapJavaArchive.Held do
 
   defp first(node, known), do: node["from"] |> List.wrap() |> List.first() |> of(known)
 
-  # What the function that a node gets returns. Its parameters are elements, and
-  # these are not `null`, but for what it captured.
-  defp function(%{"from" => [%{"node" => i} | _]}, _known, ctx) do
+  # What the function that a node gets returns, if it returns.
+  defp function(node, _known, ctx), do: with(:failed <- code(node, ctx), do: nil)
+
+  # The same, or that it fails. Its parameters are elements, and these are not `null`,
+  # but for what it captured.
+  defp code(%{"from" => [%{"node" => i} | _]}, ctx) do
     lambda = elem(ctx.nodes, i)
 
     case lambda["lambda"] == true and ctx.returned.(lambda) do
@@ -290,7 +329,7 @@ defmodule SdmapJavaArchive.Held do
     end
   end
 
-  defp function(_node, _known, _ctx), do: nil
+  defp code(_node, _ctx), do: nil
 
   defp captured(lambda),
     do: lambda["from"] |> List.wrap() |> Enum.count(&(&1 != %{"this" => true}))

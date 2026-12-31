@@ -118,6 +118,13 @@ defmodule SdmapJavaArchive.EndingsTest do
     assert calls(m["failsCaught"]) == ["failLater", "a", "b"]
   end
 
+  test "leads a call that waits for a task which always throws to its handler", %{methods: m} do
+    assert %{"get" => ["throw"], "throw" => ["b"]} = ways(m["failedTask"])
+    refute Enum.any?(ways(m["failedTask"]), fn {_from, to} -> "a" in to end)
+    assert Enum.all?(["a", "b"], &(&1 in calls(m["workingTask"])))
+    assert "a" in calls(m["completedByHand"])
+  end
+
   test "goes on after a call where an overriding method returns", %{methods: m} do
     assert %{"go" => ["a"]} = ways(m["dispatched"])
     assert calls(m["stopped"]) == ["stop", "a"]

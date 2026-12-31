@@ -159,6 +159,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Behind a `listens` link with `persists`, what the listener writes may not be stored.
 - `Returns`: after an event with a synchronous listener that always throws, the sender does not go
   on, and neither does its caller. A sender that catches the error goes on in its handler.
   `Returns.after_events/2` tells the same before all links are known.

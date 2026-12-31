@@ -401,6 +401,22 @@ defmodule SdmapCore.QueryImpactTest do
     assert "writes orders via save(String)" in flat(r.downstream)
   end
 
+  test "downstream: a write of a listener that a publisher may undo is possible" do
+    {elements, links} = map()
+    placed = Enum.find(elements, &(&1.name == "orders.placed"))
+
+    links =
+      for l <- links,
+          do:
+            if(l.type == "listens" and l.to == placed.id,
+              do: put_in(l.attributes["persists"], "possible"),
+              else: l
+            )
+
+    {:ok, r} = Query.impact(elements, links, service_key(), [])
+    assert "writes shipments via on(String) after orders.placed (possible)" in flat(r.downstream)
+  end
+
   test "upstream: the entries that reach the element, with the methods that receive them" do
     {elements, links} = map()
     {:ok, r} = Query.impact(elements, links, service_key(), [])

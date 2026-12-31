@@ -65,7 +65,7 @@ defmodule SdmapSpring.Transactions do
   # A method that runs in a thread of its own, where no transaction goes on.
   @own_thread %{"thread" => "own"}
 
-  @enforce_keys [:settings, :calls, :states, :callers, :writing, :undone, :begun, :own]
+  @enforce_keys [:settings, :calls, :states, :callers, :writing, :undone, :begun, :own, :failed]
   defstruct @enforce_keys
 
   @typedoc """
@@ -75,6 +75,7 @@ defmodule SdmapSpring.Transactions do
   `writing` the methods and the calls that lead to a transaction that writes.
   `undone` are the methods that may mark the transaction they run in to be rolled back.
   `begun` are those that begin one in their code.
+  `failed` are those whose own exceptions all roll the transaction round them back.
   Of the methods with a transaction of their own, `own` has where it is open, and by
   called method the states that this runs in, `:outer` for that of the caller, and whether
   an exception may undo what it writes.
@@ -87,6 +88,7 @@ defmodule SdmapSpring.Transactions do
           writing: MapSet.t(String.t() | call()),
           undone: %{String.t() => true},
           begun: MapSet.t(String.t()),
+          failed: MapSet.t(String.t()),
           own: %{
             String.t() => {Undoing.places(), %{String.t() => {[state() | :outer], boolean()}}}
           }
@@ -160,7 +162,8 @@ defmodule SdmapSpring.Transactions do
     run = for {_, called} <- calls, {_, call} <- called, uniq: true, do: call
     called = for {run, _how} <- run, id <- run, into: MapSet.new(), do: id
 
-    failing = failing(methods, settings, calls, java)
+    around = around(methods, settings, calls, links)
+    failing = failing(around, java)
     undone = undone(in_code, :marks, calls, settings, failing)
     rolled = undone(in_code, :undoes, calls, settings)
     own = own(methods, {calls, publishing}, in_code, {undone, rolled})
@@ -183,6 +186,7 @@ defmodule SdmapSpring.Transactions do
       writing: writing,
       undone: undone,
       begun: for({id, _} <- in_code, begins?(in_code, id), into: MapSet.new(), do: id),
+      failed: failed(around, java),
       own: own
     }
   end
@@ -322,6 +326,28 @@ defmodule SdmapSpring.Transactions do
     end
   end
 
+  @doc """
+  Whether the transaction round a method is surely rolled back once the method was at the
+  node `i`: it cannot return any more, and what it throws is known to roll back.
+  """
+  @spec fails?(t(), Element.t(), non_neg_integer()) :: boolean()
+  def fails?(transactions, method, i) do
+    method.id in transactions.failed and
+      not Undoing.returns?(method.attributes["control_flow"], i)
+  end
+
+  @doc """
+  Whether a method that runs in no transaction does so whoever calls it: in a thread of its
+  own, or because it leaves that of its caller.
+  """
+  @spec outside?(t(), Element.t()) :: boolean()
+  def outside?(transactions, method) do
+    case transactions.settings[method.id] do
+      nil -> false
+      all -> Enum.all?(all, &(&1["propagation"] in ~w(not_supported never)))
+    end
+  end
+
   @doc "Whether a method never runs in the transaction of its caller."
   @spec own?(t(), Element.t()) :: boolean()
   def own?(transactions, method) do
@@ -332,7 +358,7 @@ defmodule SdmapSpring.Transactions do
   defp apart?(setting), do: setting["propagation"] in @apart
 
   @doc """
-  The `writes` links and, of the `links` of the map, the calls of methods that
+  The `writes` links and, of the `links` of the map, the calls, and listeners, of methods that
   write to relational tables (`SdmapReach.losable?/2`, among `elements`), where
   they get `persists: possible`: the first if the method only runs in
   transactions that only read or may be rolled back, the others if a method that
@@ -367,8 +393,10 @@ defmodule SdmapSpring.Transactions do
           into: MapSet.new(),
           do: one
 
+    # A channel calls its listeners.
     marked =
-      for %{type: "calls", from: from, to: to} = link <- links,
+      for %{type: type} = link when type in ["calls", "listens"] <- links,
+          {from, to} = if(type == "calls", do: {link.from, link.to}, else: {link.to, link.from}),
           call = transactions.calls |> Map.get(from, %{}) |> Map.get(to),
           states = Map.get(transactions.states, from, []),
           persists = called(transactions.own, {from, to}, {call, states}, reading),
@@ -439,15 +467,47 @@ defmodule SdmapSpring.Transactions do
 
   # The methods round which Spring begins a transaction, or joins one, and that always end with
   # an exception which rolls it back.
-  defp failing(methods, settings, calls, java) do
-    settings = for id <- in_templates(calls), into: settings, do: {id, [%{}]}
-
-    for {id, all} <- settings,
-        %{"truncated" => false} = flow <- [methods[id] && methods[id].attributes["control_flow"]],
+  defp failing(around, java) do
+    for {id, all, flow} <- around,
         not Undoing.returns?(flow, 0),
         thrown = thrown(flow, java),
         Enum.any?(all, &rolls_back?(&1, thrown)),
         do: id
+  end
+
+  # The methods round which Spring begins a transaction, or joins one, and that throw only
+  # exceptions which are known to roll it back. One that is nested only undoes its own part.
+  defp failed(around, java) do
+    for {id, all, flow} <- around,
+        [_ | _] = thrown <- [thrown(flow, java)],
+        length(thrown) >= Enum.count(flow["nodes"], &(&1["kind"] == "throw")),
+        Enum.all?(all, &surely_rolls_back?(&1, thrown)),
+        into: MapSet.new(),
+        do: id
+  end
+
+  defp surely_rolls_back?(setting, thrown) do
+    setting["propagation"] != "nested" and
+      Enum.all?(thrown, &(known?(setting, &1) and rolls_back?(setting, [&1])))
+  end
+
+  # Whether the map tells of the classes of an exception if it rolls back.
+  defp known?(setting, classes) do
+    Enum.any?(classes, &(&1 in @unchecked)) or
+      Enum.any?(setting["rollback_for"] || [], &named?(&1, classes))
+  end
+
+  # The methods with a transaction round them, with its settings and what they do. An
+  # exception of a listener that is called before the commit prevents it.
+  defp around(methods, settings, calls, links) do
+    before =
+      for %{type: "listens", attributes: %{"phase" => "before_commit"}} = l <- links, do: l.from
+
+    others = Map.new(in_templates(calls) ++ before, &{&1, [%{}]})
+
+    for {id, all} <- Map.merge(others, settings),
+        %{"truncated" => false} = flow <- [methods[id] && methods[id].attributes["control_flow"]],
+        do: {id, all, flow}
   end
 
   # The classes of what a flow throws, each with those above it, or `[]` if not known.

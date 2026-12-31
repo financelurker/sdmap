@@ -199,7 +199,7 @@ defmodule SdmapSpring.Analyzer do
     Zip
   }
 
-  alias SdmapJavaFlow.{Injection, Texts}
+  alias SdmapJavaFlow.{Injection, Texts, Undoing}
   alias SdmapReach.Returns
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options, Parallel}
   alias SdmapSpec.{Contract, PatternPairs}
@@ -461,7 +461,11 @@ defmodule SdmapSpring.Analyzer do
     {stored_links, unsettled, transactions} =
       stored(results, input, calls, elements, base, groups)
 
-    links = EventPhases.settled(found, input, base, transactions)
+    diagnostics = Enum.flat_map(results, & &1.diagnostics)
+    all_known? = not Enum.any?(diagnostics, &(&1.code == :unresolved_event_type))
+    {links, unheard} = EventPhases.settled(found, input, base, transactions, all_known?)
+    {unstored, stored_links} = Enum.split_with(stored_links, &(&1.type == "listens"))
+    links = unstored(links, unstored)
 
     {:ok,
      %Contribution{
@@ -472,11 +476,20 @@ defmodule SdmapSpring.Analyzer do
            additions ++ containers(input.elements),
        diagnostics:
          Enum.uniq(
-           Enum.flat_map(results, & &1.diagnostics) ++
+           diagnostics ++
+             unheard ++
              unsettled ++
              Enum.flat_map(imported, &elem(&1, 1).diagnostics)
          )
      }}
+  end
+
+  # The `links` with what `listeners` say of what they write (`persists`).
+  defp unstored(links, listeners) do
+    persists = Map.new(listeners, &{{&1.from, &1.to}, &1.attributes["persists"]})
+
+    for %{type: type} = l <- links,
+        do: if(type == "listens", do: Undoing.put(l, persists[{l.from, l.to}]), else: l)
   end
 
   # The links that publish an event of Spring in the application, or listen to one.
@@ -540,7 +553,7 @@ defmodule SdmapSpring.Analyzer do
       for {group, {through, ambiguous}, {transactions, unsaved, unsettled}} <-
             Enum.zip([groups, Parallel.await(through), changed]) do
         writes = group |> Enum.flat_map(&Map.get(links, &1.source, [])) |> Data.join(through)
-        {writes, unstored} = Transactions.unstored(transactions, writes, input.links, all)
+        {writes, unstored} = Transactions.unstored(transactions, writes, calls, all)
         {Data.join(writes, unsaved) ++ unstored, ambiguous ++ unsettled}
       end
 

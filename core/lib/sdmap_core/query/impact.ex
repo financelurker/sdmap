@@ -867,11 +867,18 @@ defmodule SdmapCore.Query.Impact do
     way = if said?(level, access), do: Concurrent.along(level.way, receives), else: level.way
     level = %{level | way: way, start: true}
 
-    case access.behind.(link, level.home) do
-      {application, named} -> %{level | home: {application, {link.from, link.to}}, named: named}
-      application -> %{level | home: application}
-    end
+    received_in(level, access.behind.(link, level.home), link)
   end
+
+  defp received_in(level, {:reading, home}, link) do
+    level = received_in(level, home, link)
+    %{level | home: {:reading, level.home}}
+  end
+
+  defp received_in(level, {application, named}, link),
+    do: %{level | home: {application, {link.from, link.to}}, named: named}
+
+  defp received_in(level, application, _link), do: %{level | home: application}
 
   # Steps as the search has them on its stack; without what is not as sure
   # as `kinds` says, but with what is inside.

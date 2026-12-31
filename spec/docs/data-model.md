@@ -1805,7 +1805,9 @@ an exception that rolls it back, and for an entity that JPA saves once the trans
 round it has ended (a listener after the commit). On a `calls` link it says the same of the links of the called
 method itself to such tables, for this call only. It holds neither for other
 data that the method writes, such as a file, nor for what it calls in turn, nor
-behind a contract. The `spring` analyzer sets it:
+behind a contract. On a `listens` link it says so of what the listener itself writes to such
+tables, if it runs in the transaction of a publisher and one of these may lose it. It is
+optional, and does not tell which publisher. The `spring` analyzer sets it:
 
 ```java
 @Transactional(readOnly = true)

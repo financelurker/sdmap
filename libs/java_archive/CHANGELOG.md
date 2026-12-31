@@ -143,6 +143,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `future.get()` and `future.join()` on a task whose code always throws lead to their handler
+  only, not to what comes after them.
+- A callback of `exceptionally` surely runs where the code of the future always throws, and one
+  of `thenRun` and the like never.
 - A test for `null` names what the value may be (`when`) where up to 32 branches give it
   one. It was unknown past 6, as in a method that runs one of many commands.
 - `SdmapJavaArchive.Paths` ends a loop that creates objects when it comes back to where

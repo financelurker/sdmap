@@ -15,33 +15,37 @@ defmodule SdmapSpring.EventPhases do
   | The event is published | before and after commit | after rollback | after completion |
   |---|---|---|---|
   | in a transaction that commits | runs | only if it fails | runs |
-  | in one that may be rolled back, or before the method surely fails | may run | may run | runs |
+  | in one that may be rolled back | may run | may run | runs |
+  | in one that the method surely rolls back with an exception | never | runs | runs |
   | in none | only with `fallbackExecution` | the same | the same |
 
   A `listens` link gets `runs: possible` unless the listener surely runs for each place that
-  publishes the event. A listener that runs in the thread of the publisher publishes in the same
-  transaction, or, if it runs once that has ended, in none. A repository publishes in a
-  transaction of its own.
+  publishes the event. It is left out, with a warning, if the listener runs for none of them,
+  which takes that the map knows all these places, and that no caller decides on the transaction.
+  A listener that runs in the thread of the publisher publishes in the same transaction, or, if
+  it runs once that has ended, in none. A repository publishes in a transaction of its own.
 
   Each link and each publishing call is looked at once.
   """
 
   alias SdmapJavaFlow.Undoing
-  alias SdmapSdk.Link
+  alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpring.{Java, Transactions}
 
   @listener "org.springframework.transaction.event.TransactionalEventListener"
 
   @doc """
   The `links` that the analyzer found with that. `input` has the elements and links of the
-  map, `base` the classes, and `transactions` those of each group of artifacts.
+  map, `base` the classes, and `transactions` those of each group of artifacts. `all_known?` tells
+  whether the class of each event is known that the code publishes.
   """
-  @spec settled([Link.t()], map(), Java.base(), [Transactions.t()]) :: [Link.t()]
-  def settled(links, input, base, transactions) do
+  @spec settled([Link.t()], map(), Java.base(), [Transactions.t()], boolean()) ::
+          {[Link.t()], [Diagnostic.t()]}
+  def settled(links, input, base, transactions, all_known?) do
     phased = for %{type: "listens", attributes: %{"phase" => _}} = l <- links, do: l
 
     if phased == [] do
-      links
+      {links, []}
     else
       heard = MapSet.new(phased, & &1.to)
       methods = Map.new(input.elements, &{&1.id, &1})
@@ -54,31 +58,56 @@ defmodule SdmapSpring.EventPhases do
             do: l.from
 
       ends =
-        for %{type: "publishes", from: from, to: to, attributes: %{"nodes" => nodes}} <- links,
+        for %{type: "publishes", from: from, to: to} = link <- links,
             to in heard,
-            method = methods[from],
-            i <- nodes,
-            one <- ends(method, i, transactions),
+            one <- published(link, methods[from], transactions),
             uniq: true,
             do: {to, one}
 
       ends = Enum.group_by(ends, &elem(&1, 0), &elem(&1, 1))
-      Enum.map(links, &with_runs(&1, ends, anyway))
+
+      {never, links} =
+        links
+        |> Enum.map(&with_runs(&1, ends, anyway, all_known?))
+        |> Enum.split_with(&is_tuple/1)
+
+      {links, for({:never, link} <- never, do: unheard(methods[link.from], link))}
     end
   end
 
-  defp with_runs(%{type: "listens", attributes: %{"phase" => phase} = a} = link, ends, anyway) do
-    if Enum.all?(ends[link.to] || [], &runs?(phase, &1, link.from in anyway)),
-      do: link,
-      else: %{link | attributes: Map.put(a, "runs", "possible")}
+  defp with_runs(
+         %{type: "listens", attributes: %{"phase" => phase} = a} = link,
+         ends,
+         anyway,
+         all?
+       ) do
+    case Enum.uniq(for one <- ends[link.to] || [], do: runs(phase, one, link.from in anyway)) do
+      all when all in [[], [:always]] -> link
+      [:never] when all? -> {:never, link}
+      _ -> %{link | attributes: Map.put(a, "runs", "possible")}
+    end
   end
 
-  defp with_runs(link, _ends, _anyway), do: link
+  defp with_runs(link, _ends, _anyway, _all?), do: link
 
-  defp runs?(_phase, :none, anyway?), do: anyway?
-  defp runs?("after_completion", _end, _anyway?), do: true
-  defp runs?("after_rollback", _end, _anyway?), do: false
-  defp runs?(_phase, how, _anyway?), do: how == :commit
+  defp unheard(method, link) do
+    Diagnostic.warning(
+      :unheard_event,
+      "#{method.key}: does not hear an event that it waits for (#{link.attributes["phase"]}), as " <>
+        "it is only published outside of a transaction, or in one that is rolled back",
+      %{"source" => method.source, "item" => "artifact", "element" => method.id}
+    )
+  end
+
+  # Whether a listener with a phase runs for an event whose transaction ends so.
+  defp runs(_phase, end_, true) when end_ in [:none, :outside], do: :always
+  defp runs(_phase, :outside, _anyway?), do: :never
+  defp runs(_phase, end_, _anyway?) when end_ in [:none, :unknown], do: :possible
+  defp runs("after_completion", _end, _anyway?), do: :always
+  defp runs("after_rollback", :rollback, _anyway?), do: :always
+  defp runs(phase, :rollback, _anyway?) when phase in ~w(before_commit after_commit), do: :never
+  defp runs("after_rollback", _end, _anyway?), do: :possible
+  defp runs(_phase, how, _anyway?), do: if(how == :commit, do: :always, else: :possible)
 
   defp anyway?(java, method) do
     java
@@ -86,16 +115,32 @@ defmodule SdmapSpring.EventPhases do
     |> Enum.any?(&(get_in(&1, ["values", "fallbackExecution"]) == true))
   end
 
+  # What becomes of the transactions in which a link publishes, where that is known.
+  defp published(%{attributes: %{"nodes" => nodes} = a}, %Element{} = method, transactions) do
+    ends = Enum.flat_map(nodes, &ends(method, &1, transactions))
+    if a["heuristic"] == true, do: [:unknown | ends], else: ends
+  end
+
+  defp published(_link, _method, _transactions), do: [:unknown]
+
   # What becomes of the transaction at the node that publishes.
   defp ends(method, i, transactions) do
-    fails? = not Undoing.returns?(method.attributes["control_flow"], i)
+    for one <- transactions,
+        state <- Transactions.at(one, method, i),
+        uniq: true,
+        do: end_of(state, one, method, i)
+  end
 
-    for one <- transactions, state <- Transactions.at(one, method, i), uniq: true do
-      cond do
-        state in [:none, :request, :over] -> :none
-        state == :undone or fails? -> :maybe
-        true -> :commit
-      end
+  defp end_of(:over, _transactions, _method, _i), do: :outside
+
+  defp end_of(state, transactions, method, _i) when state in [:none, :request],
+    do: if(Transactions.outside?(transactions, method), do: :outside, else: :none)
+
+  defp end_of(state, transactions, method, i) do
+    cond do
+      Transactions.fails?(transactions, method, i) -> :rollback
+      state == :undone or not Undoing.returns?(method.attributes["control_flow"], i) -> :maybe
+      true -> :commit
     end
   end
 end

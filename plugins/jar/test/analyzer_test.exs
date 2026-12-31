@@ -1536,6 +1536,10 @@ defmodule SdmapJar.AnalyzerTest do
       assert later("rejected") == [true, false]
     end
 
+    test "what waits for code that always throws runs only for the failure" do
+      assert later("failedCode") == [false, :never, false, false, false]
+    end
+
     test "what the method shows not to run does not" do
       # The second `orElseGet` runs if the function of `map` gives null.
       assert later("given") == [:never, false, false, :never, :never]

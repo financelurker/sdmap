@@ -1111,7 +1111,7 @@
           "then": {"properties": {"attributes": {"properties": {"deferred": {"const": "transaction"}}}}}
         },
         {
-          "if": {"properties": {"type": {"enum": ["calls", "writes"]}}},
+          "if": {"properties": {"type": {"enum": ["calls", "listens", "writes"]}}},
           "then": {"properties": {"attributes": {"properties": {"persists": {"enum": ["possible", "unless_error"]}}}}}
         },
         {
