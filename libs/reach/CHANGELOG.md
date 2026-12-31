@@ -123,6 +123,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Finding the objects of a value takes time in line with the code, also where many
+  variables follow, each made of the one before in several branches. Before, each more
+  took up to 25 times as long.
 - `unsure?/1` reads `runs: possible` of a `listens` link.
 - `SdmapReach.Entries` follows, from a class that several sources have, the calls into
   its own source. Before, it went on in the last of them, and could fail there.

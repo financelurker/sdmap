@@ -30,6 +30,7 @@ defmodule SdmapCli.Growth.Apps do
       valid: {50, 100},
       conditional: {50, 100},
       plain: {100, 200},
+      branches: {4, 8},
       jdbc: {100, 200},
       queries: {100, 200},
       arguments: {50, 100},
@@ -337,6 +338,50 @@ defmodule SdmapCli.Growth.Apps do
          """}
       ]
     end) ++ [file]
+  end
+
+  # Variables one after another, each made of the one before in two branches:
+  # by a method of the application, a list and an `Optional`.
+  defp sources(:branches, n) do
+    made = fn name, type, first, next ->
+      values =
+        for i <- 0..n do
+          value = if i > 0, do: next.("#{name}#{i - 1}")
+
+          cases =
+            for k <- 0..1,
+                do: "case #{k}: #{name}#{i} = #{value || first.("new P#{k}()")}; break; "
+
+          "#{type} #{name}#{i} = null; switch (x[#{i}]) { #{cases} }\n"
+        end
+
+      Enum.join(values)
+    end
+
+    [
+      {"app.P", "public interface P { P next(P p); void work(); }"},
+      {"app.P0",
+       "public class P0 implements P { public P next(P p) { return p; } public void work() {} }"},
+      {"app.P1", "public class P1 extends P0 { public void work() {} }"},
+      {"app.C",
+       ~s"""
+       import java.util.*;
+       import #{@spring}.web.bind.annotation.*;
+       @RestController public class C {
+         @PostMapping("/a") public void a(int[] x) {
+           #{made.("a", "P", & &1, &"#{&1}.next(#{&1})")} a#{n}.work();
+         }
+         @PostMapping("/b") public void b(int[] x) {
+           #{made.("b", "List<P>", &"List.of(#{&1})", &"List.of(#{&1}.get(0), #{&1}.get(1))")}
+           for (P p : b#{n}) p.work();
+         }
+         @PostMapping("/c") public void c(int[] x) {
+           #{made.("c", "Optional<P>", &"Optional.of(#{&1})", &"#{&1}.map(q -> q.next(q))")}
+           c#{n}.get().work();
+         }
+       }
+       """}
+    ]
   end
 
   # Asynchronous methods, and beans that could be their executor.

@@ -588,7 +588,7 @@ defmodule SdmapReach.Dispatch do
   defp made_targets(index, called, node, caller, found) do
     {caller, value} = object(index, node, caller)
 
-    with [_ | _] = keys <- made(index, caller, value, 0),
+    with [_ | _] = keys <- made_anywhere(index, caller, value),
          keys = Enum.uniq(keys),
          {group, found} = exactly(index, called, keys, found),
          true <- length(found.groups[group]) == length(keys) do
@@ -854,7 +854,7 @@ defmodule SdmapReach.Dispatch do
         Enum.concat(points)
       else
         {caller, value} = object(index, node, caller)
-        made(index, caller, value, 0)
+        made_anywhere(index, caller, value)
       end
 
     is_list(keys) and run_for(index, target, Enum.uniq(keys)) != []
@@ -1260,7 +1260,7 @@ defmodule SdmapReach.Dispatch do
       lambdas?: lambdas != []
     }
 
-    case origin(context, value, 0) do
+    case origins(context, [value], 0) do
       [] -> :unknown
       refs -> if :unknown in refs, do: :unknown, else: Enum.uniq(refs)
     end
@@ -1307,19 +1307,32 @@ defmodule SdmapReach.Dispatch do
 
   defp gets?(node, i), do: %{"node" => i} in List.wrap(node["from"])
 
-  # The origins of a value; none for a value that cannot hold the object.
-  defp origin(_context, _value, depth) when depth > 16, do: [:unknown]
-  defp origin(_context, %{"constant" => _}, _depth), do: []
-  defp origin(_context, %{"computed" => _}, _depth), do: []
+  # The origins of values; none for a value that cannot hold the object. Many
+  # ways through the code may lead to the same value, so each step takes each once.
+  defp origins(_context, [], _depth), do: []
+  defp origins(_context, _values, depth) when depth > 16, do: [:unknown]
+
+  defp origins(context, values, depth) do
+    {next, found} =
+      values
+      |> Enum.flat_map(&origin(context, &1))
+      |> Enum.uniq()
+      |> Enum.split_with(&match?({:value, _}, &1))
+
+    found ++ origins(context, for({:value, value} <- next, do: value), depth + 1)
+  end
+
+  defp origin(_context, %{"constant" => _}), do: []
+  defp origin(_context, %{"computed" => _}), do: []
 
   # A field that the class of the object hides is no injection point of it.
-  defp origin(context, %{"field" => name, "in" => class}, _depth),
+  defp origin(context, %{"field" => name, "in" => class}),
     do: typed(context, field(context.index, class, name, 0)["type"], [:unknown])
 
-  defp origin(context, %{"field" => name, "of" => %{"this" => true}}, _depth),
+  defp origin(context, %{"field" => name, "of" => %{"this" => true}}),
     do: typed(context, field(context.index, context.class, name, 0)["type"], [{"field", name}])
 
-  defp origin(context, %{"static" => static}, _depth) when is_binary(static) do
+  defp origin(context, %{"static" => static}) when is_binary(static) do
     with [class, name] <- String.split(static, "#", parts: 2),
          %{"type" => type} <- field(context.index, class, name, 64) do
       typed(context, type, [:unknown])
@@ -1328,36 +1341,36 @@ defmodule SdmapReach.Dispatch do
     end
   end
 
-  defp origin(context, %{"one_of" => values}, depth) when is_list(values),
-    do: Enum.flat_map(values, &origin(context, &1, depth + 1))
+  defp origin(_context, %{"one_of" => values}) when is_list(values),
+    do: for(value <- values, do: {:value, value})
 
-  defp origin(context, %{"parameter" => i}, _depth) when is_integer(i),
+  defp origin(context, %{"parameter" => i}) when is_integer(i),
     do:
       if(i in context.plain,
         do: [],
         else: typed(context, Enum.at(context.parameters, i), [:unknown])
       )
 
-  defp origin(context, %{"node" => i}, depth) when is_integer(i) do
+  defp origin(context, %{"node" => i}) when is_integer(i) do
     case Enum.at(context.nodes, i) do
       %{"kind" => "call", "lambda" => true} ->
         if context.lambdas?, do: [:unknown], else: []
 
       %{"kind" => "call", "method" => key} = call when is_binary(key) ->
-        returned(context, call, context.index.functions[key], depth)
+        returned(context, call, context.index.functions[key])
 
       _ ->
         [:unknown]
     end
   end
 
-  defp origin(_context, _value, _depth), do: [:unknown]
+  defp origin(_context, _value), do: [:unknown]
 
   @doc false
   # The keys of the classes and lambdas whose objects a value in the flow of
   # `m` can be, by all code of the map, or `:unknown`.
   @spec made_anywhere(t(), Element.t(), map()) :: [String.t()] | :unknown
-  def made_anywhere(index, m, value), do: made(index, m, value, 0)
+  def made_anywhere(index, m, value), do: index |> made(m, value, 0, %{}) |> elem(0)
 
   @doc false
   # The field, with the class that declares it as `in`, or nil.
@@ -1366,44 +1379,60 @@ defmodule SdmapReach.Dispatch do
 
   # The keys of the classes and lambdas whose objects a value in the flow of
   # method `m` can be, or `:unknown` unless the map shows all of them.
-  defp made(_index, _m, _value, depth) when depth > 16, do: :unknown
-  defp made(_index, _m, %{"constant" => _}, _depth), do: []
+  # `known` keeps what each value gave at each depth: many ways through the
+  # code may lead to the same one.
+  defp made(_index, _m, _value, depth, known) when depth > 16, do: {:unknown, known}
 
-  defp made(index, _m, %{"class" => class}, _depth),
-    do: if(Map.has_key?(index.classes, class), do: [class], else: :unknown)
+  defp made(index, m, value, depth, known) do
+    question = {m && m.id, value, depth, index.growing}
 
-  defp made(index, m, %{"one_of" => values}, depth) when is_list(values),
-    do: all_made(index, for(v <- values, do: {m, v}), depth)
+    case known do
+      %{^question => keys} ->
+        {keys, known}
 
-  defp made(index, _m, %{"field" => name, "in" => class}, depth),
-    do: made_in_field(index, class, name, depth)
+      _ ->
+        {keys, known} = found(index, m, value, depth, known)
+        {keys, Map.put(known, question, keys)}
+    end
+  end
 
-  defp made(index, m, %{"field" => name, "of" => %{"this" => true}}, depth),
-    do: made_in_field(index, owner_key(index, m), name, depth)
+  defp found(_index, _m, %{"constant" => _}, _depth, known), do: {[], known}
+
+  defp found(index, _m, %{"class" => class}, _depth, known),
+    do: {in_map(index, class), known}
+
+  defp found(index, m, %{"one_of" => values}, depth, known) when is_list(values),
+    do: all_made(index, for(v <- values, do: {m, v}), depth, known)
+
+  defp found(index, _m, %{"field" => name, "in" => class}, depth, known),
+    do: made_in_field(index, class, name, depth, known)
+
+  defp found(index, m, %{"field" => name, "of" => %{"this" => true}}, depth, known),
+    do: made_in_field(index, owner_key(index, m), name, depth, known)
 
   # A field of another object, whose class the map shows.
-  defp made(index, m, %{"field" => name, "of" => %{} = of}, depth) do
-    case made(index, m, of, depth + 1) do
-      [class] -> made_in_field(index, class, name, depth)
-      _ -> :unknown
+  defp found(index, m, %{"field" => name, "of" => %{} = of}, depth, known) do
+    case made(index, m, of, depth + 1, known) do
+      {[class], known} -> made_in_field(index, class, name, depth, known)
+      {_, known} -> {:unknown, known}
     end
   end
 
-  defp made(index, _m, %{"static" => static}, _depth) when is_binary(static) do
+  defp found(index, _m, %{"static" => static}, _depth, known) when is_binary(static) do
     with [class, name] <- String.split(static, "#", parts: 2),
          %{} = field <- field(index, class, name, 64) do
-      known(index, field["objects"] || only_class(index, field["type"]))
+      {known(index, field["objects"] || only_class(index, field["type"])), known}
     else
-      _ -> :unknown
+      _ -> {:unknown, known}
     end
   end
 
-  defp made(index, m, %{"node" => i}, depth) when is_integer(i),
-    do: made_by(index, m, Enum.at(flow_nodes(m.attributes), i), depth)
+  defp found(index, m, %{"node" => i}, depth, known) when is_integer(i),
+    do: made_by(index, m, Enum.at(flow_nodes(m.attributes), i), depth, known)
 
   # What the callers pass; a method that hands its own parameter on to
   # itself adds nothing. Each level counts as several, to bound them.
-  defp made(index, m, %{"parameter" => i} = parameter, depth) when is_integer(i) do
+  defp found(index, m, %{"parameter" => i} = parameter, depth, known) when is_integer(i) do
     passed =
       for {key, n} <- index.passed[m.key] || [],
           caller = index.functions[key],
@@ -1413,35 +1442,39 @@ defmodule SdmapReach.Dispatch do
           {key, value} != {m.key, parameter},
           do: {caller, value}
 
-    if passed == [], do: :unknown, else: all_made(index, passed, depth + 3)
+    if passed == [], do: {:unknown, known}, else: all_made(index, passed, depth + 3, known)
   end
 
-  defp made(_index, _m, _value, _depth), do: :unknown
+  defp found(_index, _m, _value, _depth, known), do: {:unknown, known}
 
-  defp all_made(index, values, depth) do
-    Enum.reduce_while(values, [], fn {m, value}, acc ->
-      case made(index, m, value, depth + 1) do
-        :unknown -> {:halt, :unknown}
-        keys -> {:cont, keys ++ acc}
+  defp in_map(index, class),
+    do: if(is_map_key(index.classes, class), do: [class], else: :unknown)
+
+  defp all_made(index, values, depth, known) do
+    Enum.reduce_while(values, {[], known}, fn {m, value}, {all, known} ->
+      case made(index, m, value, depth + 1, known) do
+        {:unknown, known} -> {:halt, {:unknown, known}}
+        {keys, known} -> {:cont, {Enum.uniq(keys ++ all), known}}
       end
     end)
   end
 
-  defp made_by(index, _m, %{"kind" => "create", "class" => class} = node, _depth)
+  defp made_by(index, _m, %{"kind" => "create", "class" => class} = node, _depth, known)
        when not is_map_key(node, "objects"),
-       do: if(Map.has_key?(index.classes, class), do: [class], else: :unknown)
+       do: {in_map(index, class), known}
 
-  defp made_by(_index, _m, %{"kind" => "call", "lambda" => true, "method" => key}, _depth),
-    do: [key]
+  defp made_by(_index, _m, %{"kind" => "call", "lambda" => true, "method" => key}, _depth, known),
+    do: {[key], known}
 
-  defp made_by(index, m, %{"objects" => values}, depth),
-    do: all_made(index, for(v <- values, do: {m, v}), depth)
+  defp made_by(index, m, %{"objects" => values}, depth, known),
+    do: all_made(index, for(v <- values, do: {m, v}), depth, known)
 
   defp made_by(
          %{functions: functions} = index,
          m,
          %{"kind" => "call", "method" => key} = call,
-         depth
+         depth,
+         known
        )
        when is_map_key(functions, key) do
     callee = functions[key]
@@ -1452,11 +1485,11 @@ defmodule SdmapReach.Dispatch do
         else: [{nil, callee}]
 
     if is_list(methods) and Enum.all?(methods, fn {_class, x} -> whole?(x) end),
-      do: all_made(index, given_back(methods, m, call), depth),
-      else: :unknown
+      do: all_made(index, given_back(methods, m, call), depth, known),
+      else: {:unknown, known}
   end
 
-  defp made_by(_index, _m, _node, _depth), do: :unknown
+  defp made_by(_index, _m, _node, _depth, known), do: {:unknown, known}
 
   # What the methods return, each with the method to look at: a parameter is
   # what the call passes, `this` an object of the class that runs it.
@@ -1513,10 +1546,10 @@ defmodule SdmapReach.Dispatch do
 
   # What the code writes to a field that nothing else writes, or what the
   # collection there holds.
-  defp made_in_field(index, class, name, depth) do
+  defp made_in_field(index, class, name, depth, known) do
     case field(index, class, name, 0) do
-      %{"objects" => classes} -> known(index, classes)
-      _ -> made_written(index, class, name, depth)
+      %{"objects" => classes} -> {known(index, classes), known}
+      _ -> made_written(index, class, name, depth, known)
     end
   end
 
@@ -1553,35 +1586,40 @@ defmodule SdmapReach.Dispatch do
 
   defp package(class), do: String.replace(class, ~r/[^.]*$/, "")
 
-  defp made_written(index, class, name, depth) do
+  defp made_written(index, class, name, depth, known) do
     with %{"in" => class, "annotations" => [], "access" => access} <- field(index, class, name, 0),
          true <- "private" in access or "final" in access,
          false <- MapSet.member?(index.cut, outermost(class)),
          [_ | _] = values <- index.written[{class, name}] do
       values = for {key, value} <- values, do: {index.functions[key], value}
-      grown(index, {class, name}, values, {[], %{}}, depth)
+      grown(index, {class, name}, values, {[], %{}}, depth, known)
     else
-      _ -> :unknown
+      _ -> {:unknown, known}
     end
   end
 
   # What `values` put into a field that they may read themselves
   # (`state = state.next()`): first what they give without it, then what
   # they give for each class that came up (`new`), until none does.
-  defp grown(%{growing: growing}, field, _values, _found, _depth) when is_map_key(growing, field),
-    do: growing[field]
+  defp grown(%{growing: growing}, field, _values, _found, _depth, known)
+       when is_map_key(growing, field),
+       do: {growing[field], known}
 
-  defp grown(index, field, values, {new, known}, depth) do
-    known = for key <- new, into: known, do: {key, true}
+  defp grown(index, field, values, {new, all}, depth, known) do
+    all = for key <- new, into: all, do: {key, true}
+    growing = %{index | growing: Map.put(index.growing, field, new)}
 
-    case all_made(%{index | growing: Map.put(index.growing, field, new)}, values, depth) do
-      :unknown -> :unknown
-      keys -> more(index, field, values, {fresh(keys, known), known}, depth)
+    case all_made(growing, values, depth, known) do
+      {:unknown, known} ->
+        {:unknown, known}
+
+      {keys, known} ->
+        case fresh(keys, all) do
+          [] -> {Map.keys(all), known}
+          new -> grown(index, field, values, {new, all}, depth, known)
+        end
     end
   end
-
-  defp more(_index, _field, _values, {[], known}, _depth), do: Map.keys(known)
-  defp more(index, field, values, found, depth), do: grown(index, field, values, found, depth)
 
   defp fresh(keys, known), do: for(key <- keys, not is_map_key(known, key), uniq: true, do: key)
 
@@ -1589,15 +1627,15 @@ defmodule SdmapReach.Dispatch do
   # outside the map gives what it is made on or is given. A call on `this` of a
   # getter gives its field, of another method the method (an injection
   # point such as a `@Lookup` method).
-  defp returned(_context, %{"plain_result" => true}, _callee, _depth), do: []
+  defp returned(_context, %{"plain_result" => true}, _callee), do: []
 
-  defp returned(context, %{"method" => key} = call, nil, depth) do
+  defp returned(context, %{"method" => key} = call, nil) do
     on = if Map.has_key?(call, "on"), do: [call["on"]], else: []
-    values = Enum.flat_map(on ++ (call["from"] || []), &origin(context, &1, depth + 1))
+    values = for value <- on ++ (call["from"] || []), do: {:value, value}
     typed(context, return_type(key), values)
   end
 
-  defp returned(context, call, %Element{key: key, attributes: a}, _depth) do
+  defp returned(context, call, %Element{key: key, attributes: a}) do
     case {call, a} do
       {%{"this" => true}, %{"property" => %{"access" => "read", "name" => name}}} ->
         [{"field", name}]
