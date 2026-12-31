@@ -184,6 +184,8 @@ defmodule SdmapCliEffectsTest do
   defp effects(list) when is_list(list), do: Enum.flat_map(list, &effects/1)
   defp effects(_other), do: []
 
+  # 8 more: it goes on behind the contract.
+  defp happens(deep) when deep >= 8, do: happens(deep - 8)
   defp happens(deep) when deep in [0, 1], do: :always
   defp happens(deep) when deep in [2, 3], do: :possible
   defp happens(deep) when deep in [4, 5], do: :conditional

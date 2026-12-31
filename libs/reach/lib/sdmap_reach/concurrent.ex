@@ -164,6 +164,17 @@ defmodule SdmapReach.Concurrent do
   def at_once?(%Link{}), do: false
 
   @doc """
+  When the listener of a `listens` link runs, if not while the sender waits: the
+  phase of the sender's transaction, or `"asynchronous"`; nil for any other link.
+  """
+  @spec later(Link.t()) :: String.t() | nil
+  def later(%Link{type: "listens", attributes: %{"phase" => phase}}) when is_binary(phase),
+    do: phase
+
+  def later(%Link{type: "listens"} = link), do: if(at_once?(link), do: nil, else: "asynchronous")
+  def later(_link), do: nil
+
+  @doc """
   Whether nothing comes back for the use `link` of a contract, given the links of the
   code that offers it: a message that nobody takes at once, or `goes_on?/1`.
   """

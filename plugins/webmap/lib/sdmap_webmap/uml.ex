@@ -632,8 +632,24 @@ defmodule SdmapWebmap.Uml do
 
   # The file with the lists of effects that the activities have the keys of
   # (see `SdmapWebmap.Activity.EffectSets`): the effects, then each list's key
-  # and its difference to another, by the places of the effects.
+  # and its difference to another, by the places of the effects; and what lies
+  # behind each contract that code requests or publishes to, by its number: the
+  # methods that receive it, each as [its number or label, 2 if it is only
+  # possible, when it runs if the sender does not wait, the place of the list of its
+  # effects].
   defp effects_file(files, env) do
+    behind =
+      for {id, receivers} <- env.effects.behind,
+          n = env.numbers[id],
+          into: %{},
+          do: {Integer.to_string(n), receivers}
+
+    # A method that receives many contracts does the same for each.
+    methods =
+      for {_n, receivers} <- behind, {id, _, _} <- receivers, uniq: true, into: %{} do
+        {id, Activity.all_effects(env.by_id[id], env)}
+      end
+
     listed =
       for {_, activities} <- files,
           {_, %{listed: listed}} <- activities,
@@ -641,7 +657,30 @@ defmodule SdmapWebmap.Uml do
           into: %{},
           do: list
 
-    if listed == %{}, do: [], else: [{"uml/effects.js", {:made, "effects", lists(listed, env)}}]
+    of_methods = for {_id, [_ | _] = set} <- methods, into: %{}, do: {EffectSets.key(set), set}
+    [effects, keys, sets] = listed |> Map.merge(of_methods) |> lists(env)
+    set = keys |> Enum.with_index() |> Map.new()
+
+    methods =
+      Map.new(methods, fn {id, effects} ->
+        {id, {label(id, env), set[EffectSets.key(effects)]}}
+      end)
+
+    behind = Map.new(behind, fn {n, of} -> {n, Enum.map(of, &received(&1, methods))} end)
+
+    if keys == [] and behind == %{},
+      do: [],
+      else: [{"uml/effects.js", {:made, "effects", [effects, keys, sets, behind]}}]
+  end
+
+  defp received({id, later, possible}, methods) do
+    {label, set} = methods[id]
+    [label, if(possible, do: Activity.happens(:possible), else: 0), later, set]
+  end
+
+  defp label(id, env) do
+    [n, _file, _key, label, _possible] = Activity.offer(env.by_id[id], false, env)
+    n || label
   end
 
   defp lists(listed, env) do

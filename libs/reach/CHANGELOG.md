@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Chains.receivers/3`: the code that receives each contract that code sends to, and
+  `Concurrent.later/1`: when it runs if the sender does not wait.
 - `SdmapReach.Places`: sets of places in a list, in blocks with a bit for each place.
 - `SdmapReach.Effects.numbered/1` gives effects that are any terms their places.
 - `SdmapReach.Results` follows what methods return to their callers, to tell whether the code

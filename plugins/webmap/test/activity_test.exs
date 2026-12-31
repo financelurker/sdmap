@@ -1873,7 +1873,7 @@ defmodule SdmapWebmap.ActivityTest do
     {all, _} = Activity.bean([run], e, 10)
     assert Map.keys(all) == ["5"]
 
-    get = ["GET /owners", "http", "call", "out", 0, {:structure, "method:" <> remote.id}]
+    get = ["GET /owners", "http", "call", "out", 8, {:structure, "method:" <> remote.id}]
 
     assert [
              _,
