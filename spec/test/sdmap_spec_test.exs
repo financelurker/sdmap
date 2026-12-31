@@ -880,6 +880,7 @@ defmodule SdmapSpecTest do
 
       for type <- ["calls", "writes"] do
         assert valid?.(type, "persists", "possible")
+        assert valid?.(type, "persists", "unless_error")
         refute valid?.(type, "persists", true)
       end
     end

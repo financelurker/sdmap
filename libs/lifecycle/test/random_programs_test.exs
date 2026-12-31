@@ -24,6 +24,25 @@ defmodule SdmapLifecycle.RandomProgramsTest do
     end
   end
 
+  property "what surely runs and stays though an error follows is in a run that ends so" do
+    check all(program <- program([:undo]), max_runs: 1_500) do
+      # Which values lead to an exception is not what this asks.
+      program = Map.new(program, fn {name, steps} -> {name, unknown(steps, name)} end)
+      {usage, _} = TestMap.usage(program)
+
+      accesses = if usage, do: usage["accesses"], else: []
+      stays = for %{"stays" => _} = access <- accesses, access["runs"] == nil, do: access
+
+      if stays != [] do
+        worlds = for start <- [:absent | @statuses], do: world(start, true, nil)
+        kept = program.main |> broken(worlds, program) |> Enum.flat_map(& &1.kept)
+
+        for %{"operations" => kinds} <- stays,
+            do: assert(Enum.any?(kinds, &(&1 in kept)), "#{inspect(kinds)} does not stay")
+      end
+    end
+  end
+
   property "the order of the map does not matter" do
     check all(program <- program(), seed <- integer(), max_runs: 50) do
       shuffled = fn list -> Enum.sort_by(list, &:erlang.phash2({seed, &1})) end
@@ -113,14 +132,16 @@ defmodule SdmapLifecycle.RandomProgramsTest do
 
   # ---- Programs ----
 
-  defp program do
+  # `more` are further steps of the function `main`.
+  defp program(more \\ []) do
     before = [[], [], [{:merge, :b}], [{:call, :help, :b}], [{:loop, [{:save, :b}]}]]
 
     gen all(
           before <- member_of(before),
           several? <- boolean(),
           objects = if(several?, do: [:first, :second, :below, :either], else: [:first, :below]),
-          main <- steps([:a, :b], [:help | for(o <- [:unknown | objects], do: {:work, o})], 3),
+          main <-
+            steps([:a, :b], [:help | for(o <- [:unknown | objects], do: {:work, o})], 3, more),
           help <- steps([:given], [], 2),
           first <- steps([:given], [], 1),
           second <- steps([:given], [], 1)
@@ -132,7 +153,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
     end
   end
 
-  defp steps(vars, functions, depth) do
+  defp steps(vars, functions, depth, more \\ []) do
     v = member_of(vars)
     status = member_of(@statuses)
 
@@ -145,6 +166,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
       {1, tuple({constant(:delete), v})},
       {1, constant(:delete_id)},
       {1, member_of([:throw, :return])}
+      | for(step <- more, do: {2, constant(step)})
     ]
 
     finds = if :a in vars, do: [{1, tuple({constant(:find), v})}], else: []
@@ -159,7 +181,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
 
     nested =
       if depth > 0 do
-        inner = steps(vars, functions, depth - 1)
+        inner = steps(vars, functions, depth - 1, more)
         tested = member_of([["NEW"], ["PAID"], ["SHIPPED"], ["NEW", "PAID"]])
 
         [
@@ -167,6 +189,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
           {1, tuple({constant(:hidden), inner, inner})},
           {1, tuple({constant(:loop), inner})},
           {2, tuple({constant(:try), inner, inner})}
+          | for(step <- more, do: {4, tuple({constant(:try), inner, constant([step, :throw])})})
         ]
       else
         []
@@ -207,6 +230,8 @@ defmodule SdmapLifecycle.RandomProgramsTest do
       outer: [],
       frames: [],
       did: [],
+      # What it did that no rollback took back.
+      kept: [],
       ends: nil,
       loaded: nil,
       # Whether the elements of an object were set, and that object may be saved:
@@ -215,6 +240,75 @@ defmodule SdmapLifecycle.RandomProgramsTest do
       session?: session?,
       on: on || ["create", "update"]
     }
+
+  # The steps with only conditions that the map does not tell. A `try` has something that
+  # throws, and another function than `main` may always return.
+  defp unknown(steps, in_) when is_list(steps), do: Enum.map(steps, &unknown(&1, in_))
+  defp unknown({:if, _v, _how, _values, yes, no}, in_), do: unknown({:hidden, yes, no}, in_)
+  defp unknown({:hidden, yes, no}, in_), do: {:hidden, unknown(yes, in_), unknown(no, in_)}
+  defp unknown({:loop, steps}, in_), do: {:loop, unknown(steps, in_)}
+
+  # Whether a record is there is not either.
+  defp unknown(delete, _in) when delete == :delete_id or elem(delete, 0) == :delete, do: :outside
+
+  defp unknown({:try, steps, on}, in_),
+    do: {:try, [{:hidden, [:throw], []} | unknown(steps, in_)], unknown(on, :handler)}
+
+  defp unknown(:throw, in_) when in_ not in [:main, :handler], do: {:hidden, [:throw], []}
+  # Of a rollback on the way to a normal end, the write tells (`persists`).
+  defp unknown(:undo, in_) when in_ != :handler, do: :outside
+  defp unknown(step, _in), do: step
+
+  # The worlds in which an exception may leave the steps.
+  defp broken(steps, worlds, program) do
+    {_, all} =
+      Enum.reduce(steps, {worlds, []}, fn step, {worlds, all} ->
+        going = Enum.filter(worlds, &(&1.ends == nil))
+        {play_all(step, going, program), Enum.uniq(broken_at(step, going, program) ++ all)}
+      end)
+
+    all
+  end
+
+  defp broken_at({:if, v, how, statuses, yes, no}, worlds, program) do
+    {taken, others} = Enum.split_with(worlds, &taken?(&1, v, how, statuses))
+    inside(taken, &broken(yes, &1, program)) ++ inside(others, &broken(no, &1, program))
+  end
+
+  defp broken_at({:hidden, yes, no}, worlds, program),
+    do: inside(worlds, &(broken(yes, &1, program) ++ broken(no, &1, program)))
+
+  defp broken_at({:loop, steps} = loop, worlds, program) do
+    going = loop |> play_all(worlds, program) |> Enum.filter(&(&1.ends == nil))
+    inside(going, &broken(steps, &1, program))
+  end
+
+  defp broken_at({:try, steps, handler}, worlds, program) do
+    inside(worlds, fn worlds ->
+      thrown = broken(steps, worlds, program)
+      # The handler may be for another exception, but where it undoes all, none is told to stay.
+      past = if inspect(handler) =~ ":undo", do: [], else: thrown
+      past ++ broken(handler, Enum.map(thrown, &caught/1), program)
+    end)
+  end
+
+  defp broken_at({call, function, v}, worlds, program) when call in [:call, :hand] do
+    worlds ++
+      inside(worlds, fn worlds ->
+        worlds = for w <- worlds, do: %{w | vars: %{given: w.vars[v]}}
+        broken(program[function], worlds, program)
+      end)
+  end
+
+  defp broken_at({:work, _object, v}, worlds, program) do
+    for name <- [:first, :second],
+        is_map_key(program, name),
+        world <- broken_at({:call, name, v}, worlds, program),
+        do: world
+  end
+
+  defp broken_at(:undo, _worlds, _program), do: []
+  defp broken_at(_step, worlds, _program), do: worlds
 
   # Step by step, from all worlds at once and from equal ones only once.
   defp play(steps, worlds, program) do
@@ -415,10 +509,15 @@ defmodule SdmapLifecycle.RandomProgramsTest do
 
   defp play_step({:delete, _v}, world), do: [%{did(world, "delete") | record: :absent}]
   defp play_step(:delete_id, world), do: [%{did(world, "delete") | record: :absent}]
+  defp play_step(:undo, world), do: [%{world | kept: []}]
+  defp play_step(:outside, world), do: [world]
   defp play_step(:throw, world), do: [%{world | ends: :thrown}]
   defp play_step(:return, world), do: [%{world | ends: :returned}]
 
-  defp did(world, kind), do: %{world | did: :ordsets.add_element(kind, world.did)}
+  defp did(world, kind) do
+    add = &:ordsets.add_element(kind, &1)
+    %{world | did: add.(world.did), kept: add.(world.kept)}
+  end
 
   defp object(world, v, status, loaded) do
     ref = Enum.find(0..map_size(world.objects), &(not is_map_key(world.objects, &1)))

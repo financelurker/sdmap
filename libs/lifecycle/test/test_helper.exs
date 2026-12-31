@@ -37,6 +37,7 @@ defmodule SdmapLifecycle.TestMap do
       at first and then has what the calls of `functions` give
     * `{:return, :null}`, `{:return, function}`: what that gave
     * `{:loop, steps}`: any number of times
+    * `:undo`: a call that may undo what was written, `:outside`: one of a library that does not
     * `:fail`: a call that answers with an error, `:refuse`: a return of such an answer
   """
 
@@ -314,6 +315,12 @@ defmodule SdmapLifecycle.TestMap do
 
   defp step(:fail, flow, vars),
     do: {node(flow, "call", %{"method" => "lib.Answer#fail()", "outcome" => "error"}), vars}
+
+  defp step(:undo, flow, vars),
+    do: {node(flow, "call", %{"method" => "lib.Tx#undo()", "undoes" => "possible"}), vars}
+
+  defp step(:outside, flow, vars),
+    do: {node(flow, "call", %{"method" => "lib.Log#log()"}), vars}
 
   defp step(:return, flow, vars), do: {%{node(flow, "return") | open: []}, vars}
 

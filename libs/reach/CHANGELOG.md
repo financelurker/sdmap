@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapReach.Results` follows what methods return to their callers, to tell whether the code
   in a stream or a publisher runs. `SdmapReach.unused?/1` names the calls that do nothing,
   which no chain follows.
+- `SdmapReach.undone?/1`: whether an exception undoes what a link writes.
 - `Concurrent.unanswered?/2` and `Concurrent.at_once?/1` tell whether whoever sends a
   message waits for those that take it.
 - `CalleesFirst.waves/2` gives groups of nodes that may be worked on at the same time.

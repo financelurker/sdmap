@@ -104,6 +104,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A write in a transaction that the code begins itself, with a `PlatformTransactionManager`,
+  JPA, JTA or Hibernate, is only possible where the code may roll it back, and says where an
+  exception undoes it (`persists`). What comes before the transaction or after its end is not.
 - `getReferenceById`, `getById` and `getOne` of Spring Data only may read the table: they
   return a reference, which reads it when the code uses more of it than its key.
 - An `@HttpExchange` interface without a URL is no longer left out.

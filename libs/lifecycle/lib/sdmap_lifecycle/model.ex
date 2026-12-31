@@ -39,7 +39,7 @@ defmodule SdmapLifecycle.Model do
     :reading,
     :targets
   ]
-  defstruct @enforce_keys ++ [answering: MapSet.new()]
+  defstruct @enforce_keys ++ [answering: MapSet.new(), undone: %{}, undoing: %{}, losable: %{}]
 
   @typedoc "A field: the class that declares it, and its name."
   @type field :: {String.t(), String.t()}
@@ -51,7 +51,8 @@ defmodule SdmapLifecycle.Model do
           nodes: [non_neg_integer()],
           possible: boolean(),
           stored?: boolean(),
-          losable?: boolean()
+          losable?: boolean(),
+          undone?: boolean()
         }
 
   @typedoc """
@@ -101,7 +102,7 @@ defmodule SdmapLifecycle.Model do
 
     fields = fields(mapped, followed)
 
-    %__MODULE__{
+    model = %__MODULE__{
       by_id: by_id,
       fields: fields,
       # The classes whose objects have one of them.
@@ -135,8 +136,46 @@ defmodule SdmapLifecycle.Model do
       certain: CallTargets.certain(targets),
       passing: CallTargets.passing(targets),
       reading: SdmapReach.unstored(Map.get(of, "calls", [])),
-      targets: targets
+      targets: targets,
+      undone:
+        of |> Map.get("calls", []) |> Enum.filter(&SdmapReach.undone?/1) |> set(&{&1.from, &1.to}),
+      losable:
+        accesses
+        |> Map.values()
+        |> Enum.concat()
+        |> Enum.filter(& &1.losable?)
+        |> set(& &1.dataset)
     }
+
+    %{model | undoing: undoing(elements, model)}
+  end
+
+  defp set(list, key), do: Map.new(list, &{key.(&1), true})
+
+  # The functions whose code, or what that calls, may undo what was written before, and
+  # those of which the map does not have any.
+  defp undoing(elements, model) do
+    may = fn
+      %{id: id, attributes: %{"control_flow" => %{"nodes" => nodes}}} ->
+        Enum.any?(nodes, &(is_map_key(&1, "undoes") and model.callees[id][&1["method"]] == nil))
+
+      %{id: id, attributes: attributes} ->
+        not is_map_key(attributes, "inherited") and not is_map_key(model.accesses, id) and
+          all(model, id) == []
+    end
+
+    callers = for {id, called} <- model.steps, to <- called, do: {to, id}
+    of = for %{type: "function"} = e <- elements, may.(e), do: e.id
+    Origins.leading(of, Enum.group_by(callers, &elem(&1, 0), &elem(&1, 1)))
+  end
+
+  @doc "Whether a node of a function may undo what was written before, such as by a rollback."
+  @spec undoes?(t(), String.t(), map()) :: boolean()
+  def undoes?(model, id, node) do
+    callee = model.callees[id][node["method"]]
+
+    is_map_key(model.undoing, callee) or
+      (is_map_key(node, "undoes") and not code?(model.by_id[callee]))
   end
 
   @doc """
@@ -390,7 +429,8 @@ defmodule SdmapLifecycle.Model do
         nodes: l.attributes["nodes"] || [],
         possible: SdmapReach.unsure?(l),
         stored?: not SdmapReach.unstored?(l),
-        losable?: SdmapReach.losable?(l, by_id[l.to])
+        losable?: SdmapReach.losable?(l, by_id[l.to]),
+        undone?: SdmapReach.undone?(l)
       }
     end)
   end

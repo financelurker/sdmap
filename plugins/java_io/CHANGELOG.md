@@ -110,6 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A write by JDBC says whether the code may roll it back, or an exception undoes it before
+  the code commits (`persists`).
 - What is put into a queue in the field of another object leads on to the code that takes it.
 - Code in a JAR that an application bundles uses the application's configuration files:
   for the paths of files, the topics and cluster of Kafka, and the name of a program.

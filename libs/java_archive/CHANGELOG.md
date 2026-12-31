@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Transactions.step/1`: whether a call begins, commits or rolls back a
+  transaction of JDBC, JPA, JTA, Hibernate or Spring.
 - `SdmapJavaArchive.Applications` lets an analyzer look at an application and the JARs that
   only it bundles as one, and puts each new element into the JAR that it comes from. It was
   a part of the Spring plugin.

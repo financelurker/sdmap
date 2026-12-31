@@ -34,6 +34,9 @@ defmodule SdmapLifecycle.Plan do
     :rest,
     :hinders,
     :handled,
+    :handlers,
+    :followed,
+    :undone,
     :undoes?
   ]
   defstruct @enforce_keys
@@ -44,8 +47,10 @@ defmodule SdmapLifecycle.Plan do
   map does not tell which function runs, `calls` where code round it may keep
   it from running or catch its exceptions. `handled` are the steps, with their
   lines, that run only after an exception which the function throws on.
-  `undoes?` says whether a handler calls something, which may undo what was
-  written, such as by a rollback.
+  `undoes?` says whether a handler calls something that may undo what was
+  written, such as by a rollback. `handlers` are the nodes at which those begin that go
+  on, `followed` the nodes of blocks after which another one of the block may throw,
+  and `undone` the steps that write what an exception after them undoes.
   """
   @type call :: {:one | String.t(), String.t() | {:reading, String.t()} | tuple()}
 
@@ -65,6 +70,9 @@ defmodule SdmapLifecycle.Plan do
           rest: [String.t() | tuple()],
           hinders: why() | nil,
           handled: [{String.t() | tuple(), non_neg_integer() | nil}],
+          handlers: %{non_neg_integer() => true},
+          followed: %{non_neg_integer() => true},
+          undone: [String.t() | tuple()],
           undoes?: boolean()
         }
 
@@ -126,9 +134,34 @@ defmodule SdmapLifecycle.Plan do
           is_map_key(handling, i) and not is_map_key(first, i),
           do: {step, lines[i]}
         ),
-      undoes?: Enum.any?(nodes, fn {i, node} -> is_map_key(handlers, i) and calls?(node) end)
+      handlers: Map.new(caught, &{&1["handler"], true}),
+      followed: followed(blocks, next, Map.new(nodes)),
+      undone: undone(called, id, model),
+      undoes?: undoes?(for({i, node} <- nodes, is_map_key(handlers, i), do: node), id, model)
     }
   end
+
+  defp undone(called, id, model),
+    do: for({_i, step, _} <- called, is_map_key(model.undone, {id, called(step)}), do: step)
+
+  defp undoes?(nodes, id, model), do: Enum.any?(nodes, &Model.undoes?(model, id, &1))
+
+  # In each block, back from the nodes that may throw.
+  defp followed(blocks, next, nodes) do
+    for {_, {inside, _why}} <- blocks, reduce: %{} do
+      followed ->
+        inner = Map.new(inside, &{&1, true})
+
+        edges =
+          for i <- inside, %{"to" => to} <- next[i] || [], is_map_key(inner, to), do: {to, i}
+
+        back = Enum.group_by(edges, &elem(&1, 0), &elem(&1, 1))
+        last = for i <- inside, throws?(nodes[i]), from <- back[i] || [], do: from
+        Origins.leading(last, back, followed)
+    end
+  end
+
+  defp throws?(node), do: node["kind"] == "throw" or is_map_key(node, "throws_if") or calls?(node)
 
   # The error answer in `try { response.sendError(503); } catch (Exception e) {}`:
   # what follows an exception of it follows the error answer.

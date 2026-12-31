@@ -148,6 +148,13 @@ defmodule SdmapReach do
   def unstored?(%Link{attributes: attributes}), do: attributes["persists"] == "possible"
 
   @doc """
+  Whether an exception after it undoes what a link writes, or what the method that it
+  leads to writes to relational tables (`persists`).
+  """
+  @spec undone?(Link.t()) :: boolean()
+  def undone?(%Link{attributes: attributes}), do: attributes["persists"] == "unless_error"
+
+  @doc """
   Whether a transaction that only reads or is rolled back may lose what a link
   writes to its target: rows of a relational table, not a file or a message.
   """

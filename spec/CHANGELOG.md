@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `injected` of a field and of a function says which methods or classes make the objects
   that a framework puts into a field or a parameter of a library type, such as
   `@Autowired Runnable cleanUp`. It is optional.
+- `undoes: "possible"` on a `call` of a `control_flow`: it may undo what the code wrote
+  before. A handler with a call that has no such mark no longer hides that a write stays.
+- `persists: unless_error` on `writes` and `calls`: an exception or an error answer undoes
+  the write, as the code begins the transaction itself and has not committed yet.
 - `outcome: "error"` on a `call` or `return` of a `control_flow`: there, the handler of
   a request answers with an error.
 - `unused: true` of a `calls` link says that the caller leaves alone what the method

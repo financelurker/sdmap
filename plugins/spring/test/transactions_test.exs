@@ -160,6 +160,101 @@ defmodule SdmapSpring.TransactionsTest do
     assert marked(calls, ["A"], settings, ["A", "Own"]) == {["CA#m()V"], 0}
   end
 
+  @manager "org.springframework.transaction.PlatformTransactionManager"
+  @begin @manager <> "#getTransaction()V"
+  @commit @manager <> "#commit()V"
+  @rollback @manager <> "#rollback()V"
+
+  # The `persists` of what methods write and call, where each runs these calls in turn, the
+  # last one returns, and `if` goes on or returns at once.
+  defp stored(methods, settings \\ []) do
+    artifact = element("artifact", "artifact", nil, %{})
+    class = element("unit", "C", "artifact", %{"kind" => "class", "access" => []})
+
+    functions =
+      for {name, steps} <- methods,
+          do: element("function", "C##{name}()V", "C", %{"control_flow" => flow(steps)})
+
+    java = Java.of(Java.base([artifact, class | functions]), artifact)
+    names = Keyword.keys(methods)
+
+    links =
+      for {name, steps} <- methods, to <- Enum.uniq(steps), to in names do
+        link("calls", "C##{name}()V", "C##{to}()V")
+      end
+
+    writes =
+      for {name, steps} <- methods, nodes = for({:save, i} <- Enum.with_index(steps), do: i) do
+        link("writes", "C##{name}()V", "t", %{"nodes" => nodes})
+      end
+
+    aspects =
+      for name <- settings do
+        transaction = Aspect.id(artifact, "spring", "transaction")
+        link("intercepts", transaction, "C##{name}()V", %{"transaction" => %{}})
+      end
+
+    settings = Transactions.settings(java, aspects)
+    transactions = Transactions.new(java, links, settings, Transactions.in_code(functions))
+    table = element("dataset", "t", nil, %{"contract" => %{"technology" => "sql"}})
+    writes = Enum.reject(writes, &(&1.attributes["nodes"] == []))
+    {writes, calls} = Transactions.unstored(transactions, writes, links, [table])
+
+    for %{attributes: %{"persists" => how}} = l <- writes ++ calls, into: %{} do
+      from = short(l.from)
+      {if(l.type == "calls", do: {from, short(l.to)}, else: from), how}
+    end
+  end
+
+  defp short(id), do: id |> String.trim_leading("C#") |> String.trim_trailing("()V")
+
+  defp flow(steps) do
+    edges =
+      for {step, i} <- Enum.with_index(steps),
+          to <- if(step == :if, do: [i + 1, length(steps)], else: [i + 1]),
+          step != :throw,
+          do: %{"from" => i, "to" => to}
+
+    %{"nodes" => Enum.map(steps, &call/1) ++ [%{"kind" => "return"}], "edges" => edges}
+  end
+
+  defp call(:if), do: %{"kind" => "decision"}
+  defp call(:throw), do: %{"kind" => "throw"}
+  defp call(:save), do: %{"kind" => "call", "method" => "Store#save()V"}
+  defp call(key) when is_binary(key), do: %{"kind" => "call", "method" => key}
+  defp call(name), do: %{"kind" => "call", "method" => "C##{name}()V"}
+
+  test "each place in a transaction that the code begins itself counts for itself" do
+    assert stored(a: [@begin, :save, @commit]) == %{}
+    assert stored(a: [@begin, :save, @rollback]) == %{"a" => "possible"}
+    # Before it begins and after it ends, a rollback undoes nothing.
+    assert stored(a: [:save, @begin, @rollback]) == %{}
+    assert stored(a: [@begin, @rollback, :save]) == %{}
+    assert stored(a: [@begin, @commit, :save, @begin, @rollback]) == %{}
+    # It returns without the end of the transaction.
+    assert stored(a: [@begin, :save, :if, @commit]) == %{"a" => "unless_error"}
+  end
+
+  test "what a method calls in such a transaction is rolled back with it" do
+    write = [b: [:save]]
+
+    assert stored([a: [@begin, :b, @rollback]] ++ write) ==
+             %{"b" => "possible", {"a", "b"} => "possible"}
+
+    assert stored([a: [@begin, @commit, :b]] ++ write) == %{}
+    # A method that other code calls elsewhere, too, stores what it writes there.
+    assert stored([a: [@begin, :b, @rollback], c: [@begin, :b, @commit]] ++ write) ==
+             %{{"a", "b"} => "possible", {"c", "b"} => "unless_error"}
+  end
+
+  test "a rollback in a method that is called undoes what its caller wrote" do
+    assert %{"a" => "possible"} = stored(a: [@begin, :save, :undo], undo: [@rollback])
+    assert stored(a: [@begin, :save, @commit, :undo], undo: [@rollback]) == %{}
+    # Code of the map may end with an exception before the commit.
+    assert %{"a" => "unless_error"} =
+             stored(a: [@begin, :save, :check, @commit], check: [:if, :throw])
+  end
+
   test "the work grows with the methods that a rollback leads through" do
     calls = fn n ->
       chain = for i <- 1..n, do: {"#{i}", "#{i + 1}"}

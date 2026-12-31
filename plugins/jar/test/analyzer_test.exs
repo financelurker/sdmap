@@ -418,6 +418,38 @@ defmodule SdmapJar.AnalyzerTest do
              ]
   end
 
+  test "marks a call that rolls back what the code wrote before" do
+    jar = File.read!(Path.expand("fixtures/file-app/file-app.jar", __DIR__))
+
+    # The code calls `rollback()` instead of `close()`, by their names in its constants.
+    rolled =
+      rewrite(jar, "OrderLedger.class", fn class ->
+        :binary.replace(class, <<1, 5::16, "close">>, <<1, 8::16, "rollback">>)
+      end)
+
+    marked = fn bytes ->
+      {:ok, c} = Analyzer.analyze(input(bytes))
+      ledger = Enum.find(c.elements, &(&1.key =~ ~r/OrderLedger#add.*\)/ and flow?(&1)))
+
+      for %{"undoes" => "possible"} = n <- ledger.attributes["control_flow"]["nodes"],
+          uniq: true,
+          do: n["method"]
+    end
+
+    assert marked.(jar) == []
+    # Only a connection has one: a statement does not roll back.
+    assert marked.(rolled) == ["java.sql.Connection#rollback()V"]
+  end
+
+  defp flow?(element), do: is_map_key(element.attributes, "control_flow")
+
+  # The JAR with one of its files changed.
+  defp rewrite(jar, file, change) do
+    {:ok, files} = :zip.unzip(jar, [:memory])
+    changed = &if String.ends_with?(&1, file), do: change.(&2), else: &2
+    zip(for {name, bytes} <- files, name = to_string(name), do: {name, changed.(name, bytes)})
+  end
+
   test "reports a broken module descriptor and keeps the API without exported" do
     jar = File.read!(@library)
     {:ok, entries, _} = SdmapJavaArchive.Zip.entries(jar)

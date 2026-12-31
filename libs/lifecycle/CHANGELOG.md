@@ -43,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A write stays though an error follows also where the code catches the error, logs it and
+  throws again: only a call that may undo something (`undoes`) takes that back. A write in a
+  transaction that the code itself has not committed yet does not stay (`persists`).
+- A write is no longer left out, or an `update` where it may also create, if the code deleted
+  the record before and ends with an exception.
 - A method round which a cache only stores or removes a value, such as one with `@CacheEvict`
   or `@CachePut`, surely runs. One whose result the cache may have stays possible.
 - A loop, or code whose exceptions a `catch` handles and goes on, only makes what is in it
