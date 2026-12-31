@@ -64,3 +64,6 @@ statement or a path, and puts together the parts that other methods
 decide. It reads them from the class files, since the map keeps no long
 constants. It also tells whether a method that hands a text on surely gets
 to the call that takes it.
+
+`SdmapJavaFlow.EnumConstants` tells what the constants of an enum are created with,
+and so what their fields hold.
