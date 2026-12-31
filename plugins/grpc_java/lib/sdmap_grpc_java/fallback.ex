@@ -21,14 +21,18 @@ defmodule SdmapGrpcJava.Fallback do
   that serves the method, as a possibility.
 
   The `operation` has the key that `grpc_java` gives a gRPC method of
-  unknown namespace, in the source of the calling method, and `carries`
-  its messages where their `data_type` elements are there.
+  unknown namespace, and `carries` its messages where their `data_type`
+  elements are there. An application and the JARs that only it bundles have
+  one of each (`SdmapJavaArchive.Applications`): in the source of the calling
+  method, or in the application if several of them call it.
   """
 
   @behaviour SdmapSdk.Analyzer
 
+  alias SdmapJavaArchive.Applications
   alias SdmapSdk.{Analyzer.Contribution, Element, Link}
   alias SdmapSpec.Contract
+  alias SdmapSpringConfig.Values
 
   @impl true
   def type, do: "grpc_fallback"
@@ -50,7 +54,7 @@ defmodule SdmapGrpcJava.Fallback do
   def fills, do: ["carries:grpc", "operation:grpc", "requests:grpc"]
 
   @impl true
-  def reads, do: ["artifact", "data_type", "function", "function.grpc"]
+  def reads, do: ["artifact", "data_type", "function", "function.grpc", "library"]
 
   @doc "Applies if a method calls gRPC methods on stubs."
   @impl true
@@ -69,51 +73,67 @@ defmodule SdmapGrpcJava.Fallback do
 
   @impl true
   def analyze(input) do
-    by_id = Map.new(input.elements, &{&1.id, &1})
-    artifacts = for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
-    linked = linked(input.links, by_id)
+    linked = linked(input.links, Map.new(input.elements, &{&1.id, &1}))
+    by_source = Enum.group_by(input.elements, & &1.source)
+    artifacts = for e <- input.elements, e.type == "artifact", do: e
+    applications = Values.applications(artifacts, input.elements, input.read)
 
+    results =
+      for group <- Applications.groups(artifacts, applications) do
+        elements = Enum.flat_map(group, &Map.get(by_source, &1.source, []))
+        requests(group, elements, linked)
+      end
+
+    links = Enum.flat_map(results, & &1.links)
+
+    {:ok,
+     %Contribution{
+       elements: results |> Enum.flat_map(& &1.elements) |> Enum.sort_by(& &1.id),
+       links: links |> Enum.uniq_by(&Link.sort_key/1) |> Enum.sort_by(&Link.sort_key/1),
+       enrichments: [],
+       diagnostics: []
+     }}
+  end
+
+  # The requests of the methods of an application and the JARs that only it bundles.
+  defp requests([artifact | _] = group, elements, linked) do
     found =
-      for method <- input.elements,
+      for method <- elements,
           requests?(method),
-          artifact = artifacts[method.source],
-          artifact != nil,
           request <- method.attributes["grpc"]["requests"],
           address = request["address"],
           is_binary(address) and String.contains?(address, "/"),
           not MapSet.member?(linked, {method.id, address}),
-          do: {method, artifact, request}
+          do: {method, request}
+
+    by_id = elements |> Map.new(&{&1.id, &1}) |> Map.merge(Applications.known(group, elements))
 
     # Operations that an earlier analyzer made are linked to, not made again.
     operations =
       found
-      |> Enum.map(fn {_, artifact, request} -> operation(artifact, request) end)
-      |> Enum.uniq_by(& &1.id)
-      |> Enum.reject(&Map.has_key?(by_id, &1.id))
+      |> Enum.uniq_by(fn {_, request} -> request["address"] end)
+      |> Enum.map(fn {_, request} -> {operation(artifact, request), request} end)
+      |> Enum.reject(fn {op, _} -> Map.has_key?(by_id, op.id) end)
 
     links =
-      for {method, _, request} <- found do
-        op = SdmapSpec.Id.element_id("operation", method.source, key(request["address"]))
+      for {method, request} <- found do
+        op = SdmapSpec.Id.element_id("operation", artifact.source, key(request["address"]))
         Link.new("requests", method.id, op, attributes(request))
       end
 
-    # The first request of each address.
-    requests = found |> Enum.reverse() |> Map.new(fn {_, _, r} -> {r["address"], r} end)
-
     carries =
-      for op <- operations,
-          request = requests[op.attributes["contract"]["address"]],
+      for {op, request} <- operations,
           link <- SdmapSdk.Grpc.carries(op, request["request"], request["response"], by_id),
           do: link
 
-    {:ok,
-     %Contribution{
-       elements: Enum.sort_by(operations, & &1.id),
-       links:
-         (links ++ carries) |> Enum.uniq_by(&Link.sort_key/1) |> Enum.sort_by(&Link.sort_key/1),
-       enrichments: [],
-       diagnostics: []
-     }}
+    result = %{
+      elements: Enum.map(operations, &elem(&1, 0)),
+      links: links ++ carries,
+      enrichments: [],
+      diagnostics: []
+    }
+
+    Applications.settle(result, Applications.origins(result, group, by_id), by_id)
   end
 
   defp requests?(%Element{type: "function", attributes: %{"grpc" => %{"requests" => [_ | _]}}}),

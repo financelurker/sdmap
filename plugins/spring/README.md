@@ -74,7 +74,7 @@ bundled libraries of the artifact's own Maven group.
 An application and the JARs that only it bundles, if these are `jar` sources of
 the map too, are analyzed as one: an aspect, a scheduler or a repository counts
 wherever its class is, and each element is in the JAR that it comes from
-(`SdmapSpring.Origins`). A class of such a JAR is surely a bean if the
+(`SdmapJavaArchive.Applications`). A class of such a JAR is surely a bean if the
 application scans its package, or if an `@Import` or the configuration that a
 starter names for Spring Boot leads to it (`SdmapSpring.Scans`); any other one
 only may be, so what it does is possible. A JAR that several applications

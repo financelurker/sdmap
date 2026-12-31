@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An application and the JARs that only it bundles are analyzed as one, so that nothing
+  depends on which class is in which JAR: interceptors, services and clients of one JAR
+  reach those of the others.
 - `short_name` and `shown_in` on operations, `shown_in` on services, for
   viewers.
 - `lines` on `requests` links: the source lines of the stub calls that

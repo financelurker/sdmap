@@ -37,6 +37,10 @@ defmodule SdmapLognetGrpc.Analyzer do
   LogNet sets up no clients: its users build channels with plain
   grpc-java, which the `grpc_java` analyzer links.
 
+  An application and the JARs that only it bundles are analyzed as one
+  (`SdmapJavaArchive.Applications`): a service or an interceptor counts
+  wherever its class is, and each element is in the JAR that it comes from.
+
   ## One source for each statement
 
   This analyzer links only what LogNet registers, never a method that an
@@ -54,7 +58,7 @@ defmodule SdmapLognetGrpc.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.Zip
+  alias SdmapJavaArchive.{Applications, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Link, Options}
   alias SdmapSpringConfig.Values
 
@@ -143,11 +147,17 @@ defmodule SdmapLognetGrpc.Analyzer do
 
     applications = Values.applications(jars, input.elements, input.read, limits)
 
+    context = %{
+      by_id: by_id,
+      by_source: Enum.group_by(input.elements, & &1.source),
+      linked: SdmapSdk.Grpc.linked(input.links, by_id),
+      limits: limits,
+      applications: applications
+    }
+
     results =
-      for artifact <- jars do
-        bundling = Map.get(applications, artifact.source, [])
-        analyze_artifact(artifact, input, by_id, limits, bundling)
-      end
+      for group <- Applications.groups(jars, applications),
+          do: analyze_application(group, input, context)
 
     {:ok,
      %Contribution{
@@ -162,21 +172,27 @@ defmodule SdmapLognetGrpc.Analyzer do
      }}
   end
 
-  @empty %{elements: [], links: [], diagnostics: []}
+  @empty %{elements: [], links: [], enrichments: [], diagnostics: []}
 
-  defp analyze_artifact(artifact, input, by_id, limits, applications) do
-    elements = Enum.filter(input.elements, &(&1.source == artifact.source))
+  # An application and the JARs that only it bundles as one.
+  defp analyze_application([artifact | _] = group, input, context) do
+    elements = Enum.flat_map(group, &Map.get(context.by_source, &1.source, []))
 
-    case services(elements, input.links, by_id) do
+    case services(elements, context.linked) do
       [] ->
         @empty
 
       uses ->
-        read = fn -> input.read.(artifact.source, "artifact") end
+        read = &input.read.(&1, "artifact")
+        applications = Map.get(context.applications, artifact.source, [])
 
-        case Values.read_artifact(artifact.attributes["layout"], read, limits, applications) do
+        case Values.read_artifacts(group, read, context.limits, applications) do
           {:ok, values} ->
-            build(artifact, uses, values, by_id, input.links)
+            known = Applications.known(group, elements)
+            by_id = Map.merge(context.by_id, known)
+            result = build(artifact, uses, values, {by_id, elements}, input.links)
+            own = elements |> Map.new(&{&1.id, &1}) |> Map.merge(known)
+            Applications.settle(result, Applications.origins(result, group, own), own)
 
           {:error, reason} ->
             loc = %{"source" => artifact.source, "item" => "artifact"}
@@ -196,7 +212,7 @@ defmodule SdmapLognetGrpc.Analyzer do
   # The implementing methods of the artifact's own classes annotated
   # `@GRpcService`, as uses of their gRPC methods, sorted; without the
   # methods that earlier analyzers already linked to the same gRPC method.
-  defp services(elements, links, by_id) do
+  defp services(elements, linked) do
     classes =
       for e <- elements,
           e.type == "unit",
@@ -204,8 +220,6 @@ defmodule SdmapLognetGrpc.Analyzer do
           annotated?(e, @service),
           into: MapSet.new(),
           do: e.id
-
-    linked = SdmapSdk.Grpc.linked(links, by_id)
 
     for m <- elements,
         m.type == "function",
@@ -220,7 +234,7 @@ defmodule SdmapLognetGrpc.Analyzer do
 
   ## Building
 
-  defp build(artifact, uses, values, by_id, existing) do
+  defp build(artifact, uses, values, {by_id, elements_of}, existing) do
     namespaces = Values.namespaces(values)
 
     found =
@@ -265,7 +279,7 @@ defmodule SdmapLognetGrpc.Analyzer do
     {services, represents} = SdmapSdk.Grpc.services(artifact, links, all, existing)
     represented = SdmapSdk.Grpc.representatives(all, existing)
 
-    interceptors = interceptors(Map.values(by_id), artifact, uses, by_id)
+    interceptors = interceptors(elements_of, uses, by_id)
 
     {setup, builds} =
       SdmapSdk.Grpc.setup(
@@ -284,7 +298,7 @@ defmodule SdmapLognetGrpc.Analyzer do
               "lognet_grpc",
               i.id,
               SdmapSdk.Grpc.service_key(class),
-              from: SdmapSdk.Grpc.intercept_call(artifact, i.id, all),
+              from: SdmapSdk.Grpc.intercept_call(i.element, i.id, all),
               global: global,
               order: i.order
             )
@@ -293,6 +307,7 @@ defmodule SdmapLognetGrpc.Analyzer do
       elements: elements ++ services ++ setup,
       links:
         links ++ carries ++ represents ++ builds ++ Enum.uniq_by(intercepts, &Link.sort_key/1),
+      enrichments: [],
       diagnostics: []
     }
   end
@@ -305,12 +320,8 @@ defmodule SdmapLognetGrpc.Analyzer do
   # `applyGlobalInterceptors` (the default), and the own classes that a
   # service's `interceptors` names apply to that service. Each carries the
   # `{service class, global}` pairs it applies to and its `@Order`.
-  defp interceptors(elements, artifact, uses, by_id) do
-    own =
-      for e <- elements,
-          e.source == artifact.source,
-          not Map.has_key?(e.attributes, "origin"),
-          do: e
+  defp interceptors(elements, uses, by_id) do
+    own = for e <- elements, not Map.has_key?(e.attributes, "origin"), do: e
 
     classes = for e <- own, e.type == "unit", into: %{}, do: {e.key, e}
 

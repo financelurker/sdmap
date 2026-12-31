@@ -144,7 +144,7 @@ defmodule SdmapSpringConfig.ValuesTest do
     bytes
   end
 
-  test "read_artifact/3 reads the files below the classpath root of the layout" do
+  test "read_artifacts/3 reads the files below the classpath root of the layout" do
     jar =
       archive([
         {"application.properties", "at=root\n"},
@@ -154,8 +154,10 @@ defmodule SdmapSpringConfig.ValuesTest do
       ])
 
     at = fn layout ->
+      read = fn "app" -> {:ok, jar} end
+
       {:ok, config} =
-        ConfigValues.read_artifact(layout, fn -> {:ok, jar} end, Zip.default_limits())
+        ConfigValues.read_artifacts([jar("app", layout)], read, Zip.default_limits())
 
       assert ConfigValues.value(config, "other") == []
       for c <- ConfigValues.value(config, "at"), do: {c.value, hd(c.sources).file}
@@ -167,10 +169,34 @@ defmodule SdmapSpringConfig.ValuesTest do
     assert at.("ear") == []
   end
 
-  test "read_artifact/3 passes on why an artifact cannot be read" do
-    limits = Zip.default_limits()
-    assert ConfigValues.read_artifact("jar", fn -> {:error, :gone} end, limits) == {:error, :gone}
-    assert {:error, _} = ConfigValues.read_artifact("jar", fn -> {:ok, "no archive"} end, limits)
+  test "read_artifacts/3 passes on why an artifact cannot be read" do
+    read =
+      &ConfigValues.read_artifacts([jar("app", "jar")], fn "app" -> &1 end, Zip.default_limits())
+
+    assert read.({:error, :gone}) == {:error, :gone}
+    assert {:error, _} = read.({:ok, "no archive"})
+  end
+
+  test "read_artifacts/3 reads the files of bundled JARs behind those of the application" do
+    jars = %{
+      "app" => archive([{"application.properties", "at=app\n"}]),
+      "core" => archive([{"application.properties", "at=core\n"}, {"more.properties", ""}]),
+      "other" => archive([{"application.yml", "at: other\nof: other\n"}]),
+      "broken" => "no archive"
+    }
+
+    artifacts = for source <- ~w(app broken core other), do: jar(source, "jar")
+    read = &{:ok, jars[&1]}
+    {:ok, config} = ConfigValues.read_artifacts(artifacts, read, Zip.default_limits())
+    assert [%{value: "app"}] = ConfigValues.value(config, "at")
+    assert [%{value: "other"}] = ConfigValues.value(config, "of")
+  end
+
+  defp jar(source, layout) do
+    SdmapSdk.Element.new("artifact", source, "artifact",
+      name: source,
+      attributes: %{"layout" => layout}
+    )
   end
 
   describe "a module" do

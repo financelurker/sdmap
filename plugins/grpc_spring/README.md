@@ -59,6 +59,10 @@ other frameworks (such as Spring gRPC's `@GrpcService`, which the `spring`
 analyzer handles) alone. An operation that an earlier analyzer created is
 linked, not created again.
 
+An application and the JARs that only it bundles, if these are `jar` sources of
+the map too, are analyzed as one, so nothing depends on which class is in which
+JAR. A JAR that several applications bundle is analyzed on its own.
+
 ## Options
 
 The analyzer starts on its own after `grpc_java` when the JAR bundles a

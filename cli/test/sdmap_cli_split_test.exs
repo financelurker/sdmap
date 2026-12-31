@@ -19,7 +19,7 @@ defmodule SdmapCliSplitTest do
   @of_jars ~w(contains depends_on exports)
 
   # What analyzers find that still go through an application JAR by JAR.
-  @by_jar ~w(carries copies exposes implements maps matches reads_resource references represents requires)
+  @by_jar ~w(copies exposes implements maps matches reads_resource references requires)
 
   # And what is different in the other links, by application and cause: `-` is missing
   # in the split application and `+` is only there. An entry leaves with its cause.
@@ -46,52 +46,6 @@ defmodule SdmapCliSplitTest do
        "+writes CatalogService#remove -> sql io.sdmap:shop-app tag",
        "+writes OrderService#place -> sql io.sdmap:shop-app shop.orders",
        "+writes TagImport#saveAll -> sql io.sdmap:shop-app tag possible"
-     ]},
-    # The gRPC analyzers look for services, interceptors and constant addresses in one JAR.
-    {"checkout-client",
-     [
-       "+requests AuditClient#price -> grpc - shop.v1.Pricing/GetQuote",
-       "-requests AuditClient#price -> grpc shop shop.v1.Pricing/GetQuote"
-     ]},
-    {"devh-client",
-     [
-       "-requests NamedClient#greet -> grpc greeter io.sdmap.greeter.v1.Greeter/SayHello"
-     ]},
-    {"grpc-app",
-     [
-       "-intercepts AuditInterceptor#interceptCall -> grpc GreeterService",
-       "-intercepts LoggingInterceptor#interceptCall -> grpc GreeterService",
-       "-intercepts TracingInterceptor#interceptCall -> grpc_java channel dns:///Orders.Shop.svc:8443",
-       "-requests OrderClient#find -> grpc orders.shop.svc shop.orders.v1.OrderService/GetOrder",
-       "-requests OrderClient#place -> grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder"
-     ]},
-    {"grpc-spring-app",
-     [
-       "-intercepts grpc_spring interceptor AuditInterceptor -> grpc GreeterService",
-       "-intercepts grpc_spring interceptor LoggingInterceptor -> grpc CollectorService",
-       "-intercepts grpc_spring interceptor RetryInterceptor -> grpc_spring channel pricing",
-       "-requests OrderGateway#place -> grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder"
-     ]},
-    {"lognet-app",
-     [
-       "-intercepts lognet_grpc interceptor AuthInterceptor -> grpc GreeterService",
-       "-intercepts lognet_grpc interceptor AuthInterceptor -> grpc InternalGreeter",
-       "-intercepts lognet_grpc interceptor MetricsInterceptor -> grpc GreeterService"
-     ]},
-    {"plain-client",
-     [
-       "-requests TargetClient#greet -> grpc greeter io.sdmap.greeter.v1.Greeter/SayHello"
-     ]},
-    {"spring-client",
-     [
-       "-requests DirectClient#greet -> grpc greeter io.sdmap.greeter.v1.Greeter/SayHello",
-       "-requests ImportedClient#greet -> grpc greeter io.sdmap.greeter.v1.Greeter/SayHello"
-     ]},
-    {"spring-grpc-app",
-     [
-       "-intercepts spring interceptor AuditInterceptor -> grpc GreeterEndpoint",
-       "-intercepts spring interceptor AuthInterceptor -> grpc GreeterEndpoint",
-       "-requests OrderGateway#place -> grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder"
      ]},
     # The JPA analyzer looks for listeners in the JAR of the entity.
     {"callbacks-app",

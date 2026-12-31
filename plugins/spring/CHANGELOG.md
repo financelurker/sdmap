@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The interceptors and messages of Spring gRPC reach the services and calls in other JARs of
+  the application, and what an application of several JARs tells of the nodes of a graph
+  database that the `neo4j` analyzer found is no longer left out.
 - An application and the JARs that only it bundles are analyzed as one, so that nothing
   depends on which class is in which JAR: aspects, transactions, caches, `@Async`,
   schedulers, events, messaging and queries of one JAR reach the code of the others. A

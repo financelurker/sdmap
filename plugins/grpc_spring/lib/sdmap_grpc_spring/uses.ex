@@ -27,7 +27,7 @@ defmodule SdmapGrpcSpring.Uses do
   method gets no use here (see `SdmapGrpcSpring.Analyzer`).
   """
 
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.Element
 
   @service "net.devh.boot.grpc.server.service.GrpcService"
   @client "net.devh.boot.grpc.client.inject.GrpcClient"
@@ -61,12 +61,12 @@ defmodule SdmapGrpcSpring.Uses do
   def annotation_types, do: [@service, @client, @client_bean, @client_beans]
 
   @doc """
-  The uses among the `elements` of one artifact (the artifact's own
-  classes and their methods), sorted. `links` are the links of earlier
-  analyzers; `by_id` finds their targets.
+  The uses among the `elements` of an application (its own classes and their
+  methods), sorted. `linked` are the methods that earlier analyzers linked
+  (`SdmapSdk.Grpc.linked/2`).
   """
-  @spec find([Element.t()], [Link.t()], %{SdmapSpec.Id.t() => Element.t()}) :: [use()]
-  def find(elements, links, by_id) do
+  @spec find([Element.t()], MapSet.t({SdmapSpec.Id.t(), String.t()})) :: [use()]
+  def find(elements, linked) do
     classes =
       elements
       |> Enum.filter(&(&1.type == "unit" and not Map.has_key?(&1.attributes, "origin")))
@@ -85,8 +85,6 @@ defmodule SdmapGrpcSpring.Uses do
       by_key: Map.new(classes, &{&1.key, &1}),
       methods_of: methods_of
     }
-
-    linked = SdmapSdk.Grpc.linked(links, by_id)
 
     (services(index) ++ clients(index))
     |> Enum.reject(&MapSet.member?(linked, {&1.method.id, &1.rpc["address"]}))
