@@ -158,8 +158,8 @@ strings, as are integers beyond the range of attribute values.
 | `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest), `containers` |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `bundled: false`, without `path`, `sha256` and `size`, if the artifact needs the library but does not contain it; `licenses`, as its POM names them, each with a `name`, a `url` or both; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `namespace` | the package name, or `(default package)` | `annotations` (from `package-info`) |
-| `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`, and `objects` where known, see below), `stored_as` |
-| `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `steps`, `errors`, `inherited` |
+| `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`, and `objects` and `injected` where known, see below), `stored_as` |
+| `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `injected`, `control_flow`, `steps`, `errors`, `inherited` |
 | `resource_file` | the file's path below the classpath root (`BOOT-INF/classes/`, `WEB-INF/classes/` or the root of a plain JAR), such as `templates/owners/details.html`; for a file of a web application outside `WEB-INF/classes/`, `WEB-INF/lib/` and `META-INF/`, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp`. Every file but class files, `META-INF/maven/` and the manifest; none in an EAR, whose files are in its modules | `path` (the full path in the JAR), `size`, `sha256`, `media_type`; layer `resources` |
 
 `access` lists the Java modifiers that apply, sorted, such as
@@ -282,6 +282,20 @@ one element rather than setting the field.
 fields of its own class: `{"parameter": <index from 0>, "name": <field>}`,
 sorted. A parameter the constructor only uses, changes first or passes on
 is not listed.
+
+`injected` tells what a framework such as Spring puts into a field or a parameter whose
+type is one of a library, such as `Runnable` or `BlockingQueue<Order>`. For
+
+```java
+@Bean Runnable cleanUp(JdbcTemplate jdbc) { return () -> jdbc.update("…"); }   // app.Jobs
+@Autowired Runnable cleanUp;
+```
+
+the entry of the field in `fields` has `"injected": ["app.Jobs#cleanUp(…)…"]`: the
+sorted keys of the methods that return the objects, or of the classes that they are of.
+A function lists its parameters: `[{"parameter": <index from 0>, "beans": [<key>]}]`,
+sorted. Several keys mean that the analyzer does not know which one arrives, or that all
+do, as in a `List<Runnable>`. For a type of the application, `injects` links tell it.
 
 #### Control flow
 

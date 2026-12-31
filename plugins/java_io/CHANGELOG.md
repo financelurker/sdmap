@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `java_queue` finds queues and sinks that Spring injects (`@Bean BlockingQueue<Mail> mails()`).
+- `java_jdbc` finds tables whose name comes from the configuration.
 - An application and the JARs that only it bundles are analyzed as one, so that nothing
   depends on which class is in which JAR: paths, URLs, topics, SQL and the
   options of commands.

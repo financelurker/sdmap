@@ -184,7 +184,7 @@ defmodule SdmapJavaIo.Analyzer do
         app = Map.merge(app, %{values: values, resources: resources(app)})
 
         app
-        |> Map.put(:texts, texts(app, callers, &(field_text(app, &1) != nil)))
+        |> Map.put(:texts, texts(app, callers, &configured(app, &1)))
         |> uses()
         |> contribution(app, loc)
         |> settled(app)
@@ -304,24 +304,24 @@ defmodule SdmapJavaIo.Analyzer do
 
   @doc """
   What follows the texts through the methods of an application with the reader `others` of
-  all JARs (`SdmapJavaArchive.Others`) and the elements of the map `by_id`. `known?` says
-  whether the configuration names what a field holds, and `gives` what a call of a library
+  all JARs (`SdmapJavaArchive.Others`) and the elements of the map `by_id`. `configured` says
+  what the configuration sets (`configured/2`), and `gives` what a call of a library
   gives (`t:SdmapJavaFlow.Texts.gives/0`).
   """
   @spec texts(
           map(),
           %{String.t() => [String.t()]},
-          (Addresses.member() -> boolean()),
+          Texts.configured(),
           Texts.gives()
         ) :: Texts.context()
-  def texts(app, callers, known?, gives \\ fn _call -> nil end) do
+  def texts(app, callers, configured, gives \\ fn _call -> nil end) do
     classes = Map.values(app.classes)
     methods = Enum.flat_map(classes, &Map.values(&1.methods))
 
     classes
     |> Enum.map(& &1.class)
     |> Classes.index(methods)
-    |> Texts.context(app.by_id, callers, app.others, known?, %{}, gives)
+    |> Texts.context(app.by_id, callers, app.others, configured, %{}, gives)
   end
 
   # The methods that a schedule starts (the `spring` analyzer's `handles`
@@ -469,6 +469,19 @@ defmodule SdmapJavaIo.Analyzer do
 
   ## Fields
 
+  @doc "What the configuration sets, see `t:SdmapJavaFlow.Texts.configured/0`."
+  @spec configured(map(), term()) :: String.t() | nil
+  def configured(_app, {:asked, call, texts}), do: SdmapSpringConfig.asked(call, texts)
+
+  def configured(_app, {method, index}) do
+    annotations = Enum.at(method.attributes["parameter_annotations"] || [], index) || []
+
+    value_of_annotations(annotations) ||
+      value_of_annotations(method.attributes["annotations"] || [])
+  end
+
+  def configured(app, member), do: field_text(app, member)
+
   @doc """
   A field or property as text: the `@Value` expression on it, or on the
   constructor parameter that is stored in it, or its key in a
@@ -532,8 +545,11 @@ defmodule SdmapJavaIo.Analyzer do
 
   defp value_of_annotations(annotations) do
     Enum.find_value(annotations, fn
-      %{"type" => @value, "values" => %{"value" => v}} when is_binary(v) -> v
-      _ -> nil
+      %{"type" => @value, "values" => %{"value" => v}} when is_binary(v) ->
+        SdmapSpringConfig.expression(v)
+
+      _ ->
+        nil
     end)
   end
 

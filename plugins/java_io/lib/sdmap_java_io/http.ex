@@ -113,7 +113,7 @@ defmodule SdmapJavaIo.Http do
 
   # What the calls request: `{kind, method, place, request}`.
   defp found(app, callers, values) do
-    texts = Analyzer.texts(app, callers, &(Analyzer.field_text(app, &1) != nil))
+    texts = Analyzer.texts(app, callers, &Analyzer.configured(app, &1))
     app = Map.put(app, :texts, texts)
 
     calls =

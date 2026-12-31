@@ -273,7 +273,7 @@
     },
     "internal_attributes": {
       "description": "The attributes of elements that hold data for tools to work with, not facts for a reader.",
-      "enum": ["containers", "control_flow", "descriptor", "diagnostics", "embedded_code", "errors", "fluent", "parameter_annotations", "property", "steps", "stores", "usage"]
+      "enum": ["containers", "control_flow", "descriptor", "diagnostics", "embedded_code", "errors", "fluent", "injected", "parameter_annotations", "property", "steps", "stores", "usage"]
     },
     "element_attributes": {
       "type": "object",

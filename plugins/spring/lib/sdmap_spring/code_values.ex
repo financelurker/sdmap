@@ -23,6 +23,7 @@ defmodule SdmapSpring.CodeValues do
   alias SdmapJavaArchive.{ClassFile, Descriptor}
   alias SdmapJavaFlow.{Classes, Texts}
   alias SdmapSpring.{Beans, EntityManager, Java}
+  alias SdmapSpringConfig.Values
 
   @value "org.springframework.beans.factory.annotation.Value"
 
@@ -51,16 +52,41 @@ defmodule SdmapSpring.CodeValues do
   """
   @spec context(Java.t(), read(), Classes.in_fields()) :: context()
   def context(java, read, beans \\ %{}) do
-    known? = &(field_text(%{java: java, read: read}, &1) != nil)
+    configured = &configured(%{java: java, read: read}, &1)
 
     %{
       java: java,
       read: read,
       callers: java.callers,
       texts:
-        Texts.context(java, java.all, java.callers, read, known?, beans, &EntityManager.gives/1)
+        Texts.context(
+          java,
+          java.all,
+          java.callers,
+          read,
+          configured,
+          beans,
+          &EntityManager.gives/1
+        )
     }
   end
+
+  @doc """
+  The context in which settings stand for the values of the configuration files
+  (`SdmapJavaFlow.Texts.settled/2`), for texts that name no setting in the map, such as SQL.
+  """
+  @spec settled(context(), Values.t()) :: context()
+  def settled(context, values),
+    do: %{context | texts: Texts.settled(context.texts, &Values.texts(values, &1))}
+
+  defp configured(_context, {:asked, call, texts}), do: SdmapSpringConfig.asked(call, texts)
+
+  defp configured(%{java: java}, {method, index}) do
+    annotations = Enum.at(method.attributes["parameter_annotations"] || [], index) || []
+    value_of(java, annotations) || value_of(java, Java.annotations(method))
+  end
+
+  defp configured(context, member), do: field_text(context, member)
 
   @doc """
   A parsed method with the values of its `addresses` as `trace/3` follows
@@ -242,8 +268,12 @@ defmodule SdmapSpring.CodeValues do
 
   defp value_of(java, annotations) do
     case Java.find(java, annotations, @value) do
-      [a | _] -> Java.string(a, "value")
-      [] -> nil
+      [a | _] ->
+        with text when text != nil <- Java.string(a, "value"),
+             do: SdmapSpringConfig.expression(text)
+
+      [] ->
+        nil
     end
   end
 

@@ -403,6 +403,18 @@ defmodule SdmapSpringConfig.Values do
   end
 
   @doc """
+  The texts that an expression stands for, one for each profile with another one;
+  none where a value is missing, or where SpEL computes it.
+  """
+  @spec texts(t(), String.t()) :: [String.t()]
+  def texts(config, expression) do
+    case resolve(config, expression) do
+      {:ok, candidates} -> for %{value: text} <- candidates, not (text =~ "\#{"), do: text
+      {:error, _reason} -> []
+    end
+  end
+
+  @doc """
   Resolves the placeholders in `text` for one profile, as `resolve/2`
   does for each: `{:ok, value, sources}` or `{:error, reason}`.
   """

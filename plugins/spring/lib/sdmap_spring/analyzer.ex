@@ -806,8 +806,9 @@ defmodule SdmapSpring.Analyzer do
             classes,
             tables,
             archive.links,
-            injected,
-            &class_bytes(archive, &1),
+            java
+            |> CodeValues.context(&class_bytes(archive, &1), injected)
+            |> CodeValues.settled(values),
             archive.elements,
             named_queries_file(archive)
           )

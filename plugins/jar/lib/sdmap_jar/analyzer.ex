@@ -119,7 +119,7 @@ defmodule SdmapJar.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJar.{Across, Answers, Files, Handed, Kept, Lambdas, LoadTime, Woven}
+  alias SdmapJar.{Across, Answers, Files, Handed, Injected, Kept, Lambdas, LoadTime, Woven}
 
   alias SdmapJavaArchive.{
     Applications,
@@ -1051,6 +1051,11 @@ defmodule SdmapJar.Analyzer do
     class_elements =
       Map.merge(class_elements, external_elements(resolved, hierarchy, bundled))
 
+    injected = Injected.read(classes, class_elements, &declared_element(&1, &2, class_elements))
+
+    class_elements =
+      Map.new(class_elements, fn {name, e} -> {name, Injected.put_fields(e, injected)} end)
+
     overriding = Hierarchy.overrides(hierarchy)
 
     [method_calls, chains, lambdas, {kept, concurrent}] =
@@ -1060,7 +1065,9 @@ defmodule SdmapJar.Analyzer do
         fn -> Lambdas.read(classes, hierarchy, overriding) end,
         fn ->
           passing = Passed.passing(classes)
-          {Kept.read(classes, hierarchy, passing), Concurrent.read(classes, hierarchy, passing)}
+
+          {Kept.read(classes, hierarchy, passing, injected),
+           Concurrent.read(classes, hierarchy, passing)}
         end
       ]
       |> Enum.map(fn read -> SdmapSdk.Parallel.async(fn -> apart.(read) end) end)
@@ -1069,7 +1076,7 @@ defmodule SdmapJar.Analyzer do
     code = {resolved, method_calls, hierarchy, lambdas}
 
     {own_methods, gained, lambda_ranks} =
-      own_methods(classes, code, {class_elements, kept, concurrent}, chains, workers)
+      own_methods(classes, code, {class_elements, kept, concurrent, injected}, chains, workers)
 
     inherited_methods =
       for {_ref, {:ok, {class, name, descriptor} = target}} <- resolved,
@@ -1149,8 +1156,8 @@ defmodule SdmapJar.Analyzer do
   # the calls that methods gain (see SdmapJar.Handed) beyond their own, and
   # the lambdas that never run, that they only keep, and that may not run
   # (see SdmapJar.Lambdas).
-  defp own_methods(classes, code, {class_elements, kept, concurrent}, chains, workers) do
-    known = {code, {class_elements, kept, concurrent}, chains}
+  defp own_methods(classes, code, context, chains, workers) do
+    known = {code, context, chains}
 
     own = fn class, known -> for m <- class.methods, do: own_method(class, m, known) end
 
@@ -1163,7 +1170,7 @@ defmodule SdmapJar.Analyzer do
     end)
   end
 
-  defp own_method(class, method, {code, {class_elements, kept, concurrent}, chains}) do
+  defp own_method(class, method, {code, {class_elements, kept, concurrent, injected}, chains}) do
     {resolved, method_calls, hierarchy, lambdas} = code
     own = {class.name, method.name, method.descriptor}
     calls = for {{target, _dispatch?}, _rank} <- method_calls[own], do: target
@@ -1179,7 +1186,7 @@ defmodule SdmapJar.Analyzer do
       |> Handed.flow(own, Enum.map(calls, &method_key/1), hierarchy, kept)
 
     method = %{method | control_flow: Concurrent.mark(flow, concurrent)}
-    element = method_element(class, method, class_elements, chains)
+    element = method_element(class, method, {class_elements, injected}, chains)
     {own, element, Enum.reject(new, &(elem(&1, 0) in calls)), ranks}
   end
 
@@ -1754,7 +1761,23 @@ defmodule SdmapJar.Analyzer do
     )
   end
 
-  defp method_element(class, method, class_elements, chains) do
+  defp method_element(class, method, {class_elements, injected}, chains) do
+    element = declared_element(class, method, class_elements)
+    {params, returns} = signature(method.descriptor)
+
+    code =
+      compact(%{
+        "injected" => Injected.parameters(injected, element.key, length(params)),
+        "fluent" => fluent(method, chains),
+        "control_flow" => Answers.mark(method, class, returns),
+        "steps" => steps(method.control_flow)
+      })
+
+    %{element | attributes: element.attributes |> Map.delete("control_flow") |> Map.merge(code)}
+  end
+
+  # A method as its class declares it, with its code as it is.
+  defp declared_element(class, method, class_elements) do
     {params, returns} = signature(method.descriptor)
 
     parent = class_elements[class.name]
@@ -1780,10 +1803,8 @@ defmodule SdmapJar.Analyzer do
               else: method.parameter_annotations
             ),
           "property" => property(method.property),
-          "fluent" => fluent(method, chains),
           "stores" => stores(method),
-          "control_flow" => Answers.mark(method, class, returns),
-          "steps" => steps(method.control_flow)
+          "control_flow" => method.control_flow
         })
     )
   end

@@ -80,6 +80,7 @@ defmodule SdmapJavaArchive.Addresses do
           | {:field, member()}
           | {:property, member()}
           | {:parameter, non_neg_integer()}
+          | {:setting, String.t()}
           | :unknown
 
   @typedoc "A value: its parts in order, adjacent texts joined."
@@ -864,7 +865,8 @@ defmodule SdmapJavaArchive.Addresses do
   Writes a value as text: texts as they are, `{}` for unknown parts and
   parameters, and for a field or property what `field_text` gives (such
   as the `${…}` expression of its `@Value` annotation), or `{}` if it
-  gives nil. Adjacent parts that are not known give one `{}`.
+  gives nil. A `:setting` is the expression that it has, such as `${app.dir}`.
+  Adjacent parts that are not known give one `{}`.
 
       iex> SdmapJavaArchive.Addresses.render([{:text, "/orders/"}, :unknown, {:text, "/items"}], fn _ -> nil end)
       "/orders/{}/items"
@@ -874,6 +876,7 @@ defmodule SdmapJavaArchive.Addresses do
     value
     |> Enum.map(fn
       {:text, _} = text -> [text]
+      {:setting, text} -> [{:text, text}]
       {kind, f} when kind in [:field, :property] -> known(field_text.(f))
       _unknown -> [:unknown]
     end)

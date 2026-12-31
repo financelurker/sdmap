@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Injection`, `Conditions` and `Stereotypes`: which beans Spring puts where,
+  moved from the `spring` plugin. `Injection.beyond/3` gives them for fields and parameters
+  of library types, such as `Runnable`.
+- `SdmapJavaFlow.Queues` and `Texts` follow queues, sinks and texts into the fields and
+  parameters that they are injected into.
+- `SdmapJavaFlow.Classes.super_classes/2`.
 - With `SdmapJavaFlow.Texts.shared/2`, processes that follow texts at the same time read
   the code of each class only once between them.
 - `SdmapJavaFlow.Answers` marks where code answers a request with an error, by what

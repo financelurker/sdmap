@@ -33,8 +33,8 @@ defmodule SdmapSpring.KafkaContainers do
   method, by a method of the application, or a bean in a parameter or field.
   """
 
-  alias SdmapJavaFlow.{Injection, Stereotypes}
   alias SdmapJavaArchive.{Addresses, ClassFile}
+  alias SdmapJavaFlow.{Injection, Stereotypes}
   alias SdmapSdk.ControlFlow
   alias SdmapSpring.{Beans, CodeValues, Java, MessagingSetup, Registrations}
 

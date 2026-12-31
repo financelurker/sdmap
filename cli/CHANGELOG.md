@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Queries and diagrams follow beans whose type is one of a library, such as a `Runnable`, a
+  `Function` or a `BlockingQueue`, to what their code does, and name tables whose names come
+  from the configuration.
 - Queries and diagrams follow code into the JARs that an application bundles, as if all
   classes were in one JAR: repositories, tables, files and URLs that a caller names,
   lambdas, entity listeners, filters and controller advice.

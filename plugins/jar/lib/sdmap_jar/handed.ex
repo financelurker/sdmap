@@ -55,7 +55,8 @@ defmodule SdmapJar.Handed do
       `run(new Task())` with `void run(Runnable task) { task.run(); }` or
       `{ executor.execute(task); }`: the method that passes the object gets a
       link with `handed: true` to `Task.run()`, as it has one to a lambda
-      that it passes. The second holds over several methods.
+      that it passes. The second holds over several methods. So it is with what
+      the code keeps in a field: `run(this.task)`.
   """
 
   alias SdmapJar.Kept
@@ -101,7 +102,8 @@ defmodule SdmapJar.Handed do
         {node, new} =
           with {node, []} <- started(node, at, ctx),
                {node, []} <- kept(node, ctx),
-               do: stored(node, ctx)
+               {node, []} <- stored(node, ctx),
+               do: passed_on(node, ctx)
 
         {node, new} = implied(node, new)
         new = for {target, how} <- new, target != self, do: {target, how, MapSet.size(seen)}
@@ -366,6 +368,28 @@ defmodule SdmapJar.Handed do
   end
 
   defp stored(node, _ctx), do: {node, []}
+
+  # What a field keeps, passed to a method of the source that calls it or hands it over.
+  defp passed_on(%{"kind" => "call", "method" => key, "from" => from} = node, ctx)
+       when is_binary(key) and is_list(from) and not is_map_key(node, "lambda") do
+    all =
+      for {%{"field" => _} = value, at} <- Enum.with_index(from),
+          use <- Kept.parameter_uses(ctx.kept, key, at),
+          target <- used(ctx, value, use),
+          uniq: true,
+          do: target
+
+    if all == [], do: {node, []}, else: possible(node, all)
+  end
+
+  defp passed_on(node, _ctx), do: {node, []}
+
+  defp used(ctx, value, {:given, type}), do: Kept.given(ctx, value, type)
+
+  defp used(ctx, value, signature) do
+    [name, args] = String.split(signature, "(", parts: 2)
+    Kept.called(ctx, value, {nil, name, "(" <> args})
+  end
 
   # Whether the call runs each object of a list: `pool.invokeAll(List.of(new Job()))`.
   defp runs_all?({class, name, _}, %{"from" => [%{"node" => i} | _]}, ctx)

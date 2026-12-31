@@ -105,7 +105,9 @@ of the source returns, it gets `calls` links to what the code of the
 source keeps there and implements the method: written to the field, added
 to its collection (`add`, `put`, …), in a collection built in place
 (`Map.of(…)`), or passed by a caller for a parameter that a method of the
-class stores there (`SdmapJar.Kept`). One is a plain call; of several,
+class stores there (`SdmapJar.Kept`), or injected by Spring: what the
+`@Bean` method of a `Runnable` returns, chosen by the rules of
+`SdmapJavaFlow.Injection` (`SdmapJar.Injected`). One is a plain call; of several,
 each link has `handed: true`, since the code does not tell which one
 runs. So has a link to what a method hands to a lambda
 (`tasks.forEach(t -> t.run())`), or passes to a method of the source that

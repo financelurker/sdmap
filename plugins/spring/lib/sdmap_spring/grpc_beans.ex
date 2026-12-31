@@ -33,8 +33,8 @@ defmodule SdmapSpring.GrpcBeans do
   Everything is read, never run; the results are sorted.
   """
 
-  alias SdmapJavaFlow.Injection
   alias SdmapJavaArchive.ClassFile
+  alias SdmapJavaFlow.Injection
   alias SdmapSpring.{Beans, CodeValues, Java, Registrations}
 
   @channel_types ["io.grpc.ManagedChannel", "io.grpc.Channel"]

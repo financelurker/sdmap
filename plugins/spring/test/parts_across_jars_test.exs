@@ -6,8 +6,8 @@ defmodule SdmapSpring.PartsAcrossJarsTest do
 
   import SdmapSpring.TestHelper
 
-  alias SdmapJavaFlow.Conditions
   alias SdmapJavaArchive.{Applications, Others}
+  alias SdmapJavaFlow.Conditions
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
   alias SdmapSpring.{Analyzer, Java, Scans, WebAspects, WebParts}

@@ -102,10 +102,7 @@ defmodule SdmapJavaIo.Kafka do
   defp analyze(input, others) do
     by_id = Map.new(input.elements, &{&1.id, &1})
 
-    clients =
-      input.elements
-      |> Enum.filter(&(&1.type == "function"))
-      |> Queues.clients(input.links, @consumer)
+    clients = Queues.clients(input.elements, input.links, @consumer)
 
     callers =
       input.links |> Enum.filter(&(&1.type == "calls")) |> Enum.group_by(& &1.to, & &1.from)
@@ -154,7 +151,7 @@ defmodule SdmapJavaIo.Kafka do
   # The topics that it sends to (`sent`: the channel and `{method, place}`) and
   # those of its consumers (`topics`: the place of the call and the channel).
   defp found(app, callers, values) do
-    texts = Analyzer.texts(app, callers, &(Analyzer.field_text(app, &1) != nil))
+    texts = Analyzer.texts(app, callers, &Analyzer.configured(app, &1))
     app = Map.put(app, :texts, texts)
 
     calls =

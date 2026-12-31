@@ -11,7 +11,7 @@ defmodule SdmapJavaFlow.Queues do
 
   A queue is the object that `new` makes. From there it is followed through
   variables, fields, parameters, results and lambdas, across classes and
-  `jar` sources, to the calls that put something in and take it out. A
+  `jar` sources, also from a `@Bean` method to where Spring injects it, to the calls that put something in and take it out. A
   static field that no method in sight writes stands for a queue, too. It
   is named after the field that is nearest to where it is made, such as
   `shop.OrderController#waiting`, else after the method that makes it.
@@ -107,12 +107,12 @@ defmodule SdmapJavaFlow.Queues do
   @type client :: %{package: String.t(), made: Regex.t(), on: Regex.t(), takes: Regex.t()}
 
   @doc """
-  The queues that `methods` use, by name, and as `open` where too many
+  The queues that the methods of `elements` use, by name, and as `open` where too many
   queues are possible; `links` say which methods implement which.
   """
   @spec find([Element.t()], [Link.t()]) :: %{queues: [queue()], open: [use()]}
-  def find(methods, links) do
-    {made, _seen, ctx} = followed(context(methods, links, @queue))
+  def find(elements, links) do
+    {made, _seen, ctx} = followed(context(elements, links, @queue))
     queues(ctx, made)
   end
 
@@ -125,7 +125,7 @@ defmodule SdmapJavaFlow.Queues do
   end
 
   @doc """
-  The sinks of Reactor that `methods` put elements into, by name. The functions
+  The sinks of Reactor that the methods of `elements` put elements into, by name. The functions
   of a chain count only if something starts it: a `subscribe`, or who gets the
   chain from a method that no code calls, which is not sure.
 
@@ -133,8 +133,8 @@ defmodule SdmapJavaFlow.Queues do
       sink.tryEmitNext(order);                            // puts
   """
   @spec sinks([Element.t()], [Link.t()]) :: [sink()]
-  def sinks(methods, links) do
-    {made, reached, ctx} = followed(context(methods, links, @sink))
+  def sinks(elements, links) do
+    {made, reached, ctx} = followed(context(elements, links, @sink))
     {seen, nearest} = spread(made, ctx)
     arrives = {started(reached, ctx), late(reached, ctx)}
 
@@ -240,7 +240,7 @@ defmodule SdmapJavaFlow.Queues do
   defp each?(_node, _at), do: false
 
   @doc """
-  The clients of a kind that `methods` use, such as a `KafkaConsumer`: who works
+  The clients of a kind that the methods of `elements` use, such as a `KafkaConsumer`: who works
   with the messages that are taken from each (`takes`), and the other `calls` on
   it. A client that something else makes, such as a framework, is the field or
   the call that gives it.
@@ -249,8 +249,8 @@ defmodule SdmapJavaFlow.Queues do
       for (var record : consumer.poll(second)) pack(record); // takes
   """
   @spec clients([Element.t()], [Link.t()], client()) :: [%{takes: [use()], calls: [use()]}]
-  def clients(methods, links, kind) do
-    ctx = context(methods, links, Map.put(kind, :used, kind.on))
+  def clients(elements, links, kind) do
+    ctx = context(elements, links, Map.put(kind, :used, kind.on))
     {seen, ctx} = follow(ctx.made, ctx, :infinity)
 
     # A field may hold what a call gives, so those come first.
@@ -275,7 +275,9 @@ defmodule SdmapJavaFlow.Queues do
     end
   end
 
-  defp context(methods, links, kind) do
+  defp context(elements, links, kind) do
+    methods = for %{type: "function"} = m <- elements, do: m
+
     code =
       for m <- methods,
           [_ | _] = nodes <- [nodes(m)],
@@ -286,9 +288,32 @@ defmodule SdmapJavaFlow.Queues do
 
     runs = runs(code, methods, links)
     keys = group(for {key, ids} <- runs, id <- ids, do: {id, key})
-    ctx = %{code: code, runs: runs, keys: keys, next: %{}, read: %{}, kind: kind}
+
+    ctx = %{
+      code: code,
+      runs: runs,
+      keys: keys,
+      injected: injected(elements),
+      next: %{},
+      read: %{},
+      kind: kind
+    }
+
     Map.merge(ctx, places(ctx))
   end
+
+  # The fields and parameters that Spring puts the result of each `@Bean` method into.
+  defp injected(elements) do
+    group(for e <- elements, {place, beans} <- arriving(e), key <- beans, do: {key, place})
+  end
+
+  defp arriving(%{type: "unit", key: key, attributes: %{"fields" => fields}}),
+    do: for(%{"injected" => beans} = f <- fields, do: {{:field, key, f["name"]}, beans})
+
+  defp arriving(%{type: "function", id: id, attributes: %{"injected" => injected}}),
+    do: for(%{"parameter" => p, "beans" => beans} <- injected, do: {{:parameter, id, p}, beans})
+
+  defp arriving(_element), do: []
 
   # The class of each field that the method reads of another object, such as
   # `queue` in `packer.queue.add(order)`: the class of the method has none, or another.
@@ -450,8 +475,12 @@ defmodule SdmapJavaFlow.Queues do
   end
 
   # The next places from one: a method that a call runs gets its parameters, and
-  # its result is that of the call.
-  defp next({:result, id}, ctx), do: for(key <- Map.get(ctx.keys, id, []), do: {:out, key})
+  # its result is that of the call, or a bean.
+  defp next({:result, id}, ctx) do
+    for(key <- Map.get(ctx.keys, id, []), do: {:out, key}) ++
+      Map.get(ctx.injected, ctx.code[id].method.key, [])
+  end
+
   defp next({:into, key, p}, ctx), do: for(id <- ctx.runs[key], do: {:parameter, id, p})
   defp next(place, ctx), do: Map.get(ctx.next, place, [])
 

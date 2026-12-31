@@ -51,8 +51,8 @@ defmodule SdmapSpring.MessagingSetup do
   Everything is read, never run; the result is sorted.
   """
 
-  alias SdmapJavaFlow.Injection
   alias SdmapJavaArchive.ClassFile
+  alias SdmapJavaFlow.Injection
   alias SdmapSpring.{Beans, Java, Registrations}
   alias SdmapSpringConfig.Values, as: ConfigValues
 

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calls of a bean whose type is one of a library lead to its code: `cleanUp.run()` of an
+  `@Autowired Runnable cleanUp` to the lambda that the `@Bean` method returns. So do beans
+  in constructors, setters, maps and other beans, and those that `getBean("name", …)` gives.
+  Fields and methods name what arrives as `injected`.
 - The `control_flow` marks where code answers a request with an error: `sendError` and
   `setStatus` of a servlet, and a returned `ResponseEntity` or JAX-RS `Response`.
 - An application and the JARs that only it bundles are analyzed as one, so that nothing
@@ -325,6 +329,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A library that gets an object is no longer said to call its protected methods if the class
+  extends no class of a library: an interface declares none.
 - A lambda or method reference that runs only for a value or an element
   (`orders.forEach(λ)`, `given.ifPresent(λ)`, `map.computeIfAbsent(key, λ)`,
   `stream.map(λ)`) no longer counts as surely run: its `calls` link has

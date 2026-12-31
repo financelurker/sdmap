@@ -21,7 +21,8 @@ defmodule SdmapJavaIo.Jdbc do
 
   The SQL is what the code assembles; where a caller passes it or a method
   returns it, it is followed there (`SdmapJavaFlow.Texts`), and the access is
-  that of the method that decides it. `SdmapSql.Tables` finds the table of a
+  that of the method that decides it. A setting of Spring (`@Value("${app.table}")`)
+  has the values of the configuration files. `SdmapSql.Tables` finds the table of a
   name, in the databases of the applications that the artifact belongs to
   (`SdmapSql.homes/2`). A table that nothing else in the map defines is
   added, with `known_from: "sql"`.
@@ -39,6 +40,7 @@ defmodule SdmapJavaIo.Jdbc do
   alias SdmapJavaFlow.{CallPlaces, Reaching, Texts}
   alias SdmapJavaIo.Analyzer
   alias SdmapSdk.{Analyzer.Contribution, Link}
+  alias SdmapSpringConfig.Values
   alias SdmapSql.Tables
 
   @connection "java.sql.Connection"
@@ -93,7 +95,10 @@ defmodule SdmapJavaIo.Jdbc do
 
     results =
       for app <- Analyzer.applications(input, &(statements(&1) != [])),
-          found = app |> Map.merge(%{by_id: by_id, others: others}) |> found(callers),
+          found =
+            app
+            |> Map.merge(%{by_id: by_id, others: others})
+            |> found(callers, Analyzer.values(app, input)),
           {home, ns} <- app.homes,
           do: contribution(found, home, ns, tables(app, ns, input))
 
@@ -129,8 +134,14 @@ defmodule SdmapJavaIo.Jdbc do
   ## The statements
 
   # What the statements say: `{method, place, fact}`.
-  defp found(app, callers) do
-    texts = Analyzer.texts(app, callers, fn _ -> false end, &gives/1)
+  defp found(app, callers, values) do
+    texts = Analyzer.texts(app, callers, &Analyzer.configured(app, &1), &gives/1)
+
+    texts =
+      case values do
+        {:ok, values} -> Texts.settled(texts, &Values.texts(values, &1))
+        {:error, _reason} -> texts
+      end
 
     calls =
       for {key, %{class: class, methods: methods}} <- app.using,
