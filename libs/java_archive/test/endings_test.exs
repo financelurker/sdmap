@@ -172,6 +172,18 @@ defmodule SdmapJavaArchive.EndingsTest do
     assert Enum.count(edges, & &1["when"]) == 2
   end
 
+  test "keeps what each throw throws, by the numbers that the nodes have", %{methods: m} do
+    for name <- ~w(caught outer missed) do
+      %{"nodes" => nodes, "thrown" => thrown} = m[name].control_flow
+      assert thrown != []
+
+      for %{"node" => i, "value" => %{"node" => created}} <- thrown do
+        assert %{"kind" => "throw"} = Enum.at(nodes, i)
+        assert %{"kind" => "create", "class" => _} = Enum.at(nodes, created)
+      end
+    end
+  end
+
   test "does not depend on the order of the classes", %{classes: classes, methods: m} do
     assert classes |> Enum.reverse() |> apply_endings() |> methods() == m
   end

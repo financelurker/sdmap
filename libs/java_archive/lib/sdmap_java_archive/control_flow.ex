@@ -79,7 +79,8 @@ defmodule SdmapJavaArchive.ControlFlow do
       `SdmapJavaArchive.Implied`;
     * `"thrown"`, if any: the `"value"` that each `throw` (its number is
       `"node"`) throws, where the data flow proves it. It is for
-      `SdmapJavaArchive.Endings`, which leads a throw to its handlers;
+      `SdmapJavaArchive.Endings`, which leads a throw to its handlers, and
+      for who asks which exceptions come out of a method;
     * `"tested"`, if any: the decisions (`"node"`) on `instanceof` of an
       object that the method creates (`"created"`), with the `"class"` that
       they test and the guard of the way where it is one (`"yes"`), for

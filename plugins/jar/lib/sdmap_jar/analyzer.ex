@@ -131,7 +131,7 @@ defmodule SdmapJar.Analyzer do
     Descriptor
   }
 
-  alias SdmapJavaArchive.{Endings, Fields, Hierarchy, Implied, Objects, Passed}
+  alias SdmapJavaArchive.{Endings, Exceptions, Fields, Hierarchy, Implied, Objects, Passed}
   alias SdmapJavaArchive.{Properties, Reflection, Switches, Weaving, Zip}
   alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Link, Options, Parallel}
   alias SdmapSpec.Contract
@@ -1546,11 +1546,21 @@ defmodule SdmapJar.Analyzer do
   defp resolve_flow(flow, _resolved, _calls), do: flow
 
   # They are for `SdmapJar.Kept` and `SdmapJavaArchive.Endings` only: the
-  # map does not have them.
+  # map does not have them, nor what is for `SdmapReach.Escapes` and
+  # `SdmapReach.Errors`: `thrown`, and the classes of the JDK that the method creates
+  # objects of, those of a common exception with the classes above (`platform`).
   defp without_helpers(nil), do: nil
 
-  defp without_helpers(flow),
-    do: Map.drop(flow, ["replaced", "static_writes", "statics", "tested", "thrown"])
+  defp without_helpers(flow) do
+    platform =
+      for %{"kind" => "create", "class" => "java." <> _ = class} <- flow["nodes"],
+          into: %{},
+          do: {class, above(Exceptions.super(class)) || []}
+
+    flow
+    |> Map.drop(["replaced", "static_writes", "statics", "tested"])
+    |> then(&if platform == %{}, do: &1, else: Map.put(&1, "platform", platform))
+  end
 
   defp resolve_node(%{"kind" => "call", "method" => key} = node, resolved, dispatched) do
     target = resolved_key(key, resolved)
@@ -1631,6 +1641,7 @@ defmodule SdmapJar.Analyzer do
           "kind" => class.kind,
           "access" => class.access,
           "super" => class.super,
+          "above" => above(class.super),
           "interfaces" => class.interfaces,
           "type_parameters" => type_parameters(class),
           "generic_super" => generic_super(class),
@@ -1641,6 +1652,15 @@ defmodule SdmapJar.Analyzer do
           "fields" => Enum.map(class.fields, &field_json/1)
         })
     )
+  end
+
+  # The class and those above it if it is a common exception of the JDK, for
+  # `SdmapReach.Escapes`.
+  defp above("java.lang.Throwable" = class), do: [class]
+
+  defp above(class) do
+    if class != nil and Exceptions.super(class) != nil,
+      do: Exceptions.lineage(class, fn _class -> nil end)
   end
 
   defp type_parameters(%{signature: %{type_parameters: [_ | _] = names}}), do: names

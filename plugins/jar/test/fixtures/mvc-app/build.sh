@@ -4,9 +4,10 @@
 #
 # Builds mvc-app.jar, a small JAR in the Spring Boot layout with Spring MVC
 # controllers like those of the Spring pet clinic: model attributes,
-# validation with BindingResult, redirects, ModelAndView and helpers, from
-# the sources in this folder. The Spring types in stubs/ are placeholders
-# with the real names; they are compiled but not packaged.
+# validation with BindingResult, redirects, ModelAndView and helpers, and with
+# handlers of errors, from the sources in this folder. The Spring types in
+# stubs/ are placeholders with the real names; they are compiled but not
+# packaged.
 #
 #   ./build.sh          rebuild mvc-app.jar
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes

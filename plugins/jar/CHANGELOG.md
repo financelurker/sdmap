@@ -178,6 +178,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The elements tell the core what each `throw` throws and which exceptions of the JDK the code
+  creates, so that a handler of errors counts only where its exception may occur. The map
+  does not have these attributes.
 - A lambda or method reference that a library gets has `runs: possible`, unless the
   library is known to run it in any case (`TransactionTemplate.execute`) or the
   method shows it (`Mono.fromRunnable(λ).block()`). Before, all of them counted as
