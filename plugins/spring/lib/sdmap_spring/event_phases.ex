@@ -19,9 +19,9 @@ defmodule SdmapSpring.EventPhases do
   | in none | only with `fallbackExecution` | the same | the same |
 
   A `listens` link gets `runs: possible` unless the listener surely runs for each place that
-  publishes the event. What a listener publishes is not judged, as it runs in the
-  transaction of the one that it listens to. A repository publishes in a transaction of its
-  own.
+  publishes the event. A listener that runs in the thread of the publisher publishes in the same
+  transaction, or, if it runs once that has ended, in none. A repository publishes in a
+  transaction of its own.
 
   Each link and each publishing call is looked at once.
   """
@@ -44,7 +44,6 @@ defmodule SdmapSpring.EventPhases do
       links
     else
       heard = MapSet.new(phased, & &1.to)
-      listening = listening(links, input.links)
       methods = Map.new(input.elements, &{&1.id, &1})
 
       anyway =
@@ -52,7 +51,7 @@ defmodule SdmapSpring.EventPhases do
 
       ends =
         for %{type: "publishes", from: from, to: to, attributes: %{"nodes" => nodes}} <- links,
-            to in heard and from not in listening,
+            to in heard,
             method = methods[from],
             i <- nodes,
             one <- ends(method, i, transactions),
@@ -77,17 +76,6 @@ defmodule SdmapSpring.EventPhases do
   defp runs?("after_rollback", _end, _anyway?), do: false
   defp runs?(_phase, how, _anyway?), do: how == :commit
 
-  # The methods that listeners of events run, and those that these call.
-  defp listening(links, all) do
-    calls =
-      for %{type: "calls", from: from, to: to} <- all, reduce: %{} do
-        calls -> Map.update(calls, from, [to], &[to | &1])
-      end
-
-    listeners = for %{type: "listens", from: from} <- links, do: from
-    listeners |> SdmapReach.Origins.leading(calls) |> Map.keys() |> MapSet.new()
-  end
-
   defp anyway?(java, method) do
     java
     |> Java.find(Java.annotations(method), @listener)
@@ -100,7 +88,7 @@ defmodule SdmapSpring.EventPhases do
 
     for one <- transactions, state <- Transactions.at(one, method, i), uniq: true do
       cond do
-        state in [:none, :request] -> :none
+        state in [:none, :request, :over] -> :none
         state == :undone or fails? -> :maybe
         true -> :commit
       end

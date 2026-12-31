@@ -483,7 +483,10 @@ defmodule SdmapSpring.Unsaved do
   # outside of one, and the nodes from which a way leads to one of them.
   defp before_writing(method, transactions, java) do
     flow = method.attributes["control_flow"]
-    keys = for id <- Transactions.writing(transactions, method), do: java.by_id[id].key
+
+    keys =
+      for id <- Transactions.writing(transactions, method), m = java.by_id[id], do: m.key
+
     nodes = if keys == [], do: [], else: ControlFlow.nodes(flow)
     calls = for {%{"method" => key}, i} <- Enum.with_index(nodes), key in keys, do: i
 

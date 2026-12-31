@@ -803,6 +803,10 @@ defmodule SdmapSpring.Aspects do
     end
   end
 
+  @doc "Whether a method of a class of beans is `@Async`, wherever Spring finds that."
+  @spec async?(Java.t(), Element.t(), Element.t()) :: boolean()
+  def async?(java, class, method), do: lookup(java, class, method, %{read: &async/2}) != nil
+
   defp looked_at(_java, class, _method, %{inherited: :object}), do: class
   defp looked_at(java, _class, method, _rule), do: Java.owner(java, method)
 

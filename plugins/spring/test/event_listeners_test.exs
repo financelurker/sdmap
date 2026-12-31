@@ -51,6 +51,25 @@ defmodule SdmapSpring.EventListenersTest do
     assert listeners(elements) == [{"Adapter#" <> on("Placed"), "Placed"}]
   end
 
+  test "@Async on the method of the interface holds for the listener of the class" do
+    async = %{"type" => "org.springframework.scheduling.annotation.Async", "values" => %{}}
+
+    synchronous = fn on_method, on_class ->
+      port = class("Port", %{"kind" => "interface", "access" => ["abstract"]})
+      base = class("Base", %{"annotations" => on_class})
+      adapter = class("Adapter", %{"interfaces" => [port.key], "super" => base.key})
+      declared = %{"access" => ["abstract"], "annotations" => [@listener | on_method]}
+      methods = [method(port, on("Placed"), declared), method(adapter, on("Placed"))]
+      artifact = Element.new("artifact", "app", "app")
+      java = Java.of(Java.base([artifact, port, base, adapter | methods]), artifact)
+      for l <- Events.listeners(java, Java.classes(java)), do: l.synchronous
+    end
+
+    assert synchronous.([], []) == [true]
+    assert synchronous.([async], []) == [false]
+    assert synchronous.([], [async]) == [false]
+  end
+
   test "an override listens by the annotation above; an abstract method never listens" do
     base = class("Base", %{"access" => ["abstract"]})
     sub = class("Sub", %{"super" => base.key})

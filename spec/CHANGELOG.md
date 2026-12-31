@@ -85,7 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   analyzer's own. Maps written before stay valid.
 - A `writes` or `calls` link has `persists: possible` if what the method, or the
   called method itself, writes to a relational table there may not be stored,
-  since the code runs in a transaction that only reads or that it may roll back itself. An
+  since the code runs in a transaction that only reads or that it may roll back itself,
+  always ends with an exception that rolls it back, or lets JPA save after its end. An
   access or change of `usage` has the reason `transaction` for it. Both are optional. `SdmapSpec.Contract.relational?/1` tells
   which technology is a relational database.
 - An entry of `choices` has `made_at`, for each of its texts the call of the

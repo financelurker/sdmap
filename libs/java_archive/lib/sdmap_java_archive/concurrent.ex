@@ -298,6 +298,25 @@ defmodule SdmapJavaArchive.Concurrent do
 
   defp kept_in(map, value), do: Map.get(map, value, @none)
 
+  @doc """
+  Whether a node of a `control_flow` runs the code that it gets in a thread of its own. A
+  callback of a future may run in the calling thread, if the future is done, and what a
+  parallel stream gets does so in part.
+
+      iex> key = "java.util.concurrent.CompletableFuture#runAsync(Ljava/lang/Runnable;)V"
+      iex> SdmapJavaArchive.Concurrent.apart?(%{"method" => key, "parallel" => true})
+      true
+      iex> SdmapJavaArchive.Concurrent.apart?(%{"method" => "java.util.List#forEach()V"})
+      false
+  """
+  @spec apart?(map()) :: boolean()
+  def apart?(%{"method" => "java.lang.Thread#<init>(" <> _}), do: true
+
+  def apart?(%{"parallel" => true, "method" => key}) when is_binary(key),
+    do: role(key, %{bases: %{}}) in [:starts, :starts_and_waits]
+
+  def apart?(_node), do: false
+
   # What a call does, by the class of the JDK that declares its method.
   defp role(key, known) do
     [class, name] = key |> String.split(["#", "("]) |> Enum.take(2)

@@ -166,10 +166,12 @@ defmodule SdmapSpring.TransactionsTest do
   @rollback @manager <> "#rollback()V"
   @template "org.springframework.transaction.support.TransactionTemplate#execute()V"
   @undo "org.springframework.transaction.TransactionStatus#setRollbackOnly()V"
+  @publish "org.springframework.context.ApplicationEventPublisher#publishEvent()V"
 
   # The `persists` of what methods write and call, where each runs these calls in turn, the
-  # last one returns, and `if` goes on or returns at once.
-  defp stored(methods, settings \\ []) do
+  # last one returns, and `if` goes on or returns at once. `settings` are the methods in a
+  # transaction, or with `:async`, and `events` who publishes to whom, with the listener's phase.
+  defp stored(methods, settings \\ [], events \\ []) do
     artifact = element("artifact", "artifact", nil, %{})
     class = element("unit", "C", "artifact", %{"kind" => "class", "access" => []})
 
@@ -187,21 +189,15 @@ defmodule SdmapSpring.TransactionsTest do
         link("calls", "C##{name}()V", "C##{to}()V")
       end
 
-    writes =
-      for {name, steps} <- methods, nodes = for({:save, i} <- Enum.with_index(steps), do: i) do
-        link("writes", "C##{name}()V", "t", %{"nodes" => nodes})
-      end
-
-    aspects =
-      for name <- settings do
-        transaction = Aspect.id(artifact, "spring", "transaction")
-        link("intercepts", transaction, "C##{name}()V", %{"transaction" => %{}})
-      end
-
+    writes = Enum.flat_map(methods, &writes/1)
+    aspects = Enum.map(settings, &aspect(artifact, &1))
+    events = Enum.flat_map(events, &heard(methods, &1))
     settings = Transactions.settings(java, aspects)
-    transactions = Transactions.new(java, links, settings, Transactions.in_code(functions))
+
+    transactions =
+      Transactions.new(java, links ++ events, settings, Transactions.in_code(functions))
+
     table = element("dataset", "t", nil, %{"contract" => %{"technology" => "sql"}})
-    writes = Enum.reject(writes, &(&1.attributes["nodes"] == []))
     {writes, calls} = Transactions.unstored(transactions, writes, links, [table])
 
     for %{attributes: %{"persists" => how}} = l <- writes ++ calls, into: %{} do
@@ -210,26 +206,58 @@ defmodule SdmapSpring.TransactionsTest do
     end
   end
 
+  defp writes({name, steps}) do
+    nodes = for {step, i} <- Enum.with_index(steps), step in [:save, :entity], do: i
+    entity = if :entity in steps, do: %{"lifecycle" => []}, else: %{}
+
+    for [_ | _] <- [nodes],
+        do: link("writes", "C##{name}()V", "t", Map.put(entity, "nodes", nodes))
+  end
+
+  defp aspect(artifact, {name, :async}),
+    do: link("intercepts", Aspect.id(artifact, "spring", "async"), "C##{name}()V")
+
+  defp aspect(artifact, {name, setting}) do
+    from = Aspect.id(artifact, "spring", "transaction")
+    link("intercepts", from, "C##{name}()V", %{"transaction" => setting})
+  end
+
+  defp heard(methods, {from, to, phase}) do
+    at = Enum.find_index(methods[from], &(&1 == @publish))
+    phase = if phase, do: %{"phase" => phase}, else: %{}
+
+    [
+      link("publishes", "C##{from}()V", from, %{"nodes" => [at]}),
+      link("listens", "C##{to}()V", from, phase)
+    ]
+  end
+
   defp short(id), do: id |> String.trim_leading("C#") |> String.trim_trailing("()V")
 
   defp flow(steps) do
     edges =
       for {step, i} <- Enum.with_index(steps),
           to <- if(step == :if, do: [i + 1, length(steps)], else: [i + 1]),
-          step != :throw,
+          step != :throw and not match?({:throw, _}, step),
           do: %{"from" => i, "to" => to}
 
     nodes = for {step, i} <- Enum.with_index(steps), do: step |> call() |> given(i)
-    %{"nodes" => nodes ++ [%{"kind" => "return"}], "edges" => edges}
+    thrown = for {{:throw, _}, i} <- Enum.with_index(steps), do: %{"value" => %{"node" => i}}
+    nodes = nodes ++ [%{"kind" => "return"}]
+    %{"nodes" => nodes, "edges" => edges, "thrown" => thrown, "truncated" => false}
   end
 
   # A template gets the lambda before it.
   defp given(%{"method" => @template} = call, i), do: Map.put(call, "from", [%{"node" => i - 1}])
+  defp given(%{"parallel" => true} = call, i), do: Map.put(call, "from", [%{"node" => i - 1}])
   defp given(node, _i), do: node
 
   defp call({:lambda, name}), do: name |> call() |> Map.put("lambda", true)
   defp call(:if), do: %{"kind" => "decision"}
   defp call(:throw), do: %{"kind" => "throw"}
+  defp call({:run, key}), do: %{"kind" => "call", "method" => key, "parallel" => true}
+  defp call({:throw, class}), do: %{"kind" => "create", "class" => class}
+  defp call(:entity), do: call(:save)
   defp call(:save), do: %{"kind" => "call", "method" => "Store#save()V"}
   defp call(key) when is_binary(key), do: %{"kind" => "call", "method" => key}
   defp call(name), do: %{"kind" => "call", "method" => "C##{name}()V"}
@@ -275,6 +303,95 @@ defmodule SdmapSpring.TransactionsTest do
     # Code of the map may end with an exception before the commit.
     assert %{"a" => "unless_error"} =
              stored(a: [@begin, :save, :check, @commit], check: [:if, :throw])
+  end
+
+  test "a transactional method that always ends with an exception stores nothing" do
+    fails = &[a: [:save, {:throw, &1}]]
+    runtime = "java.lang.IllegalStateException"
+    lost = %{"a" => "possible"}
+
+    assert stored(fails.(runtime), a: %{}) == lost
+    assert stored(fails.(runtime)) == %{}
+    assert stored([a: [:save, :if, {:throw, runtime}]], a: %{}) == %{}
+    # Spring commits where the compiler makes a method declare the exception.
+    assert stored(fails.("java.io.IOException"), a: %{}) == %{}
+    assert stored(fails.("java.io.IOException"), a: %{"rollback_for" => ["IOException"]}) == lost
+    assert stored(fails.(runtime), a: %{"no_rollback_for" => [runtime]}) == %{}
+    # One that no class tells may roll back.
+    assert stored(fails.("other.Unknown"), a: %{}) == lost
+  end
+
+  test "a transaction does not go on in another thread" do
+    fails = {:throw, "java.lang.IllegalStateException"}
+    methods = [a: [:b, fails], b: [:save]]
+    assert %{"b" => "possible"} = stored(methods, a: %{})
+    assert stored(methods, a: %{}, b: :async) == %{}
+    # One of its own begins there.
+    assert %{"b" => "possible"} = stored([a: [:b], b: [:save, @undo]], b: %{}, b: :async)
+
+    run = "java.util.concurrent.ExecutorService#submit(Ljava/lang/Runnable;)V"
+    submit = [a: [{:lambda, :b}, {:run, run}, fails], b: [:save]]
+    assert stored(submit, a: %{}) == %{}
+  end
+
+  test "a listener runs in the transaction of the publisher, or once it has ended" do
+    fails = {:throw, "java.lang.IllegalStateException"}
+    methods = &[a: [@publish | &1], b: [:save], c: [:entity]]
+
+    assert stored(methods.([fails]), [a: %{}], [{:a, :b, nil}]) == %{"b" => "possible"}
+    assert stored(methods.([fails]), [a: %{}, b: :async], [{:a, :b, nil}]) == %{}
+    assert stored(methods.([]), [a: %{}], [{:a, :b, nil}, {:a, :c, nil}]) == %{}
+
+    # JPA stores an entity at the end of a transaction, which is over.
+    after_commit = [{:a, :b, "after_commit"}, {:a, :c, "after_commit"}]
+    assert stored(methods.([]), [a: %{}], after_commit) == %{"c" => "possible"}
+    assert stored(methods.([]), [a: %{}], [{:a, :c, "before_commit"}]) == %{}
+    assert stored(methods.([]), [a: %{}, c: :async], after_commit) == %{}
+
+    own = %{"propagation" => "requires_new"}
+    assert stored(methods.([]), [a: %{}, c: own], after_commit) == %{}
+  end
+
+  test "a listener that rolls back undoes what the publisher wrote" do
+    methods = [a: [:save, @publish], b: [@undo]]
+    assert stored(methods, [a: %{}], [{:a, :b, nil}]) == %{"a" => "possible"}
+    assert stored(methods, [a: %{}], [{:a, :b, "after_commit"}]) == %{}
+    assert stored(methods, [a: %{}, b: :async], [{:a, :b, nil}]) == %{}
+  end
+
+  test "the work grows with the publishers and the listeners of an event" do
+    calls = fn n ->
+      methods = for i <- 1..n, m <- [{:"p#{i}", [@publish]}, {:"l#{i}", [:save]}], do: m
+      settings = for i <- 1..n, do: {:"p#{i}", %{}}
+      java = published(methods, settings, n)
+
+      SdmapTest.CallCount.total([Transactions, Enum, Map, MapSet, :lists, :maps], java)
+    end
+
+    assert calls.(200) / calls.(100) < 2.2
+  end
+
+  # Every publisher reaches every listener by one channel.
+  defp published(methods, settings, n) do
+    artifact = element("artifact", "artifact", nil, %{})
+    class = element("unit", "C", "artifact", %{"kind" => "class", "access" => []})
+
+    functions =
+      for {name, steps} <- methods,
+          do: element("function", "C##{name}()V", "C", %{"control_flow" => flow(steps)})
+
+    java = Java.of(Java.base([artifact, class | functions]), artifact)
+    settings = for {name, setting} <- settings, into: %{}, do: {"C##{name}()V", [setting]}
+
+    links =
+      for i <- 1..n,
+          l <- [
+            link("publishes", "C#p#{i}()V", "event", %{"nodes" => [0]}),
+            link("listens", "C#l#{i}()V", "event", %{})
+          ],
+          do: l
+
+    fn -> Transactions.new(java, links, settings, %{}) end
   end
 
   test "the work grows with the methods that a rollback leads through" do
