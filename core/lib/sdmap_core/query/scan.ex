@@ -435,11 +435,7 @@ defmodule SdmapCore.Query.Scan do
     if SdmapSpec.Contract.concept(element.type) == nil do
       (Map.get(graph.calls, element.id, []) ++ Map.get(graph.out, element.id, []))
       |> Reach.own(home, &{&1, graph.by_id[&1.to]})
-      |> Enum.flat_map(
-        &(&1
-          |> followed(graph)
-          |> Reach.serving(home, fn m -> counts?(m, graph) end))
-      )
+      |> Enum.flat_map(&served(&1, home, graph))
     else
       Steps.offered(element, reach(graph)) ++ carried(element, graph)
     end
@@ -452,29 +448,19 @@ defmodule SdmapCore.Query.Scan do
 
   defp carried(_element, _graph), do: []
 
-  # Where a link leads: to its element, and for a call marked
-  # `dispatch: true` to the methods it may reach instead, as in
-  # `SdmapCore.Query`: those overriding it, directly or further down, and
-  # of those with code only the ones its places reach, where the links
-  # say so (see `SdmapCore.Query.Dispatched`).
-  defp followed(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, graph) do
-    counts? = &counts?(graph.by_id[&1], graph)
-    reached = graph.reaches[{link.from, link.to}]
-
-    below =
-      link.to
-      |> overriders(graph.overriders, MapSet.new([link.to]))
-      |> MapSet.delete(link.to)
-      |> MapSet.to_list()
-
-    link
-    |> SdmapReach.Dispatch.followed(reached, fn -> below end, counts?)
-    |> Enum.flat_map(&List.wrap(graph.by_id[&1]))
-    |> Enum.sort_by(&{&1.id != link.to, &1.key, &1.id})
-    |> Enum.map(&{link, &1, SdmapReach.Dispatch.one_of?(&1.id, link, reached)})
+  defp served(link, home, graph) do
+    Steps.followed(link, home, %{
+      element: &graph.by_id[&1],
+      reached: fn -> graph.reaches[{link.from, link.to}] end,
+      below: fn ->
+        link.to
+        |> overriders(graph.overriders, MapSet.new([link.to]))
+        |> MapSet.delete(link.to)
+        |> MapSet.to_list()
+      end,
+      counts?: &counts?(&1, graph)
+    })
   end
-
-  defp followed(link, graph), do: [{link, graph.by_id[link.to], false}]
 
   defp counts?(nil, _graph), do: false
 

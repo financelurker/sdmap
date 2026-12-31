@@ -27,8 +27,8 @@ defmodule SdmapReach.Chains do
   @typedoc """
   A method by its id, or
 
-    * `{:outer, id, gate}`, `{:at, id, to}` and the keys of dispatched calls
-      (see `SdmapReach.CallTargets.steps/4`);
+    * `{:outer, id, gate}`, `{:only, id}`, `{:start, id}`, `{:at, id, to}` and the
+      keys of dispatched calls (see `SdmapReach.CallTargets.steps/4`);
     * `{:contract, id}`, a contract that code sends to;
     * `{:in, home, node}`, a node on the way of the entries of one home;
     * `{:use, method, contract}`, a method where it uses a contract, if that
@@ -141,13 +141,15 @@ defmodule SdmapReach.Chains do
   @doc "Whether a node only stands for what one of the calls of a method may run."
   @spec key?(node_id()) :: boolean()
   def key?({:in, _home, node}), do: key?(node)
-  def key?(node), do: is_tuple(node) and elem(node, 0) not in [:outer, :contract]
+
+  def key?(node),
+    do: is_tuple(node) and elem(node, 0) not in [:outer, :only, :start, :contract]
 
   @doc "The method or contract that a node stands for."
   @spec id(node_id()) :: String.t()
   def id({:in, _home, node}), do: id(node)
   def id({:outer, id, _gate}), do: id
-  def id({:contract, id}), do: id
+  def id({tag, id}) when tag in [:only, :start, :contract], do: id
   def id(id), do: id
 
   @doc """
@@ -156,6 +158,10 @@ defmodule SdmapReach.Chains do
   the contract.
   """
   @spec possible?(t(), node_id(), node_id()) :: boolean()
+  def possible?(_chains, _from, {:only, _id}), do: true
+  def possible?(_chains, {:start, _id}, _to), do: true
+  def possible?(_chains, {:in, _home, {:start, _id}}, _to), do: true
+
   def possible?(chains, {:in, home, from}, to) do
     {_application, calls} = chains.homes[home]
     possible?(chains, from, id(to), calls[from])
@@ -169,7 +175,8 @@ defmodule SdmapReach.Chains do
   defp possible?(chains, from, to, named) do
     case chains.dispatched do
       %{^from => ways} ->
-        ways = for {_declared, key} = way <- ways, to in chains.calls[key], do: way
+        runs? = &(to in chains.calls[&1] or {:only, to} in chains.calls[&1])
+        ways = for {_declared, key} = way <- ways, runs?.(key), do: way
 
         ways != [] and to not in chains.calls[from] and
           not Enum.any?(ways, &sure?(chains, from, to, named, &1))
@@ -190,7 +197,7 @@ defmodule SdmapReach.Chains do
   end
 
   defp dispatched({tag, _, _}) when tag in [:outer, :at], do: nil
-  defp dispatched({:contract, _}), do: nil
+  defp dispatched({tag, _}) when tag in [:only, :start, :contract], do: nil
   defp dispatched(key) when is_tuple(key), do: {elem(key, 0), key}
   defp dispatched(_id), do: nil
 
@@ -254,7 +261,7 @@ defmodule SdmapReach.Chains do
 
     enter = fn method, home ->
       {n, nodes} = Map.get(numbers, home, {nil, %{}})
-      for node <- [method | Map.get(ctx.outer, method, [])], do: inside(node, n, nodes)
+      for node <- starts([method], home, ctx), do: inside(node, n, nodes)
     end
 
     chains = %__MODULE__{
@@ -337,6 +344,19 @@ defmodule SdmapReach.Chains do
 
   defp inside(node, n, nodes), do: if(is_map_key(nodes, node), do: {:in, n, node}, else: node)
 
+  # The nodes where a chain of a home starts at methods. Where the home names what
+  # one calls, that says what its calls run.
+  defp starts(methods, {_application, calls}, ctx) do
+    for m <- methods,
+        start =
+          if(not is_map_key(calls, m) and is_map_key(ctx.steps, {:start, m}),
+            do: [{:start, m}],
+            else: []
+          ),
+        node <- [m | start] ++ Map.get(ctx.outer, m, []),
+        do: node
+  end
+
   # The places where code round methods runs, by the id of the method.
   defp outer(steps) do
     for({:outer, _id, _gate} = node <- Map.keys(steps), do: node)
@@ -361,9 +381,9 @@ defmodule SdmapReach.Chains do
   # the way from its `methods` to those where it matters that a chain is in
   # this home.
   defp own({application, calls} = home, methods, ctx) do
-    starts = for m <- methods, node <- [m | Map.get(ctx.outer, m, [])], do: node
     foreign = Map.get(ctx.foreign, application, %{})
-    steps = forward(starts, home, foreign, ctx, %{})
+    ctx = Map.put(ctx, :methods, methods)
+    steps = methods |> starts(home, ctx) |> forward(home, foreign, ctx, %{})
 
     deciding =
       for {id, _to} <- steps,
@@ -412,13 +432,22 @@ defmodule SdmapReach.Chains do
   defp along(id, named, ctx) do
     {own, shared, contracts} = ctx.sets[id]
     here = &Enum.filter(&1, fn node -> MapSet.member?(own, node) end)
+    # Of several that are named, the caller has chosen one, but where the chain starts.
+    shared =
+      for {set, declared, at} <- shared do
+        only = for to <- named, MapSet.member?(set, {:only, to}), do: to
+        code = for to <- named, to != declared, MapSet.member?(set, to), do: to
+        chosen? = match?([_, _ | _], only ++ code) and id not in ctx.methods
+        {set, at, Map.new(only, &{&1, [if(chosen?, do: {:only, &1}, else: &1)]})}
+      end
 
     calls =
       for to <- named, nodes = [to | Map.get(ctx.outer, to, [])] do
         dispatched =
-          for {set, at} <- shared, MapSet.member?(set, to) do
-            at ++ Enum.filter(nodes, &MapSet.member?(set, &1))
-          end
+          for {set, at, chosen} <- shared,
+              nodes = Map.get(chosen, to, []) ++ Enum.filter(nodes, &MapSet.member?(set, &1)),
+              nodes != [],
+              do: at ++ nodes
 
         [here.([{:at, id, to} | nodes]) | dispatched]
       end
@@ -440,13 +469,14 @@ defmodule SdmapReach.Chains do
       contracts = for {:contract, _} = node <- own, do: node
       own = MapSet.new(own)
 
-      shared =
-        for step <- shared,
-            at = {:at, id, elem(step, 0)},
-            do: {sets[step], if(MapSet.member?(own, at), do: [at], else: [])}
-
-      {id, {own, shared, contracts}}
+      {id, {own, Enum.map(shared, &shared(&1, id, own, sets)), contracts}}
     end)
+  end
+
+  defp shared(step, id, own, sets) do
+    {declared, _step} = dispatched(step)
+    at = {:at, id, declared}
+    {sets[step], declared, if(MapSet.member?(own, at), do: [at], else: [])}
   end
 
   defp called?(step), do: dispatched(step) != nil

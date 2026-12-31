@@ -926,12 +926,22 @@ defmodule SdmapReach.Dispatch do
   def one_of?(id, %SdmapSdk.Link{to: to}, _ids), do: id != to
 
   @doc """
+  Of the `methods` that a call of the method `to` may run, the ids of those without code
+  of which a caller uses one, where there are several: the methods that a framework
+  provides (`counts?/3`), such as `save` of each repository that a generic service
+  may hold. What the one does stands at that caller. So a chain that comes to the
+  call from another method may run each of these, but goes on from none of them.
+  """
+  @spec chosen([Element.t() | nil], String.t()) :: [String.t()]
+  def chosen([_, _ | _] = methods, to),
+    do: for(%Element{id: id} = m <- methods, id != to and abstract?(m), do: id)
+
+  def chosen(_methods, _to), do: []
+
+  @doc """
   `followed/4` for a reader that has the elements by id and the
   `implementations/2`, all of which count, and that unites what a method
-  leads to for all its callers. Of several methods that a framework provides
-  (`counts?/3`), such as `save` of each repository that a generic service may
-  hold, it gives none: a caller uses one of them, and what that does stands
-  at the caller.
+  leads to for all its callers: without those that a caller has `chosen/2`.
   """
   @spec followed_in(
           SdmapSdk.Link.t(),
@@ -942,10 +952,7 @@ defmodule SdmapReach.Dispatch do
   def followed_in(%SdmapSdk.Link{to: to} = link, ids, implementations, by_id) do
     methods = Map.get(implementations, to, [])
 
-    ids =
-      if match?([_, _ | _], ids),
-        do: Enum.filter(ids, &(&1 == to or counts?(by_id[&1]))),
-        else: ids
+    ids = ids && ids -- chosen(Enum.map(ids, &by_id[&1]), to)
 
     if ids == nil,
       do: followed(link, nil, fn -> Enum.map(methods, & &1.id) end, & &1),

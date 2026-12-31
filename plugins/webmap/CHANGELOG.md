@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The data flow of a table no longer lists entries that use a generic service with the
+  repository of another table.
 - A web map no longer stops at times in Chromium when one jumps to another element. What
   lies far beside the screen is not painted any more: it made the picture that the browser
   moves up to half a million pixels wide.

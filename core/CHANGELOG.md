@@ -70,6 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `impact/4`, `path/5` and `chain/4` no longer go on from a generic service to the tables
+  of every repository that it may hold, nor back from a table to the entries of all others:
+  the caller has chosen one, whose tables stand at the caller. The method of the service
+  itself still names them all as possible.
 - `impact/4` says of what intercepts an asynchronous listener that it runs
   `asynchronous`, as the listener does.
 - `impact/4` says of an effect that the code makes on some of its ways only that it is

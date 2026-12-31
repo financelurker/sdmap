@@ -8,7 +8,7 @@ defmodule SdmapReach.RepresentedTest do
   # repositories of Spring Data. Counts the calls of functions.
   use ExUnit.Case, async: false
 
-  alias SdmapReach.{CallTargets, Dispatch, Entries, Interceptions}
+  alias SdmapReach.{CallTargets, Chains, Dispatch, Effects, Entries, Interceptions, Origins}
   alias SdmapSdk.{Element, Link}
   alias SdmapTest.CallCount
 
@@ -118,6 +118,88 @@ defmodule SdmapReach.RepresentedTest do
 
     assert "x.Orders#save()V" in follow.(["Orders"])
     assert follow.(~w(Orders Customers)) -- ["x.Repo#save()V"] == []
+  end
+
+  # What sets off the `save` of each interface, and what a contract that it writes: the
+  # names of the entries, with whether each step of their chains is only possible.
+  defp set_off({elements, links}, targets, calls) do
+    points =
+      for %{type: "exposes", from: from, to: to} <- links,
+          do: %{entry: to, method: from, calls: calls.(from)}
+
+    tables = for name <- ~w(Orders Customers), do: Element.new("dataset", "s", name, name: name)
+
+    writes =
+      for t <- tables, do: Link.new("writes", one(elements, "x.#{t.name}#save()V").id, t.id)
+
+    chains = Chains.new(elements ++ tables, links ++ writes, targets, points)
+    by_id = Map.new(elements, &{&1.id, &1})
+
+    from = fn nodes ->
+      for(node <- nodes, f <- Origins.find(chains, node, 50).found, do: f)
+      |> Enum.map(&{by_id[&1.entry].name, for({_id, possible} <- &1.chain, do: possible)})
+      |> Enum.uniq()
+      |> Enum.sort()
+    end
+
+    for t <- tables, id = one(elements, "x.#{t.name}#save()V").id, into: %{} do
+      {t.name, {from.([id, {:only, id}]), from.([Chains.at(chains, id, t.id)])}}
+    end
+  end
+
+  test "a caller of a method that all use has chosen the interface: its entry leads to no other" do
+    {elements, links} = app = app(~w(Orders Customers))
+    {_links, targets, _index, []} = settled(app)
+
+    [update, go, own, other] =
+      for key <- ~w(Base#update OrdersService#go Orders#save Customers#save),
+          do: one(elements, "x.#{key}()V")
+
+    either = [{"Customers", [false, false, true]}, {"Orders", [false, false, true]}]
+    found = set_off(app, targets, fn _method -> nil end)
+    assert found == %{"Orders" => {either, []}, "Customers" => {either, []}}
+
+    # An entry that names one of them leads on from that, one that names both from none.
+    calls = &if(&1 == go.id, do: %{update.id => Enum.map(&2, fn m -> m.id end)}, else: nil)
+    found = set_off(app, targets, &calls.(&1, [own]))
+    assert {_, [{"Orders", [false, false, false]}]} = found["Orders"]
+    assert found["Customers"] == {[{"Customers", [false, false, true]}], []}
+    found = set_off(app, targets, &calls.(&1, [own, other]))
+    assert found == %{"Orders" => {either, []}, "Customers" => {either, []}}
+
+    # No caller has chosen one where the method itself is entered.
+    start = Element.new("operation", "s", "start", name: "start")
+    app = {[start | elements], [Link.new("exposes", update.id, start.id) | links]}
+    chain = {"start", [false, true]}
+
+    assert %{"Orders" => {all, [^chain]}, "Customers" => {_, [^chain]}} =
+             set_off(app, targets, fn _ -> nil end)
+
+    assert chain in all
+    named = &if(&1 == update.id, do: %{update.id => [own.id, other.id]})
+    assert %{"Orders" => {_, [^chain]}} = set_off(app, targets, named)
+  end
+
+  test "code round the method of one interface counts for every caller, what that does does not" do
+    {elements, links} = app = app(~w(Orders Customers))
+    {_links, targets, index, []} = settled(app)
+    [update, save] = for key <- ~w(Base#update Orders#save), do: one(elements, "x.#{key}()V")
+
+    own =
+      for {method, table} <- [{save.id, "orders"}, {"audit", "log"}],
+          do: {method, table, Link.new("writes", method, table)}
+
+    found =
+      Effects.reached(own, links, index.by_id, %{
+        implementations: Dispatch.implementations(elements, links),
+        reached: CallTargets.reached(targets),
+        intercepted: fn _from, to ->
+          if to == save.id, do: [{save.id, :always}, {"audit", :always}]
+        end
+      })
+
+    assert found.by_method[update.id] == {[], ["log"], {["log"], []}}
+    assert found.by_method[save.id] == {["orders"], ["orders"], {[], []}}
   end
 
   test "an entry that runs too much code to follow it is given back" do

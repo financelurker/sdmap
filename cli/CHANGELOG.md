@@ -567,6 +567,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `query impact`, `path` and `chain` no longer say that code which uses a generic service
+  may read and write the tables of all other repositories of the application. They name the
+  same effects as the web map.
 - `query impact` says `(conditional)` of an effect that the code makes on some of its ways
   only, such as in a branch or after an early `return` (in JSON, `conditional`), and so
   do the links between the Mermaid diagrams of several maps. Before, such an effect
