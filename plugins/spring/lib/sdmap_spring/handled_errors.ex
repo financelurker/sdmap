@@ -15,8 +15,9 @@ defmodule SdmapSpring.HandledErrors do
 
   The map does not tell where the method has parameters (to read them may fail
   before it runs), where two advice classes with a handler have the same
-  order, where one of them may not be there, or where a super class is not
-  known.
+  order, where one of them may not be there, where a super class is not
+  known, or where a `HandlerExceptionResolver` comes before the handlers: it may
+  leave the exception to them.
 
   For each method of a controller with handlers, it also says which of
   their exceptions only the code that it leads to may cause (`errors_from`, see
@@ -27,7 +28,7 @@ defmodule SdmapSpring.HandledErrors do
   alias SdmapReach.Returns
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{Element, Enrichment, Link}
-  alias SdmapSpring.{FrameworkErrors, Java}
+  alias SdmapSpring.{FrameworkErrors, Java, WebCallbacks}
 
   # The order of an advice without one.
   @last 2_147_483_647
@@ -71,8 +72,19 @@ defmodule SdmapSpring.HandledErrors do
   end
 
   # The links that name the class or one above it, by whose they are: of the
-  # first, the one that names the nearest.
+  # first, the one that names the nearest. Spring's own resolvers, which run the
+  # handlers, have the order 0.
   defp handler(links, class, lineage, java) do
+    {resolvers, links} = Enum.split_with(links, &resolver?(java, &1))
+
+    if not Enum.any?(resolvers, &((&1.attributes["order"] || @last) < 0)),
+      do: first_handler(links, class, lineage, java)
+  end
+
+  defp resolver?(java, link),
+    do: Java.method_name(java.all[link.from]) in WebCallbacks.resolving()
+
+  defp first_handler(links, class, lineage, java) do
     matching =
       for l <- links,
           method = java.all[l.from],

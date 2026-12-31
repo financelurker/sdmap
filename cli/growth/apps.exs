@@ -620,11 +620,21 @@ defmodule SdmapCli.Growth.Apps do
       {"app.Audit",
        "@org.aspectj.lang.annotation.Aspect #{@service} public class Audit { " <>
          "@org.aspectj.lang.annotation.Before(\"@annotation(#{web}.ModelAttribute)\") " <>
-         "public void log() {} }"}
+         "public void log() {} }"},
+      {"app.H",
+       "#{@service} public class H implements " <>
+         "#{@spring}.web.servlet.HandlerExceptionResolver { " <>
+         "public #{@spring}.web.servlet.ModelAndView resolveException(" <>
+         "jakarta.servlet.http.HttpServletRequest q, " <>
+         "jakarta.servlet.http.HttpServletResponse r, Object h, Exception e) " <>
+         "{ return null; } }"}
       | Enum.flat_map(1..n, fn i ->
           [
             {"app.T#{i}", "public class T#{i} {}"},
             {"app.Z#{i}", "public class Z#{i} {}"},
+            {"app.J#{i}",
+             "public class J#{i} { public J#{max(i - 1, 1)} getBefore() { return null; } " <>
+               "public boolean isGone() { return new java.io.File(\"j\").delete(); } }"},
             {"app.R#{i}",
              "public class R#{i} implements #{resolver} { " <>
                "public boolean supportsParameter(#{@spring}.core.MethodParameter p) " <>
@@ -644,7 +654,7 @@ defmodule SdmapCli.Growth.Apps do
                "@#{web}.ModelAttribute public void model() {} " <>
                "@#{web}.InitBinder public void binder() {} " <>
                "@#{web}.GetMapping(\"/c#{i}\") " <>
-               "public String get(T#{i} t, @#{web}.PathVariable Z#{i} z) { return \"\"; } }"}
+               "public J#{i} get(T#{i} t, @#{web}.PathVariable Z#{i} z) { return new J#{i}(); } }"}
           ]
         end)
     ]
@@ -1086,6 +1096,13 @@ defmodule SdmapCli.Growth.Apps do
            "{ boolean isValid(T t, ConstraintValidatorContext c); }"},
         {"#{@spring}.core.MethodParameter",
          "public interface MethodParameter { Class<?> getParameterType(); }"},
+        {"#{@spring}.web.servlet.ModelAndView", "public class ModelAndView {}"},
+        {"jakarta.servlet.http.HttpServletRequest", "public interface HttpServletRequest {}"},
+        {"jakarta.servlet.http.HttpServletResponse", "public interface HttpServletResponse {}"},
+        {"#{@spring}.web.servlet.HandlerExceptionResolver",
+         "public interface HandlerExceptionResolver { ModelAndView resolveException(" <>
+           "jakarta.servlet.http.HttpServletRequest q, " <>
+           "jakarta.servlet.http.HttpServletResponse r, Object h, Exception e); }"},
         {"#{@spring}.core.convert.converter.Converter",
          "public interface Converter<S, T> { T convert(S s); }"},
         {"#{@spring}.web.method.support.HandlerMethodArgumentResolver",

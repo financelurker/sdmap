@@ -91,7 +91,7 @@ defmodule SdmapSpring.PartsAcrossJarsTest do
             filters.LegacyFilter filters.RequestLogFilter interceptors.AdminInterceptor
             interceptors.TimingInterceptor interceptors.WebConfig)
   @controllers ~w(admin.AdminController api.OrderController api.ReturnsController
-                  arguments.ArgumentController)
+                  arguments.ArgumentController callbacks.StockController)
 
   test "what runs round endpoints is the same in one JAR and in two" do
     whole = intercepts(web_aspects_app())
@@ -108,8 +108,18 @@ defmodule SdmapSpring.PartsAcrossJarsTest do
           do: {e.element, e.attributes["errors"]}
     end
 
-    assert [_ | _] = whole = handled.(web_aspects_app())
-    assert handled.(split(@parts)) == whole
+    # Without the resolver that may handle any exception before.
+    unresolved = fn
+      %{key: @web <> "callbacks.FirstResolver"} = e ->
+        %{e | attributes: Map.delete(e.attributes, "interfaces")}
+
+      e ->
+        e
+    end
+
+    elements = Enum.map(web_aspects_app_elements(), unresolved)
+    assert [_ | _] = whole = handled.(web_aspects_app(elements))
+    assert handled.(split(@parts, unresolved)) == whole
   end
 
   # The input with more files in the library.

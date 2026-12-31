@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The attribute converters of an entity's fields, named with `@Convert` or applied by themselves
+  (`autoApply`), run when it is loaded, and before it is stored or updated.
 - `associations` of an entity lists all its associations and element collections, also
   those that neither cascade nor load with it, and tells which are stored at the other
   end (`inverse`).

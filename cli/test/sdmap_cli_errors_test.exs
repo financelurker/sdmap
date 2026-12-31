@@ -24,7 +24,12 @@ defmodule SdmapCliErrorsTest do
   test "a handler is shown where its error may occur, and surely where it always does", %{
     tmp_dir: dir
   } do
-    config = config(dir, @fixture)
+    # Without the resolver that Spring asks before any handler, which may answer instead of it.
+    {:ok, files} = :zip.unzip(String.to_charlist(@fixture), [:memory])
+    files = Enum.reject(files, &String.contains?(to_string(elem(&1, 0)), "FirstResolver"))
+    app = Path.join(dir, "without-resolver.jar")
+    {:ok, _} = :zip.create(String.to_charlist(app), files)
+    config = config(dir, app)
     run(["run", "--config", config])
     web = web_map(Path.join(dir, "web"))
 

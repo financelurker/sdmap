@@ -32,7 +32,7 @@ defmodule SdmapSpring.AnnotationCode do
   alias SdmapJavaFlow.{Constraints, Types}
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSpel.Tree
-  alias SdmapSpring.{Executors, Java, Proxied, Recovery, ValidatedObjects}
+  alias SdmapSpring.{Executors, Java, Proxied, Recovery, ValidatedObjects, WebCallbacks}
 
   @permission_evaluator "org.springframework.security.access.PermissionEvaluator"
   @configurers ~w(org.springframework.cache.annotation.CachingConfigurer
@@ -122,7 +122,7 @@ defmodule SdmapSpring.AnnotationCode do
 
   @doc "The context for the beans of an artifact; `read` gives the bytes of a class."
   @spec context(Java.t(), Proxied.t(), (Element.t() -> {:ok, binary()} | term())) :: context()
-  def context(java, %{beans: beans, library: library}, read) do
+  def context(java, %{beans: beans, library: library, conditional: conditional}, read) do
     flow = java |> SdmapJavaFlow.context(%{}) |> SdmapJavaFlow.with_lambdas()
     configurers = for b <- beans, implements?(java, b.class, @configurers), do: b.class
     getters = Enum.flat_map(configurers, &Java.methods(java, &1))
@@ -148,19 +148,34 @@ defmodule SdmapSpring.AnnotationCode do
       configured: configured(flow, getters),
       decorators: decorators,
       beans_of:
-        Map.new(@looked_for, fn {interface, types} ->
+        @looked_for
+        |> Map.merge(WebCallbacks.interfaces())
+        |> Map.new(fn {interface, types} ->
           {interface,
-           for(
-             %{kind: :class} = b <- beans,
-             implements?(java, b.class, types),
-             do: {b.class.key, Proxied.sure?(b)}
-           )}
+           implementing(java, beans, conditional, types) ++ lambdas(java, library, types)}
         end)
     }
 
     # The same for each `@Async` method that names no executor.
     Map.put(context, :only_executor, only_executor(context))
   end
+
+  defp implementing(java, beans, conditional, types) do
+    for %{kind: :class} = b <- beans,
+        implements?(java, b.class, types),
+        do: {b.class.key, Proxied.sure?(b) and b.class.key not in conditional}
+  end
+
+  # A `@Bean` method may give a lambda for an interface that the map does not hold.
+  defp lambdas(java, library, types) do
+    for %{declared: declared, type: type} = bean <- library,
+        declared in types and is_map(Java.method(java, type)),
+        do: {type, bean.sure?}
+  end
+
+  @doc "The classes and lambdas of the beans of an interface, each with whether it is sure."
+  @spec every(context(), String.t()) :: [{String.t(), boolean()}]
+  def every(context, interface), do: context.beans_of[interface]
 
   # The classes, or lambdas, of what the getters of the application's
   # configurers return, by the getter.

@@ -39,8 +39,18 @@ defmodule SdmapSpring.Proxied do
           methods: [{Element.t(), Element.t()}]
         }
 
-  @typedoc "A `@Bean` method whose bean the map does not hold, with the class that has the method."
-  @type library :: %{name: String.t(), type: String.t(), class: Element.t()}
+  @typedoc """
+  A `@Bean` method whose bean the map does not hold, with the class that has the method:
+  the `type` it makes, the class or a lambda, the one it `declared`, and whether it has no
+  condition.
+  """
+  @type library :: %{
+          name: String.t(),
+          type: String.t(),
+          declared: String.t(),
+          sure?: boolean(),
+          class: Element.t()
+        }
 
   @typedoc """
   The beans of an artifact; `conditional`: the keys of the classes that are
@@ -188,7 +198,13 @@ defmodule SdmapSpring.Proxied do
 
   defp library(made) do
     for {%{class: %Element{} = class} = bean, []} <- made,
-        do: %{name: hd(bean.names), type: hd(bean.classes || [bean.type]), class: class}
+        do: %{
+          name: hd(bean.names),
+          type: hd(bean.classes || [bean.type]),
+          declared: bean.type,
+          sure?: bean.conditions == [],
+          class: class
+        }
   end
 
   # The classes in an `@Import`, each with the conditions of the classes

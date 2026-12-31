@@ -112,6 +112,7 @@ objects here, not for its methods.
 |---|---|
 | A method of the entity or of a super class (entity or `@MappedSuperclass`) with `@PrePersist`, `@PostPersist`, `@PreUpdate`, `@PostUpdate`, `@PreRemove`, `@PostRemove` or `@PostLoad`, unless a nearer class overrides it | `binding: annotation` |
 | Such a method of a listener class of `@EntityListeners` on the entity or a super class, unless `@ExcludeSuperclassListeners` on a nearer class excludes it | `binding: registration` |
+| The converter of a field, named with `@Convert` or applied by itself (`autoApply`) | `convertToEntityAttribute` at `load`, `after_returning`; `convertToDatabaseColumn` at `persist` and `update`, `before`; `binding: registration` |
 | Spring Data's `AuditingEntityListener` as a listener | from the component `aspect spring_data audit`, `persist` and `update`, `before`, `binding: registration` |
 | `@Audited` (Hibernate Envers) on the entity or a super class | from the component `aspect hibernate_envers audit`, `persist`, `remove` and `update`, `after_returning`, `binding: annotation` |
 
@@ -120,6 +121,7 @@ code that runs at several. `phase` is `before` for `Pre` and
 `after_returning` for `Post` callbacks, and `around` for a method with
 both. `order` is the order JPA fixes: listeners first, most general class
 first, then callback methods, most general class first; Envers has none.
+What a converter reads comes before them, what it stores after them.
 A listener class that is not in the artifact and not known is reported
 (`listener_not_found`). Default listeners of `orm.xml` are not read.
 

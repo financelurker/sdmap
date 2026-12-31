@@ -4,6 +4,7 @@
 package org.springframework.web.servlet.config.annotation;
 
 import java.util.List;
+import org.springframework.format.FormatterRegistry;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 
 /** Placeholder with the real name. */
@@ -12,5 +13,8 @@ public interface WebMvcConfigurer {
     }
 
     default void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
+    }
+
+    default void addFormatters(FormatterRegistry registry) {
     }
 }

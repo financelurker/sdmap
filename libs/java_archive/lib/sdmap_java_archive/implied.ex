@@ -9,11 +9,14 @@ defmodule SdmapJavaArchive.Implied do
       `toString`;
     * `orders.contains(order)`, `prices.get(order)`: `equals` and
       `hashCode`;
-    * `Collections.sort(orders)`, `new TreeSet<>().add(order)`: `compareTo`;
+    * `Collections.sort(orders)`, `new TreeSet<>().add(order)`, `new TreeSet<>(orders)`:
+      `compareTo`;
     * `out.writeObject(order)`, `(Order) in.readObject()`: `writeObject`,
       `readObject` and the other methods that serialization looks for;
     * `e.getMessage()` in a `catch`: the method of each exception of the
       source that may arrive there;
+    * `(Money) conversions.convert(text, Money.class)` of Spring: `convert` of the
+      converters to that class;
     * the first use of a class, by `new`, a static method or a static
       field, read or written: its static initializer and those of its super classes.
 
@@ -46,7 +49,12 @@ defmodule SdmapJavaArchive.Implied do
   @hashed ~r/^java\.util\.(concurrent\.)?((Linked|Concurrent)?(Hash)?Map#(put|get|containsKey|remove|putIfAbsent|computeIfAbsent|computeIfPresent|compute|merge|getOrDefault|replace)|Map#(of|entry)|(Linked)?(Hash)?Set#(add|contains|remove)|Hashtable#(put|get|containsKey|remove))\(/
   @equal ~r/^java\.util\.(Objects#equals|((Abstract)?(Collection|List|Set)|ArrayList|LinkedList|Vector|ArrayDeque|Queue|Deque|concurrent\.CopyOnWriteArray(List|Set))#(contains|indexOf|lastIndexOf|remove))\(/
   @sorted ~r/^java\.util\.(TreeMap|SortedMap|NavigableMap|concurrent\.ConcurrentSkipListMap)#(put|get|containsKey|remove|putIfAbsent|computeIfAbsent|floorKey|ceilingKey)\(|^java\.util\.(TreeSet|SortedSet|NavigableSet|PriorityQueue|concurrent\.(ConcurrentSkipListSet|PriorityBlockingQueue))#(add|offer|contains|remove)\(/
-  @sorts ~r/^java\.util\.(Collections#(sort|min|max)\(Ljava\/util\/(List|Collection);\)|Arrays#(sort|parallelSort)\(\[Ljava\/lang\/Object;\)|stream\.Stream#sorted\(\))/
+  @sorts ~r/^java\.util\.(Collections#(sort|min|max)\(Ljava\/util\/(List|Collection);\)|Arrays#(sort|parallelSort)\(\[Ljava\/lang\/Object;\)|stream\.Stream#sorted\(\)|(TreeSet|PriorityQueue|concurrent\.(ConcurrentSkipListSet|PriorityBlockingQueue))#<init>\(Ljava\/util\/Collection;\))/
+  @converts "org.springframework.core.convert.ConversionService#convert("
+  @converter ~r/^org\.springframework\.core\.convert\.converter\.Converter<.+, ([\w.$]+)>$/
+
+  # What the analyzer for Spring reads.
+  @spring ["org.springframework.", "org.aopalliance.", "feign.RequestInterceptor"]
   @messages ~w(getMessage getLocalizedMessage toString printStackTrace)
 
   @to_string [{"toString", "()Ljava/lang/String;"}]
@@ -86,6 +94,12 @@ defmodule SdmapJavaArchive.Implied do
   flows, as `"implied"` (`t:implied/0`). `resolved` has what each reference
   resolves to, as `SdmapJavaArchive.Hierarchy.resolve/2` gives it. Nodes
   lose their `"cast"` (see `SdmapJavaArchive.ControlFlow`).
+
+  A class that a library may call back has `:called_back`: its `types`, the super class and
+  interfaces outside the source of which nothing is known (`SdmapJavaArchive.Outside.unknown?/1`;
+  an analyzer reads Spring),
+  and its public `methods` with an effect that nothing in the source calls and that
+  have no annotation, which would say who does.
   """
   @spec mark([class], %{Hierarchy.ref() => term()}, Hierarchy.t()) :: [class]
         when class: %{:name => String.t(), :methods => [map()], optional(atom()) => term()}
@@ -99,7 +113,8 @@ defmodule SdmapJavaArchive.Implied do
       hierarchy: hierarchy,
       resolved: resolved,
       supers: Map.new(classes, &{&1.name, &1.super}),
-      fields: for(c <- classes, f <- c.fields, into: MapSet.new(), do: {c.name, f.name})
+      fields: for(c <- classes, f <- c.fields, into: MapSet.new(), do: {c.name, f.name}),
+      converters: converters(classes)
     }
 
     ctx = Map.put(ctx, :called, all_called(classes, ctx))
@@ -114,14 +129,36 @@ defmodule SdmapJavaArchive.Implied do
     messages = messages(acting, callers, ctx)
 
     for class <- classes do
+      back = called_back(class, acting, callers, by_name)
+
       methods =
         for m <- class.methods do
           ref = {class.name, m.name, m.descriptor}
           with_implied(m, ran[ref], caught(m, messages, ctx), acting)
         end
 
-      %{class | methods: methods}
+      class = %{class | methods: methods}
+      if back == nil, do: class, else: Map.put(class, :called_back, back)
     end
+  end
+
+  defp called_back(class, acting, callers, by_name) do
+    types =
+      for type <- [class.super | class.interfaces],
+          is_binary(type) and not is_map_key(by_name, type),
+          not String.starts_with?(type, @spring),
+          Outside.unknown?(type <> "#call()V"),
+          do: type
+
+    methods =
+      for %{name: name, descriptor: descriptor, access: access} = m <- class.methods,
+          ref = {class.name, name, descriptor},
+          types != [] and is_map_key(acting, ref),
+          name != "<init>" and not is_map_key(callers, ref) and Map.get(m, :annotations, []) == [],
+          "public" in access and Enum.all?(~w(static bridge synthetic), &(&1 not in access)),
+          do: ref
+
+    if methods != [], do: %{types: types, methods: methods}
   end
 
   defp with_implied(method, %{at: at, casts?: false}, caught, _acting)
@@ -197,6 +234,10 @@ defmodule SdmapJavaArchive.Implied do
 
   defp outside?({class, _, _} = ref, ctx),
     do: not is_map_key(ctx.classes, class) or not match?({:ok, _}, ctx.resolved[ref])
+
+  @doc "Whether a call of a method outside the source, by its key, has an effect."
+  @spec effect?(String.t()) :: boolean()
+  def effect?(key), do: effect(key) != :no
 
   # `:direct`: only if the code names the method plainly.
   defp effect(key) do
@@ -335,9 +376,21 @@ defmodule SdmapJavaArchive.Implied do
 
   defp typed(_node, _at), do: []
 
+  # The `convert` methods of Spring's converters, by the class that they give.
+  defp converters(classes) do
+    for %{signature: %{interfaces: interfaces}} = class <- classes,
+        interface <- interfaces,
+        [_, to] <- [Regex.run(@converter, interface)],
+        %{name: "convert"} = m <- class.methods,
+        "bridge" not in m.access do
+      {to, {{class.name, m.name, m.descriptor}, false}}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
   # What a call of the platform runs on the objects that it gets.
-  defp called(%{"kind" => "call", "method" => "java." <> _ = key} = node, at)
-       when not is_map_key(node, "lambda") do
+  defp called(%{"kind" => kind, "method" => "java." <> _ = key} = node, at)
+       when kind in ["call", "create"] and not is_map_key(node, "lambda") do
     values =
       Enum.flat_map(typed(node, at), fn
         {%{"computed" => values}, type} -> if String.ends_with?(type, "[]"), do: values, else: []
@@ -352,6 +405,9 @@ defmodule SdmapJavaArchive.Implied do
       nil -> []
     end
   end
+
+  defp called(%{"kind" => "call", "method" => @converts <> _, "cast" => type}, at),
+    do: at.ctx.converters[type] || []
 
   defp called(_node, _at), do: []
 

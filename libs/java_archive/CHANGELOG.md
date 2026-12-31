@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapJavaArchive.TextFlow.substitute/2`: a value with what a call passes in place of the
   parameters, moved from `SdmapJavaFlow.Texts`.
+- `SdmapJavaArchive.Implied` knows that a sorted collection made of another one compares its
+  elements, and that `convert` of Spring's `ConversionService` runs the converters to the class
+  asked for. It gives the methods with an effect that only a library of which nothing is
+  known may call (`:called_back`), and tells whether a call has an effect (`effect?/1`).
 - `SdmapJavaArchive.Lasting`: whether a list, a map or another object of the JDK still holds
   what it got when the code goes on to use it, and `SdmapJavaArchive.Overwritten`: which
   lambdas a variable loses unread. `Conditional`, which takes the whole control flow now, and

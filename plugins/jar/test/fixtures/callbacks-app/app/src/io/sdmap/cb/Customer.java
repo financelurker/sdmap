@@ -3,6 +3,7 @@
 
 package io.sdmap.cb;
 
+import jakarta.persistence.Convert;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.ExcludeSuperclassListeners;
@@ -10,6 +11,7 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 import org.hibernate.envers.Audited;
 
@@ -25,7 +27,14 @@ public class Customer extends Stamped {
     @Id
     private long id;
 
+    @Convert(converter = NameConverter.class)
     private String name;
+
+    /** Converted by LocaleConverter, which applies by itself. */
+    private Locale language;
+
+    @Convert(disableConversion = true)
+    private Locale region;
 
     /** Loaded when the code first needs more of it than its key. */
     @ManyToOne(fetch = FetchType.LAZY)

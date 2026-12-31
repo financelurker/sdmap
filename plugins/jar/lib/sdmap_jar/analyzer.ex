@@ -1109,11 +1109,6 @@ defmodule SdmapJar.Analyzer do
       for {ref, {:ambiguous, candidates}} <- Enum.sort(resolved),
           do: ambiguous_call(ref, candidates, locs[homes[elem(ref, 0)]] || hd(jars).loc)
 
-    cut =
-      for class <- classes,
-          %{control_flow: %{"truncated" => true} = flow} = method <- class.methods,
-          do: truncated_flow(class, method, length(flow["nodes"]), locs[homes[class.name]])
-
     overrides =
       for {from, to, via, kind} <- overriding,
           from_element = method_elements[from],
@@ -1134,7 +1129,8 @@ defmodule SdmapJar.Analyzer do
 
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
 
-    {elements, calls ++ Enum.uniq(overrides ++ lambdas ++ references ++ copies), warnings ++ cut,
+    {elements, calls ++ Enum.uniq(overrides ++ lambdas ++ references ++ copies),
+     warnings ++ not_known(classes, &locs[homes[&1]]),
      {classes, resolved, gained, kept, concurrent}}
   end
 
@@ -1674,6 +1670,20 @@ defmodule SdmapJar.Analyzer do
     )
   end
 
+  # Where a control flow was cut, and what a library may call that is not in the map.
+  defp not_known(classes, loc) do
+    cut =
+      for class <- classes,
+          %{control_flow: %{"truncated" => true} = flow} = method <- class.methods,
+          do: truncated_flow(class, method, length(flow["nodes"]), loc.(class.name))
+
+    called_back =
+      for %{called_back: back} = class <- classes,
+          do: unknown_caller(class.name, back, loc.(class.name))
+
+    cut ++ called_back
+  end
+
   defp truncated_flow(class, method, count, loc) do
     key = method_key({class.name, method.name, method.descriptor})
 
@@ -1681,6 +1691,17 @@ defmodule SdmapJar.Analyzer do
       :truncated_control_flow,
       "#{key} has too many steps: its control flow has only the first #{count}",
       Map.put(loc, "method", key)
+    )
+  end
+
+  defp unknown_caller(class, %{types: types, methods: methods}, loc) do
+    [{_, name, descriptor} | _] = methods
+
+    Diagnostic.warning(
+      :unknown_caller,
+      "#{class} is a #{Enum.join(types, ", ")}, which is not in the map: whether and when " <>
+        "that library calls #{Enum.map_join(methods, ", ", &elem(&1, 1))} is not known",
+      Map.put(loc, "method", method_key({class, name, descriptor}))
     )
   end
 

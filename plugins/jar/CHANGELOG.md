@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The warning `unknown_caller` names a class of a type of a library that SDMap does not know,
+  such as a job of a scheduler, and its methods with an effect that nothing in the code
+  calls: whether and when the library calls them is not known.
+- `new TreeSet<>(items)` leads to the `compareTo` of the items, and `convert` of Spring's
+  `ConversionService` to the converters to the class asked for.
 - The `control_flow` marks a lambda that surely has run when the call that gets it returns
   (`awaited`), such as that of a `TransactionTemplate`, a `RetryTemplate` or a `CircuitBreaker`.
 - Calls of a bean whose type is one of a library lead to its code: `cleanUp.run()` of an
