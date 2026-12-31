@@ -245,6 +245,25 @@ function renderProblems(limit) {
       if (r.width > budget || r.height > budget) report("shape over the geometry budget (" + rectText(r) + ")", shape);
     }
   }
+
+  // Nor does anything painted lie far beside the drawn area: the browser
+  // makes one picture of all that is painted, and Chromium at times never
+  // came to an end with one half a million pixels wide.
+  const all = { left: 0, top: 0, right: 0, bottom: 0 };
+  for (const shape of svg.querySelectorAll("rect, line, polyline, path, circle, text")) {
+    if (shape.closest("defs, [display=none]")) continue;
+    const r = pointsRect(shape), far = Math.max(stage.width, stage.height) / 2;
+    if (!r.width && !r.height) continue;
+    if (shape.tagName !== "text" && (r.left > area.right + far || r.right < area.left - far || r.top > area.bottom + far || r.bottom < area.top - far)) {
+      report("shape beside the drawn area (" + rectText(r) + ")", shape);
+    }
+    all.left = Math.min(all.left, r.left); all.right = Math.max(all.right, r.right);
+    all.top = Math.min(all.top, r.top); all.bottom = Math.max(all.bottom, r.bottom);
+  }
+  const most = 20 * Math.max(stage.width, stage.height);
+  if (all.right - all.left > most || all.bottom - all.top > most) {
+    report("picture too large (" + Math.round(all.right - all.left) + " x " + Math.round(all.bottom - all.top) + ")", svg);
+  }
   return problems;
 
   // A node's rect on screen from its points (getBBox), without the arrow
