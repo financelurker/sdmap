@@ -145,7 +145,7 @@ defmodule SdmapUml do
           do: u.contract.id
 
     [reached] =
-      SdmapUml.Effects.reached(facts, links, by_id, [SdmapUml.Effects.own(own)], onward)
+      SdmapUml.Effects.reached(facts, links, by_id, [SdmapReach.Effects.numbered(own)], onward)
 
     Map.put(reached, :taken, taken)
   end

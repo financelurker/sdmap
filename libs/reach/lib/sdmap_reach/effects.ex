@@ -8,10 +8,11 @@ defmodule SdmapReach.Effects do
 
   `leaving/3` finds the links by which code leaves the application, with the
   methods that do so. The reader says which effects each of these links has
-  (the id of its contract, a number, any term), and `reached/4` gives
-  those of every method:
+  (such as the id of its contract), `numbered/1` gives each of them a place, and
+  `reached/4` says which of them every method has:
 
       own = for {method, link} <- Effects.leaving(links, by_id), do: {method, link.to, link}
+      %{own: own, all: all} = Effects.numbered(own)
       Effects.reached(own, links, by_id)
 
   A method has the effects of the methods it calls, directly or through
@@ -26,11 +27,10 @@ defmodule SdmapReach.Effects do
   The calls form a graph that may have cycles: the effects are those of
   its strongly connected components, each computed once, after the
   components it calls (`SdmapReach.CalleesFirst`). That is linear in the
-  calls. A set is a sorted list, so that it takes as much room as it has
-  members, however many there are in all.
+  calls. Sets of effects are `t:SdmapReach.Places.t/0`.
   """
 
-  alias SdmapReach.{CalleesFirst, CallTargets, Dispatch, Entries, Origins, Surely}
+  alias SdmapReach.{CalleesFirst, CallTargets, Dispatch, Entries, Origins, Places, Surely}
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapSdk.Aspect.Index
 
@@ -38,8 +38,8 @@ defmodule SdmapReach.Effects do
   # sends, writes, or reads a dataset.
   @leaving ~w(requests publishes writes)
 
-  @typedoc "An effect of a method itself, with the link that has it."
-  @type own :: {method :: String.t(), effect :: term(), Link.t()}
+  @typedoc "An effect of a method itself by its place among all, with the link that has it."
+  @type own :: {method :: String.t(), effect :: non_neg_integer(), Link.t()}
 
   @typedoc """
   The key of the effects of a method, or of a part of what it runs:
@@ -66,7 +66,7 @@ defmodule SdmapReach.Effects do
   The effects of a method: its direct ones, all of them, and which of these may
   not happen.
   """
-  @type found :: {direct :: [term()], all :: [term(), ...], unsure()}
+  @type found :: {direct :: Places.t(), all :: Places.t(), unsure()}
 
   @typedoc "Whether an effect happens: always, as the code decides, or only possibly."
   @type happens :: :always | :conditional | :possible
@@ -76,19 +76,20 @@ defmodule SdmapReach.Effects do
   def surest(several),
     do: Enum.find([:always, :conditional, :possible], &(&1 in several))
 
-  @doc "The effects `all` with whether each happens."
-  @spec with_happens([term()], unsure()) :: [{term(), happens()}]
+  @doc "The places of the effects `all` in order, with whether each happens."
+  @spec with_happens(Places.t(), unsure()) :: [{non_neg_integer(), happens()}]
   def with_happens(all, {possible, conditional}) do
-    marks = Map.new(conditional, &{&1, :conditional})
-    marks = for effect <- possible, into: marks, do: {effect, :possible}
-    for effect <- all, do: {effect, Map.get(marks, effect, :always)}
+    there = &(&1 |> Places.intersection(all) |> Places.to_list())
+    marks = Map.new(there.(conditional), &{&1, :conditional})
+    marks = for effect <- there.(possible), into: marks, do: {effect, :possible}
+    for effect <- Places.to_list(all), do: {effect, Map.get(marks, effect, :always)}
   end
 
   @typedoc """
   The effects that are only possible, as the map does not tell whether they happen,
   and those that the code decides about (conditional).
   """
-  @type unsure :: {possible :: [term()], conditional :: [term()]}
+  @type unsure :: {possible :: Places.t(), conditional :: Places.t()}
 
   @typedoc """
   What to follow besides the links, each part optional:
@@ -167,8 +168,16 @@ defmodule SdmapReach.Effects do
 
   defp accessing(%{from: from} = link, _runs_for), do: [{from, link}]
 
+  @doc "Effects that are any terms by their places in `all`, which has them sorted."
+  @spec numbered([{String.t(), term(), Link.t()}]) :: %{own: [own()], all: tuple()}
+  def numbered(effects) do
+    all = effects |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
+    place = all |> Enum.with_index() |> Map.new()
+    %{own: for({from, e, l} <- effects, do: {from, place[e], l}), all: List.to_tuple(all)}
+  end
+
   @doc """
-  The effects of the methods, each sorted: `by_method` has them by the
+  The effects of the methods: `by_method` has them by the
   `t:key/0` (`t:found/0`); methods without any are left out. `entered`
   holds, for each method that runs for entries alone whose links name what they
   call (`SdmapReach.Entries.by_method/3`), what each method behind it
@@ -177,7 +186,7 @@ defmodule SdmapReach.Effects do
   """
   @spec reached([own()], [Link.t()], %{String.t() => Element.t()}, follow()) :: %{
           by_method: %{key() => found()},
-          entered: %{String.t() => %{key() => {[term()], unsure()}}},
+          entered: %{String.t() => %{key() => {Places.t(), unsure()}}},
           reading: MapSet.t({String.t(), String.t()})
         }
   def reached(own, links, by_id, follow \\ %{}),
@@ -260,8 +269,7 @@ defmodule SdmapReach.Effects do
 
   defp by_method(direct, found, sure, always) do
     Map.new(found, fn {id, all} ->
-      {id,
-       {:ordsets.intersection(direct_of(direct, id), all), all, unsure(all, sure, always, id)}}
+      {id, {Places.intersection(direct_of(direct, id), all), all, unsure(all, sure, always, id)}}
     end)
   end
 
@@ -294,7 +302,7 @@ defmodule SdmapReach.Effects do
 
   defp unsure(all, sure, always, id) do
     sure = Map.get(sure, id, [])
-    {:ordsets.subtract(all, sure), :ordsets.subtract(sure, Map.get(always, id, []))}
+    {Places.difference(all, sure), Places.difference(sure, Map.get(always, id, []))}
   end
 
   # Whether what a link leads to always runs with its method.
@@ -355,7 +363,7 @@ defmodule SdmapReach.Effects do
   as a message both carry.
   """
   @spec elsewhere([[own()]], [Link.t()], %{String.t() => Element.t()}) ::
-          [%{String.t() => MapSet.t()}]
+          [%{String.t() => Places.t()}]
   def elsewhere(owns, links, by_id) do
     case SdmapReach.homes(links, &by_id[&1]) do
       [] ->
@@ -379,11 +387,14 @@ defmodule SdmapReach.Effects do
       end
 
     Map.new(there, fn {home, effects} ->
-      {home, MapSet.difference(MapSet.new(effects), here |> Map.get(home, []) |> MapSet.new())}
+      {home, Places.difference(effects, Map.get(here, home, []))}
     end)
   end
 
-  defp placed(by_home, home, e), do: Map.update(by_home, home, [e], &[e | &1])
+  defp placed(by_home, home, e) do
+    set = Places.new([e])
+    Map.update(by_home, home, set, &Places.union(&1, set))
+  end
 
   # What a call that something intercepts does directly is what the called
   # method does.
@@ -423,7 +434,7 @@ defmodule SdmapReach.Effects do
     own
     |> Enum.flat_map(fn {from, e, l} -> for key <- [from | at.(from, l)], do: {key, e} end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {key, effects} -> {key, :ordsets.from_list(effects)} end)
+    |> Map.new(fn {key, effects} -> {key, Places.new(effects)} end)
   end
 
   # The calls in a transaction that only reads that lead to a method whose writes it may lose.
@@ -601,11 +612,14 @@ defmodule SdmapReach.Effects do
   end
 
   defp together(group, next, sets, found) do
-    lead = for id <- group, to <- Map.get(next, id, []), do: Map.get(found, to, [])
+    own = for id <- group, reduce: [], do: (all -> Places.union(all, Map.get(sets, id, [])))
 
-    case :ordsets.union(Enum.map(group, &Map.get(sets, &1, [])) ++ lead) do
-      [] -> found
-      set -> Enum.reduce(group, found, &Map.put(&2, &1, set))
-    end
+    all =
+      for id <- group,
+          to <- Map.get(next, id, []),
+          reduce: own,
+          do: (all -> Places.union(all, Map.get(found, to, [])))
+
+    if all == [], do: found, else: Enum.reduce(group, found, &Map.put(&2, &1, all))
   end
 end

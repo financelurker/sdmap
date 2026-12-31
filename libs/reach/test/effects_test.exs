@@ -8,7 +8,7 @@ defmodule SdmapReach.EffectsTest do
   use ExUnit.Case, async: false
   use ExUnitProperties
 
-  alias SdmapReach.{CalleesFirst, Effects}
+  alias SdmapReach.{CalleesFirst, Effects, Places}
   alias SdmapSdk.{Element, Link}
   alias SdmapTest.CallCount
 
@@ -25,7 +25,34 @@ defmodule SdmapReach.EffectsTest do
     do: for({method, link} <- Effects.leaving(links, by_id), do: {method, link.to, link})
 
   defp reached(links, by_id, follow \\ %{}),
-    do: Effects.reached(own(links, by_id), links, by_id, follow).by_method
+    do: found(own(links, by_id), links, by_id, follow).by_method
+
+  # `Effects.reached/4` with the effects as `own` names them.
+  defp found(own, links, by_id, follow \\ %{}),
+    do: [own] |> found_each(links, by_id, follow) |> hd()
+
+  defp found_each(owns, links, by_id, follow) do
+    numbered = Enum.map(owns, &Effects.numbered/1)
+    reached = Effects.reached_each(Enum.map(numbered, & &1.own), links, by_id, follow)
+
+    for {%{all: all}, found} <- Enum.zip(numbered, reached) do
+      named = &named(&1, all)
+
+      %{
+        found
+        | by_method: Map.new(found.by_method, fn {key, sets} -> {key, named.(sets)} end),
+          entered:
+            Map.new(found.entered, fn {method, each} ->
+              {method, Map.new(each, fn {key, sets} -> {key, named.(sets)} end)}
+            end)
+      }
+    end
+  end
+
+  defp named(sets, all) when is_tuple(sets),
+    do: sets |> Tuple.to_list() |> Enum.map(&named(&1, all)) |> List.to_tuple()
+
+  defp named(set, all), do: for(place <- Places.to_list(set), do: elem(all, place))
 
   test "code leaves the application where it requests, publishes, writes or reads data" do
     by_id = by_id([dataset("t"), %{Element.new("resource_file", "s", "f") | id: "f"}])
@@ -131,16 +158,16 @@ defmodule SdmapReach.EffectsTest do
           do: {"save", l, {"callback", :always}}
 
     callback = {"callback", {"writes", "c"}, writes("callback", "c")}
-    found = Effects.reached([callback | own], links, by_id, %{callbacks: at_write}).by_method
+    found = found([callback | own], links, by_id, %{callbacks: at_write}).by_method
     assert {_, _, {[{"writes", "c"}, {"writes", "t"}], []}} = found["reader"]
     assert {_, _, {[], []}} = found["writer"]
 
     itself = &if({&1, &2} == {"reader", "save"}, do: [{{:own, "save"}, :always}])
-    found = Effects.reached(own, links, by_id, %{intercepted: itself}).by_method
+    found = found(own, links, by_id, %{intercepted: itself}).by_method
     assert {_, _, {[{"writes", "t"}], []}} = found["reader"]
 
     for follow <- [%{}, %{intercepted: intercepted}] do
-      assert %{by_method: found, reading: reading} = Effects.reached(own, links, by_id, follow)
+      assert %{by_method: found, reading: reading} = found(own, links, by_id, follow)
       assert reading == MapSet.new([{"reader", "save"}])
       assert {_, all, {[{"writes", "t"}], []}} = found["reader"]
       assert all == [{"reads", "t"}, {"writes", "f"}, {"writes", "l"}, {"writes", "t"}]
@@ -219,12 +246,12 @@ defmodule SdmapReach.EffectsTest do
     all = own(links, by_id)
     {some, others} = Enum.split_with(all, fn {_method, to, _link} -> to == "t" end)
 
-    [found, rest, none] = Effects.reached_each([some, others, []], links, by_id, %{})
+    [found, rest, none] = found_each([some, others, []], links, by_id, %{})
 
     assert Map.delete(found, :entered) ==
-             Map.delete(Effects.reached(some, links, by_id), :entered)
+             Map.delete(found(some, links, by_id), :entered)
 
-    assert rest.by_method == Effects.reached(others, links, by_id).by_method
+    assert rest.by_method == found(others, links, by_id).by_method
     assert none.by_method == %{}
     assert found.entered["in"]["a"] == {["t"], {["t"], []}}
     assert rest.entered["in"]["a"] == {[], {[], []}}
@@ -238,10 +265,10 @@ defmodule SdmapReach.EffectsTest do
       by_id = by_id(for i <- 1..n, do: dataset("t#{i}"))
       writes = for i <- 1..n, do: writes("m#{i}", "t#{i}")
       links = writes ++ for i <- 1..n, rem(i, 10) != 0, do: calls("m#{i}", "m#{i + 1}")
-      own = own(links, by_id)
+      %{own: own} = links |> own(by_id) |> Effects.numbered()
       size = :erts_debug.flat_size(Effects.reached(own, links, by_id))
 
-      {CallCount.total([Effects, CalleesFirst, :ordsets], fn ->
+      {CallCount.total([Effects, CalleesFirst, Places], fn ->
          Effects.reached(own, links, by_id)
        end), size}
     end

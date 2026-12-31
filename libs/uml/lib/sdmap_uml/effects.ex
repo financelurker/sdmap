@@ -71,14 +71,6 @@ defmodule SdmapUml.Effects do
     }
   end
 
-  @doc "`t:own/0` of effects that are any terms: `all` has them sorted."
-  @spec own([Reached.own()]) :: own()
-  def own(effects) do
-    all = effects |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
-    place = all |> Enum.with_index() |> Map.new()
-    %{own: for({from, e, l} <- effects, do: {from, place[e], l}), all: List.to_tuple(all)}
-  end
-
   @doc """
   What the methods of a map reach outside the application, for each of `owns`
   as `SdmapReach.Effects.reached_each/4` finds it, with its `all` and

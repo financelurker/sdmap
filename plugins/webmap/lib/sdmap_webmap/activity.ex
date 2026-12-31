@@ -199,6 +199,7 @@ defmodule SdmapWebmap.Activity do
 
   alias SdmapReach.Concurrent
   alias SdmapReach.Effects, as: Reached
+  alias SdmapReach.Places
   alias SdmapSdk.{ClassName, ControlFlow}
   alias SdmapWebmap.Activity.{Aspects, EffectSets, Parallel, Pipeline, Shared}
 
@@ -255,12 +256,8 @@ defmodule SdmapWebmap.Activity do
   """
   @type joined :: {:joined, effect(), [String.t()]}
 
-  @typedoc """
-  Some of all effects, by their places, sorted: a list, as large as what a
-  method reaches. A bit set would have room for all effects of the application
-  in each method.
-  """
-  @type places :: [non_neg_integer()]
+  @typedoc "Some of all effects, by their places."
+  @type places :: Places.t()
 
   @typedoc """
   The effects of the methods (see `effects/4`): all effects, sorted, as
@@ -269,7 +266,8 @@ defmodule SdmapWebmap.Activity do
   (`t:SdmapReach.Effects.unsure/0`) as `t:places/0` in that tuple, and for each contract that code
   requests or publishes to, the place of its effect and those of the messages
   it carries (`by_contract`). `roots` has for the place of each joined table
-  (see `t:joined/0`) those of the effects of its root tables, in order.
+  (see `t:joined/0`) those of the effects of its root tables, in order, and
+  `joined` these places.
   `entered` holds, for each method that runs for entries alone whose links
   name what they call, what each method behind it reaches for them, and what of
   that does not always happen. `unsure` has the calls that may not run
@@ -289,8 +287,9 @@ defmodule SdmapWebmap.Activity do
           unsure: MapSet.t({String.t(), String.t()}),
           unused: MapSet.t({String.t(), String.t()}),
           reading: %{{String.t(), String.t()} => String.t()},
-          elsewhere: %{String.t() => MapSet.t(non_neg_integer())},
-          roots: %{non_neg_integer() => places()}
+          elsewhere: %{String.t() => places()},
+          roots: %{non_neg_integer() => [non_neg_integer()]},
+          joined: places()
         }
 
   # At most this many helpers of a bean are followed for what an internal step
@@ -584,6 +583,8 @@ defmodule SdmapWebmap.Activity do
           %{String.t() => SdmapSdk.Element.t()}
         ) :: effects()
   def effects(outside, reached, links, by_id) do
+    roots = outside.all |> Tuple.to_list() |> join_roots()
+
     %{
       all: outside.all,
       by_method: reached.by_method,
@@ -599,7 +600,8 @@ defmodule SdmapWebmap.Activity do
       unused: for(l <- links, SdmapReach.unused?(l), into: MapSet.new(), do: {l.from, l.to}),
       reading: round_lambdas(reached.reading, links, by_id),
       elsewhere: reached.elsewhere,
-      roots: outside.all |> Tuple.to_list() |> join_roots()
+      roots: roots,
+      joined: roots |> Map.keys() |> Places.new()
     }
   end
 
@@ -654,7 +656,7 @@ defmodule SdmapWebmap.Activity do
           effect(canon.(%{type: "requests", to: to}), by_id, served) | Map.get(carried, to, [])
         ]
 
-        {to, effects |> Enum.map(&place[&1]) |> :ordsets.from_list()}
+        {to, effects |> Enum.map(&place[&1]) |> Places.new()}
       end
 
     own = for {from, e, l} <- found, do: {from, place[e], l}
@@ -686,16 +688,14 @@ defmodule SdmapWebmap.Activity do
     |> Enum.into(Map.new(reading, &{&1, elem(&1, 0)}), fn {call, [from | _]} -> {call, from} end)
   end
 
-  defp union(a, b), do: :ordsets.union(a, b)
-
   # The effects of both. One happens as surely as where it is surest.
   defp both({direct, all, unsure}, {d, a, u}) do
     may = fn may, m ->
-      union(:ordsets.subtract(may, a), :ordsets.subtract(m, all))
-      |> union(:ordsets.intersection(may, m))
+      Places.union(Places.difference(may, a), Places.difference(m, all))
+      |> Places.union(Places.intersection(may, m))
     end
 
-    {union(direct, d), union(all, a),
+    {Places.union(direct, d), Places.union(all, a),
      unsure(
        may.(only_possible(unsure), only_possible(u)),
        may.(not_always(unsure), not_always(u))
@@ -707,16 +707,16 @@ defmodule SdmapWebmap.Activity do
     {direct, all, _unsure} = Enum.reduce(rest, first, &both/2)
 
     may = fn which ->
-      sure = for {_direct, all, unsure} <- several, do: :ordsets.subtract(all, which.(unsure))
-      :ordsets.subtract(all, :ordsets.intersection(sure))
+      sure = for {_direct, all, unsure} <- several, do: Places.difference(all, which.(unsure))
+      Places.difference(all, Enum.reduce(sure, &Places.intersection/2))
     end
 
     {direct, all, unsure(may.(&only_possible/1), may.(&not_always/1))}
   end
 
   defp only_possible({possible, _conditional}), do: possible
-  defp not_always({possible, conditional}), do: union(possible, conditional)
-  defp unsure(possible, not_always), do: {possible, :ordsets.subtract(not_always, possible)}
+  defp not_always({possible, conditional}), do: Places.union(possible, conditional)
+  defp unsure(possible, not_always), do: {possible, Places.difference(not_always, possible)}
 
   # What the map does not know of a method may be an effect: each kind is one,
   # which leads to the method, whose panel tells it in full.
@@ -959,9 +959,14 @@ defmodule SdmapWebmap.Activity do
     key = in_transaction(id, effects, env)
 
     case {for_entry(Map.get(effects.by_method, key), key, effects, env), foreign(effects, env)} do
-      {nil, _there} -> @none
-      {found, nil} -> found
-      {{direct, all, may}, there} -> {without(direct, there), without(all, there), may}
+      {nil, _there} ->
+        @none
+
+      {found, nil} ->
+        found
+
+      {{direct, all, may}, there} ->
+        {Places.difference(direct, there), Places.difference(all, there), may}
     end
     |> at(called(id, effects, env))
   end
@@ -988,8 +993,6 @@ defmodule SdmapWebmap.Activity do
   end
 
   defp called(_id, _effects, _env), do: :always
-
-  defp without(places, there), do: Enum.reject(places, &MapSet.member?(there, &1))
 
   # The key of a method's effects where the method whose activity is built
   # calls it (see `effects/4`).
@@ -1032,6 +1035,10 @@ defmodule SdmapWebmap.Activity do
   # key, numbers}`, of which the file of the activity has the key.
   defp effects_json(effects, env), do: once(effects, env, false)
 
+  # The list that `effects_json/2` or `action_effects_json/2` gave.
+  defp made({:shared, _} = shared, env), do: Shared.list(shared, env.kept)
+  defp made(list, _env), do: list
+
   # Many calls lead to the same effects.
   defp once(effects, env, action?) do
     case env do
@@ -1044,7 +1051,7 @@ defmodule SdmapWebmap.Activity do
   end
 
   defp list_json(effects, env, action?),
-    do: effects |> each_effect(env) |> listed_json(env, action?)
+    do: effects |> in_order(env) |> each_effect() |> listed_json(env, action?)
 
   defp listed_json(listed, env, action?) do
     numbers = Enum.map(listed, &effect_number(&1, env, action?))
@@ -1066,18 +1073,23 @@ defmodule SdmapWebmap.Activity do
   def happens(:conditional), do: 4
 
   # Each effect as whether it is deeper in the flow (0 or 1, see `happens/1`), its place among
-  # all and how many tables it joins, the direct ones first. A joined table
-  # whose root's table is among them is one of its joins.
-  defp each_effect({_direct, [], _unsure}, _env), do: []
-
-  defp each_effect({direct, all, unsure}, env) do
-    {hidden, joins} = fold_joins(all, env.effects)
-    own = :ordsets.subtract(direct, hidden)
-    more = all |> :ordsets.subtract(hidden) |> :ordsets.subtract(own)
-
-    for {list, deep} <- [{own, 0}, {more, 1}],
-        {i, happens} <- Reached.with_happens(list, unsure),
+  # all and how many tables it joins.
+  defp each_effect({parts, unsure, joins}) do
+    for {set, deep} <- parts,
+        {i, happens} <- Reached.with_happens(set, unsure),
         do: {deep + happens(happens), i, Map.get(joins, i, 0)}
+  end
+
+  # The direct effects and those deeper in the flow (1). A joined table
+  # whose root's table is among them is one of its joins.
+  defp in_order({_direct, [], unsure}, _env), do: {[], unsure, %{}}
+
+  defp in_order({direct, all, unsure}, env) do
+    {hidden, joins} = fold_joins(all, env.effects)
+    shown = Places.difference(all, hidden)
+
+    {[{Places.intersection(shown, direct), 0}, {Places.difference(shown, direct), 1}], unsure,
+     joins}
   end
 
   # An effect of a step as a number, in the order of the step's effects:
@@ -1099,10 +1111,11 @@ defmodule SdmapWebmap.Activity do
   # the first such root), and for each root's place the number of tables
   # it joins.
   defp fold_joins(set, effects) do
-    roots = Map.get(effects, :roots, %{})
-    joined = Enum.filter(set, &is_map_key(roots, &1))
-    there = if joined != [], do: MapSet.new(set)
-    pairs = for i <- joined, r = Enum.find(roots[i], &MapSet.member?(there, &1)), do: {i, r}
+    joined = effects |> Map.get(:joined, []) |> Places.intersection(set) |> Places.to_list()
+    there = if joined != [], do: set |> Places.to_list() |> MapSet.new()
+
+    pairs =
+      for i <- joined, r = Enum.find(effects.roots[i], &MapSet.member?(there, &1)), do: {i, r}
 
     tables =
       Enum.group_by(pairs, &elem(&1, 1), fn {i, _root} ->
@@ -1110,7 +1123,7 @@ defmodule SdmapWebmap.Activity do
         id
       end)
 
-    {Enum.map(pairs, &elem(&1, 0)),
+    {pairs |> Enum.map(&elem(&1, 0)) |> Places.new(),
      Map.new(tables, fn {r, ids} -> {r, ids |> Enum.uniq() |> length()} end)}
   end
 
@@ -1309,7 +1322,19 @@ defmodule SdmapWebmap.Activity do
   @spec row_effects(term(), SdmapSdk.Aspect.Index.runs(), map()) :: list()
   def row_effects(key, runs, env) do
     effects = if is_binary(key), do: called_effects(key, env), else: found(key, env)
-    effects |> at(runs) |> list_json(env, true) |> Enum.reject(&is_tuple/1)
+    {parts, unsure, joins} = effects |> at(runs) |> in_order(env)
+    first = Enum.map(parts, fn {set, deep} -> {Places.first(set, @max_effects), deep} end)
+
+    first =
+      {first, unsure, joins}
+      |> each_effect()
+      |> Enum.take(@max_effects)
+      |> Enum.map(&(&1 |> effect_number(env, true) |> effect_json(env.effects.all, env.numbers)))
+
+    case Enum.sum_by(parts, fn {set, _deep} -> Places.size(set) end) do
+      size when size > @max_effects -> first ++ [size]
+      _few -> first
+    end
   end
 
   # What runs at a place (`SdmapUml.Aspects.items/1`) as numbers of steps.
@@ -1413,11 +1438,8 @@ defmodule SdmapWebmap.Activity do
   defp outgoing(_node, _method_id, _index, _env), do: {[], nil}
 
   # The contracts among the direct effects of a node, with their names.
-  defp contracts_left({:shared, _} = effects, env),
-    do: effects |> Shared.list(env.kept) |> contracts_left(env)
-
   defp contracts_left(effects, env) do
-    for [name, _tech, _shape, _dir, deep, _data, n | _] when deep in [0, 2] <- effects,
+    for [name, _tech, _shape, _dir, deep, _data, n | _] when deep in [0, 2] <- made(effects, env),
         is_integer(n),
         id = env.ids[n],
         match?(%{type: type} when type in ["operation", "channel"], env.by_id[id]),
@@ -2086,8 +2108,11 @@ defmodule SdmapWebmap.Activity do
   # Whether a class lies in one of the map's own packages, by the root of
   # its package (so also for a package of one name).
   defp own_code?(class, env) do
-    package = class |> String.split(".") |> Enum.drop(-1) |> Enum.join(".")
-    package != "" and MapSet.member?(env.roots, root(package))
+    case String.split(class, ".", parts: 3) do
+      [_class] -> false
+      [package, _class] -> MapSet.member?(env.roots, package)
+      [first, second, _rest] -> MapSet.member?(env.roots, first <> "." <> second)
+    end
   end
 
   defp line(%{"line" => l}) when is_integer(l), do: l
@@ -3775,7 +3800,9 @@ defmodule SdmapWebmap.Activity do
   defp calling_json({:request, line, label, n, effects}, ins, outs, env) do
     file = if n, do: file(n, env)
     # A request that carries messages shows them instead of its contract.
-    listed = effects |> each_effect(env) |> Enum.map(&{&1, effect_shape(elem(&1, 1), env)})
+    listed =
+      effects |> in_order(env) |> each_effect() |> Enum.map(&{&1, effect_shape(elem(&1, 1), env)})
+
     messages? = Enum.any?(listed, &match?({_, "message"}, &1))
     shown = for {e, shape} <- listed, not (messages? and shape == "call"), do: e
     ["action", line, label, n, ins, outs, [file, listed_json(shown, env, true)]]
