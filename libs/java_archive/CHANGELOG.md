@@ -48,6 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The steps that follow exceptions, fields, collections and callbacks through the code
+  (`Endings`, `Fields`, `Objects`, `Implied`) look at the classes on several cores, and once at
+  each method instead of once for each question. What they do not change they no longer
+  build anew, so that later steps share it. The result is the same.
 - `SdmapJavaArchive.Conditional` asks two questions for `Optional`, collections, streams and
   the publishers of Reactor alike: is there an element (`Held`), and does something fetch it
   (`Fetched`)? It also tells which lambdas never run.

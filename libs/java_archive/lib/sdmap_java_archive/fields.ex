@@ -9,6 +9,10 @@ defmodule SdmapJavaArchive.Fields do
   """
 
   alias SdmapJavaArchive.ClassFile
+  alias SdmapSdk.Parallel
+
+  # What has values in a node, an edge, or a store or `throw`.
+  @valued ~w(on of from value same_as throws_if when)
 
   @doc """
   The classes with the `"in"` of the field values in their control flows
@@ -33,26 +37,45 @@ defmodule SdmapJavaArchive.Fields do
 
     ctx = Map.put(ctx, :hidden, hidden)
 
-    for class <- classes,
-        do: %{class | methods: Enum.map(class.methods, &marked(&1, class.name, ctx))}
+    Parallel.map(classes, ctx, fn class, ctx ->
+      %{class | methods: Enum.map(class.methods, &marked(&1, class.name, ctx))}
+    end)
   end
 
   defp marked(%{control_flow: %{"nodes" => _} = flow} = method, class, ctx) do
-    flow =
+    # What stays as it is keeps its place in memory, which all steps share.
+    changed =
       for key <- ["nodes", "edges", "static_writes", "thrown"],
-          is_map_key(flow, key),
-          reduce: flow do
-        flow -> %{flow | key => for(at <- flow[key], do: uses(at, class, ctx))}
-      end
+          list = flow[key],
+          list != nil and Enum.any?(list, &fields?/1),
+          into: %{},
+          do: {key, Enum.map(list, &if(fields?(&1), do: uses(&1, class, ctx), else: &1))}
 
-    %{method | control_flow: flow}
+    if changed == %{}, do: method, else: %{method | control_flow: Map.merge(flow, changed)}
   end
 
   defp marked(method, _class, _ctx), do: method
 
+  # Whether `uses/3` may change what a node, an edge, or a store or `throw` has.
+  defp fields?(at) do
+    Enum.any?(@valued, fn key ->
+      case at do
+        %{^key => value} -> field?(value)
+        _ -> false
+      end
+    end)
+  end
+
+  defp field?(%{"in" => _}), do: true
+  defp field?(%{"one_of" => _}), do: true
+  defp field?(%{"tests" => tested}), do: field?(tested)
+  defp field?(%{"computed" => values}), do: field?(values)
+  defp field?(values) when is_list(values), do: Enum.any?(values, &field?/1)
+  defp field?(_value), do: false
+
   # A node, an edge, or a store or `throw`, with its values.
   defp uses(at, class, ctx) do
-    for key <- ["on", "of", "from", "value", "same_as", "throws_if", "when"],
+    for key <- @valued,
         is_map_key(at, key),
         reduce: at do
       at -> %{at | key => value(at[key], class, ctx)}

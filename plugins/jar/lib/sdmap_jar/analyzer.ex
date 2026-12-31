@@ -387,6 +387,10 @@ defmodule SdmapJar.Analyzer do
           into: %{},
           do: {from, to}
 
+    if moved == %{}, do: {elements, links}, else: moved(elements, links, moved)
+  end
+
+  defp moved(elements, links, moved) do
     move = &Map.get(moved, &1, &1)
 
     {Enum.reject(elements, &Map.has_key?(moved, &1.id)),
@@ -1075,7 +1079,7 @@ defmodule SdmapJar.Analyzer do
 
     code = {resolved, method_calls, hierarchy, lambdas}
 
-    {own_methods, gained, lambda_ranks} =
+    {own_methods, gained, lambda_ranks, ranked} =
       own_methods(classes, code, {class_elements, kept, concurrent, injected}, chains, workers)
 
     inherited_methods =
@@ -1096,8 +1100,7 @@ defmodule SdmapJar.Analyzer do
           method <- class.methods,
           own = {class.name, method.name, method.descriptor},
           from = method_elements[own],
-          {{target, attributes}, rank} <-
-            method_calls[own] |> ranked(Map.get(gained, own, []), lambda_ranks[own]),
+          {{target, attributes}, rank} <- ranked[own],
           to = method_elements[target],
           to != nil,
           do: Link.new("calls", from.id, to.id, Map.put(attributes, "order", rank))
@@ -1131,7 +1134,7 @@ defmodule SdmapJar.Analyzer do
 
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
 
-    {elements, Enum.uniq(calls ++ overrides ++ lambdas ++ references ++ copies), warnings ++ cut,
+    {elements, calls ++ Enum.uniq(overrides ++ lambdas ++ references ++ copies), warnings ++ cut,
      {classes, resolved, gained, kept, concurrent}}
   end
 
@@ -1153,9 +1156,9 @@ defmodule SdmapJar.Analyzer do
   end
 
   # The elements of the methods with code, their control flows resolved,
-  # the calls that methods gain (see SdmapJar.Handed) beyond their own, and
-  # the lambdas that never run, that they only keep, and that may not run
-  # (see SdmapJar.Lambdas).
+  # the calls that methods gain (see SdmapJar.Handed) beyond their own, the
+  # lambdas that never run, that they only keep, and that may not run
+  # (see SdmapJar.Lambdas), and all calls of each method in their order.
   defp own_methods(classes, code, context, chains, workers) do
     known = {code, context, chains, undoing(classes, code)}
 
@@ -1164,9 +1167,10 @@ defmodule SdmapJar.Analyzer do
     classes
     |> SdmapSdk.Parallel.map(known, own, workers: workers)
     |> Enum.concat()
-    |> Enum.reduce({%{}, %{}, %{}}, fn {own, element, new, ranks}, {elements, gained, all} ->
-      {Map.put(elements, own, element),
-       if(new == [], do: gained, else: Map.put(gained, own, new)), Map.put(all, own, ranks)}
+    |> then(fn methods ->
+      {Map.new(methods, &{&1.own, &1.element}),
+       for(%{own: own, new: [_ | _] = new} <- methods, into: %{}, do: {own, new}),
+       Map.new(methods, &{&1.own, &1.lambdas}), Map.new(methods, &{&1.own, &1.calls})}
     end)
   end
 
@@ -1189,7 +1193,15 @@ defmodule SdmapJar.Analyzer do
     flow = flow |> Concurrent.mark(concurrent) |> marked(undoing)
     method = %{method | control_flow: flow}
     element = method_element(class, method, {class_elements, injected}, chains)
-    {own, element, Enum.reject(new, &(elem(&1, 0) in calls)), ranks}
+    new = Enum.reject(new, &(elem(&1, 0) in calls))
+
+    %{
+      own: own,
+      element: element,
+      new: new,
+      lambdas: ranks,
+      calls: ranked(method_calls[own], new, ranks)
+    }
   end
 
   # The methods whose calls may undo what the code wrote before, each asked once. Of those
@@ -1385,25 +1397,28 @@ defmodule SdmapJar.Analyzer do
     methods = for %Element{type: "function"} = e <- java_elements, into: %{}, do: {e.key, e}
     exported = exported_packages(module)
 
-    classes
-    |> Enum.filter(&api_class?(&1, by_name))
-    |> Enum.flat_map(fn class ->
-      for method <- class.methods,
+    given =
+      for class <- classes,
+          api_class?(class, by_name),
+          method <- class.methods,
           api_method?(class, method),
           element = methods[method_key({class.name, method.name, method.descriptor})],
-          element != nil do
-        op = api_operation(artifact, class, method, element, namespace, exported)
-        {op, Link.new("exposes", element.id, op.id)}
-      end
+          element != nil,
+          do: {class, method, element.id, element.name}
+
+    given
+    |> Parallel.map({artifact, namespace, exported}, fn {class, method, id, name}, known ->
+      op = api_operation(class, method, name, known)
+      {op, Link.new("exposes", id, op.id)}
     end)
     |> Enum.unzip()
   end
 
-  defp api_operation(artifact, class, method, element, namespace, exported) do
+  defp api_operation(class, method, name, {artifact, namespace, exported}) do
     address = Contract.java_address(class.name, method.name, method.descriptor)
 
     Element.new("operation", artifact.source, Contract.key("java", namespace, address),
-      name: api_name(class.name, method.name, element.name),
+      name: api_name(class.name, method.name, name),
       parent: artifact.id,
       layers: ["java"],
       attributes: %{

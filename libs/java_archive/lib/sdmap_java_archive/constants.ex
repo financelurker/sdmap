@@ -30,17 +30,18 @@ defmodule SdmapJavaArchive.Constants do
         acc -> Map.update(acc, "#{class}##{name}", final?(field), &(&1 and final?(field)))
       end
 
-    for e <- elements do
-      case e.attributes do
-        %{"control_flow" => %{"edges" => edges} = flow} ->
-          edges = Enum.map(edges, &checked(&1, final))
-          %{e | attributes: %{e.attributes | "control_flow" => %{flow | "edges" => edges}}}
+    Enum.map(elements, &with_final(&1, final))
+  end
 
-        _ ->
-          e
-      end
+  # What stays as it is keeps its place in memory.
+  defp with_final(%{attributes: %{"control_flow" => %{"edges" => edges} = flow} = a} = e, final) do
+    case Enum.map(edges, &checked(&1, final)) do
+      ^edges -> e
+      left -> %{e | attributes: %{a | "control_flow" => %{flow | "edges" => left}}}
     end
   end
+
+  defp with_final(element, _final), do: element
 
   defp final?(field), do: "final" in (field["access"] || [])
 

@@ -25,6 +25,7 @@ defmodule SdmapJavaArchive.Implied do
   """
 
   alias SdmapJavaArchive.{Descriptor, Exceptions, Hierarchy, Outside}
+  alias SdmapSdk.Parallel
 
   @max_depth 5
 
@@ -101,10 +102,10 @@ defmodule SdmapJavaArchive.Implied do
       fields: for(c <- classes, f <- c.fields, into: MapSet.new(), do: {c.name, f.name})
     }
 
-    ctx = Map.put(ctx, :called, all_called(methods, ctx))
-    ran = for {ref, m} <- methods, into: %{}, do: {ref, implied(ref, m, ctx)}
-    acts = for {ref, m} <- methods, Enum.any?(nodes(m), &acts?(&1, ctx)), do: ref
-    calls = calls(ran, ctx)
+    ctx = Map.put(ctx, :called, all_called(classes, ctx))
+    ran = classes |> Parallel.map(ctx, &ran/2) |> Enum.concat() |> Map.new()
+    acts = for {ref, %{acts?: true}} <- ran, do: ref
+    calls = for {from, %{calls: calls}} <- ran, to <- calls, do: {to, from}
     callers = callers(calls ++ overrides(hierarchy))
     # The two differ for static initializers only (see `overrides/1`).
     acting = acts |> reaching(callers) |> Map.reject(&initializer?(elem(&1, 0)))
@@ -123,13 +124,17 @@ defmodule SdmapJavaArchive.Implied do
     end
   end
 
+  defp with_implied(method, %{at: at, casts?: false}, caught, _acting)
+       when at == %{} and caught == %{},
+       do: method
+
   defp with_implied(%{control_flow: %{"nodes" => nodes} = flow} = method, ran, caught, acting) do
     {nodes, _seen} =
       nodes
       |> Enum.with_index()
       |> Enum.map_reduce(MapSet.new(), fn {node, i}, seen ->
         found =
-          for {ref, _dispatch?} = to <- Map.get(ran, i, []) ++ Map.get(caught, i, []),
+          for {ref, _dispatch?} = to <- Map.get(ran.at, i, []) ++ Map.get(caught, i, []),
               is_map_key(acting, ref),
               not initializer?(ref) or ref not in seen,
               uniq: true,
@@ -155,11 +160,20 @@ defmodule SdmapJavaArchive.Implied do
 
   # What only the key of a method says, once for each that a node names:
   # code calls the same few methods over and over.
-  defp all_called(methods, ctx) do
-    for {_ref, m} <- methods, %{"method" => key} when is_binary(key) <- nodes(m), reduce: %{} do
-      called when is_map_key(called, key) -> called
-      called -> Map.put(called, key, called_method(key, ctx))
+  defp all_called(classes, ctx) do
+    keys = fn class, _ ->
+      for m <- class.methods,
+          %{"method" => key} when is_binary(key) <- nodes(m),
+          uniq: true,
+          do: key
     end
+
+    classes
+    |> Parallel.map(nil, keys)
+    |> Enum.concat()
+    |> Enum.uniq()
+    |> Parallel.map(ctx, &{&1, called_method(&1, &2)})
+    |> Map.new()
   end
 
   # What it resolves to, whether a call of it has an effect, the types of
@@ -206,24 +220,36 @@ defmodule SdmapJavaArchive.Implied do
 
   defp acts?(_node, _ctx), do: false
 
-  # The calls of all methods and what Java runs, each as the method called
-  # and its caller. Of static initializers, only another one counts as a
-  # caller: which code is the first to use a class is chance.
-  defp calls(ran, ctx) do
-    calls =
-      for {from, m} <- ctx.methods,
-          %{"method" => key} when is_binary(key) <- nodes(m),
-          {:ok, to} <- [ctx.called[key].to],
-          do: {to, from}
+  # What is asked of the methods of a class, each looked at once: `at` has what
+  # Java runs, by node, `acts?` whether a node has an effect, `casts?` whether
+  # one has a cast, and `calls` the methods called and those that Java runs. Of
+  # static initializers, only another one counts as a caller: which code is the
+  # first to use a class is chance.
+  defp ran(class, ctx) do
+    for m <- class.methods do
+      ref = {class.name, m.name, m.descriptor}
+      nodes = nodes(m)
+      at = implied(ref, m, ctx)
 
-    implied =
-      for {from, at} <- ran,
-          {_i, all} <- at,
-          {to, _dispatch?} <- all,
-          initializer?(from) or not initializer?(to),
-          do: {to, from}
+      called =
+        for %{"method" => key} when is_binary(key) <- nodes,
+            {:ok, to} <- [ctx.called[key].to],
+            do: to
 
-    calls ++ implied
+      implied =
+        for {_i, all} <- at,
+            {to, _dispatch?} <- all,
+            initializer?(ref) or not initializer?(to),
+            do: to
+
+      {ref,
+       %{
+         at: at,
+         acts?: Enum.any?(nodes, &acts?(&1, ctx)),
+         casts?: Enum.any?(nodes, &is_map_key(&1, "cast")),
+         calls: Enum.uniq(called ++ implied)
+       }}
+    end
   end
 
   # A call may run each method that overrides the one it names. For static

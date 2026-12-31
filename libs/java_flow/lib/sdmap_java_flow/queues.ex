@@ -45,7 +45,7 @@ defmodule SdmapJavaFlow.Queues do
 
   alias SdmapJavaArchive.{Holders, Publishers}
   alias SdmapReach.Origins
-  alias SdmapSdk.{ControlFlow, Element, Link}
+  alias SdmapSdk.{ControlFlow, Element, Link, Parallel}
 
   @queue %{
     package: "java.util.concurrent.",
@@ -112,8 +112,12 @@ defmodule SdmapJavaFlow.Queues do
   """
   @spec find([Element.t()], [Link.t()]) :: %{queues: [queue()], open: [use()]}
   def find(elements, links) do
-    {made, _seen, ctx} = followed(context(elements, links, @queue))
-    queues(ctx, made)
+    if uses?(elements, [@queue]) do
+      {made, _seen, ctx} = followed(context(elements, links, @queue))
+      queues(ctx, made)
+    else
+      %{queues: [], open: []}
+    end
   end
 
   # Where the objects are made, and what they get to.
@@ -133,7 +137,10 @@ defmodule SdmapJavaFlow.Queues do
       sink.tryEmitNext(order);                            // puts
   """
   @spec sinks([Element.t()], [Link.t()]) :: [sink()]
-  def sinks(elements, links) do
+  def sinks(elements, links),
+    do: if(uses?(elements, [@sink]), do: found_sinks(elements, links), else: [])
+
+  defp found_sinks(elements, links) do
     {made, reached, ctx} = followed(context(elements, links, @sink))
     {seen, nearest} = spread(made, ctx)
     arrives = {started(reached, ctx), late(reached, ctx)}
@@ -326,10 +333,10 @@ defmodule SdmapJavaFlow.Queues do
 
   @doc "Whether one of the elements is a method that makes or uses such a queue or sink."
   @spec any?([Element.t()]) :: boolean()
-  def any?(elements) do
-    # An attribute with patterns compiles them wherever it stands.
-    kinds = [@queue, @sink]
+  # An attribute with patterns compiles them wherever it stands.
+  def any?(elements), do: uses?(elements, [@queue, @sink])
 
+  defp uses?(elements, kinds) do
     Enum.any?(elements, fn e ->
       e |> nodes() |> Enum.any?(fn n -> Enum.any?(kinds, &(made?(n, &1) or on?(n, &1))) end)
     end)
@@ -402,10 +409,15 @@ defmodule SdmapJavaFlow.Queues do
   # the methods that read each field.
   defp places(ctx) do
     all =
-      for {id, at} <- ctx.code,
-          {node, i} <- numbered(at),
-          place <- place(node, id, i, ctx) ++ reads(node, id, at),
-          do: place
+      ctx.code
+      |> Map.to_list()
+      |> Parallel.map(Map.take(ctx, [:runs, :kind]), fn {id, at}, ctx ->
+        for {node, i} <- numbered(at),
+            place <- place(node, id, i, at, ctx) ++ reads(node, id, at),
+            uniq: true,
+            do: place
+      end)
+      |> Enum.concat()
 
     %{
       made: for({:made, place} <- all, do: place),
@@ -417,16 +429,16 @@ defmodule SdmapJavaFlow.Queues do
     }
   end
 
-  defp place(%{"kind" => "write", "class" => class, "field" => name}, _id, _i, _ctx),
+  defp place(%{"kind" => "write", "class" => class, "field" => name}, _id, _i, _at, _ctx),
     do: [{:write, {:field, class, name}}]
 
-  defp place(%{"method" => key}, id, i, ctx) when is_map_key(ctx.runs, key),
+  defp place(%{"method" => key}, id, i, _at, ctx) when is_map_key(ctx.runs, key),
     do: [{:call, {key, {id, i}}}]
 
-  defp place(node, id, i, ctx) do
+  defp place(node, id, i, at, ctx) do
     cond do
       made?(node, ctx.kind) -> [{:made, {:node, id, i}}]
-      on?(node, ctx.kind) -> on(node["on"], id, ctx.code[id])
+      on?(node, ctx.kind) -> on(node["on"], id, at)
       true -> []
     end
   end
