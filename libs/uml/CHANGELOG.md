@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A sequence of code shows what its methods read, write and require, as the one of contracts does, and
+  what a routine of a database does that they call. Every method says where the depth ends its calls.
 - `SdmapUml.Requests.groups/2`: the handlers of an event by when they run, all of which get it.
 - What a pipeline runs for its elements stands in `loop for each Order`, or in `opt if
   present`, no longer as `(possible)`. What waits for the end of the transaction stands in

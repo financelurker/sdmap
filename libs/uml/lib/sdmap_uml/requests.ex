@@ -123,7 +123,7 @@ defmodule SdmapUml.Requests do
     nodes = get_in(method.attributes, ["control_flow", "nodes"])
 
     if (links == [] and accesses == []) or not is_list(nodes) do
-      %{nothing() | unplaced: links}
+      %{nothing() | unplaced: links, accesses: at_uses(accesses, Order.lines(nil))}
     else
       {after_method, links} = Enum.split_with(links, &Order.after_method/1)
       lines = Order.lines(method.attributes["control_flow"])

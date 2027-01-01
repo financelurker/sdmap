@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `query chain --view code` says under which conditions, and whether again and again, the code makes each
+  step (`condition` and `repeated` in JSON). `diagram sequence --view code` shows data accesses, routines of
+  a database, and where the depth ends a call.
 - `query chain`, `query impact`, `query path` and the diagrams show what a pipeline runs for
   each element (`for each Order`, `if kept`, `may stop early`, `if present`), no longer as
   `(possible)`. A listener that waits for the commit stands in `loop for each … sent` if the

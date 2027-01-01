@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The sequence of a routine of a database, and of a method without code such as one of a repository, has
+  what it reads and writes.
 - All the listeners of an event run. An activity shows a fork with a way for each, or one
   after another in a known order, and a sequence shows each of them. They were a choice of one
   of them, and `one or each of`. What a broker delivers stays so.
@@ -45,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A click on a note, on what comes before a step or on stored data inside a sequence drawn in another marks
+  the frame of that sequence. It selected its method, but nothing was marked.
+- An activity names a routine of a database as it is called, no longer `artifact.place_order()`.
 - An activity shows what `or`, `orElseGet`, `orElseThrow` and `ifPresentOrElse` of an `Optional` run as steps
   of its pipeline (`if none, use`), and a sequence has it under `if none`.
 - A message to a listener in the class that sends it is an arrow back to its own lifeline,

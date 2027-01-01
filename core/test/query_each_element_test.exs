@@ -113,6 +113,43 @@ defmodule SdmapCore.QueryEachElementTest do
     assert way(map) == [{:loop, "for each Order", [{:target, false}]}]
   end
 
+  test "a chain of code says when it takes each step, and whether again and again" do
+    taken = fn {elements, links} ->
+      marked = Query.Dispatched.mark(links, CallTargets.find(elements, links))
+
+      [one, one] =
+        for {elements, links} <- [{elements, marked}, {Index.new(elements, marked), nil}] do
+          {:ok, _, page} = Query.chain(elements, links, "POST /", [])
+          for s <- page.items, do: {s.link.type, s.condition, s.repeated}
+        end
+
+      one
+    end
+
+    assert taken.(map("many", [{"for_each", "none"}])) ==
+             [
+               {"exposes", nil, false},
+               {"calls", ["for each Order"], true},
+               {"writes", :always, false}
+             ]
+
+    assert taken.(map("optional", [{"if_none", "none"}])) ==
+             [{"exposes", nil, false}, {"calls", ["if none"], false}, {"writes", :always, false}]
+
+    # A view that hides code says that it has conditions of its own.
+    {elements, links} = map("optional", [{"for_each", "none"}])
+
+    hidden =
+      for l <- links do
+        if l.type == "calls",
+          do: %{l | attributes: %{"nodes" => [2], "hidden_conditions" => true}},
+          else: l
+      end
+
+    assert [_, {"calls", ["if present", "if hidden code gets there"], false}, _] =
+             taken.({elements, hidden})
+  end
+
   test "what runs only for the elements that are kept says so" do
     map = map("many", [{"keep_if", "many"}, {"for_each", "none"}])
     assert condition(map) == ["for each Order", "if kept"]

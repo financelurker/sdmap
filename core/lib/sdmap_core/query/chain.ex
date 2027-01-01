@@ -15,7 +15,7 @@ defmodule SdmapCore.Query.Chain do
   """
 
   alias SdmapCore.Query.{Aspects, Steps}
-  alias SdmapReach.Concurrent
+  alias SdmapReach.{Blocks, Concurrent, Flow, MethodRun}
   alias SdmapSdk.{Element, Link}
 
   @typedoc """
@@ -48,6 +48,83 @@ defmodule SdmapCore.Query.Chain do
     {behind, _expanded} = resume(rest, expanded)
     steps ++ behind
   end
+
+  @doc """
+  A page of steps with when the code of `via` takes each (`condition`, see
+  `SdmapReach.MethodRun.condition/3`), and whether again and again each time it runs
+  (`repeated`), where its control flow tells. `element` gives an element by its id.
+  The steps of an abstract chain have that already.
+  """
+  @spec timed(page, keyword(), (String.t() -> Element.t() | nil)) :: page
+        when page: SdmapCore.Query.page(SdmapCore.Query.step())
+  def timed(page, opts, element),
+    do: if(opts[:abstract], do: page, else: Map.update!(page, :items, &timed(&1, element)))
+
+  defp timed(steps, element) do
+    reads =
+      for %{via: %Element{attributes: %{"control_flow" => %{}}} = via} <-
+            Enum.uniq_by(steps, & &1.via.id),
+          into: %{},
+          do: {via.id, MethodRun.read(via)}
+
+    placed =
+      for step <- steps do
+        case reads[step.via.id] do
+          nil -> {step, [], nil}
+          read -> placed(step, read, element)
+        end
+      end
+
+    repeated =
+      placed
+      |> Enum.group_by(fn {step, _, _} -> step.via.id end)
+      |> Map.new(fn {id, [{%{via: via}, _, _} | _] = all} ->
+        {id, repeated(via, Enum.flat_map(all, &elem(&1, 1)))}
+      end)
+
+    for {step, nodes, condition} <- placed do
+      condition = with_hidden(condition, step.link)
+      again? = nodes != [] and Enum.all?(nodes, &(&1 in repeated[step.via.id]))
+      Map.merge(step, %{condition: condition, repeated: again?})
+    end
+  end
+
+  # A step with its nodes in the code, and when that gets there.
+  defp placed(%{link: %Link{type: "calls"} = link} = step, read, element) do
+    nodes =
+      with nil <- link.attributes["nodes"],
+           %{key: key} <- element.(link.to) do
+        Flow.calls_to(read.flow, key)
+      else
+        nil -> []
+        nodes -> nodes
+      end
+
+    surely? = Aspects.runs(link) == :always and not Aspects.conditional?(link)
+    {step, nodes, MethodRun.condition(read, nodes, surely?)}
+  end
+
+  defp placed(%{link: %Link{type: type} = link} = step, read, _element) do
+    if match?({_, :out}, SdmapSpec.Contract.realization_links()[type]) or type == "reads" do
+      {nodes, condition} = MethodRun.use(read, link, step.via)
+      {step, nodes, condition}
+    else
+      {step, [], nil}
+    end
+  end
+
+  # A view that hides code says so of what has further conditions there.
+  defp with_hidden(nil, _link), do: nil
+
+  defp with_hidden(condition, %Link{attributes: %{"hidden_conditions" => true}}),
+    do: (List.wrap(condition) -- [:always]) ++ ["if hidden code gets there"]
+
+  defp with_hidden(condition, _link), do: condition
+
+  defp repeated(_via, []), do: MapSet.new()
+
+  defp repeated(via, nodes),
+    do: (Blocks.of(via, Enum.uniq(nodes)) || []) |> Blocks.repeated() |> MapSet.new()
 
   # The steps below an element up to where it goes on to what it
   # intercepts, what is left behind that (for `resume/2`), and the elements
@@ -118,6 +195,8 @@ defmodule SdmapCore.Query.Chain do
       dispatch: dispatch,
       resumed: false,
       cut: false,
+      condition: nil,
+      repeated: false,
       later: elem(way, 0)
     }
 

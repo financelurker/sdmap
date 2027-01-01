@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Words.does/1`: what code does with data or a setting, such as `read`, for every output.
 - `SdmapReach.Transaction.groups/1`: the listeners of an event, all of which get it, by when
   they run: as it is sent, in a phase of the transaction, or in a thread of their own.
 - `SdmapReach.MethodRun`: how a method runs, asked in one place by every output and query: when

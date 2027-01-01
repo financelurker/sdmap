@@ -251,7 +251,10 @@ defmodule SdmapCli.Diagram.Abstract do
 
     {lines, state} =
       uses
-      |> Enum.map(fn {use, below} -> %{use: use, below: below, path: use.path, node: nil} end)
+      |> Enum.map(fn {use, below} ->
+        choices = Choices.by_node(use.link.attributes)
+        %{use: use, below: below, path: use.path, node: nil, choices: choices}
+      end)
       |> places()
       |> in_order(concurrent)
       |> arranged(
@@ -354,8 +357,11 @@ defmodule SdmapCli.Diagram.Abstract do
       end)
 
     method = with [%{path: [%{method: method} | _]} | _] <- places, do: method
-    links = for %{path: [_], use: use} <- places, do: use.link.attributes
-    %{from: from, method: method, at: at, made: places != [] && Choices.made(method, links)}
+
+    at_call =
+      for %{path: [_]} = place <- places, c <- Map.get(place.choices, place.node, []), do: c
+
+    %{from: from, method: method, at: at, made: places != [] && Choices.made(method, at_call)}
   end
 
   defp beside(places, parallel?), do: Enum.map(places, &put_in(&1.use.parallel, parallel?))
@@ -401,7 +407,7 @@ defmodule SdmapCli.Diagram.Abstract do
   # A call that takes one of several texts does what one of them says.
   defp called([%{path: [], node: node} | _] = places, context, state) do
     places
-    |> Choices.parts(node, & &1.use.link.attributes, context.made)
+    |> Choices.parts(node, & &1.choices, context.made)
     |> Enum.flat_map_reduce(state, fn
       {:always, places}, state ->
         used(places, context, state)
@@ -482,7 +488,7 @@ defmodule SdmapCli.Diagram.Abstract do
     case use.link.type do
       "requests" -> request(use, below, from, state)
       "publishes" -> publish(use, below, from, state)
-      type -> stored(use, type, from, state)
+      _stored -> stored(use, from, state)
     end
   end
 
@@ -693,13 +699,9 @@ defmodule SdmapCli.Diagram.Abstract do
     "message" <> Aspects.mark(runs, SdmapReach.Words.received(link))
   end
 
-  @verbs %{"reads" => "read", "writes" => "write", "requires" => "require"}
-
-  defp stored(use, type, from, state) do
+  defp stored(use, from, state) do
     {to, state} = contract_lifeline(state, use)
-    later = SdmapReach.stored(use.link)
-    text = Map.get(@verbs, type, type) <> if later, do: " (#{later})", else: ""
-    {[message(from, to, arrow(use), text)], state}
+    {[message(from, to, arrow(use), SdmapReach.Words.does(use.link))], state}
   end
 
   # The method does not wait for a use in parallel.

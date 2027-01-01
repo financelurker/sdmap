@@ -136,6 +136,23 @@ defmodule SdmapReach.Words do
   def sent(:sometimes, name), do: {"opt", "if #{name} was sent"}
   def sent(:each, name), do: {"loop", "for each #{name} sent"}
 
+  @stores %{"reads" => "read", "writes" => "write", "requires" => "require", "uses" => "use"}
+
+  @doc """
+  What code does with data or a setting, or with what people use, along `link`, and when
+  data is stored if not there (`SdmapReach.stored/1`); `nil` for a request or a message.
+
+      iex> SdmapReach.Words.does(SdmapSdk.Link.new("reads", "a", "b"))
+      "read"
+  """
+  @spec does(Link.t()) :: String.t() | nil
+  def does(%Link{type: type} = link) when is_map_key(@stores, type) do
+    later = SdmapReach.stored(link)
+    @stores[type] <> if later, do: " (#{later})", else: ""
+  end
+
+  def does(_link), do: nil
+
   @doc "What a step says behind which a bound leaves out what follows."
   @spec deeper() :: String.t()
   def deeper, do: "goes on, not shown"

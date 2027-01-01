@@ -294,8 +294,10 @@ defmodule SdmapCore.Query.Scan do
             Abstract.chain(start, access, max)
         end
 
-      {:ok, start,
-       Walk.page(steps, Keyword.get(opts, :limit, 50)) |> Index.plain(&Map.get(of, &1, &1))}
+      page =
+        steps |> Walk.page(Keyword.get(opts, :limit, 50)) |> Chain.timed(opts, &graph.by_id[&1])
+
+      {:ok, start, Index.plain(page, &Map.get(of, &1, &1))}
     end
   end
 

@@ -349,7 +349,9 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   stop early` and `several at once`, or `if present` and `if none` for an `Optional`. What
   the framework sends once the method is over stands behind its other steps, such
   as an event that a listener returns, or under `if it fails`, such as a dead
-  letter. `--view code` keeps the chain of every call.
+  letter. `--view code` keeps the chain of every call, each with the conditions under which
+  the code makes it (`if none`), or `again and again` for a loop; `if hidden code gets there`
+  says that code which the view hides has conditions of its own.
 
   Before a method or a contract, the chain passes the code that
   intercepts it (filters, interceptors, aspects, framework behaviour
@@ -598,7 +600,7 @@ where it waits. There, the diagram follows the chain to its end, or with
 stands where that cuts it. A diagram has at most 500 messages and as much text as
 Mermaid draws; a note `more steps not shown` says if there are more. In a view
 without abstractions (`--view code`), the diagram shows every call as
-above, in the same blocks of the code.
+above, in the same blocks of the code, with what it reads and writes.
 
 In a view with abstractions, the diagram goes on in the other maps of the
 user, like `query chain`: a request that another map serves goes to the

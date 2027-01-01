@@ -24,12 +24,18 @@ defmodule SdmapUml.Choices do
   @typedoc "A method, and for its nodes the ways of its blocks that lead there (`made/2`)."
   @opaque made :: {SdmapSdk.Element.t(), %{non_neg_integer() => [[term()]]}}
 
-  @doc "Where the calls of a `method` stand that make the texts of `links`, their attributes."
+  @typedoc "The choices of a link by the node of their call (`by_node/1`)."
+  @type by_node :: %{non_neg_integer() => [map()]}
+
+  @doc "The `choices` of the attributes of a link by their nodes, so that none is looked for at each."
+  @spec by_node(map()) :: by_node()
+  def by_node(attributes), do: Enum.group_by(attributes["choices"] || [], & &1["node"])
+
+  @doc "Where the calls of a `method` stand that make the texts of `choices`."
   @spec made(SdmapSdk.Element.t(), [map()]) :: made()
-  def made(method, links) do
+  def made(method, choices) do
     nodes =
-      for %{"choices" => choices} <- links,
-          %{"node" => node, "made_at" => made_at} <- choices,
+      for %{"node" => node, "made_at" => made_at} <- choices,
           n <- [node | made_at],
           uniq: true,
           do: n
@@ -53,9 +59,9 @@ defmodule SdmapUml.Choices do
 
   @doc """
   The `items` at the call `node` as parts, in the order of the first item
-  of each. `attributes` gives those of the link that an item stands for.
+  of each. `choices` gives those of the link that an item stands for, by their nodes.
 
-      iex> way = &%{"choices" => [%{"node" => 4, "choice" => "c0", "texts" => [&1], "of" => 2}]}
+      iex> way = &%{4 => [%{"node" => 4, "choice" => "c0", "texts" => [&1], "of" => 2}]}
       iex> links = [%{}, way.(0), way.(1)]
       iex> SdmapUml.Choices.parts(links, 4, & &1) == [
       ...>   {:always, [%{}]},
@@ -63,11 +69,11 @@ defmodule SdmapUml.Choices do
       ...> ]
       true
   """
-  @spec parts([item], non_neg_integer() | nil, (item -> map()), made() | nil) :: [part(item)]
+  @spec parts([item], non_neg_integer() | nil, (item -> by_node()), made() | nil) :: [part(item)]
         when item: term()
-  def parts(items, node, attributes, made \\ nil) do
+  def parts(items, node, choices, made \\ nil) do
     placed =
-      for {item, i} <- Enum.with_index(items), choice <- at(attributes.(item), node) do
+      for {item, i} <- Enum.with_index(items), choice <- Map.get(choices.(item), node, [nil]) do
         case choice do
           %{"choice" => set, "texts" => texts, "of" => of} ->
             {{:one_of, set, of}, {i, item, texts, choice["made_at"]}}
@@ -151,15 +157,6 @@ defmodule SdmapUml.Choices do
     ["  alt one of #{of} texts" | way.(first)] ++
       Enum.flat_map(others, &["  else" | way.(&1)]) ++ ["  end"]
   end
-
-  defp at(%{"choices" => choices}, node) do
-    case Enum.filter(choices, &(&1["node"] == node)) do
-      [] -> [nil]
-      choices -> choices
-    end
-  end
-
-  defp at(_attributes, _node), do: [nil]
 
   defp alternatives(found, of) do
     by_text = for {i, item, texts, _} <- found, text <- texts, do: {text, {i, item}}

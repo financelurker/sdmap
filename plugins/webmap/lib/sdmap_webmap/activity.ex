@@ -1995,6 +1995,9 @@ defmodule SdmapWebmap.Activity do
     ]
   end
 
+  # Code with no class, such as a routine of a database, has only its name.
+  defp handler_label(%{type: type, name: name}, _env) when type != "function", do: name
+
   defp handler_label(h, env) do
     # A label for other maps, with no other class beside it.
     env = Map.put(env, :short, true)

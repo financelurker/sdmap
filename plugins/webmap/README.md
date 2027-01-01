@@ -192,7 +192,7 @@ its tables with their columns, types and primary keys.
   without a branch and in the same protected regions, which name what they call and the beans and resources
   that the helpers reach. A call with which the method itself reads or writes
   data is a step of its own, with that beside it; a sequence has it too, on the
-  method's lifeline. Fields of an instance that a step reads stand
+  method's lifeline, and a routine of a database on its own. Fields of an instance that a step reads stand
   left of it, those it writes right of it (also through getters and
   setters); reading an injected bean only names whom a call goes to and is
   left out. Decisions show their condition, or "computed" with the source

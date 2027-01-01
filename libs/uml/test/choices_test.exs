@@ -9,7 +9,7 @@ defmodule SdmapUml.ChoicesTest do
 
   doctest Choices
 
-  defp link(name, choices), do: {name, %{"choices" => choices}}
+  defp link(name, choices), do: {name, Choices.by_node(%{"choices" => choices})}
   defp choice(set, texts, of), do: %{"node" => 1, "choice" => set, "texts" => texts, "of" => of}
   defp parts(links), do: Choices.parts(links, 1, &elem(&1, 1))
 
@@ -60,11 +60,11 @@ defmodule SdmapUml.ChoicesTest do
     links =
       for {node, i} <- Enum.with_index(made_at) do
         choice = %{"node" => 7, "choice" => "c", "texts" => [i], "of" => of}
-        {i, %{"choices" => [if(node, do: Map.put(choice, "made_at", [node]), else: choice)]}}
+        link(i, [if(node, do: Map.put(choice, "made_at", [node]), else: choice)])
       end
 
     method = Element.new("function", "s", "A#a()V", attributes: %{"control_flow" => flow(again?)})
-    made = Choices.made(method, Enum.map(links, &elem(&1, 1)))
+    made = Choices.made(method, for({_, choices} <- links, c <- choices[7], do: c))
     [{:one_of, of, ways}] = Choices.parts(links, 7, &elem(&1, 1), made)
     ways = for way <- ways, do: Enum.map(way, &"  text #{elem(&1, 0)}")
     ways |> Choices.lines(of, "p0") |> Enum.map(&String.trim/1)

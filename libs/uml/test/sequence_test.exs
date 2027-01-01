@@ -49,7 +49,8 @@ defmodule SdmapUml.SequenceTest do
 
     assert messages(show.text) == [
              "p0->>p1: show#40;id: long#41;: String",
-             "p1->>p2: welcome#40;id: long#41;: String"
+             "p1->>p2: welcome#40;id: long#41;: String",
+             "Note right of p2: goes on, not shown"
            ]
 
     [deeper] =
@@ -60,6 +61,7 @@ defmodule SdmapUml.SequenceTest do
              "p0->>p1: show#40;id: long#41;: String",
              "p1->>p2: welcome#40;id: long#41;: String",
              "p2->>p3: findById#40;id: long#41;: Optional#60;Owner#62;",
+             "Note right of p3: goes on, not shown",
              "p2->>p4: name#40;#41;: String"
            ]
   end
@@ -626,11 +628,40 @@ defmodule SdmapUml.SequenceTest do
     note = ~r/-->?>?.*|: get#40;#41;\n  Note right of p\d+: goes on, not shown\n/
 
     # Only get() of S calls something, on() does not.
-    cut = for depth <- 1..5, do: text.(depth) =~ "goes on, not shown"
-    assert true in cut and List.last(cut) == false
-    at = Enum.find_index(cut, & &1) + 1
-    assert text.(at) =~ note
+    at = Enum.find(1..5, &(text.(&1) =~ note))
     assert text.(at) |> String.split("goes on, not shown") |> length() == 2
+    refute text.(5) =~ "goes on, not shown"
+  end
+
+  test "code says what it does with data, and a routine of a database goes on" do
+    method = Element.new("function", "s", "a.A#a()V", name: "a()")
+
+    contract = fn type, name, technology, concept ->
+      contract = %{"concept" => concept, "technology" => technology}
+      Element.new(type, "s", name, name: name, attributes: %{"contract" => contract})
+    end
+
+    entry = contract.("operation", "GET /a", "http", "call")
+    call = contract.("operation", "archive", "sql", "call")
+    [orders, old] = for name <- ~w(orders old), do: contract.("dataset", name, "sql", "data")
+    routine = Element.new("db_routine", "s", "archive()", name: "archive")
+
+    links = [
+      Link.new("exposes", method.id, entry.id),
+      Link.new("reads", method.id, orders.id),
+      Link.new("requests", method.id, call.id),
+      Link.new("exposes", routine.id, call.id),
+      Link.new("writes", routine.id, old.id, %{"deferred" => "transaction"})
+    ]
+
+    text = fn depth ->
+      [d] = SdmapUml.sequences([method, entry, call, orders, old, routine], links, depth)
+      d.text
+    end
+
+    assert text.(3) =~ ~r/ participant p(\d) as orders #40;sql#41;\n.* p1->>p\1: read\n/s
+    assert text.(3) =~ ~r/->>p\d: archive\n.*->>p\d: write #40;at the end of the transaction#41;/s
+    assert text.(1) =~ ~r/: archive\n  Note right of p\d: goes on, not shown/
   end
 
   test "names the contracts that the flow of an entry crosses, also deeper than it shows" do
@@ -1013,11 +1044,14 @@ defmodule SdmapUml.SequenceTest do
 
     assert with_calls.(%{show => [welcome.id]}) == [
              "p0->>p1: show#40;id: long#41;: String",
-             "p1->>p2: welcome#40;id: long#41;: String"
+             "p1->>p2: welcome#40;id: long#41;: String",
+             "Note right of p2: goes on, not shown"
            ]
 
     assert with_calls.(%{show => []}) == ["p0->>p1: show#40;id: long#41;: String"]
-    assert with_calls.(%{welcome.id => []}) == with_calls.(nil)
+    # Without calls that serve the entry, welcome() does not go on.
+    assert with_calls.(%{welcome.id => []}) ++ ["Note right of p2: goes on, not shown"] ==
+             with_calls.(nil)
   end
 
   test "listeners are entry points" do
@@ -1136,6 +1170,7 @@ defmodule SdmapUml.SequenceTest do
     ~r/\A  p\d+->>p\d+: #{@text}+\z/u,
     ~r/\A  Note right of p\d+: recursion\z/u,
     ~r/\A  Note over p\d+: more calls not shown\z/u,
+    ~r/\A  Note right of p\d+: goes on, not shown\z/u,
     ~r/\A  Note over p\d+: Prepare #{@text}+\z/u
   ]
 

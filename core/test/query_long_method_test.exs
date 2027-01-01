@@ -239,6 +239,24 @@ defmodule SdmapCore.QueryLongMethodTest do
     assert two / one < 2.5
   end
 
+  test "when a method takes its steps grows with its decisions and loops" do
+    [one, two] =
+      for n <- [60, 120] do
+        {_place, elements, links} = loops(n)
+        ask = fn -> Query.chain(elements, links, "POST /orders", limit: 10_000) end
+        {:ok, _, page} = ask.()
+        assert Enum.count(page.items, &(&1.condition != nil and &1.repeated)) == n
+
+        SdmapTest.CallCount.total(
+          [Query, Query.Chain, Flow, Dominators, SdmapReach.Blocks, SdmapReach.MethodRun] ++
+            [Enum, Map, MapSet],
+          ask
+        )
+      end
+
+    assert two / one < 2.5, "#{one} and #{two}"
+  end
+
   test "a path that needs more links says how many" do
     {_place, elements, links} = shop([{:write, 1}], [edge(0, 1), edge(1, 2)])
     ask = &Query.path(elements, links, &1, &2, depth: 1)

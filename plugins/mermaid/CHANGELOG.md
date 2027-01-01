@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sequence diagrams show what methods read, write and require, and the routines of a database, and say
+  `goes on, not shown` below the last level.
 - In a sequence diagram, a method that receives a request or message says `goes on, not
   shown` where its own calls lie below `sequence_depth`.
 - `across.json`: the sequence diagrams by the element they start at, and

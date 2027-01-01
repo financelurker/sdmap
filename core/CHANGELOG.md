@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapCore.Query.chain/4` without abstractions says when the code takes each step (`condition`), and
+  whether again and again (`repeated`).
 - `chain/4`, `impact/4` and the way of `query path` say `for each Order` of what a pipeline
   (`orders.stream().filter(…).forEach(…)`, an `Optional`) runs, with `if kept`, `may stop
   early` or `if present`. It was `(possible)` or had no condition.
