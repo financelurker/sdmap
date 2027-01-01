@@ -184,10 +184,12 @@ defmodule SdmapJar.Across do
 
   defp handing(e, calls, _classes, _known), do: {e, calls}
 
-  defp without(%{"handed" => keys} = node, classes),
-    do: with_keys(node, Enum.reject(keys, &(class(&1) in classes)))
+  # What a key picks is read again, as another source may put more there.
+  defp without(%{"handed" => keys} = node, classes) do
+    node |> Map.delete("picks") |> with_keys(Enum.reject(keys, &(class(&1) in classes)))
+  end
 
-  defp without(node, _classes), do: node
+  defp without(node, _classes), do: Map.delete(node, "picks")
 
   # The node with what each reading found that it hands over.
   defp both(%{"handed" => old}, %{"handed" => new} = node),

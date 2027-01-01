@@ -107,11 +107,14 @@ defmodule SdmapReach.Surely do
   @doc """
   The `links` that the code of a method follows only under a condition: calls, uses
   of contracts, and what intercepts one of its steps. Of a link whose place in the code
-  the map does not know, it says nothing.
+  the map does not know, it says nothing. `keys` has the keys of the methods by their ids,
+  if `elements` are not all of them.
   """
-  @spec conditional_links([Element.t()], [Link.t()]) :: links()
-  def conditional_links(elements, links) do
-    keys = for %{type: "function", id: id, key: key} <- elements, into: %{}, do: {id, key}
+  @spec conditional_links([Element.t()], [Link.t()], %{String.t() => String.t()} | nil) :: links()
+  def conditional_links(elements, links, keys \\ nil) do
+    keys =
+      keys || for %{type: "function", id: id, key: key} <- elements, into: %{}, do: {id, key}
+
     at = Enum.group_by(links, &if(at_step?(&1), do: &1.to, else: &1.from))
 
     for %{type: "function", id: id, attributes: %{"control_flow" => flow}} <- elements,

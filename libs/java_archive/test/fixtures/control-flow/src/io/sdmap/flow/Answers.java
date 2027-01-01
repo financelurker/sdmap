@@ -242,6 +242,16 @@ public class Answers {
     return null == code;
   }
 
+  static boolean isState(Object value) {
+    return value instanceof State;
+  }
+
+  void onState(Object value) {
+    if (value instanceof State) {
+      number();
+    }
+  }
+
   void onlyText() {
     if (text == "PAID") {
       number();

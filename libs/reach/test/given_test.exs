@@ -201,6 +201,157 @@ defmodule SdmapReach.GivenTest do
     assert callers |> Enum.flat_map(&found[&1]) |> Enum.count(&(&1 == "A#finish")) == 5
   end
 
+  # job(name) { jobs.get(name).run(); }, with "a" and "b" in the map.
+  defp picking(of) do
+    call = %{"kind" => "call", "method" => "java.lang.Runnable#run()V"}
+    picks = %{"tests" => %{"parameter" => 0}, "of" => of}
+    runs = for %{"runs" => key} <- of, do: key
+    job = method("A#job", [Map.merge(call, %{"handed" => runs, "picks" => picks})])
+    handed = &%{calls(job, &1) | attributes: %{"handed" => true}}
+    {job, handed}
+  end
+
+  test "a constant that a caller gives picks the one that runs, and surely" do
+    of =
+      for name <- ~w(a b),
+          do: %{"is" => %{"constant" => ~s("#{name}")}, "runs" => key("A##{name}")}
+
+    {job, handed} = picking(of)
+    [a, b] = for name <- ~w(A#a A#b), do: method(name, [])
+    give = &method("A##{&1}", [call("A#job", %{"from" => [&2]})])
+    first = give.("first", %{"constant" => ~s("a")})
+    none = give.("none", %{"constant" => ~s("c")})
+    ask = give.("ask", %{"parameter" => 0})
+    links = [handed.(a), handed.(b)] ++ for m <- [first, none, ask], do: calls(m, job)
+    elements = [class("A"), job, a, b, first, none, ask]
+    found = called(elements, links)
+
+    assert found["A#job"] == ["A#a", "A#b"]
+    assert found["A#ask"] == ["A#job"]
+    assert [job_a] = found["A#first"]
+    assert found[job_a] == ["A#a"]
+    # A key that the map does not have may still be there.
+    assert [other] = found["A#none"]
+    assert found[other] == ["A#a", "A#b"]
+
+    given = CallTargets.given(CallTargets.find(elements, links))
+    {all, links, of, conditional} = Given.apart(given, elements, links)
+
+    [link] =
+      for %{to: to} = l <- links,
+          to == a.id,
+          is_map_key(of, l.from),
+          map_size(l.attributes) == 0,
+          do: l
+
+    refute Surely.conditional?(conditional, link)
+    [node] = for %{id: id} = e <- all, id == link.from, n <- nodes(e), n["kind"] == "call", do: n
+    assert node == %{"kind" => "call", "method" => key("A#a")}
+  end
+
+  test "a method that picks one of many has a variant for each" do
+    names = for i <- 1..30, do: "x#{i}"
+    of = for name <- names, do: %{"is" => %{"constant" => name}, "runs" => key("A##{name}")}
+    {job, handed} = picking(of)
+    targets = for name <- names, do: method("A##{name}", [])
+    give = &method("A#go_#{&1}", [call("A#job", %{"from" => [%{"constant" => &1}]})])
+    callers = Enum.map(names, give)
+    links = Enum.map(targets, handed) ++ Enum.map(callers, &calls(&1, job))
+    found = called([class("A"), job | targets ++ callers], links)
+
+    for name <- names do
+      assert [variant] = found["A#go_#{name}"]
+      assert found[variant] == ["A##{name}"]
+    end
+  end
+
+  # for (H h : all) if (h.takes(x)) h.handle();, with an object of F and one of G.
+  defp asking do
+    kind = %{"kind" => "interface"}
+    on = %{"on" => %{"node" => 1}, "dispatch" => true}
+    takes = call("H#takes", Map.put(on, "from", [%{"parameter" => 0}]))
+    nodes = [call("L#next"), takes, %{"kind" => "decision"}, call("H#handle", on)]
+    when_ = &%{"when" => %{"tests" => %{"node" => 2}, &1 => [%{"constant" => "1"}]}}
+
+    edges = [
+      {0, 1, %{}},
+      {1, 2, %{}},
+      {2, 3, %{}},
+      {3, 4, when_.("in")},
+      {3, 5, when_.("not_in")},
+      {4, 5, %{}}
+    ]
+
+    handle = method("A#handle", nodes, edges)
+    made = &%{"kind" => "create", "class" => "x." <> &1, "method" => key(&1 <> "#<init>")}
+    give = &[made.(&1), call("A#handle", %{"from" => [%{"node" => 1}]})]
+    go = method("A#go", give.("F"))
+    answers = for c <- ~w(F G), do: takes(c)
+    runs = for c <- ~w(F G), do: method(c <> "#handle", [])
+    above = for name <- ~w(takes handle), do: method("H#" <> name, [])
+
+    classes = [
+      class("A"),
+      class("H", kind) | for(c <- ~w(F G), do: class(c, %{"interfaces" => ["x.H"]}))
+    ]
+
+    dispatched = for m <- above, do: %{calls(handle, m) | attributes: %{"dispatch" => true}}
+
+    implements =
+      for {m, h} <- Enum.zip(answers ++ runs, Enum.flat_map(above, &[&1, &1])),
+          do: Link.new("implements", m.id, h.id)
+
+    {classes ++ [handle, go] ++ answers ++ runs ++ above,
+     [calls(go, handle)] ++ dispatched ++ implements}
+  end
+
+  # boolean takes(Object x) { return x instanceof F; }
+  defp takes(class) do
+    test =
+      &%{
+        "tests" => %{"class_of" => %{"parameter" => 0}},
+        &1 => [%{"instance_of" => "x." <> class}]
+      }
+
+    ways = [
+      %{"value" => %{"constant" => "0"}, "when" => [test.("not_in")]},
+      %{"value" => %{"constant" => "1"}, "when" => [test.("in")]}
+    ]
+
+    method(class <> "#takes", [%{"kind" => "return", "by_way" => ways}])
+  end
+
+  test "of objects that say what they take, the one that takes the object runs" do
+    {elements, links} = asking()
+    found = called(elements, links)
+    assert found["A#handle"] == ["H#handle", "H#takes"]
+    assert [handle] = found["A#go"] -- ["F#<init>"]
+    assert found[handle] == ["F#handle", "H#takes"]
+  end
+
+  test "what a variant calls with constants in a branch is not sure" do
+    {elements, links} = finishing()
+    finish = Enum.at(elements, 1)
+    give = call("A#finish", %{"from" => [%{"parameter" => 0}]})
+    test = %{"kind" => "decision"}
+
+    edges = [
+      {0, 1, %{}},
+      {1, 2, %{"guard" => "true"}},
+      {1, 3, %{"guard" => "false"}},
+      {2, 3, %{}}
+    ]
+
+    may = method("A#may", [test, give], edges)
+    go = method("A#go", [call("A#may", %{"from" => [%{"constant" => "1"}]})])
+    links = [calls(go, may), calls(may, finish) | links]
+    given = CallTargets.given(CallTargets.find(elements ++ [may, go], links))
+    {_all, links, of, conditional} = Given.apart(given, elements ++ [may, go], links)
+    [link] = for %{from: from} = l <- links, of[from] == may.id, do: l
+    assert of[link.to] == finish.id
+    assert Surely.conditional?(conditional, link)
+  end
+
   test "an entry starts the method itself, and not its variants" do
     {elements, links} = finishing()
     finish = Enum.at(elements, 1)
@@ -208,6 +359,28 @@ defmodule SdmapReach.GivenTest do
     targets = CallTargets.find(elements, [entry | links])
     {_, _, links, _} = CallTargets.apart(targets, elements, [entry | links])
     assert for(%{type: "exposes"} = l <- links, do: l.from) == [finish.id]
+  end
+
+  test "n calls that each pick one of two grow with n" do
+    counts =
+      for n <- [100, 200] do
+        of = for name <- ~w(a b), do: %{"is" => %{"constant" => name}, "runs" => key("A##{name}")}
+        {job, handed} = picking(of)
+        [a, b] = for name <- ~w(A#a A#b), do: method(name, [])
+        give = &method("A#go#{&1}", [call("A#job", %{"from" => [%{"constant" => &2}]})])
+        callers = for i <- 1..n, do: give.(i, Enum.at(~w(a b), rem(i, 2)))
+        links = [handed.(a), handed.(b) | Enum.map(callers, &calls(&1, job))]
+        elements = [class("A"), job, a, b | callers]
+
+        CallCount.total([Given], fn ->
+          targets = CallTargets.find(elements, links)
+          {_, _, _, of} = CallTargets.apart(targets, elements, links)
+          assert map_size(of) == 2
+        end)
+      end
+
+    [small, large] = counts
+    assert large / small < 2.5, inspect(counts)
   end
 
   test "following n methods that hand on constants, each called by two, grows with n" do

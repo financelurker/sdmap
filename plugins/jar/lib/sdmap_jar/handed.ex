@@ -43,7 +43,9 @@ defmodule SdmapJar.Handed do
       puts there. With one, the method gets a plain `calls` link and the
       node names its code; with several, which one runs is not known, so
       each gets a link with `handed: true` and the node names them as
-      `handed`. The same holds for each element of a field that a library
+      `handed`. If a key that the code names picks one of them (see
+      `SdmapJar.Keyed`), this one alone is called, and of a key that a caller
+      gives the node says what it `picks`. The same holds for each element of a field that a library
       hands to a lambda or method reference (`tasks.forEach(Runnable::run)`).
     * **Held by an object of a library.** A call on a field whose object got
       code of the source when it was made or later (`new Thread(this::work)`,
@@ -67,6 +69,10 @@ defmodule SdmapJar.Handed do
 
   # Calls that take back what they get.
   @takes_back ~r/^(cancel|deregister|remove|unregister|unsubscribe)/
+
+  # A node does not say of more keys what each picks: every method with such a call would hold
+  # them all.
+  @max_picks 256
 
   @typedoc """
   A call that a method gains: the method called, how (`:called` through a
@@ -116,7 +122,7 @@ defmodule SdmapJar.Handed do
       for {target, how, _} <- gained, how in [:called, :virtual], into: MapSet.new(), do: target
 
     gained = Enum.reject(gained, fn {to, how, _} -> how == :handed and to in sure end)
-    {%{flow | "nodes" => nodes}, Enum.uniq_by(gained, &elem(&1, 0))}
+    {%{flow | "nodes" => on_picked(nodes, ctx)}, Enum.uniq_by(gained, &elem(&1, 0))}
   end
 
   def flow(flow, _self, _calls, _hierarchy, _kept), do: {flow, []}
@@ -356,17 +362,87 @@ defmodule SdmapJar.Handed do
     with %{} <- on,
          {_class, _name, _descriptor} = ref <- ref(key),
          true <- Kept.outside?(ctx.hierarchy, ref) do
-      case {Kept.called(ctx, on, ref), handed_on(node, ctx)} do
-        {[], []} -> {node, []}
-        {[], all} -> possible(node, all)
-        {all, _} -> reached(node, all, Kept.other?(ctx, on))
-      end
+      by_key(node, ref, ctx) || by_field(node, ref, ctx)
     else
       _ -> {node, []}
     end
   end
 
   defp kept(node, _ctx), do: {node, []}
+
+  defp by_field(%{"on" => on} = node, ref, ctx) do
+    case {Kept.called(ctx, on, ref), handed_on(node, ctx)} do
+      {[], []} -> {node, []}
+      {[], all} -> possible(node, all)
+      {all, _} -> reached(node, all, Kept.other?(ctx, on))
+    end
+  end
+
+  # A call on what a key picks (`SdmapJar.Keyed`): of a known key its code alone. What tells
+  # another one stands at the node, for those who know what a caller gives.
+  defp by_key(node, {class, _, _} = ref, ctx) do
+    # A call of the map itself runs none of what is in it by its key.
+    case if(not String.ends_with?(class, "Map"), do: Kept.picks(ctx, node["on"])) do
+      {{:constant, key}, entries} ->
+        with %{^key => entry} <- entries,
+             [to] <- Kept.code(ctx, entry, ref),
+             do: reached(node, [to], false),
+             else: (_ -> nil)
+
+      {{:tests, value}, entries} when map_size(entries) in 2..@max_picks ->
+        of = for {key, entry} <- entries, to <- Kept.code(ctx, entry, ref), do: {key, key(to)}
+        by_test(node, value, Enum.sort(of))
+
+      _ ->
+        nil
+    end
+  end
+
+  defp by_test(_node, _value, []), do: nil
+
+  defp by_test(node, value, of) do
+    {node, new} = possible(node, of |> Enum.map(&ref(elem(&1, 1))) |> Enum.uniq())
+    {picking(node, value, of), new}
+  end
+
+  defp picking(node, value, of) do
+    of = for {key, runs} <- of, do: %{"is" => key, "runs" => runs}
+    Map.put(node, "picks", %{"tests" => value, "of" => of})
+  end
+
+  # A call of a method of the source on an object that a key picks: the calls with what tells
+  # the key, and those that look a known one up with the class of the object.
+  defp on_picked(nodes, %{kept: %{picks: none}}) when none == %{}, do: nodes
+
+  defp on_picked(nodes, ctx) do
+    found =
+      for {%{"kind" => "call", "method" => key, "on" => %{} = on} = node, i} <-
+            Enum.with_index(nodes),
+          not is_map_key(node, "lambda") and not is_map_key(node, "picks"),
+          {_, _, _} = ref <- [ref(key)],
+          not Kept.outside?(ctx.hierarchy, ref),
+          {told, entries} <- [Kept.picks(ctx, on)],
+          one <- picked_at(told, entries, {node, i, on}),
+          into: %{},
+          do: one
+
+    if found == %{},
+      do: nodes,
+      else: for({node, i} <- Enum.with_index(nodes), do: Map.merge(node, found[i] || %{}))
+  end
+
+  defp picked_at({:constant, key}, entries, {_node, _i, %{"node" => at}}) do
+    for %{^key => {:object, class, _how}} <- [entries],
+        do: {at, %{"objects" => [%{"class" => class}]}}
+  end
+
+  defp picked_at({:tests, value}, entries, {node, i, _on})
+       when map_size(entries) in 2..@max_picks do
+    of = for {key, entry} <- entries, runs = Kept.object(entry), do: {key, runs}
+    if length(of) == map_size(entries), do: [{i, picking(node, value, Enum.sort(of))}], else: []
+  end
+
+  defp picked_at(_told, _entries, _at), do: []
 
   # A call of a library that may run code which a field keeps: the code in
   # the object it is made on, or in what it gets.

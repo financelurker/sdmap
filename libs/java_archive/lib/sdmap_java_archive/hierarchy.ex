@@ -297,6 +297,25 @@ defmodule SdmapJavaArchive.Hierarchy do
     end
   end
 
+  @doc "The classes that may have objects, by each of the `types` that these objects have."
+  @spec objects(t(), Enumerable.t(String.t())) :: %{String.t() => [String.t()]}
+  def objects(hierarchy, types) do
+    types = MapSet.new(types)
+
+    if MapSet.size(types) == 0 do
+      %{}
+    else
+      for {name, %{kind: kind} = class} <- hierarchy.classes,
+          kind != "interface" and "abstract" not in class.access,
+          type <- above(hierarchy, [name], %{}),
+          type in types do
+        {type, name}
+      end
+      |> Enum.sort()
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    end
+  end
+
   defp above(_hierarchy, [], seen), do: Map.keys(seen)
 
   defp above(hierarchy, [type | rest], seen) do

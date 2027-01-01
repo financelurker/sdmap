@@ -633,6 +633,27 @@
         "of": {"$ref": "#/$defs/flow_value"},
         "same_as": {"$ref": "#/$defs/flow_value"},
         "throws_if": {"$ref": "#/$defs/flow_test"},
+        "picks": {
+          "type": "object",
+          "required": ["tests", "of"],
+          "additionalProperties": false,
+          "properties": {
+            "tests": {"$ref": "#/$defs/flow_value"},
+            "of": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "type": "object",
+                "required": ["is", "runs"],
+                "additionalProperties": false,
+                "properties": {
+                  "is": {"$ref": "#/$defs/flow_value"},
+                  "runs": {"$ref": "#/$defs/text"}
+                }
+              }
+            }
+          }
+        },
         "by_way": {
           "type": "array",
           "minItems": 1,
@@ -937,6 +958,8 @@
             "constant": {"$ref": "#/$defs/text"},
             "class": {"$ref": "#/$defs/text"},
             "static": {"$ref": "#/$defs/text"},
+            "class_of": {"$ref": "#/$defs/flow_value"},
+            "instance_of": {"$ref": "#/$defs/text"},
             "each": {"$ref": "#/$defs/text"},
             "field": {"$ref": "#/$defs/text"},
             "of": {"$ref": "#/$defs/flow_value"},

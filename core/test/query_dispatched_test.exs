@@ -197,6 +197,40 @@ defmodule SdmapCore.QueryDispatchedTest do
     Index.delete(index)
   end
 
+  test "a chain follows what the constant of a call picks" do
+    # close() { run("close"); } run(name) { jobs.get(name).run(); }
+    app = class("a.App")
+    tables = for name <- ~w(opened closed), do: contract("dataset", "sql", name)
+    jobs = for name <- ~w(openJob closeJob), do: method(app, "#{name}()V", code())
+
+    of =
+      for {m, k} <- Enum.zip(jobs, ~w(open close)),
+          do: %{"is" => %{"constant" => k}, "runs" => m.key}
+
+    call = %{
+      "kind" => "call",
+      "method" => "java.lang.Runnable#run()V",
+      "handed" => Enum.map(jobs, & &1.key),
+      "picks" => %{"tests" => %{"parameter" => 0}, "of" => of}
+    }
+
+    run = method(app, "run(Ljava/lang/String;)V", code([call]))
+    give = %{"kind" => "call", "method" => run.key, "from" => [%{"constant" => "close"}]}
+    close = method(app, "close()V", code([give]))
+
+    links =
+      [Link.new("calls", close.id, run.id, %{"order" => 0})] ++
+        for(m <- jobs, do: Link.new("calls", run.id, m.id, %{"order" => 0, "handed" => true})) ++
+        for({m, t} <- Enum.zip(jobs, tables), do: Link.new("writes", m.id, t.id))
+
+    elements = Enum.sort_by([app, run, close | jobs ++ tables], & &1.id)
+    links = links |> Enum.sort_by(&Link.sort_key/1) |> then(&mark(elements, &1))
+
+    assert effects(elements, links, run.id) == [{"writes", "closed"}, {"writes", "opened"}]
+    {:ok, result} = Query.impact(elements, links, close.id, [])
+    assert [%{possible: false, element: %{name: "closed"}}] = result.downstream
+  end
+
   test "no answer shows the mark" do
     {elements, links} = map()
     marked = mark(elements, links)

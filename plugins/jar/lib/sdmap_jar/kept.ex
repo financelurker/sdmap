@@ -45,7 +45,7 @@ defmodule SdmapJar.Kept do
   a library, tell what a caller runs that passes an object there.
   """
 
-  alias SdmapJar.Injected
+  alias SdmapJar.{Injected, Keyed}
   alias SdmapJavaArchive.{Descriptor, Hierarchy, Later, Passed}
 
   @typedoc """
@@ -66,7 +66,9 @@ defmodule SdmapJar.Kept do
   return, by key: objects and fields; what a method does with its
   parameters (`t:use/0`), by key and index; and what Spring passes for these
   (`injected`), and the beans by name (`named`); the classes of the fields
-  (`declared`), and those of tasks (`tasks`), by name and by the fields.
+  (`declared`), and those of tasks (`tasks`), by name and by the fields. What fields keep
+  under which key (`keyed`), what methods always give (`constants`), and what is there by
+  key where all keys are known (`picks`), as `SdmapJar.Keyed` has them.
   """
   @type t :: %{
           fields: %{{String.t(), String.t()} => [entry()]},
@@ -76,7 +78,10 @@ defmodule SdmapJar.Kept do
           named: %{String.t() => [entry()]},
           on_parameters: tuple(),
           declared: [{{String.t(), String.t()}, [String.t()]}],
-          tasks: %{(String.t() | {String.t(), String.t()}) => [String.t()]}
+          tasks: %{(String.t() | {String.t(), String.t()}) => [String.t()]},
+          keyed: %{{String.t(), String.t()} => [Keyed.entry()]},
+          constants: %{String.t() => map()},
+          picks: %{{String.t(), String.t()} => %{map() => entry()}}
         }
 
   @typedoc """
@@ -151,7 +156,10 @@ defmodule SdmapJar.Kept do
       parameters: uses(on_parameters, own),
       on_parameters: on_parameters,
       declared: declared,
-      tasks: tasks(declared, hierarchy)
+      tasks: tasks(declared, hierarchy),
+      keyed: %{},
+      constants: %{},
+      picks: %{}
     }
 
     # The same for what the methods take from the fields known now.
@@ -161,12 +169,30 @@ defmodule SdmapJar.Kept do
     captured = arriving(taken[:captured] || [], passing, captures)
     {later, more} = arrived.(taken[:passed] || [])
 
-    %{
-      kept
-      | fields: by_key(fields ++ more),
-        injected: by_key(given ++ in_lambdas ++ captured ++ later)
-    }
+    keyed = Keyed.joined(grouped)
+
+    with_picks(
+      %{
+        kept
+        | fields: by_key(fields ++ more),
+          injected: by_key(given ++ in_lambdas ++ captured ++ later),
+          keyed: by_key(keyed ++ in_maps(injected.keyed, beans)),
+          constants: Map.new(grouped[:constant] || [])
+      },
+      hierarchy
+    )
   end
+
+  # The beans in the maps that Spring injects, by their names as constants.
+  defp in_maps(keyed, beans) do
+    places = for {field, all} <- keyed, {name, one} <- all, do: {{field, name}, [one]}
+
+    for {{field, name}, entry} <- beans.(places),
+        do: {field, {%{"constant" => inspect(name)}, element(entry)}}
+  end
+
+  defp with_picks(kept, hierarchy),
+    do: %{kept | picks: Keyed.known(kept.keyed, kept.fields, kept.constants, hierarchy)}
 
   # A lambda that a field keeps runs with what the method that makes it got.
   defp held_captures(captures, kept) do
@@ -236,12 +262,13 @@ defmodule SdmapJar.Kept do
 
   # What the beans that arrive at places are.
   defp beans(classes, hierarchy, injected) do
-    keys =
-      for {_part, places} <- injected,
+    sources =
+      for {part, places} <- injected,
           {_at, sources} <- places,
-          {key, _how} <- sources,
-          into: MapSet.new(),
-          do: key
+          source <- sources,
+          do: if(part == :keyed, do: elem(source, 1), else: source)
+
+    keys = for {key, _how} <- sources, into: MapSet.new(), do: key
 
     by_name = if MapSet.size(keys) == 0, do: %{}, else: Map.new(classes, &{&1.name, &1})
     made = Map.new(keys, &{&1, returned_by(&1, by_name, hierarchy, @max_depth)})
@@ -388,7 +415,7 @@ defmodule SdmapJar.Kept do
     on_parameters =
       List.to_tuple(for i <- 0..2, do: Enum.flat_map(all, &elem(&1.on_parameters, i)))
 
-    %{
+    kept = %{
       fields: join.(:fields),
       returns: join.(:returns),
       injected: join.(:injected),
@@ -396,8 +423,13 @@ defmodule SdmapJar.Kept do
       parameters: uses(on_parameters, names),
       on_parameters: on_parameters,
       declared: declared,
-      tasks: tasks(declared, hierarchy)
+      tasks: tasks(declared, hierarchy),
+      keyed: join.(:keyed),
+      constants: all |> Enum.map(& &1.constants) |> Enum.reduce(%{}, &Map.merge/2),
+      picks: %{}
     }
+
+    with_picks(kept, hierarchy)
   end
 
   @doc """
@@ -447,6 +479,65 @@ defmodule SdmapJar.Kept do
         do: target
   end
 
+  @doc """
+  What tells which entry of a field the value `on` is, and the entries there by key, or nil:
+  `jobs.get(name)`, and the field of a constant of an enum, also by its getter.
+  """
+  @spec picks(place(), map() | nil) :: Keyed.picks() | nil
+  def picks(%{kept: %{picks: picks}} = place, on) when picks != %{} do
+    with {{_class, _name} = field, told} <- got(on, place) || looked_up(on, place),
+         %{^field => entries} <- picks,
+         do: {told, entries},
+         else: (_ -> nil)
+  end
+
+  def picks(_place, _on), do: nil
+
+  # `Step.OPEN.action()`, whose method returns the field.
+  defp got(%{"node" => i}, place) when i < tuple_size(place.nodes) do
+    with %{"kind" => "call", "method" => method, "on" => object} = node
+         when not is_map_key(node, "dispatch") <- elem(place.nodes, i),
+         [{:field, {_class, name} = field}] <- place.kept.returns[method],
+         {_, told} <- Keyed.lookup(%{"field" => name, "of" => object}, place.nodes),
+         do: {field, told},
+         else: (_ -> nil)
+  end
+
+  defp got(_on, _place), do: nil
+
+  defp looked_up(on, place) do
+    with {field, told} <- Keyed.lookup(on, place.nodes),
+         at when at != nil <- Enum.find(fields_of(field, place), &place.kept.picks[&1]),
+         do: {at, told},
+         else: (_ -> nil)
+  end
+
+  # The field that a value is, also as the classes above inherit it.
+  defp fields_of(%{"field" => name, "of" => %{"this" => true}} = value, place) do
+    class = value["in"] || elem(place.self, 0)
+    for class <- [class | Hierarchy.super_classes(place.hierarchy, class)], do: {class, name}
+  end
+
+  defp fields_of(%{"static" => field}, _place), do: [static(field)]
+
+  defp fields_of(%{"field" => name}, place) do
+    for %{"kind" => "read", "field" => ^name, "class" => class} <- Tuple.to_list(place.nodes),
+        uniq: true,
+        do: {class, name}
+  end
+
+  defp fields_of(_value, _place), do: []
+
+  @doc "The code that a call of `ref` on a kept entry runs."
+  @spec code(place(), entry(), {String.t() | nil, String.t(), String.t()}) :: [Hierarchy.ref()]
+  def code(place, entry, ref), do: target(entry, ref, place)
+
+  @doc "The class of a kept object, or the method of a lambda."
+  @spec object(entry()) :: String.t() | nil
+  def object({:object, class, _how}), do: class
+  def object({:lambda, _signature, target}), do: key(target)
+  def object(_entry), do: nil
+
   @doc "Whether the value `on` may be something else than the code kept there, too."
   @spec other?(place(), map() | nil) :: boolean()
   def other?(place, on), do: :other in entries(on, place, :itself, @max_depth)
@@ -488,7 +579,7 @@ defmodule SdmapJar.Kept do
   @spec given(place(), map() | nil, String.t()) :: [Hierarchy.ref()]
   def given(place, value, as) do
     how = if as in @collections, do: :element, else: :itself
-    ctx = Map.put_new(place, :lambdas, [])
+    ctx = Map.put_new(place, :lambdas, %{})
     local = if how == :element, do: elements(value, ctx, @max_depth), else: []
 
     for entry <- entries(value, place, how, @max_depth) ++ local,
@@ -658,7 +749,12 @@ defmodule SdmapJar.Kept do
   defp facts(class, %{control_flow: %{"nodes" => nodes} = flow} = method, known) do
     ctx = within(class, method, nodes, known)
     static = for w <- flow["static_writes"] || [], do: Map.put(w, "kind", "write")
-    Enum.flat_map(nodes ++ static, &fact(&1, ctx))
+    made = &itself_or_made(&1, ctx)
+    field = &if(at = field(&1, ctx), do: declared(at, ctx))
+
+    Keyed.returned(ctx.own, nodes) ++
+      Keyed.facts(nodes, static, ctx.own, made, field) ++
+      Enum.flat_map(nodes ++ static, &fact(&1, ctx))
   end
 
   defp facts(_class, _method, _known), do: []
@@ -701,7 +797,7 @@ defmodule SdmapJar.Kept do
       reads: reads(nodes),
       class: class,
       own: "#{class}##{method.name}#{method.descriptor}",
-      lambdas: lambdas,
+      lambdas: Enum.group_by(lambdas, &elem(&1, 0), &elem(&1, 1)),
       hierarchy: hierarchy
     }
   end
@@ -752,6 +848,10 @@ defmodule SdmapJar.Kept do
   # object of a library there.
   defp given_to(field, %{"method" => key, "from" => from} = node, ctx) do
     if name(key) in @adders do
+      # The key of a map is none of its elements.
+      from =
+        if name(key) in ["put", "putIfAbsent"], do: Enum.drop(from, length(from) - 1), else: from
+
       for fact <- Enum.flat_map(from, &stored(&1, field, ctx)), do: added(fact)
     else
       for {value, type} <- typed(node), fact <- registered(value, type, field, ctx), do: fact
@@ -893,7 +993,7 @@ defmodule SdmapJar.Kept do
   defp made(%{"node" => i}, ctx, depth) when depth > 0 and i < tuple_size(ctx.nodes) do
     case elem(ctx.nodes, i) do
       %{"lambda" => true, "method" => key} ->
-        for {^key, lambda} <- ctx.lambdas, do: lambda
+        Map.get(ctx.lambdas, key, [])
 
       %{"method" => "java.util." <> _ = key, "from" => from} = node
       when not is_map_key(node, "on") ->

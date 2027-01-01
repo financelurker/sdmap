@@ -72,15 +72,22 @@ defmodule SdmapCore.Query.Dispatched do
 
   # By the calling and the called method, the variants that each variant of the first calls.
   defp given(%{variants: variants, calls: calls}) do
-    of = fn from -> with {id, _, _} <- Map.get(variants, from, from), do: id end
+    of = &(variants |> Map.get(&1, {&1}) |> elem(0))
 
     found =
       for {from, called} <- calls,
           {to, names} <- called,
-          do: {{of.(from), to}, {from, for({name, i} <- names, do: {name, i, variants[name]})}}
+          do: {
+            {of.(from), linked(to)},
+            {from, to, for({name, i} <- names, do: {name, i, variants[name]})}
+          }
 
     Enum.group_by(found, &elem(&1, 0), &elem(&1, 1))
   end
+
+  # The method that the link of a call leads to.
+  defp linked({:picked, named, _runs}), do: named
+  defp linked(to), do: to
 
   defp marked(attributes, _mark, nil), do: attributes
   defp marked(attributes, mark, ids), do: Map.put(attributes, mark, ids)
@@ -161,8 +168,8 @@ defmodule SdmapCore.Query.Dispatched do
           {[Element.t()], [Link.t()], %{String.t() => String.t()}}
   def given_apart(elements, links) do
     marks =
-      for %Link{attributes: %{@given => found}, to: to} <- links,
-          {from, called} <- found,
+      for %Link{attributes: %{@given => found}} <- links,
+          {from, to, called} <- found,
           do: {from, to, called}
 
     given = %{

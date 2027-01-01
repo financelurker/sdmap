@@ -83,6 +83,7 @@ defmodule SdmapJavaFlow.Injection do
   @task_executor "org.springframework.core.task.TaskExecutor"
   @async_executor "org.springframework.core.task.AsyncTaskExecutor"
   @object "java.lang.Object"
+  @map "java.util.Map"
 
   @factories ~w(org.springframework.beans.factory.FactoryBean
                 org.springframework.beans.factory.SmartFactoryBean
@@ -193,7 +194,9 @@ defmodule SdmapJavaFlow.Injection do
   The beans that Spring puts into fields and parameters whose type is one of a
   library, such as `Runnable` or `BlockingQueue<Order>`, which no `injects` link
   tells of: by class and field, and by the key of a method and the number of its
-  parameter; and the beans by name, for code that asks for them.
+  parameter; and the beans by name, for code that asks for them. `keyed` has the
+  beans in the maps in fields (`Map<String, Handler>`) by their names there, also
+  those of a type of the source.
 
       @Bean Runnable cleanUp(JdbcTemplate jdbc) { return () -> jdbc.update("…"); }
       @Autowired Runnable cleanUp;                          // Config#cleanUp
@@ -204,11 +207,13 @@ defmodule SdmapJavaFlow.Injection do
   @spec beyond(java(), [Element.t()], bean?()) :: %{
           fields: %{{String.t(), String.t()} => [source()]},
           parameters: %{{String.t(), non_neg_integer()} => [source()]},
-          named: %{String.t() => [source()]}
+          named: %{String.t() => [source()]},
+          keyed: %{{String.t(), String.t()} => [{String.t(), source()}]}
         }
   def beyond(java, classes, bean?) do
     beans = Enum.filter(classes, bean?)
     index = index(java, beans)
+    keyed = if index == %{}, do: %{}, else: keyed(java, classes, bean?, index)
 
     if Enum.any?(index, fn {type, _} -> library?(java, type) end) do
       bean_ids = MapSet.new(beans, & &1.id)
@@ -228,10 +233,30 @@ defmodule SdmapJavaFlow.Injection do
       named =
         for {_, %{all: all}} <- index, b <- all, name <- b.names, do: {name, {b.from, :itself}}
 
-      %{fields: grouped(fields), parameters: grouped(parameters), named: grouped(named)}
+      %{
+        fields: grouped(fields),
+        parameters: grouped(parameters),
+        named: grouped(named),
+        keyed: keyed
+      }
     else
-      %{fields: %{}, parameters: %{}, named: %{}}
+      %{fields: %{}, parameters: %{}, named: %{}, keyed: keyed}
     end
+  end
+
+  # Spring fills a map of beans with all that fit, by their names.
+  defp keyed(java, classes, bean?, index) do
+    for class <- classes,
+        Enum.any?(class.attributes["fields"] || [], &(&1["type"] == @map)),
+        %{"field" => field} = point when is_binary(field) <- filled(java, class, bean?.(class)),
+        point["type"] == @map,
+        {@map, ["java.lang.String", _]} <- [Classes.type_arguments(generic(point))],
+        {generic, :all} <- [wanted(generic(point))],
+        {type, arguments} = Classes.type_arguments(generic),
+        %{names: [name | _]} = bean <- picked(index[type], class, {type, arguments}, point, :all) do
+      {{point["in"] || class.key, field}, {name, {bean.from, :itself}}}
+    end
+    |> grouped()
   end
 
   defp filled(java, class, true), do: points(java, class, true) ++ made_with(java, class)

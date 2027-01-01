@@ -1744,6 +1744,18 @@ defmodule SdmapReach.Dispatch do
     end
   end
 
+  @doc false
+  # Whether an object of exactly the class is one of the type. Of a type of a library only what
+  # the map has tells: nil where it does not. No library extends a class of the map.
+  @spec instance?(t(), String.t(), String.t()) :: boolean() | nil
+  def instance?(index, class, type) do
+    cond do
+      type in ancestors(index, class) -> true
+      is_map_key(index.classes, type) and is_map_key(index.classes, class) -> false
+      true -> nil
+    end
+  end
+
   # The class and the classes above it.
   defp ancestors(index, key), do: ancestors(index, [key], MapSet.new([key]), 0)
 

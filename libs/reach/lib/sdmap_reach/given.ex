@@ -15,7 +15,10 @@ defmodule SdmapReach.Given do
   constant itself, hands on what its own caller gave, or is made on an object whose
   constructor got it (`new Export(false).run()`), if nothing else writes the field. A link
   says for which constants its method does it (`given` of its `choices`), such as the table
-  that a statement names (`new Writer("orders").save()`).
+  that a statement names (`new Writer("orders").save()`). And a call says what each constant
+  `picks` that it may run: `jobs.get(name).run()` with `jobs = Map.of("a", …, "b", …)`. So
+  does an object that says itself what it is for:
+  `for (Handler h : all) if (h.supports(name)) h.handle(…)`.
 
   `find/2` looks for the methods that decide by what they are given, and follows from each
   call the constants on into the methods behind it. For each set of constants that decides
@@ -24,7 +27,9 @@ defmodule SdmapReach.Given do
   the calls that give these constants. All that follows calls then finds for each caller what
   runs for it, without a rule of its own.
 
-  A method has at most eight variants. A call beyond that leads to the method itself, with all
+  A method has at most eight variants; one where a constant picks what runs may have more, as
+  long as these and what they pick from stay below a bound together. A call asks at most 256
+  objects what they are for. A call beyond that leads to the method itself, with all
   that it may do. So the work grows with the calls and the size of the methods.
   """
 
@@ -32,38 +37,51 @@ defmodule SdmapReach.Given do
   alias SdmapSdk.{ControlFlow, Element, Link}
 
   @max 8
+  # Variants times nodes and entries, for a method that picks.
+  @max_picked 4096
+  # Of more objects, a call may run each: what they answer is not looked for at every call.
+  @max_asked 256
   @this %{"this" => true}
 
   # A contract starts the method itself.
   @entry_links ~w(exposes listens handles)
 
-  @typedoc "What a method is given: a parameter, or a field of its object by its class."
-  @type slot :: {:parameter, non_neg_integer()} | {:field, String.t(), String.t()}
+  @typedoc """
+  What a method is given: a parameter, the class of the object in one, its object, or a field
+  of this by its class.
+  """
+  @type slot ::
+          {:parameter, non_neg_integer()}
+          | {:class_of, {:parameter, non_neg_integer()}}
+          | :this
+          | {:field, String.t(), String.t()}
 
   @typedoc "Constants, as a `control_flow` has them, by what gets them."
   @type constants :: %{slot() => map()}
 
   @typedoc """
+  The id of a called method, or of the one that the code names with that which a constant
+  picks.
+  """
+  @type called :: String.t() | {:picked, String.t(), String.t()}
+
+  @typep picked :: %{non_neg_integer() => String.t()}
+
+  @typedoc """
   A variant of a method by its id: the method, the numbers of the edges of its `control_flow`
-  that are left, and the variants that its calls lead to, by the ids of the called methods,
+  that are left, what it is given, and what its calls run that a constant picks, by the numbers
+  of their nodes: a method or a variant. Then the variants that other calls lead to, by the ids of the called methods,
   each with the numbers of the nodes that call it. The calls of the methods themselves stand
   under the ids of these.
   """
   @type t :: %{
-          variants: %{String.t() => {String.t(), [non_neg_integer()], constants()}},
-          calls: %{String.t() => %{String.t() => [{String.t(), [non_neg_integer()]}]}}
+          variants: %{String.t() => {String.t(), [non_neg_integer()], constants(), picked()}},
+          calls: %{String.t() => %{called() => [{String.t(), [non_neg_integer()]}]}}
         }
 
   @doc "The variants of the methods of a map, by its index, with its links."
   @spec find(Dispatch.t(), [Link.t()]) :: t()
   def find(index, links) do
-    chosen =
-      for %{attributes: %{"choices" => choices}} = l <- links,
-          %{"given" => given} <- choices,
-          do: {l.from, given["tests"]}
-
-    chosen = Enum.group_by(chosen, &elem(&1, 0), &elem(&1, 1))
-
     methods =
       for {_key, %{attributes: %{"control_flow" => %{"nodes" => [_ | _]} = flow}} = m} <-
             index.functions,
@@ -71,48 +89,60 @@ defmodule SdmapReach.Given do
           into: %{},
           do: {m.id, m}
 
-    asked =
-      for {id, m} <- methods,
-          slots = tested(m, Map.get(chosen, id, []), index),
-          slots != [],
-          do: {id, slots}
+    asked = asked(methods, links, index)
 
-    if asked == [] do
-      %{variants: %{}, calls: %{}}
+    guarded =
+      for {id, m} <- methods, all = guarded(m, index), all != [], into: %{}, do: {id, all}
+
+    if asked == [] and guarded == %{} do
+      none()
     else
       calls = Map.new(methods, fn {id, m} -> {id, calls(m, methods, index)} end)
-
-      callers =
-        for(
-          {from, sites} <- calls,
-          {_i, _named, {to, _, _} = call} <- sites,
-          do: {to, {from, call}}
-        )
-        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
       ctx = %{
         index: index,
         methods: methods,
         calls: calls,
-        callers: callers,
+        callers: callers(calls, methods, index),
         fields: fields(asked, index),
+        guarded: guarded,
+        room: room(methods, guarded),
         nodes: Map.new(methods, fn {id, m} -> {id, List.to_tuple(nodes(m))} end)
       }
 
-      ctx = Map.put(ctx, :asked, handed_on(asked, ctx, %{}))
+      ctx = Map.put(ctx, :asked, handed_on(asked ++ saying(ctx), ctx, %{}))
 
       for({id, _} <- Enum.sort_by(methods, &elem(&1, 0)), do: {id, id, %{}})
-      |> followed([], ctx, %{variants: %{}, calls: %{}, count: %{}})
+      |> followed([], ctx, Map.put(none(), :count, %{}))
     end
   end
 
+  @doc "No variants."
+  @spec none() :: t()
+  def none, do: %{variants: %{}, calls: %{}}
+
   # ---- What a method is asked for ----
+
+  defp asked(methods, links, index) do
+    chosen =
+      for %{attributes: %{"choices" => choices}} = l <- links,
+          %{"given" => given} <- choices,
+          do: {l.from, given["tests"]}
+
+    chosen = Enum.group_by(chosen, &elem(&1, 0), &elem(&1, 1))
+
+    for {id, m} <- methods,
+        slots = tested(m, Map.get(chosen, id, []), index),
+        slots != [],
+        do: {id, slots}
+  end
 
   # The slots that decisions of the method, and the choices of its links, test.
   defp tested(%{attributes: %{"control_flow" => flow}} = m, chosen, index) do
     decide = for edge <- flow["edges"] || [], test = test(edge), decides?(test), do: test["tests"]
+    picks = for %{"picks" => picks} <- flow["nodes"], do: picks["tests"]
 
-    case decide ++ chosen do
+    case decide ++ picks ++ chosen do
       [] ->
         []
 
@@ -127,11 +157,19 @@ defmodule SdmapReach.Given do
   # What a constant holds, such as `PAID.code`, equals none for sure.
   defp decides?(test) do
     Enum.any?(test["in"] || test["not_in"], fn answer ->
-      Enum.any?(["constant", "static", "class"], &is_map_key(answer, &1))
+      Enum.any?(["constant", "static", "class", "instance_of"], &is_map_key(answer, &1))
     end)
   end
 
   defp slot(%{"parameter" => i}, _nodes, _m, _index), do: {:parameter, i}
+  defp slot(@this, _nodes, _m, _index), do: :this
+
+  defp slot(%{"class_of" => value}, nodes, m, index) do
+    case slot(value, nodes, m, index) do
+      {:parameter, _} = slot -> {:class_of, slot}
+      _ -> nil
+    end
+  end
 
   defp slot(%{"node" => i}, nodes, m, index) do
     case elem(nodes, i) do
@@ -164,6 +202,17 @@ defmodule SdmapReach.Given do
     end
   end
 
+  # The calls that lead to each method, also those that a constant may pick.
+  defp callers(calls, methods, index) do
+    one =
+      for {from, sites} <- calls,
+          {_i, _named, {to, _, _} = call} <- sites,
+          do: {to, {from, call}}
+
+    picked = for {_id, m} <- methods, one <- pickable(m, methods, index), do: one
+    Enum.group_by(one ++ picked, &elem(&1, 0), &elem(&1, 1))
+  end
+
   defp runs(%{"dispatch" => true} = node, method, m, index) do
     case index.groups[index.places[{m.id, method.id, node}]] do
       [{_class, id}] -> id
@@ -186,6 +235,21 @@ defmodule SdmapReach.Given do
   defp gives({to, _node, arguments}, {:parameter, i}, m, ctx) when is_binary(to),
     do: arguments |> Enum.at(i) |> value(m, ctx)
 
+  defp gives({_to, _node, arguments}, {:class_of, {:parameter, i}}, m, ctx) do
+    case Enum.at(arguments, i) do
+      %{"node" => n} -> class(elem(ctx.nodes[m.id], n))
+      value -> with {:slot, {:parameter, _} = slot} <- value(value, m, ctx), do: same_class(slot)
+    end
+  end
+
+  defp gives({_to, node, _arguments}, :this, m, ctx) do
+    case node do
+      %{"lambda" => true, "from" => [object | _]} -> value(object, m, ctx)
+      %{"on" => object} -> value(object, m, ctx)
+      _ -> nil
+    end
+  end
+
   defp gives({_to, node, _arguments}, {:field, class, name} = slot, m, ctx) do
     case node do
       %{"on" => @this} -> {:slot, slot}
@@ -194,6 +258,13 @@ defmodule SdmapReach.Given do
       _ -> nil
     end
   end
+
+  defp class(%{"kind" => "create", "class" => name}),
+    do: {:constant, %{"class" => name, "constant" => "…"}}
+
+  defp class(_node), do: nil
+
+  defp same_class(slot), do: {:slot, {:class_of, slot}}
 
   # What the constructor of a `new` puts into a field that only constructors write.
   defp made(%{"kind" => "create", "method" => constructor} = node, field, m, ctx) do
@@ -273,31 +344,39 @@ defmodule SdmapReach.Given do
     m = ctx.methods[id]
     left = if constants == %{}, do: nil, else: left(m, constants, ctx)
     gone = if left, do: unreached(m, left), else: MapSet.new()
+    picked = picked(m, constants, ctx)
 
     calls =
-      for {i, named, call} <- ctx.calls[id],
+      for {i, named, call} <- ctx.calls[id] ++ picked_calls(picked, m, ctx),
           i not in gone,
+          not is_map_key(picked, i) or picked[i] == named or is_tuple(named),
           do: {named, {given(call, m, constants, ctx), i}}
 
     {calls, {new, found}} =
       calls
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Enum.sort()
-      |> Enum.flat_map_reduce({[], found}, &variants/2)
+      |> Enum.flat_map_reduce({[], found}, &variants(&1, &2, ctx.room))
 
     found = if calls == [], do: found, else: put_in(found.calls[node], Map.new(calls))
-    found = if left, do: put_in(found.variants[node], {id, left, constants}), else: found
+    sites = for {_id, all} <- calls, {name, nodes} <- all, i <- nodes, into: %{}, do: {i, name}
+    runs = Map.new(picked, fn {i, id} -> {i, Map.get(sites, i, id)} end)
+    found = if left, do: put_in(found.variants[node], {id, left, constants, runs}), else: found
     followed(rest, new ++ later, ctx, found)
   end
 
   # The variants that the calls of one method lead to, unless one of them leads to the method
   # as it is.
-  defp variants({named, all}, {new, found}) do
+  defp variants({named, all}, {new, found}, room) do
     sites = Enum.group_by(all, &elem(&1, 0), &elem(&1, 1))
     all = all |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
     known = &is_map_key(found.count, &1)
     fresh = for {to, constants} = one <- all, constants != %{}, not known.(one), do: {to, one}
-    room? = fn {to, more} -> length(more) + Map.get(found.count, to, 0) <= @max end
+
+    room? = fn {to, more} ->
+      length(more) + Map.get(found.count, to, 0) <= Map.get(room, to, @max)
+    end
+
     by_method = Enum.group_by(fresh, &elem(&1, 0), &elem(&1, 1))
 
     if Enum.any?(all, &match?({_, none} when none == %{}, &1)) or not Enum.all?(by_method, room?) do
@@ -326,6 +405,16 @@ defmodule SdmapReach.Given do
     :sha256 |> :crypto.hash([id, "\n", text]) |> Base.encode16(case: :lower)
   end
 
+  # How many variants a method may have that picks by a constant what runs.
+  defp room(methods, guarded) do
+    for {id, m} <- methods,
+        of = for(%{"picks" => %{"of" => of}} <- nodes(m), do: length(of)),
+        objects = for({_i, _j, objects} <- guarded[id] || [], do: length(objects)),
+        of != [] or objects != [],
+        into: %{},
+        do: {id, max(@max, div(@max_picked, length(nodes(m)) + Enum.sum(of ++ objects)))}
+  end
+
   # The called method with the constants that it gets for what it asks.
   defp given(nil, _m, _constants, _ctx), do: {nil, %{}}
 
@@ -342,6 +431,165 @@ defmodule SdmapReach.Given do
   defp constant_of({:constant, value}, _constants), do: value
   defp constant_of({:slot, slot}, constants), do: constants[slot]
   defp constant_of(nil, _constants), do: nil
+
+  # ---- What a constant picks ----
+
+  # The calls that run one of several methods, once it is known which.
+  defp pickable(m, methods, index) do
+    for %{"picks" => _, "dispatch" => true} = node <- nodes(m),
+        %{id: id} <- [index.functions[node["method"]]],
+        {_class, to} <- index.groups[index.places[{m.id, id, node}]] || [],
+        is_map_key(methods, to),
+        do: {to, {m.id, {to, node, arguments(node, methods[to])}}}
+  end
+
+  # The methods that calls run with these constants, by the numbers of the nodes.
+  defp picked(_m, constants, _ctx) when constants == %{}, do: %{}
+
+  defp picked(m, constants, ctx) do
+    for {%{"picks" => %{"tests" => value, "of" => of}} = node, i} <- Enum.with_index(nodes(m)),
+        constant = constants[slot(value, ctx.nodes[m.id], m, ctx.index)],
+        %{"runs" => runs} <- [Enum.find(of, &(&1["is"] == constant))],
+        id = runs_picked(node, runs, m, ctx.index),
+        into: said(m, constants, ctx),
+        do: {i, id}
+  end
+
+  # ---- Objects that say what they are for ----
+
+  # The calls of a method on an object that it first asks (`h.supports(name)`), by the numbers
+  # of the nodes: with that of the question, and the class of each object that may be there
+  # with what runs for it and what answers.
+  defp guarded(%{attributes: %{"control_flow" => flow}} = m, index) do
+    tested =
+      for edge <- flow["edges"] || [],
+          %{"node" => j} <- [edge["when"]["tests"]],
+          uniq: true,
+          do: j
+
+    nodes = if tested == [], do: {}, else: List.to_tuple(flow["nodes"])
+
+    questions =
+      for j <- tested,
+          %{"kind" => "call", "dispatch" => true, "on" => %{"node" => _} = on} = node <- [
+            elem(nodes, j)
+          ],
+          all = several(node, m, index),
+          into: %{},
+          do: {on, {j, Map.new(all)}}
+
+    for {%{"kind" => "call", "dispatch" => true, "on" => on} = node, i} <-
+          if(questions == %{}, do: [], else: Enum.with_index(flow["nodes"])),
+        {j, answers} when j != i <- [questions[on]],
+        all = several(node, m, index),
+        Enum.all?(all, fn {class, _} -> is_map_key(answers, class) end),
+        do: {i, j, for({class, runs} <- all, do: {runs, answers[class]})}
+  end
+
+  defp several(node, m, index) do
+    with %{id: id} <- index.functions[node["method"]],
+         [_, _ | _] = all <- index.groups[index.places[{m.id, id, node}]],
+         true <- length(all) <= @max_asked and Enum.all?(all, &elem(&1, 0)),
+         do: all,
+         else: (_ -> nil)
+  end
+
+  # What the methods with such calls are asked for, so that it is known what the objects say.
+  defp saying(ctx) do
+    for {id, all} <- ctx.guarded,
+        m = ctx.methods[id],
+        {_i, j, objects} <- all,
+        {_runs, answers} <- objects,
+        call = question(answers, j, m, ctx),
+        call != nil,
+        slot <- answer_slots(ctx.methods[answers], ctx),
+        {:slot, slot} <- [gives(call, slot, m, ctx)],
+        uniq: true,
+        do: {id, [slot]}
+  end
+
+  defp question(to, j, m, ctx) do
+    node = elem(ctx.nodes[m.id], j)
+    if is_map_key(ctx.methods, to), do: {to, node, arguments(node, ctx.methods[to])}
+  end
+
+  defp answer_slots(m, ctx) do
+    for %{"by_way" => ways} <- nodes(m),
+        %{"when" => tests} <- ways,
+        test <- tests,
+        slot = slot(test["tests"], ctx.nodes[m.id], m, ctx.index),
+        uniq: true,
+        do: slot
+  end
+
+  # The calls for which these constants leave one object that says so.
+  defp said(m, constants, ctx) do
+    for {i, j, objects} <- Map.get(ctx.guarded, m.id, []),
+        [runs] <- [for({runs, to} <- objects, says?(to, i, j, {m, constants}, ctx), do: runs)],
+        into: %{},
+        do: {i, runs}
+  end
+
+  defp says?(to, i, j, {m, constants}, ctx) do
+    with {_, _, _} = call <- question(to, j, m, ctx),
+         [answer] <- answers(ctx.methods[to], call, {m, constants}, ctx) do
+      # Only the edges that test this answer: for others, nothing is known.
+      slot = &if(&1 == %{"node" => j}, do: j)
+      flow = m.attributes["control_flow"]
+      edges = Enum.filter(flow["edges"], &goes?(&1["when"], %{j => answer}, slot, ctx.index))
+      i not in ControlFlow.unreached(%{flow | "edges" => edges})
+    else
+      _ -> true
+    end
+  end
+
+  # What the method may return for what the call gives it.
+  defp answers(to, call, {m, constants}, ctx) do
+    given =
+      for slot <- answer_slots(to, ctx),
+          constant = constant_of(gives(call, slot, m, ctx), constants),
+          into: %{},
+          do: {slot, constant}
+
+    case for(%{"kind" => "return"} = node <- nodes(to), do: node) do
+      [%{"by_way" => ways}] ->
+        slot = &slot(&1, ctx.nodes[to.id], to, ctx.index)
+
+        for %{"value" => value, "when" => tests} <- ways,
+            Enum.all?(tests, &goes?(&1, given, slot, ctx.index)),
+            uniq: true,
+            do: value
+
+      [%{"value" => %{"constant" => _} = value}] ->
+        [value]
+
+      _ ->
+        []
+    end
+  end
+
+  # A method, or what an object of a class runs.
+  defp runs_picked(_node, key, _m, %{functions: functions}) when is_map_key(functions, key),
+    do: functions[key].id
+
+  defp runs_picked(node, class, m, index) do
+    with %{id: id} <- index.functions[node["method"]],
+         [_ | _] = all <- index.groups[index.places[{m.id, id, node}]] do
+      Enum.find_value(all, fn {of, to} -> of == class && to end)
+    else
+      _ -> nil
+    end
+  end
+
+  # The calls of methods that the code names by another one, such as that of an interface.
+  defp picked_calls(picked, m, ctx) do
+    for {i, id} <- Enum.sort(picked),
+        node = elem(ctx.nodes[m.id], i),
+        not is_map_key(node, "handed") do
+      call = if is_map_key(ctx.methods, id), do: {id, node, arguments(node, ctx.methods[id])}
+      {i, {:picked, ctx.index.functions[node["method"]].id, id}, call}
+    end
+  end
 
   # ---- Which ways are left ----
 
@@ -371,6 +619,9 @@ defmodule SdmapReach.Given do
   # null, or what another one does. A constant of an enum does not.
   defp same?(value, value, _index), do: true
   defp same?(%{"class" => _}, %{"class" => _}, _index), do: false
+
+  defp same?(%{"class" => class}, %{"instance_of" => type}, index),
+    do: Dispatch.instance?(index, class, type)
 
   defp same?(%{"constant" => _}, %{"constant" => text}, _index),
     do: if(cut?(text), do: nil, else: false)
@@ -419,37 +670,45 @@ defmodule SdmapReach.Given do
   def apart(%{variants: none}, elements, links) when none == %{}, do: {elements, links, %{}, %{}}
 
   def apart(%{variants: variants, calls: calls}, elements, links) do
-    of = Enum.group_by(variants, fn {_, {id, _, _}} -> id end, &elem(&1, 0))
+    of = Enum.group_by(variants, fn {_, {id, _, _, _}} -> id end, &elem(&1, 0))
     keys = for %{type: "function", id: id, key: key} <- elements, into: %{}, do: {id, key}
 
-    more =
-      for %{id: id, attributes: %{"control_flow" => %{"edges" => [_ | _]} = flow}} = e <- elements,
-          name <- Enum.sort(Map.get(of, id, [])) do
-        flow = cut(flow, elem(variants[name], 1))
-        %{e | id: name, attributes: Map.put(e.attributes, "control_flow", flow)}
-      end
-
+    more = of_variants(elements, variants, of)
     named = for m <- more, into: %{}, do: {m.id, elem(variants[m.id], 0)}
     of = Enum.group_by(named, &elem(&1, 1), &elem(&1, 0))
     from = Enum.group_by(links, & &1.from)
     own = for m <- more, l <- own(m, variants[m.id], from, keys), do: l
-    conditional = Surely.conditional_links(more, own)
+    more = for m <- more, do: running(m, elem(variants[m.id], 3), named, keys)
+    keys_of = for {name, id} <- named, into: keys, do: {name, key(keys[id], name)}
+    conditional = Surely.conditional_links(more, own, keys_of)
     several = for {id, called} <- calls, {_, [_, _ | _]} <- called, into: MapSet.new(), do: id
     first = first_calls(elements ++ more, several, links ++ own, keys)
     to_variants = &to_variants(&1, calls, named, first)
 
-    round =
-      for %{type: "intercepts", to: to} = l <- links,
-          name <- Map.get(of, to, []),
-          do: %{l | to: name}
-
     only_if =
       for l <- own, Surely.conditional?(conditional, l), one <- to_variants.(l), do: one
 
+    round = around(links, of)
     links = Enum.flat_map(links, &(&1 |> naming(of) |> to_variants.()))
     links = links ++ Enum.flat_map(own, to_variants) ++ round
     elements = for e <- elements ++ more, do: e |> calling(calls, named, keys) |> with_key(named)
     {elements, links, named, Surely.links(only_if)}
+  end
+
+  # What intercepts a method intercepts its variants.
+  defp around(links, of) do
+    for %{type: "intercepts", to: to} = l <- links,
+        name <- Map.get(of, to, []),
+        do: %{l | to: name}
+  end
+
+  # The method of each variant with the ways that are left.
+  defp of_variants(elements, variants, of) do
+    for %{id: id, attributes: %{"control_flow" => %{"edges" => [_ | _]} = flow}} = e <- elements,
+        name <- Enum.sort(Map.get(of, id, [])) do
+      flow = cut(flow, elem(variants[name], 1))
+      %{e | id: name, attributes: Map.put(e.attributes, "control_flow", flow)}
+    end
   end
 
   defp with_key(%{id: id} = e, named) when is_map_key(named, id), do: %{e | key: key(e.key, id)}
@@ -487,15 +746,53 @@ defmodule SdmapReach.Given do
 
   defp apart?(called, named), do: Enum.all?(called, &is_map_key(named, elem(&1, 0)))
 
-  defp own(m, {id, _, constants}, from, keys) do
+  defp own(m, {id, _, constants, picked}, from, keys) do
     links = from |> Map.get(id, []) |> Enum.reject(&(&1.type in @entry_links))
     places = Surely.places(m, links, keys)
     gone = ControlFlow.unreached(m.attributes["control_flow"])
 
-    for l <- links,
-        runs?(places[l], gone),
-        %Link{} = l <- [chosen(l, m, constants)],
-        do: %{l | from: m.id}
+    left =
+      for l <- links,
+          runs?(
+            places[l],
+            if(l.type == "calls", do: Enum.concat(gone, Map.keys(picked)), else: gone)
+          ),
+          %Link{} = l <- [chosen(l, m, constants)],
+          do: %{l | from: m.id}
+
+    left ++ picked_links(links, left, {m, places, gone, picked})
+  end
+
+  # A plain link to what a constant picks, in place of those to all that may run there.
+  defp picked_links(links, left, {m, places, gone, picked}) do
+    there = for %{type: "calls", to: to} <- left, into: MapSet.new(), do: to
+
+    for {i, id} <- picked |> Enum.reject(&(elem(&1, 0) in gone)) |> Enum.uniq_by(&elem(&1, 1)),
+        id not in there,
+        %{type: "calls"} = l <- [Enum.find(links, &(i in (places[&1] || [])))],
+        do: %{l | from: m.id, to: id, attributes: Map.drop(l.attributes, ["handed", "dispatch"])}
+  end
+
+  # The code of a variant with the methods that the constants pick.
+  defp running(m, picked, _named, _keys) when picked == %{}, do: m
+
+  defp running(m, picked, named, keys) do
+    key = &if(of = named[&1], do: key(keys[of], &1), else: keys[&1])
+    picked = Map.new(picked, fn {i, id} -> {i, key.(id)} end)
+    run = fn {node, i} -> run(node, picked[i]) end
+
+    update_in(
+      m.attributes["control_flow"]["nodes"],
+      &(&1 |> Enum.with_index() |> Enum.map(run))
+    )
+  end
+
+  defp run(node, nil), do: node
+
+  defp run(node, key) do
+    node
+    |> Map.drop(["dispatch", "handed", "picks", "receiver", "standard_library"])
+    |> Map.put("method", key)
   end
 
   @doc """

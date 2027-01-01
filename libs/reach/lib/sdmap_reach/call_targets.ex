@@ -18,7 +18,7 @@ defmodule SdmapReach.CallTargets do
   alias SdmapSdk.{Element, Link, Parallel}
 
   @enforce_keys [:index, :calls, :methods, :certain, :variants, :passing]
-  defstruct @enforce_keys ++ [conditional: %{}, given: %{variants: %{}, calls: %{}}]
+  defstruct @enforce_keys ++ [conditional: %{}, given: Given.none()]
 
   # `calls` has the number of what each call reaches in `methods`.
   @opaque t :: %__MODULE__{
@@ -82,7 +82,7 @@ defmodule SdmapReach.CallTargets do
           passing: with_variants.(targets.passing),
           conditional:
             targets.conditional |> Map.merge(own) |> Map.merge(Surely.links(conditional)),
-          given: %{variants: %{}, calls: %{}}
+          given: Given.none()
       }
 
       {targets, elements, all, of}

@@ -244,6 +244,17 @@ defmodule SdmapSpecTest do
       assert {:error, _} = SdmapSpec.validate(:map, returns.([]))
       assert {:error, _} = SdmapSpec.validate(:map, returns.([Map.delete(way, "when")]))
 
+      # What a value picks that the call runs, also by the class of an object.
+      picks = &with_flow.(update.(%{"kind" => "call", "method" => "x", "picks" => &1}))
+      one = %{"is" => %{"class" => "x.A", "constant" => "…"}, "runs" => "x.H"}
+      value = %{"class_of" => %{"parameter" => 0}}
+      picked = %{"tests" => value, "of" => [one, %{one | "runs" => "x.G"}]}
+      assert SdmapSpec.validate(:map, picks.(picked)) == :ok
+      assert {:error, _} = SdmapSpec.validate(:map, picks.(%{picked | "of" => [one]}))
+      assert {:error, _} = SdmapSpec.validate(:map, picks.(Map.delete(picked, "tests")))
+      typed = %{"tests" => value, "in" => [%{"instance_of" => "x.A"}]}
+      assert SdmapSpec.validate(:map, asks.(typed)) == :ok
+
       cleanups = &with_flow.(Map.put(flow, "cleanups", [%{"copies" => &1}]))
       assert SdmapSpec.validate(:map, cleanups.([[1], [2]])) == :ok
       assert {:error, _} = SdmapSpec.validate(:map, cleanups.([[1]]))

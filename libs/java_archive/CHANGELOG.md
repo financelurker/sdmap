@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Hierarchy.objects/2`: the classes that may have objects of a type.
+- `SdmapJavaArchive.Asked` tells what `instanceof` asks of the object in a parameter.
+- A class that is the key of a map keeps its name among the values of the call.
 - `SdmapJavaArchive.Passed.arriving/2`: which facts about parameters methods hand down to
   others, over what a super class has and what implements an interface (`way/3`, `called/2`).
 - `SdmapJavaArchive.Concurrent` knows the threads of a chain of Reactor (`subscribeOn`,

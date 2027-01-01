@@ -68,6 +68,8 @@ defmodule SdmapJavaArchive.AskedTest do
     "#{value(value)} #{how} #{Enum.map_join(asked["in"] || asked["not_in"], "|", &value/1)}"
   end
 
+  defp value(%{"class_of" => of}), do: "class of #{value(of)}"
+  defp value(%{"instance_of" => @state}), do: "State"
   defp value(%{"node" => i}), do: "##{i}"
   defp value(%{"parameter" => i}), do: "p#{i}"
   defp value(%{"this" => true}), do: "this"
@@ -181,6 +183,21 @@ defmodule SdmapJavaArchive.AskedTest do
     assert returned(flows, "noNumber") == ["0 if p0 not in null", "1 if p0 in null"]
     assert branches(flows, "onlyText") == [~s(true: #1 in "PAID")]
     assert branches(flows, "notText") == [~s(false: #1 in "PAID")]
+  end
+
+  test "the type of the object in a parameter is asked for", %{flows: flows} do
+    assert returned(flows, "isState") == [
+             "0 if class of p0 not in State",
+             "1 if class of p0 in State"
+           ]
+
+    edges =
+      for %{"given" => asked} = e <- flows["onState"]["edges"], do: {e["guard"], asked(asked)}
+
+    assert edges == [
+             {"true", "class of p0 in State"},
+             {"false", "class of p0 not in State"}
+           ]
   end
 
   test "a field that is read twice is asked for twice", %{flows: flows} do

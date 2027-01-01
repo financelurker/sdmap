@@ -321,7 +321,7 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function, and then `runs`, the number of the node where it runs, if that is not the first that uses it, or `kept: true` if nothing in the method is known to run it, or `awaited: true` if the call that gets it returns only after it has run (see [Lambdas](#lambdas)); `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `parallel` and `waits_for` (see [Code that runs in parallel](#code-that-runs-in-parallel)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `same_as` and `throws_if` (see [What a value is on a way](#what-a-value-is-on-a-way)); `indirect: true` if the call runs code chosen only at run time, such as by reflection, unless the code names it plainly (see [Calls by reflection](#calls-by-reflection)); `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `objects` and `receives` (see [Data flow](#data-flow-of-calls)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
+  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function, and then `runs`, the number of the node where it runs, if that is not the first that uses it, or `kept: true` if nothing in the method is known to run it, or `awaited: true` if the call that gets it returns only after it has run (see [Lambdas](#lambdas)); `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `picks`: which method runs for which value (see [What a value picks](#what-a-value-picks)); `parallel` and `waits_for` (see [Code that runs in parallel](#code-that-runs-in-parallel)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `same_as` and `throws_if` (see [What a value is on a way](#what-a-value-is-on-a-way)); `indirect: true` if the call runs code chosen only at run time, such as by reflection, unless the code names it plainly (see [Calls by reflection](#calls-by-reflection)); `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `objects` and `receives` (see [Data flow](#data-flow-of-calls)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
   | `create` | create object action | `class`; `method`: the constructor, if known; `parallel` and `waits_for` (see [Code that runs in parallel](#code-that-runs-in-parallel)); `from` and `objects` (see [Data flow](#data-flow-of-calls)) |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field`; `of`: the object that has the field, if known; on a `write`, `value`: what it stores, if known (see [Data flow](#data-flow-of-calls)) |
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
@@ -466,7 +466,9 @@ out questions. Without `by_way`, nothing is said.
 
 `given` has the same members where a decision compares a parameter, or what it reads from a
 field of `this`, with a constant, but does not tell what else the code knows of the value on
-that way: a class, or an object whose own `equals` decides. It is there to follow a call that
+that way: a class, the type of an object (`{"class_of": {"parameter": 0}}` in
+`{"instance_of": "shop.Order"}` for `value instanceof Order`), or an object whose own `equals`
+decides. It is there to follow a call that
 gives a constant (see [What a call gives](#what-a-call-gives)), as `when` is. An edge has at
 most one of the two.
 
@@ -682,6 +684,8 @@ fields of an object a builder fills. Each is a value:
 | `{"this": true}` | the object that runs the method |
 | `{"constant": c}` | a constant: an `int` number, a string as the language writes it (`"open"`, written as in `arguments` above), or `null`; `…` for any other constant |
 | `{"static": f}` | the static field `f` (class name, `#`, field name), such as an enum constant |
+| `{"class_of": v}` | the class of the object `v`; only as `tests` of `given`, `when` and `picks` |
+| `{"instance_of": c}` | any class whose objects are of the type `c`; only in the `in` and `not_in` of such a test |
 | `{"each": c}` | any constant of the enum `c`; only in [`by_way`](#what-a-value-is-on-a-way) |
 | `{"field": f, "of": v}` | the field `f` read from the value `v`; with `"in": c` where the class of `v` may declare a field of the same name that hides it: the class `c` declares the field that is read, as in `((Base) order).port` or `super.port` |
 | `{"computed": [v, …]}` | a value computed from these values, such as by arithmetic or string concatenation, or a list or array the code fills with them and hands on; a cast keeps the value as it is |
@@ -2194,6 +2198,40 @@ method creates and passes to a method of the source that calls it
 through a type outside the map, or hands it to code outside the map, itself
 or through other methods of the source, get such links too.
 
+#### What a value picks
+
+Where the code keeps methods or objects by keys, a key that is known picks one of them:
+
+```java
+private final Map<String, Runnable> jobs = Map.of("open", this::open, "close", this::close);
+
+void close() { jobs.get("close").run(); }        // runs close alone
+void run(String name) { jobs.get(name).run(); }  // what its caller names
+```
+
+If the calling method names the key, the call is a plain call of the one method. A call of an
+interface of the source on an object that the key picks has its class in the `objects` of the
+node that gets the object. If the key comes from a caller, the node says in `picks` what
+each one runs: `tests` is the value that decides, a parameter, what the code reads from a field
+of `this`, `this` itself for a field of an enum constant (`code.run()` in
+`enum Mode { OPEN(Store::open), …; void run() { code.run(); } }`), or the class of an object
+(`handlers.get(event.getClass())`). `of` has for each key (`is`) what `runs`: the key of a
+method, or of the class of the object that the method is called on.
+
+```json
+"picks": {
+  "tests": {"parameter": 0},
+  "of": [
+    {"is": {"constant": "\"close\""}, "runs": "shop.Jobs#close()V"},
+    {"is": {"constant": "\"open\""}, "runs": "shop.Jobs#open()V"}
+  ]
+}
+```
+
+A class as a key is `{"class": c, "constant": "…"}`. A node has `picks` only if all keys are
+known, no two are equal, and there are at most 256. A key that is not in `of` says nothing: any
+of them may run. [What a call gives](#what-a-call-gives) tells how a reader uses it.
+
 ### Overriding and implementing
 
 An `implements` or `overrides` link says that a method stands in for
@@ -2673,14 +2711,24 @@ gives another constant, what runs only there, and the texts of `choices` whose `
 another constant. A call gives a constant in its `from`, or hands on what its own caller
 gave. A field of `this` has the constant that the constructor got at the `create` node of the
 object that the call is made on, if only constructors write the field. A lambda gets what it
-captures. A constant that is cut (it ends in `…`) equals none for sure, and two static fields
+captures. Where the value that a node `picks` by is known, the node runs that method alone. The
+class of an object is known where the caller creates it: `finish(new Order())`.
+
+An object may say itself what it is for. In
+`for (Handler h : all) if (h.supports(name)) h.handle(order);` the `by_way` of each `supports`
+tells what it returns for what this call gives it. Only the `handle` of an object that may
+answer so that the code gets there can run. SDMap tells so if that leaves one of at most 256
+objects.
+
+A constant that is cut (it ends in `…`) equals none for sure, and two static fields
 are different values only if they are constants of the same enum.
 
 A call node that gives something else than another one leads to the same method with other
 steps, at its own place in the order. A call that gives nothing known, or by which several
 methods may run, leads to all that the method does.
 
-SDMap tells at most eight sets of constants of a method apart. If one method calls it with more
+SDMap tells at most eight sets of constants of a method apart, and more of a method where they
+pick what runs: as many as 4096 divided by the nodes of the method and what they pick from. If one method calls it with more
 than there is room for, these calls lead to all that the method does.
 
 ### Narrowing a dispatched call

@@ -20,10 +20,14 @@ defmodule SdmapJavaArchive.Asked do
   @type question :: {DataFlow.value(), :in | :not_in, [answer()]}
 
   @typedoc """
-  A value, one that `equals` finds the same, or what the field or method (`name()`) of
-  each constant of a class holds.
+  A value, one that `equals` finds the same, what the field or method (`name()`) of
+  each constant of a class holds, or the classes of the objects of a type.
   """
-  @type answer :: DataFlow.value() | {:equal, DataFlow.value()} | {:each, String.t(), String.t()}
+  @type answer ::
+          DataFlow.value()
+          | {:equal, DataFlow.value()}
+          | {:each, String.t(), String.t()}
+          | {:instance_of, String.t()}
 
   @typedoc "The instructions of the method by pc, its uses of values and its descriptor."
   @type method :: %{
@@ -75,8 +79,9 @@ defmodule SdmapJavaArchive.Asked do
 
   @doc """
   For which constants that a caller gives a parameter, or a field of `this`, a jump goes
-  each way, by the guards. It also asks for a class or by the `equals` of any object, which
-  does not tell what the code knows of the value from then on (`ways/3`).
+  each way, by the guards. It also asks for a class, for the type of the object in a
+  parameter (`instanceof`), or by the `equals` of any object, which does not tell what the
+  code knows of the value from then on (`ways/3`).
   """
   @spec given([{non_neg_integer(), ControlFlow.instruction()}], method()) ::
           %{String.t() => question()}
@@ -84,7 +89,8 @@ defmodule SdmapJavaArchive.Asked do
     with {pc, {:if, kind, rel, _}} when kind != :null and rel in [:eq, :ne] <-
            List.last(instructions),
          %{tests: tests} <- method.uses[pc],
-         {_, _, _} = question <- decided(kind, tests, method) do
+         {_, _, _} = question <-
+           opposite(typed(Enum.at(instructions, -2), method)) || decided(kind, tests, method) do
       if rel == :eq,
         do: %{"true" => opposite(question), "false" => question},
         else: %{"true" => question, "false" => opposite(question)}
@@ -92,6 +98,16 @@ defmodule SdmapJavaArchive.Asked do
       _ -> %{}
     end
   end
+
+  # What holds where the `instanceof` of a parameter is true.
+  defp typed({pc, {:instanceof, class}}, method) when class not in [nil, "java.lang.Object"] do
+    case method.uses[pc] do
+      %{returns: {:parameter, _} = value} -> {{:class_of, value}, :in, [{:instance_of, class}]}
+      _ -> nil
+    end
+  end
+
+  defp typed(_instruction, _method), do: nil
 
   defp decided(:zero, [{:result, pc} = value], method) do
     case {method.code[pc], method.uses[pc]} do
@@ -304,11 +320,18 @@ defmodule SdmapJavaArchive.Asked do
           into: %{},
           do: {pc, [{@no, [opposite(question)]}, {@yes, [question]}]}
 
+    typed =
+      for %{instrs: instructions} <- blocks,
+          {pc, :return} <- [List.last(instructions)],
+          {_, _, _} = question <- [typed(Enum.at(instructions, -2), method)],
+          into: equal,
+          do: {pc, [{@no, [opposite(question)]}, {@yes, [question]}]}
+
     joined =
       for {i, pc, value, true} <- returns, not match?({:result, _}, value), into: %{}, do: {i, pc}
 
     ways = if joined == %{}, do: %{}, else: by_way(code, caught, method, joined)
-    code |> found(method) |> Map.merge(equal) |> Map.merge(ways)
+    code |> found(method) |> Map.merge(typed) |> Map.merge(ways)
   end
 
   # `for (Code c : values()) if (c.value == number) return c;`: the variable that a branch
