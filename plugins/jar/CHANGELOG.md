@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A class file, a bundled JAR or an artifact that cannot be read is in the map with its name and the
+  reason (`unread`). It was missing, and only a warning told of it. An artifact with such a
+  class is `unread: incomplete`, and nothing counts as certain because no other class is known.
 - An `Optional` is a pipeline of at most one element: what `map`, `filter` and `ifPresent`
   run has `if present`. What `findFirst`, `findAny`, `min` and `max` give has `elements:
   optional`.

@@ -107,6 +107,15 @@ defmodule SdmapJavaIo.ExternalTest do
     assert notes(input) == %{}
   end
 
+  test "a class of the map that could not be read has effects that are not known" do
+    store = unit("app.Store")
+    mailer = unit("app.Mailer", %{"unread" => "invalid_constant"})
+
+    assert notes(input([store, mailer, method(store, "save", [{"app.Mailer#send()V", 1}])])) == %{
+             "save" => %{"calls `Mailer.send` (app); the effects are not known" => [1]}
+           }
+  end
+
   test "the work grows with the calls" do
     app = fn n ->
       store = unit("app.Store")

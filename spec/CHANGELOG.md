@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for it, with these settings (`transactionTemplate.execute(…)`). It is optional.
 - `fallback` on `listens` with a `phase`: whether the listener runs at once or not at all where
   the sender has no transaction. It is optional.
+- `unread` of an `artifact`, a `library` and a `unit`: why it could not be read. What the map
+  tells of the whole application is only possible then. It is optional.
 - `lane` and `errors` of a `listens` link: the executor with one thread that runs the listener,
   and that its errors do not reach the sender.
 - `picks` of a `call` node: which method runs for which key, such as in
