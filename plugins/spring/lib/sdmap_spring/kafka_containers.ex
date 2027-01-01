@@ -33,7 +33,7 @@ defmodule SdmapSpring.KafkaContainers do
   method, by a method of the application, or a bean in a parameter or field.
   """
 
-  alias SdmapJavaArchive.{Addresses, ClassFile}
+  alias SdmapJavaArchive.Addresses
   alias SdmapJavaFlow.{Injection, Stereotypes}
   alias SdmapSdk.ControlFlow
   alias SdmapSpring.{Beans, CodeValues, Java, MessagingSetup, Registrations}
@@ -248,7 +248,8 @@ defmodule SdmapSpring.KafkaContainers do
 
   defp chosen(function, code) do
     values =
-      for site <- sites(code, function, [{@partition, "<init>"}]), do: hd(site.arguments)
+      for site <- sites(code, function, [{@partition, "<init>"}]),
+          do: hd(site.arguments)
 
     same = fn {class, name, _} = member ->
       if {class, name} == @record_topic, do: @same, else: CodeValues.field_text(code, member)
@@ -286,18 +287,7 @@ defmodule SdmapSpring.KafkaContainers do
 
   ## Texts
 
-  defp sites(code, method, calls) do
-    class = code.java.by_id[method.parent]
-
-    with {:ok, bytes} <- code.read.(class),
-         {:ok, parsed} <- ClassFile.parse(bytes, addresses: calls),
-         %{} = m <-
-           Enum.find(parsed.methods, &("#{class.key}##{&1.name}#{&1.descriptor}" == method.key)) do
-      CodeValues.followed(code, method, m).addresses
-    else
-      _ -> []
-    end
-  end
+  defp sites(code, method, calls), do: CodeValues.sites(code, [method], calls)[method.id] || []
 
   # The texts of values, also those that callers decide, where `member` says what
   # a field or property holds; `:unresolved` for one without any constant part.

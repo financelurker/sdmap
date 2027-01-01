@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A `component` of the setup may `listens` on a channel and `publishes` to one: a framework that
+  sends messages of the application on by itself. The kind `event_externalizer` of the setup of
+  `kafka` and `amqp` is one, and the channel of `spring_event` for stored events is described.
 - `synchronous: false` on `listens`: the listener runs in a thread of its own. The attribute may
   now stand next to `phase` and then says in which thread the listener runs once the phase
   comes. A reader that took `synchronous: true` as "before sending returns" has to check that

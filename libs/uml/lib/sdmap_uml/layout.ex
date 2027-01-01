@@ -1166,23 +1166,29 @@ defmodule SdmapUml.Layout do
   # consumes it, the triggers (left regions); where it emits it, the
   # effects (right regions). Keyed like `fed_contracts/3`.
   defp line_fed(roles, part_boxes) do
-    for {%Edge{kind: :event, labels: [label]} = e, {_, 2}, true} <- roles,
-        {part, side, node} <- [
-          {e.to, :left, line_node(e, :in)},
-          {e.from, :right, line_node(e, :out)}
-        ],
-        into: %{} do
-      targets =
-        for %Box{regions: %{} = regions} = bean <- part_boxes[part].children,
-            region = regions[side],
-            region != nil,
-            item <- region.items,
-            not item.deep,
-            item.name == label,
-            do: {bean.id, item}
+    ends =
+      for {%Edge{kind: :event, labels: [label]} = e, {_, 2}, true} <- roles,
+          one <- [
+            {e.to, :left, label, line_node(e, :in)},
+            {e.from, :right, label, line_node(e, :out)}
+          ],
+          do: one
 
-      {{part, node}, targets}
-    end
+    items =
+      for part <- ends |> Enum.map(&elem(&1, 0)) |> Enum.uniq(),
+          %Box{regions: %{} = regions} = bean <- part_boxes[part].children,
+          side <- [:left, :right],
+          region = regions[side],
+          region != nil,
+          item <- region.items,
+          not item.deep,
+          do: {{part, side, item.name}, {bean.id, item}}
+
+    items = Enum.group_by(items, &elem(&1, 0), &elem(&1, 1))
+
+    Map.new(ends, fn {part, side, label, node} ->
+      {{part, node}, items[{part, side, label}] || []}
+    end)
   end
 
   defp line_node(%Edge{from: f, to: t, labels: [l]}, which), do: "line:#{f}>#{t}:#{l}:#{which}"
@@ -1330,21 +1336,30 @@ defmodule SdmapUml.Layout do
     on = fn level -> for {{_, {lo, hi}, _}, i} <- members, level >= lo and level <= hi, do: i end
     split = {slot_spacing(on.(1), width, across?), slot_spacing(on.(2), width, across?)}
 
+    split = if match?([_, _ | _], members), do: split
+
+    slots =
+      for hi <- members |> Enum.map(fn {{_, {_, hi}, _}, _i} -> hi end) |> Enum.uniq(),
+          into: %{},
+          do: {hi, slot_offsets(on.(hi), width)}
+
     for {{_, {_, hi}, _}, i} <- members do
-      {inner, ends} = slot_offsets(on.(hi), i, width)
-      {i, {inner, ends, if(length(members) > 1, do: split, else: nil)}}
+      {inner, ends} = slots[hi][i]
+      {i, {inner, ends, split}}
     end
   end
 
-  # The offset of a line from its corridor's middle, inside and at the
-  # ends, among the lines `ids` shown with it.
-  defp slot_offsets(ids, i, width) do
+  # The offset of each of the lines `ids` that are shown together from the
+  # middle of their corridor, inside and at the ends.
+  defp slot_offsets(ids, width) do
     n = length(ids)
-    slot = Enum.find_index(ids, &(&1 == i))
-    # Twice the offset from the middle, in whole steps.
-    twice = 2 * slot - (n - 1)
-    inner = if n > 1, do: div(twice * width, 2 * (n - 1)), else: 0
-    {inner, div(twice * @port_min_spacing, 2)}
+
+    for {i, slot} <- Enum.with_index(ids), into: %{} do
+      # Twice the offset from the middle, in whole steps.
+      twice = 2 * slot - (n - 1)
+      inner = if n > 1, do: div(twice * width, 2 * (n - 1)), else: 0
+      {i, {inner, div(twice * @port_min_spacing, 2)}}
+    end
   end
 
   # How far apart the lines of a corridor lie: between neighbours a port
