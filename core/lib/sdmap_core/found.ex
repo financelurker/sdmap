@@ -21,10 +21,21 @@ defmodule SdmapCore.Found do
           links: [Link.t()]
         }
 
+  # The analyzer that knows the transactions is not the one that finds the calls.
+  @added ~w(persists transaction)
+
+  @doc "The attributes that an analyzer may add to a `calls` link of another one."
+  @spec added() :: [String.t()]
+  def added, do: @added
+
+  @doc "The link as the analyzer found it that the others add to."
+  @spec found(Link.t()) :: Link.t()
+  def found(link), do: %{link | attributes: Map.drop(link.attributes, @added)}
+
   @doc """
   With new elements and links, and with the elements that were `enriched` in
   place of what they were. Of several links that say the same, one that is
-  sure counts, else the first one, with `persists` if one of them has it.
+  sure counts, else the first one, with what another adds to it (`added/0`).
   """
   @spec add(t(), [Element.t()], %{String.t() => Element.t()}, [Link.t()]) :: t()
   def add(found, elements, enriched, links) do
@@ -48,11 +59,10 @@ defmodule SdmapCore.Found do
     (sure ++ possible) |> Enum.uniq_by(&Link.sort_key/1) |> Enum.sort_by(&Link.sort_key/1)
   end
 
-  # The analyzer that knows the transactions is not the one that finds the calls.
-  defp persisting(%Link{attributes: own} = link, %Link{attributes: %{"persists" => persists}}),
-    do: %{link | attributes: Map.put(own, "persists", persists)}
+  defp completed(%Link{attributes: own} = link, %Link{attributes: a}),
+    do: %{link | attributes: Map.merge(own, Map.take(a, @added))}
 
-  defp persisting(item, _other), do: item
+  defp completed(item, _other), do: item
 
   defp possible?(%Link{attributes: a}), do: a["heuristic"] == true
   defp possible?(_element), do: false
@@ -74,7 +84,7 @@ defmodule SdmapCore.Found do
 
   defp merge({_, a}, old, {_, b}, new, key),
     do: [
-      if(possible?(a) and not possible?(b), do: persisting(b, a), else: persisting(a, b))
+      if(possible?(a) and not possible?(b), do: completed(b, a), else: completed(a, b))
       | merge(old, new, key)
     ]
 end

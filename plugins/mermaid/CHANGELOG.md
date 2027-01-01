@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sequence diagrams show a listener that waits for the transaction also at the end of one that a
+  `TransactionTemplate` begins, and say if it does not run as there is no transaction.
 - Sequence diagrams show what methods read, write and require, and the routines of a database, and say
   `goes on, not shown` below the last level.
 - In a sequence diagram, a method that receives a request or message says `goes on, not

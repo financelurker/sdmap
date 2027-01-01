@@ -188,15 +188,18 @@ defmodule SdmapWebmap.Activity.Aspects do
   @spec own(t(), String.t()) :: place()
   def own(index, method_id), do: place(index, Interceptors.own(index, method_id), [])
 
-  @doc "Whether a method runs in a transaction that begins with it, if its caller has none."
-  @spec begins?(t(), String.t()) :: boolean()
-  def begins?(index, method_id) do
-    index
-    |> Interceptors.own(method_id)
-    |> Enum.map(&{&1.link, index.elements[&1.link.from]})
-    |> Transaction.scope()
-    |> Transaction.opens?(nil)
-  end
+  @doc "What a method does with the transaction of its caller, if the call passes what intercepts it."
+  @spec scope(t(), String.t()) :: Transaction.scope()
+  def scope(index, method_id), do: index |> Interceptors.own(method_id) |> scope_of(index)
+
+  @doc "What a call (see `call/7`) does with the transaction of its caller."
+  @spec scope(t(), SdmapSdk.Element.t(), SdmapSdk.Element.t() | nil, String.t() | nil) ::
+          Transaction.scope()
+  def scope(index, callee, caller, class),
+    do: index |> Interceptors.passed(callee.id, callee.parent, caller, class) |> scope_of(index)
+
+  defp scope_of(entries, index),
+    do: entries |> Enum.map(&{&1.link, index.elements[&1.link.from]}) |> Transaction.scope()
 
   defp place(index, entries, callbacks, outgoing \\ {[], nil}) do
     {steps, also} = Aspects.placed(entries, callbacks)

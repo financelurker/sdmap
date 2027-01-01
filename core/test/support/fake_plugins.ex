@@ -563,8 +563,8 @@ end
 defmodule SdmapCore.Test.Storing do
   @moduledoc false
   # Gives the first call of the endless analyzer once more with `persists`; the
-  # option "case" asks for another change of it too, or for a call that is not
-  # there.
+  # option "case" asks for the transaction that begins with it instead, for another change of
+  # it too, or for a call that is not there.
   @behaviour SdmapSdk.Analyzer
   alias SdmapSdk.Analyzer.Contribution
 
@@ -575,7 +575,7 @@ defmodule SdmapCore.Test.Storing do
   @impl true
   def requires, do: ["endless"]
   @impl true
-  def provides, do: ["calls.persists"]
+  def provides, do: ["calls.persists", "calls.transaction"]
   @impl true
   def reads, do: ["calls"]
   @impl true
@@ -588,6 +588,7 @@ defmodule SdmapCore.Test.Storing do
 
     link =
       case input.options["case"] do
+        "begun" -> put_in(call.attributes["transaction"], %{})
         "changed" -> put_in(marked.attributes["order"], 7)
         "new" -> %{marked | from: call.to, to: call.from}
         _ -> marked

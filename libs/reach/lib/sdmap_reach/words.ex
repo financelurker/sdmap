@@ -116,12 +116,20 @@ defmodule SdmapReach.Words do
       iex> attributes = %{"phase" => "after_commit", "condition" => "#order.paid"}
       iex> SdmapReach.Words.received(SdmapSdk.Link.new("listens", "a", "b", attributes))
       ["after commit", "if #order.paid"]
+      iex> attributes = %{"phase" => "after_commit", "fallback" => true}
+      iex> SdmapReach.Words.received(SdmapSdk.Link.new("listens", "a", "b", attributes))
+      ["after commit or at once without a transaction"]
   """
   @spec received(Link.t()) :: [String.t()]
   def received(%Link{type: "listens", attributes: attributes}),
-    do: later(List.wrap(attributes["phase"])) ++ only_if(attributes)
+    do: at_end(later(List.wrap(attributes["phase"])), attributes) ++ only_if(attributes)
 
   def received(_link), do: []
+
+  defp at_end([phase | thread], %{"fallback" => true}),
+    do: [phase <> " or at once without a transaction" | thread]
+
+  defp at_end(phases, _attributes), do: phases
 
   @doc "What an event says whose listeners run in `:any` order (`SdmapReach.Transaction.order/1`)."
   @spec any_order() :: String.t()
@@ -163,11 +171,14 @@ defmodule SdmapReach.Words do
 
       iex> SdmapReach.Words.arrives(SdmapSdk.Link.new("listens", "a", "b", %{}))
       ["asynchronous"]
+      iex> attributes = %{"phase" => "after_commit", "fallback" => true, "synchronous" => false}
+      iex> SdmapReach.Words.arrives(SdmapSdk.Link.new("listens", "a", "b", attributes))
+      ["after commit or at once without a transaction", "asynchronous"]
   """
   @spec arrives(Link.t()) :: [String.t()]
   def arrives(%Link{attributes: attributes} = link),
     do:
-      later(Concurrent.later(link)) ++
+      at_end(later(Concurrent.later(link)), attributes) ++
         if(link.type == "listens", do: only_if(attributes), else: [])
 
   defp only_if(attributes),

@@ -107,6 +107,7 @@ defmodule SdmapCli.Diagram.Abstract do
       if contract?(start) do
         Enum.flat_map_reduce(tree, state, fn {offer, uses}, state ->
           {to, state} = shown_lifeline(state, offer)
+          state = %{state | within: Transaction.entered(offer.link)}
           {inner, state} = in_scope(offer.scope, nil, state, &uses(uses, to, &1, offer))
           sent = message(caller, to, "->>", start.name)
           framed(offer, caller, [sent | end_note(offer, to)] ++ inner, state)
@@ -602,15 +603,22 @@ defmodule SdmapCli.Diagram.Abstract do
 
   # A listener that waits for the end of the sender's transaction is drawn there, if the
   # diagram has it.
-  defp at_its_time({%{link: link}, _} = listener, use, channel, %{within: %{}} = state) do
+  defp at_its_time({listener, uses}, use, channel, state) do
     way = if state.left, do: Enum.take(use.path, -state.left), else: use.path
     within = Transaction.under(state.within, often(way))
+    {moment, link} = Transaction.settle(listener.link, within)
+    listener = {%{listener | link: link}, uses}
 
-    case Transaction.end_of(link) do
-      nil ->
-        within = if Concurrent.at_once?(link), do: within
+    case moment do
+      :never ->
+        text = Sequence.note(:unheard, [Signature.label(elem(listener, 0).element)])
+        {[note(channel, text)], state}
+
+      now when now in [:now, nil] ->
+        same? = Concurrent.at_once?(link)
+        within = if same?, do: within, else: Transaction.entered(link)
         {lines, done} = listened_in(within, listener, channel, state)
-        within = if within, do: Transaction.back(state.within, done.within), else: state.within
+        within = if same?, do: Transaction.back(state.within, done.within), else: state.within
         {lines, %{done | within: within}}
 
       at ->
@@ -621,8 +629,6 @@ defmodule SdmapCli.Diagram.Abstract do
         {[], %{done | within: Transaction.back(state.within, within)}}
     end
   end
-
-  defp at_its_time(listener, _use, channel, state), do: listened(listener, channel, state)
 
   # How often the code goes a way.
   defp often(way) do

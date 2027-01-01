@@ -63,6 +63,9 @@ defmodule SdmapSpring.Transactions do
   @unchecked ~w(java.lang.RuntimeException java.lang.Error)
   @read_only ~r/^org\.springframework\.transaction\.support\.\w+#setReadOnly\(/
 
+  # Code that gives a template another propagation than `required`.
+  @propagation ~r/^org\.springframework\.transaction\.support\.\w+#(setPropagationBehavior(Name)?\(|<init>\(.*(TransactionDefinition;|I)\)V)/
+  @propagations ~w(required supports mandatory requires_new not_supported never nested)
   # The states without a transaction.
   @without [:none, :outside, :request]
   # The states in which any write may be lost.
@@ -124,14 +127,15 @@ defmodule SdmapSpring.Transactions do
   @type call :: {[String.t()], how()}
 
   # How a method is called: through its proxy, past it (`:inside`), as a
-  # lambda that a `TransactionTemplate` runs in one of some states, as one that runs in
+  # lambda that a `TransactionTemplate` runs in one of some states, with its settings if
+  # the map knows them, as one that runs in
   # a thread of its own, past its proxy (`:apart`) or through it (`:aside`), as what
   # is called while the transaction commits (`:committing`), when it just has
   # (`:committed`) or once it has ended (`:after`), or as one that is run at an unknown time.
   @type how ::
           :proxy
           | :inside
-          | {:template, [state()]}
+          | {:template, [state()], map() | nil}
           | :apart
           | :aside
           | :committing
@@ -276,7 +280,7 @@ defmodule SdmapSpring.Transactions do
   defp called(calls, nodes), do: for({to, {run, _}} <- calls, do: {to, nodes.(to), run})
 
   defp in_templates(calls),
-    do: for({_, called} <- calls, {_, {run, {:template, _}}} <- called, id <- run, do: id)
+    do: for({_, called} <- calls, {_, {run, {:template, _, _}}} <- called, id <- run, do: id)
 
   defp places(flow, called, in_code, open, step) do
     steps =
@@ -424,10 +428,25 @@ defmodule SdmapSpring.Transactions do
           {from, to} = if(type == "calls", do: {link.from, link.to}, else: {link.to, link.from}),
           call = transactions.calls |> Map.get(from, %{}) |> Map.get(to),
           states = Map.get(transactions.states, from, []),
-          persists = called(transactions.own, {from, to}, {call, states}, reading),
-          do: Undoing.put(link, persists)
+          added = added(type, call, called(transactions.own, {from, to}, {call, states}, reading)),
+          added != %{},
+          do: %{link | attributes: Map.merge(link.attributes, added)}
 
     Enum.sort_by(marked, &Link.sort_key/1)
+  end
+
+  # What a link gets: that its writes may be lost, and the settings of the transaction that
+  # the code begins with the call of a lambda.
+  defp added(type, call, persists) do
+    with_persists = if persists, do: %{"persists" => persists}, else: %{}
+
+    case call do
+      {_run, {:template, _states, %{} = settings}} when type == "calls" ->
+        Map.put(with_persists, "transaction", settings)
+
+      _ ->
+        with_persists
+    end
   end
 
   defp called(own, {from, to}, {call, states}, reading) do
@@ -643,7 +662,7 @@ defmodule SdmapSpring.Transactions do
         do: {call, state}
   end
 
-  defp handed({:template, states}, _settings, _state), do: states
+  defp handed({:template, states, _}, _settings, _state), do: states
 
   defp handed(:apart, _settings, _outer), do: [:outside]
   defp handed(:aside, settings, _outer), do: handed(:proxy, settings, :outside)
@@ -682,8 +701,11 @@ defmodule SdmapSpring.Transactions do
 
         {from,
          {for(to <- called, do: {to, by_key[methods[to].key], on.(to, from, by_key)}),
-          Map.merge(users(nodes), synchronizations(nodes)), template(by_key)}}
+          Map.merge(users(nodes), synchronizations(nodes)), {reads(by_key), propagations(nodes)}}}
       end
+
+    # Whether all templates have the propagation that Spring gives them.
+    usual? = Enum.all?(sites, fn {_, {_, _, {_, set}}} -> set == %{} end)
 
     on = for {_, {called, _, _}} <- sites, {to, _, on} <- called, uniq: true, do: {to, on}
     concrete = Classes.concrete(java, :all)
@@ -694,7 +716,7 @@ defmodule SdmapSpring.Transactions do
     Map.new(sites, fn {from, {called, users, template}} ->
       {from,
        Map.new(called, fn {to, at, on} ->
-         {to, {run[{to, on}], users[methods[to].key] || how(at, users, template)}}
+         {to, {run[{to, on}], users[methods[to].key] || how(at, users, {template, usual?})}}
        end)}
     end)
   end
@@ -729,9 +751,28 @@ defmodule SdmapSpring.Transactions do
   defp ends(_before), do: :committing
 
   # Which template the code sets to read only is not looked at.
-  defp template(by_key) do
+  defp reads(by_key) do
     reads? = Enum.any?(Map.keys(by_key), &(is_binary(&1) and &1 =~ @read_only))
-    {:template, if(reads?, do: [:writes, :reads], else: [:writes])}
+    if reads?, do: [:writes, :reads], else: [:writes]
+  end
+
+  # The propagation that code gives to a template, by the object, `nil` if it is not known.
+  defp propagations(nodes) do
+    for %{"kind" => "call", "method" => key} = n <- nodes, key =~ @propagation, into: %{} do
+      number =
+        with [text] when is_binary(text) <- n["arguments"], {i, ""} <- Integer.parse(text), do: i
+
+      {n["on"], if(is_integer(number), do: Enum.at(@propagations, number))}
+    end
+  end
+
+  # The settings of the transaction that a template begins with the call `user`.
+  defp settings_of(user, set, usual?) do
+    case set do
+      _ when usual? -> %{}
+      %{^user => name} when is_binary(name) -> %{"propagation" => name}
+      _ -> nil
+    end
   end
 
   # The classes that the called objects are of, nil for that of the method,
@@ -776,8 +817,12 @@ defmodule SdmapSpring.Transactions do
 
   defp how(nil, _users, _template), do: :proxy
 
-  defp how([{%{"lambda" => true} = node, at} | _], users, template),
-    do: lambda(node, users[at] || %{}, template)
+  defp how([{%{"lambda" => true} = node, at} | others], users, template) do
+    with {:template, states, settings} <- lambda(node, users[at] || %{}, template) do
+      same? = &match?({:template, _, ^settings}, how([&1], users, template))
+      {:template, states, if(Enum.all?(others, same?), do: settings)}
+    end
+  end
 
   defp how(nodes, _users, _template),
     do:
@@ -786,10 +831,10 @@ defmodule SdmapSpring.Transactions do
         else: :proxy
       )
 
-  defp lambda(node, user, template) do
+  defp lambda(node, user, {{reads, set}, usual?}) do
     cond do
       (user["method"] || "") =~ @templates ->
-        template
+        {:template, reads, settings_of(user["on"], set, usual?)}
 
       Concurrent.apart?(user) ->
         if(node["on"] in [nil, %{"this" => true}], do: :apart, else: :aside)

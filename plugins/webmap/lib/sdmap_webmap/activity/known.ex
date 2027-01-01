@@ -133,6 +133,17 @@ defmodule SdmapWebmap.Activity.Known do
   defp answer({:requests?}, t), do: is_map(t[:requests])
   defp answer({:handlers, links}, t), do: SdmapUml.Requests.handlers(links, t.requests)
   defp answer({:groups, links}, t), do: SdmapUml.Requests.groups(links, t.requests)
+
+  # What runs at the end of a transaction that begins with code (`SdmapWebmap.AtEnd`), and
+  # which of the listeners of what `links` send wait for that.
+  defp answer({:ends, id}, t), do: Map.get(Map.get(t, :ends, %{}), id, [])
+
+  defp answer({:waits, links}, t) do
+    for {link, code} <- SdmapUml.Requests.listens(links, t.requests),
+        SdmapReach.Transaction.end_of(link) != nil,
+        do: code.id
+  end
+
   defp answer({:order, links}, t), do: SdmapUml.Requests.order(links, t.requests)
 
   # What intercepts code (see `SdmapWebmap.Activity.Aspects`).

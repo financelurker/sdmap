@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The call of what a `TransactionTemplate` runs says in which `transaction` it runs, with
+  its propagation if the code sets another one than `required`.
+- A `@TransactionalEventListener` and an `@ApplicationModuleListener` say what they do without a
+  transaction (`fallback`, from `fallbackExecution`).
 - `listens` says which listeners share an executor with one thread (`lane`), from `@Async`, and
   whether the multicaster keeps their errors (`errors: contained`).
 - The `TaskDecorator` of an executor bean runs before each task that the code hands it

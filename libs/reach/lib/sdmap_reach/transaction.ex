@@ -9,7 +9,9 @@ defmodule SdmapReach.Transaction do
   A listener whose `listens` link has a `phase` runs neither when the event is sent nor
   behind the method that sends it, but where the transaction ends: behind the outermost call
   that runs in it. Those before the commit come first. Code in another thread or on the other
-  side of a request has none of the caller's transaction.
+  side of a request has none of the caller's transaction. What a listener with a phase does
+  depends on the flow (`settle/2`): in a transaction it waits for the end, and without one its
+  `fallback` says whether it runs at once or not at all.
 
   A reader that goes through the steps of an entry keeps a `t:within/0`: it `enter/2`s and
   `leave/3`s each call, says which steps the code does only sometimes or again and again
@@ -26,8 +28,8 @@ defmodule SdmapReach.Transaction do
   @type scope :: :joins | :own | :none | nil
 
   @doc """
-  What the code that intercepts a call does with the transaction, by its links, each with
-  the element of that code.
+  What a call does with the transaction, by the links of the code that intercepts it, each with
+  the element of that code, and by its own, if code begins a transaction with it.
 
       iex> code = SdmapSdk.Element.new("function", "a", "aspect", attributes: %{"aspect" => %{"concerns" => ["transaction"]}})
       iex> link = &SdmapSdk.Link.new("intercepts", code.id, "b", &1)
@@ -36,6 +38,8 @@ defmodule SdmapReach.Transaction do
       :own
       iex> SdmapReach.Transaction.scope([{link.(%{}), code}])
       :joins
+      iex> SdmapReach.Transaction.scope([{SdmapSdk.Link.new("calls", "a", "b", own), nil}])
+      :own
       iex> SdmapReach.Transaction.scope([])
       nil
   """
@@ -58,12 +62,12 @@ defmodule SdmapReach.Transaction do
   defp begins?(_link, _code), do: false
 
   @typedoc """
-  The transaction that a step runs in, `nil` if in none: how often the step runs within it,
-  and what waits for its end, the last first. Without a transaction that the reader knows,
-  what waits runs as the event is sent.
+  The transaction that a step runs in: how often the step runs within it, and what waits for
+  its end, the last first. `:none` if it surely runs in none, `nil` if the reader does not know
+  one, as what calls the code may have begun it.
   """
   @type within(step) ::
-          %{often: often(), waiting: [{:before | :behind, often(), step}]} | nil
+          %{often: often(), waiting: [{:before | :behind, often(), step}]} | :none | nil
 
   @typedoc "Whether a step surely runs (once), only sometimes, or again and again."
   @type often :: :once | :sometimes | :each
@@ -80,14 +84,23 @@ defmodule SdmapReach.Transaction do
       {[once: :listener], nil}
   """
   @spec enter(within(step), scope()) :: within(step) when step: term()
-  def enter(_within, :none), do: nil
+  def enter(_within, :none), do: :none
 
   def enter(within, scope),
     do: if(opens?(scope, within), do: %{often: :once, waiting: []}, else: within)
 
   @doc "Whether a call with this scope begins a transaction, by that of its caller."
   @spec opens?(scope(), within(term())) :: boolean()
-  def opens?(scope, within), do: scope == :own or (scope == :joins and within == nil)
+  def opens?(scope, within), do: scope == :own or (scope == :joins and not is_map(within))
+
+  @doc """
+  The transaction of an entry, by the link of its code to what starts it: a request, a clock or
+  a thread of its own comes with none, and of a message the map does not tell.
+  """
+  @spec entered(Link.t() | nil) :: :none | nil
+  def entered(%Link{type: type}) when type in ["exposes", "handles"], do: :none
+  def entered(%Link{type: "listens", attributes: %{"synchronous" => false}}), do: :none
+  def entered(_link), do: nil
 
   @doc """
   The steps that run behind a call with this scope, since its transaction ends there, in
@@ -118,15 +131,14 @@ defmodule SdmapReach.Transaction do
   The transaction for steps that the code does only `:sometimes`, or for `:each` of several.
   """
   @spec under(within(step), often()) :: within(step) when step: term()
-  def under(nil, _often), do: nil
+  def under(within, _often) when not is_map(within), do: within
   def under(%{often: :each} = within, _often), do: within
   def under(within, :once), do: within
   def under(within, often), do: %{within | often: often}
 
   @doc "The transaction `within` once the steps are done that ran `under/2` something in it."
   @spec back(within(step), within(step)) :: within(step) when step: term()
-  def back(_within, nil), do: nil
-  def back(nil, _left), do: nil
+  def back(within, left) when not is_map(within) or not is_map(left), do: within
   def back(within, left), do: %{left | often: within.often}
 
   @doc """
@@ -135,7 +147,7 @@ defmodule SdmapReach.Transaction do
   """
   @spec waiting(within(step), :before | :behind) :: within(step) when step: term()
   def waiting(within, :before), do: %{within | waiting: []}
-  def waiting(_within, :behind), do: nil
+  def waiting(_within, :behind), do: :none
 
   @doc """
   The transaction `within` with a `step` that waits for its end, and behind that what this
@@ -144,9 +156,54 @@ defmodule SdmapReach.Transaction do
   @spec wait(within(step), :before | :behind, step, within(step)) :: within(step)
         when step: term()
   def wait(within, at, step, left) do
-    more = if left, do: left.waiting, else: []
+    more = if is_map(left), do: left.waiting, else: []
     %{within | waiting: more ++ [{at, within.often, step} | within.waiting]}
   end
+
+  @doc """
+  When the listener of a `listens` link runs for an event that is sent in the transaction
+  `within`, and the link as it holds there: at the end (`end_of/1`), `:now`, or `:never`, as
+  there is no transaction to wait for. `nil` if the reader does not know.
+
+      iex> link = SdmapSdk.Link.new("listens", "a", "event", %{"phase" => "after_commit", "fallback" => false, "runs" => "possible"})
+      iex> alias SdmapReach.Transaction
+      iex> {:behind, %{attributes: attributes}} = Transaction.settle(link, Transaction.enter(nil, :joins))
+      iex> attributes
+      %{"phase" => "after_commit"}
+      iex> Transaction.settle(link, :none) == {:never, link}
+      true
+      iex> Transaction.settle(link, nil) == {nil, link}
+      true
+  """
+  @spec settle(Link.t(), within(term())) :: {:now | :before | :behind | :never | nil, Link.t()}
+  def settle(%Link{attributes: a} = link, within) do
+    at = end_of(link)
+
+    case {within, a["fallback"]} do
+      _ when at == nil -> {:now, link}
+      {%{}, nil} -> {at, link}
+      {%{}, _told} -> {at, without(link, ["runs", "fallback"])}
+      {:none, true} -> {:now, without(link, ["runs", "phase", "fallback"])}
+      {:none, false} -> {:never, link}
+      _ -> {nil, link}
+    end
+  end
+
+  @doc """
+  The link of a listener as it holds for what is sent to the contract with this id: what it
+  says of the senders (`fallback`) holds only for its own, not for one that matches.
+
+      iex> link = SdmapSdk.Link.new("listens", "a", "event", %{"phase" => "after_commit", "fallback" => true})
+      iex> SdmapReach.Transaction.heard(link, "event") == link
+      true
+      iex> SdmapReach.Transaction.heard(link, "other").attributes
+      %{"phase" => "after_commit"}
+  """
+  @spec heard(Link.t(), String.t()) :: Link.t()
+  def heard(%Link{to: id} = link, id), do: link
+  def heard(link, _id), do: without(link, ["fallback"])
+
+  defp without(link, keys), do: %{link | attributes: Map.drop(link.attributes, keys)}
 
   @doc """
   Whether a listener runs before the end of the sender's transaction, or behind it; `nil` if

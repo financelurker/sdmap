@@ -222,6 +222,9 @@ defmodule SdmapWebmap.Activity do
           optional(:offered) => %{String.t() => [effect()]},
           optional(:aspects) => Aspects.t(),
           optional(:requests) => SdmapUml.Requests.t(),
+          optional(:ends) => %{
+            String.t() => [{SdmapReach.Transaction.often(), SdmapWebmap.AtEnd.row()} | :more]
+          },
           optional(:anonymous) => %{String.t() => [SdmapSdk.Element.t()]},
           by_key: %{String.t() => SdmapSdk.Element.t()},
           by_id: %{String.t() => SdmapSdk.Element.t()},
@@ -1215,7 +1218,10 @@ defmodule SdmapWebmap.Activity do
           end
 
         activity =
-          activity |> with_aspects(method, env, places) |> with_sent(method, placement, env)
+          activity
+          |> with_aspects(method, env, places)
+          |> with_sent(method, placement, env)
+          |> with_ends(ask(env, {:ends, method.id}), env)
 
         case ask(env, {:messages, method.id}) do
           [] ->
@@ -1257,7 +1263,6 @@ defmodule SdmapWebmap.Activity do
   defp with_sent(activity, _method, %{returned: r, ended: []}, _env) when r == %{}, do: activity
 
   defp with_sent(activity, method, %{returned: returned, ended: ended}, env) do
-    nodes = activity["nodes"]
     read = SdmapReach.MethodRun.read(method)
 
     steps =
@@ -1268,11 +1273,34 @@ defmodule SdmapWebmap.Activity do
         if condition == :always, do: json, else: json ++ [SdmapReach.Flow.text(condition)]
       end
 
+    behind(activity, steps)
+  end
+
+  # Steps behind the whole activity.
+  defp behind(%{"nodes" => nodes} = activity, steps) do
     aspects = Map.get(activity, "aspects", %{"own" => [nil], "nodes" => []})
     behind = Enum.to_list(length(nodes)..(length(nodes) + length(steps) - 1)//1)
 
     %{activity | "nodes" => nodes ++ steps}
     |> Map.put("aspects", %{aspects | "own" => aspects["own"] ++ behind})
+  end
+
+  # What runs at the end of the transaction that begins with the method. What sending the
+  # events does stands where they are sent.
+  defp with_ends(activity, [], _env), do: activity
+
+  defp with_ends(activity, rows, env), do: behind(activity, Enum.map(rows, &ended(&1, env)))
+
+  defp ended(:more, _env), do: ["action", nil, "… more", nil, [], [], [nil, []]]
+
+  defp ended({often, %{id: id} = row}, env) do
+    text = row.contract <> " → " <> handler_label(ask(env, {:element, id}), env) <> row.mark
+    json = shape_json({:request, nil, text, ask(env, {:number, id}), @none}, [], [], env)
+
+    case Words.sent(often, row.contract) do
+      nil -> json
+      {_block, words} -> json ++ [words]
+    end
   end
 
   defp requests({:dispatch, _line, _label, branches}),
@@ -1907,7 +1935,13 @@ defmodule SdmapWebmap.Activity do
        ask(env, {:number, h.id}), effects}
     end
 
-    case ask(env, {:handlers, links}) do
+    at_end = at_end(links, env)
+
+    case Enum.reject(ask(env, {:handlers, links}), fn {h, _, _} -> h.id in at_end end) do
+      [] when at_end != [] ->
+        # What they do stands behind the whole activity, what sending leads to here.
+        {:request, line, contract <> mark, nil, effects}
+
       [] ->
         # In the order of their names.
         contracts =
@@ -1922,7 +1956,7 @@ defmodule SdmapWebmap.Activity do
         request.(handler)
 
       handlers ->
-        groups = ask(env, {:groups, links})
+        groups = without(ask(env, {:groups, links}), at_end)
 
         several(
           {line, contract <> mark <> any_order(links, env), effects},
@@ -1932,6 +1966,30 @@ defmodule SdmapWebmap.Activity do
           env
         )
     end
+  end
+
+  # The listeners that stand at the end of the transaction which begins with the method: not
+  # those of what another thread sends.
+  defp at_end(links, %{caller: %{id: id}} = env) do
+    case ask(env, {:ends, id}) do
+      [] ->
+        []
+
+      rows ->
+        shown = for {_often, %{id: id}} <- rows, into: MapSet.new(), do: id
+        Enum.filter(ask(env, {:waits, links}), &(:more in rows or &1 in shown))
+    end
+  end
+
+  defp at_end(_links, _env), do: []
+
+  defp without(groups, []), do: groups
+  defp without(nil, _ids), do: nil
+
+  defp without(groups, ids) do
+    for {moment, order, all} <- groups,
+        [_ | _] = left <- [Enum.reject(all, fn {h, _, _} -> h.id in ids end)],
+        do: {moment, order, left}
   end
 
   defp any_order(links, env),
@@ -2703,6 +2761,9 @@ defmodule SdmapWebmap.Activity do
           Enum.flat_map(parts, fn [_, calls] -> flat_calls(calls, sure?) end)
 
         ["step", _place, _text, calls, _mark] ->
+          flat_calls(calls, sure?)
+
+        ["transaction", _scope, calls] ->
           flat_calls(calls, sure?)
 
         call ->

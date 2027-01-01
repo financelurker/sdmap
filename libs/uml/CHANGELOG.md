@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sequence diagrams show a listener that waits for the transaction at the end of the one that
+  a `TransactionTemplate` begins, and of an inner one before the rest of the outer one.
+  Without a transaction it stands where the event is sent if it runs then, else a note says
+  that it does not. `SdmapUml.Requests.listens/2` gives the listeners of a contract.
 - A sequence of code shows what its methods read, write and require, as the one of contracts does, and
   what a routine of a database does that they call. Every method says where the depth ends its calls.
 - `SdmapUml.Requests.groups/2`: the handlers of an event by when they run, all of which get it.

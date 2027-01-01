@@ -503,12 +503,7 @@ defmodule SdmapCli.Diagram do
         link.type in @entry_links,
         method = Index.element(index, link.from),
         method != nil and method.type == "function" do
-      %{
-        element: element,
-        method: method,
-        calls: SdmapReach.named(link),
-        beans: Map.get(link.attributes, "beans")
-      }
+      Sequence.entry(link, element, method)
     end
     |> Enum.uniq_by(&{&1.element.id, &1.method.id})
     |> Enum.sort_by(&{&1.element.name, &1.element.id, &1.method.id})
@@ -710,19 +705,23 @@ defmodule SdmapCli.Diagram do
         {call, ids |> Enum.map(&by_id[&1]) |> Enum.sort_by(&{&1.key, &1.id})}
       end)
 
+    begins = Sequence.begins(links)
+
     aspects =
-      if interceptors == %{} and callbacks == %{} and leaving == [] and at_steps == [],
-        do: nil,
-        else: %{
-          interceptors: &Map.get(interceptors, &1, []),
-          callbacks: callbacks,
-          outgoing: &SdmapSdk.Aspect.Index.outgoing(access, &1),
-          proceeds: Sequence.proceeds(elements, links),
-          at_steps: Sequence.at_steps(elements, links, callbacks),
-          object: object(index, links, implementations, reached),
-          access: Map.put(access, :resolve, &Map.get(interceptors, &1, [])),
-          possible: SdmapReach.Returns.possible(links)
-        }
+      if interceptors == %{} and callbacks == %{} and leaving == [] and at_steps == [] and
+           begins == %{},
+         do: nil,
+         else: %{
+           interceptors: &Map.get(interceptors, &1, []),
+           callbacks: callbacks,
+           outgoing: &SdmapSdk.Aspect.Index.outgoing(access, &1),
+           proceeds: Sequence.proceeds(elements, links),
+           at_steps: Sequence.at_steps(elements, links, callbacks),
+           object: object(index, links, implementations, reached),
+           access: Map.put(access, :resolve, &Map.get(interceptors, &1, [])),
+           possible: SdmapReach.Returns.possible(links),
+           begins: begins
+         }
 
     {by_id, Sequence.calls(links), Sequence.crossings(elements, links),
      Sequence.dispatches(links, by_id, implementations, reached),

@@ -424,12 +424,13 @@ defmodule SdmapCoreTest do
     end
   end
 
-  test "an analyzer adds `persists` to a call that another found, and nothing else",
+  test "an analyzer adds `persists` or `transaction` to a call that another found, and nothing else",
        %{tmp_dir: dir} do
     plugins = plugins() ++ [SdmapCore.Test.Endless, SdmapCore.Test.Storing]
 
     for {kind, marked, errors} <- [
           {"same", 1, []},
+          {"begun", 0, []},
           {"changed", 0, [:invalid_contribution]},
           {"new", 0, [:invalid_contribution]}
         ] do
@@ -442,6 +443,7 @@ defmodule SdmapCoreTest do
       assert {:ok, report} = SdmapCore.build(config, plugins)
       calls = for %{"type" => "calls"} = l <- report.map["links"], do: l["attributes"]
       assert Enum.count(calls, &(&1["persists"] == "possible")) == marked
+      assert Enum.count(calls, &(&1["transaction"] == %{})) == if(kind == "begun", do: 1, else: 0)
       refute Enum.any?(calls, &(&1["order"] == 7))
       assert for(%{severity: :error, code: code} <- report.diagnostics, do: code) == errors
     end

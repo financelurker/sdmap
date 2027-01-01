@@ -1892,6 +1892,10 @@ A `listens` link may carry attributes that say when the listener runs:
   runs, as the framework names it in lower case, such as `after_commit`
   (`@TransactionalEventListener`). With `runs: possible`, that step may not come for a
   message: the sender has no transaction, or one that ends in another way.
+- `fallback`, only with a `phase`: what the listener does where the sender has no
+  transaction, if nothing else decides whether it runs: in each transaction that the
+  map knows a message to be sent in, it surely does. `true`: it runs as the message is sent,
+  before sending returns. `false`: it does not run. Without the attribute, the map does not tell.
 - `precedence`: an integer, such as of Spring's `@Order`: of the listeners that one
   message gets to in the same thread and phase, the one with the smaller number runs
   first. Where it is missing or equal, the order is not fixed.
@@ -2018,6 +2022,14 @@ link the code of the caller tells which of the two it is. Without the
 attribute it may be either. The core sets it, from what the code does to the
 object before the call: a new one without an id is created, one that was read
 is updated.
+
+A `calls` link to a lambda may carry the attribute `transaction`: the code
+hands the lambda to an object that runs it in a transaction, such as Spring's
+`TransactionTemplate`, so that one begins with the lambda and ends with it.
+It is an object with the settings that differ from the usual ones, as
+`transaction` of an `intercepts` link has them, such as
+`{"propagation": "requires_new"}`; empty if none does. It is missing where the
+map does not know the settings.
 
 #### Lambdas
 

@@ -60,7 +60,8 @@ else for each implementation. A call back into a method that is already being fo
 recursion. At most 500 calls and 50,000 characters (what Mermaid draws) per
 diagram; a note says when more were left out. What a method reads, writes or requires is
 a message to the table or setting, and a routine of a database that it calls goes on with
-what that does. Below the last level, a note says `goes on, not shown`.
+what that does. Below the last level, a note says `goes on, not shown`. A listener that waits for
+the transaction stands where that ends; where none runs, a note says that it does not run.
 
 Cross-cutting behaviour (`intercepts` links, such as servlet filters,
 handler interceptors, transactions and aspects) stands at the calls it

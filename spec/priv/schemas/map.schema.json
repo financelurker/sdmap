@@ -1035,6 +1035,7 @@
                   "heuristic": {"const": true},
                   "runs": {"const": "possible"},
                   "unused": {"const": true},
+                  "transaction": {"type": "object"},
                   "saves": {"enum": ["create", "update"]}
                 }
               }
@@ -1052,6 +1053,7 @@
                   "errors": {"const": "contained"},
                   "precedence": {"type": "integer"},
                   "phase": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                  "fallback": {"type": "boolean"},
                   "condition": {"$ref": "#/$defs/text"}
                 }
               }

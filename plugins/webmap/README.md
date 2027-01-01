@@ -134,6 +134,10 @@ its tables with their columns, types and primary keys.
   which phase of the transaction, also where something before it on the way does. An
   effect that the code starts in another thread itself says `asynchronous` in every list.
   Contracts that nothing in the map receives are named, too.
+- **At the end of a transaction:** a listener that waits for it stands behind the other
+  steps of the method, or of the lambda of a `TransactionTemplate`, that begins it, also
+  if a method further down sends the event; there, a sequence says at the end of which method
+  it runs, or that it does not run without a transaction. At most 100 are shown for a method.
 - **What is not known:** where the analysis reports that something is missing (the
   attribute `diagnostics`), such as a file whose name only the running program
   knows, the box has a red `!` at its corner, and the panel lists it under

@@ -1032,7 +1032,7 @@ defmodule SdmapCore.Build do
 
     kinds =
       Enum.map(c.elements, &kind(&1.type, all[&1.id])) ++
-        Enum.map(c.links, &link_kind(&1, all, completed)) ++
+        Enum.flat_map(c.links, &link_kinds(&1, all, completed)) ++
         for(
           e <- c.enrichments,
           name <- Map.keys(e.attributes) ++ e.layers,
@@ -1059,27 +1059,26 @@ defmodule SdmapCore.Build do
 
   defp kind(type, _), do: type
 
-  defp link_kind(link, all, completed) do
-    if link.type == "calls" and Map.has_key?(link.attributes, "persists") and
-         without_persists(link) in completed,
-       do: "calls.persists",
-       else: kind(link.type, contract_end(all, link))
+  defp link_kinds(link, all, completed) do
+    added = for name <- Found.added(), is_map_key(link.attributes, name), do: name
+
+    if link.type == "calls" and added != [] and Found.found(link) in completed,
+      do: Enum.map(added, &"calls.#{&1}"),
+      else: [kind(link.type, contract_end(all, link))]
   end
 
-  # The calls on the map that an analyzer gives once more, the same but for
-  # `persists`.
+  # The calls on the map that an analyzer gives once more, the same but for what it adds.
   defp completed(given, links) do
     given =
-      for %{type: "calls", attributes: %{"persists" => _}} = l <- given,
+      for %{type: "calls", attributes: a} = l <- given,
+          Enum.any?(Found.added(), &is_map_key(a, &1)),
           into: MapSet.new(),
-          do: without_persists(l)
+          do: Found.found(l)
 
     if given == MapSet.new(),
       do: given,
-      else: for(l <- links, l = without_persists(l), l in given, into: MapSet.new(), do: l)
+      else: for(l <- links, l = Found.found(l), l in given, into: MapSet.new(), do: l)
   end
-
-  defp without_persists(link), do: %{link | attributes: Map.delete(link.attributes, "persists")}
 
   defp base_kind(kind), do: kind |> String.split(":", parts: 2) |> hd()
 

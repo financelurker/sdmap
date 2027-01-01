@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A sequence and an activity show a listener that waits for the transaction at the end of the
+  method, or of the lambda of a `TransactionTemplate`, that begins it, however deep the event
+  is sent; where that is, a note names the method. Without a transaction, a sequence shows the
+  listener at once or says that it does not run.
 - The sequence of a routine of a database, and of a method without code such as one of a repository, has
   what it reads and writes.
 - All the listeners of an event run. An activity shows a fork with a way for each, or one

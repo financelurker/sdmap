@@ -1139,9 +1139,18 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       ]
     }
 
-    [{_, _, till}, {_, _, receipt}, {_, _, refund}] =
+    # onDesk() begins the transaction that onTill() tells of the sale in.
+    desk =
+      flow([call_node("com.clinic.Till#onTill()", 9), call_node("JdbcTemplate#update()", 12)])
+
+    [{_, _, till}, {_, _, receipt}, {_, _, refund}, {_, _, desk}] =
       sales =
-      for {class, flow} <- [{"Till", sells}, {"Receipts", write}, {"Refunds", refunds}] do
+      for {class, flow} <- [
+            {"Till", sells},
+            {"Receipts", write},
+            {"Refunds", refunds},
+            {"Desk", desk}
+          ] do
         unit = fixture_class(shop_package, class, [])
         code = fixture_method(unit, "on#{class}()", "public", %{"control_flow" => flow})
         {unit, fixture_bean(shop, unit, "service"), code}
@@ -1176,6 +1185,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
          [
            Link.new("intercepts", transactions.id, till.id, around),
            Link.new("intercepts", transactions.id, refund.id, around),
+           Link.new("intercepts", transactions.id, desk.id, around),
+           Link.new("writes", desk.id, table.id, %{"lines" => [12]}),
            Link.new("publishes", refund.id, sale.id, %{"lines" => [10]}),
            Link.new("publishes", till.id, sale.id, %{"lines" => [10]}),
            Link.new("writes", till.id, table.id, %{"lines" => [11]}),
@@ -1185,6 +1196,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
            Link.new("publishes", archive.id, topic.id, fails)
          ] ++
          fixture_calls(checkout, [item, told]) ++
+         fixture_calls(desk, [till]) ++
          [Link.new("requests", item.id, ask.id), Link.new("publishes", told.id, topic.id)]}
 
     offered = %{

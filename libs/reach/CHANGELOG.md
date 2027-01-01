@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Transaction` knows whether a transaction runs, none, or neither is sure:
+  `settle/2` says whether a listener runs at its end, at once or never, `entered/1` in which one
+  a lambda runs, `heard/2` what holds for a sender. `Words.received/1` and `arrives/1` say `or at
+  once without a transaction` of a listener that does.
 - `SdmapReach.Words.does/1`: what code does with data or a setting, such as `read`, for every output.
 - `SdmapReach.Transaction.groups/1`: the listeners of an event, all of which get it, by when
   they run: as it is sent, in a phase of the transaction, or in a thread of their own.
