@@ -117,7 +117,8 @@ defmodule SdmapJavaFlow do
   methods that call each method, the methods of all `jar` sources by id,
   the `wrappers`: classes whose objects stand for the argument of their
   constructor at the given position (from 0), whether `lambdas` count
-  as objects, and the classes `below` each one that objects are of.
+  as objects, the classes `below` each one that objects are of, and the index of all
+  `types_below` each one (`SdmapJavaFlow.Classes.below/2`).
   """
   @type context :: %{
           java: Classes.t(),
@@ -125,7 +126,8 @@ defmodule SdmapJavaFlow do
           methods: %{String.t() => Element.t()},
           wrappers: %{String.t() => non_neg_integer()},
           lambdas: boolean(),
-          below: %{String.t() => [String.t()]}
+          below: %{String.t() => [String.t()]},
+          types_below: Classes.below()
         }
 
   @typedoc """
@@ -158,7 +160,8 @@ defmodule SdmapJavaFlow do
       methods: methods,
       wrappers: wrappers,
       lambdas: false,
-      below: Classes.concrete(java, :all)
+      below: Classes.concrete(java, :all),
+      types_below: Classes.index_below(java)
     }
   end
 
@@ -1038,7 +1041,7 @@ defmodule SdmapJavaFlow do
     with %Element{} = method <- Classes.method(ctx.java, key),
          [_ | _] = found <-
            for(
-             m <- Classes.bodies(ctx.java, method),
+             m <- Classes.bodies(ctx.java, ctx.types_below, method),
              %{"kind" => "return", "value" => origin} <- nodes(m),
              value <- values(origin, ctx, m, :fields),
              uniq: true,

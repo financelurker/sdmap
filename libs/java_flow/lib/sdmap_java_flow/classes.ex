@@ -53,15 +53,15 @@ defmodule SdmapJavaFlow.Classes do
     if Map.has_key?(seen, class.key) do
       {acc, seen}
     else
-      parents =
-        Map.get(class.attributes, "interfaces", []) ++ List.wrap(class.attributes["super"])
-
-      parents
+      class
+      |> parents()
       |> Enum.map(&java.types[&1])
       |> Enum.reject(&is_nil/1)
       |> Enum.reduce({[class | acc], Map.put(seen, class.key, true)}, &visit(java, &1, &2))
     end
   end
+
+  defp parents(%{attributes: a}), do: Map.get(a, "interfaces", []) ++ List.wrap(a["super"])
 
   @doc "The class and its super classes that the index knows, nearest first."
   @spec super_classes(t(), Element.t()) :: [Element.t()]
@@ -447,21 +447,57 @@ defmodule SdmapJavaFlow.Classes do
 
   def objects(_java, _class, _origin, _signature, _in_fields, _above), do: nil
 
+  @typedoc "What `below/2` reads: the classes that name each one as what they extend or implement."
+  @opaque below :: {reference(), %{String.t() => [String.t()]}}
+
+  @doc "The index for `below/2`. It grows with what the classes name, not with how deep they are."
+  @spec index_below(t()) :: below()
+  def index_below(java) do
+    pairs =
+      for {key, type} <- java.types,
+          up <- parents(type),
+          is_map_key(java.types, up),
+          do: {up, key}
+
+    {make_ref(), Enum.group_by(pairs, &elem(&1, 0), &elem(&1, 1))}
+  end
+
+  @doc """
+  The classes that extend or implement the class, directly or further down, sorted. A process
+  looks for those of one class once.
+  """
+  @spec below(below(), String.t()) :: [String.t()]
+  def below({ref, direct}, class) do
+    key = {__MODULE__, ref, class}
+
+    with nil <- Process.get(key) do
+      found = direct |> down([class], %{}) |> Map.delete(class) |> Map.keys() |> Enum.sort()
+      Process.put(key, found)
+      found
+    end
+  end
+
+  defp down(_direct, [], seen), do: seen
+
+  defp down(direct, [class | rest], seen) do
+    new = for key <- Map.get(direct, class, []), not is_map_key(seen, key), do: key
+    down(direct, new ++ rest, Enum.reduce(new, seen, &Map.put(&2, &1, true)))
+  end
+
   @doc """
   The methods whose code a call of `method` runs: the method, or, of one
   without code (abstract, or of an interface), those that implement it in
-  the classes below, sorted by class.
+  the classes `below/2` it, sorted by class.
   """
-  @spec bodies(t(), Element.t()) :: [Element.t()]
-  def bodies(java, method) do
+  @spec bodies(t(), below(), Element.t()) :: [Element.t()]
+  def bodies(java, below, method) do
     [owner, signature] = String.split(method.key, "#", parts: 2)
 
     if match?(%{"control_flow" => %{"nodes" => [_ | _]}}, method.attributes) do
       [method]
     else
-      for {_key, type} <- Enum.sort(java.types),
-          Enum.any?(tl(hierarchy(java, type)), &(&1.key == owner)),
-          m <- methods(java, type),
+      for key <- below(below, owner),
+          m <- methods(java, java.types[key]),
           signature(m) == signature,
           do: m
     end

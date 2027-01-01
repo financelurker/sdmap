@@ -98,6 +98,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The methods that a call without code may run are looked up below its class. Each call looked
+  through all classes, which took most of the time of `java_jdbc` on large JARs. The result is
+  the same.
 - `SdmapJavaFlow.Changes.find/3` looks up a method that many call once, not for each call, and
   `SdmapJavaFlow.Injection` reads the generic types of a bean once. The result is the same.
 - `SdmapJavaFlow.Queues` looks at the places of a queue on several cores, and at nothing
