@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow` follows an object through a collection that the method fills and through what
+  the call that gets a lambda hands it, and `returned/3` through a field, a filled list and
+  `supplyAsync`. The result of a dispatched call is sure if no other method below may run.
+- `SdmapJavaFlow.always?/2` and `called_before?/4`: whether a node of a method always runs, and
+  whether every caller has called a method on the object that it passes.
 - `SdmapJavaFlow.Choices` tells which constant in a field of the object leads to each of several
   texts (`given`), such as the table of `new Writer("orders")`.
 - `SdmapJavaFlow.Undoing.returns?/2`: whether a method may still return after a node.

@@ -74,10 +74,56 @@ defmodule SdmapSpring.DomainEventsTest do
     {found, []} =
       Events.publishers(java, Java.classes(java), fn _ -> {:error, :none} end, callers)
 
-    for p <- found do
-      assert %{heuristic: true, line: nil} = p
+    for p <- found, p.heuristic do
+      assert p.line == nil
       {String.replace(p.method.key, @p, ""), String.replace(p.event, @p, ""), p.below}
     end
+  end
+
+  # The events that a method of a repository surely publishes, if it is called so.
+  defp surely(elements, callers) do
+    artifact = Element.new("artifact", "app", "app")
+    java = Java.of(Java.base([artifact | elements]), artifact)
+    save = Enum.find(elements, &(&1.key =~ "#save("))
+    callers = %{save.id => Enum.map(callers, & &1.id)}
+
+    {found, []} =
+      Events.publishers(java, Java.classes(java), fn _ -> {:error, :none} end, callers)
+
+    for %{heuristic: false, method: ^save} = p <- found, do: String.replace(p.event, @p, "")
+  end
+
+  # A flow through all nodes; with `:maybe`, a way leads past the node 2.
+  defp run(owner, signature, nodes, maybe \\ nil) do
+    nodes = [%{"kind" => "initial"} | nodes] ++ [%{"kind" => "final"}]
+    edges = for i <- 1..(length(nodes) - 1), do: %{"from" => i - 1, "to" => i}
+    past = if maybe, do: [%{"from" => 1, "to" => 3}], else: []
+    method(owner, signature, %{"control_flow" => %{"nodes" => nodes, "edges" => past ++ edges}})
+  end
+
+  test "saving surely publishes what every caller has registered before" do
+    order = class("Order", %{"super" => @root})
+    register = "#{order.key}#registerEvent#{@object}Ljava/lang/Object;"
+    [_, save | _] = orders = repository("Orders", order)
+    service = class("Service")
+    new = &%{"kind" => "create", "class" => @p <> &1}
+    call = &%{"kind" => "call", "method" => &1, "from" => &2}
+
+    registers = [new.("Paid"), call.(register, [%{"node" => 1}])]
+    pay = run(order, "pay()V", registers)
+    paid = %{"kind" => "call", "method" => pay.key, "on" => %{"node" => 1}}
+    saves = call.(save.key, [%{"node" => 1}])
+
+    one = run(service, "one()V", [new.("Order"), paid, saves])
+    two = run(service, "two()V", [new.("Order"), saves])
+    elements = [order, pay, service, one, two | orders]
+
+    assert surely(elements, [one]) == ["Paid"]
+    assert surely(elements, [one, two]) == []
+    assert surely(elements, []) == []
+    # `if (…) registerEvent(…)`
+    maybe = run(order, "pay()V", registers, :maybe)
+    assert surely([order, maybe, service, one | orders], [one]) == []
   end
 
   defp by_method(publishers),
@@ -164,6 +210,14 @@ defmodule SdmapSpring.DomainEventsTest do
     assert published.(@p <> "InvoiceEvent", nil) == [{save, "InvoiceEvent", true}]
     assert published.(collection, "#{collection}<java.lang.Object>") == []
     assert published.(collection, nil) == []
+
+    # `Collection<Object> events() { return List.of(new Paid()); }`
+    of = %{"kind" => "call", "method" => "java.util.List#of(L;)L;", "from" => [%{"node" => 0}]}
+    nodes = [%{"kind" => "create", "class" => @p <> "Paid"}, of]
+    nodes = nodes ++ [%{"kind" => "return", "value" => %{"node" => 1}}]
+    made = events.(collection, "#{collection}<java.lang.Object>")
+    made = put_in(made.attributes["control_flow"], %{"nodes" => nodes})
+    assert surely([invoice, made | repository("Invoices", invoice)], []) == ["Paid"]
   end
 
   test "a class that is no aggregate with domain events publishes nothing" do

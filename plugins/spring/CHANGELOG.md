@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The event of `publishEvent` is followed through a list that the code fills and what a future
+  hands its callback. A listener that `ApplicationListener.forPayload` makes counts also if the
+  bean method returns `ApplicationListener<?>`, and a method with `@DomainEvents` that returns
+  `Collection<Object>` publishes the objects that it creates.
+- An event surely follows where a listener returns an object that it creates, also in a future,
+  and where every caller of a repository has registered it on the aggregate before `save`.
 - What a servlet container and Spring MVC call back, by one table of interfaces:
   `ServletRequestListener`, `HttpSessionListener`, `HandlerExceptionResolver`, and a `Filter`
   that a `@Bean` method gives as a lambda, also in a `FilterRegistrationBean`.
