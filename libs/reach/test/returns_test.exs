@@ -1,8 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapReach.ReturnsTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias SdmapReach.{CallTargets, Dispatch, Returns, Surely}
   alias SdmapSdk.{Element, Link}
@@ -240,5 +242,173 @@ defmodule SdmapReach.ReturnsTest do
     {elements, links} = {Enum.reverse(elements), Enum.reverse(links)}
     {e2, l2, _, _} = settle(elements, links)
     assert {Enum.sort(e1), Enum.sort(l1)} == {Enum.sort(e2), Enum.sort(l2)}
+  end
+
+  ## Web.handle: orders.place(); next.run();
+  ## Orders.place: try { events.publish(event); saved.run(); } catch (<caught> e) { } log.run();
+  ## Listener.on always throws, or returns.
+  defp events(listeners, opts \\ []) do
+    [web, orders, saved, next, log] = Enum.map(~w(Web Orders Saved Next Log), &class/1)
+    [saved, next, log] = for c <- [saved, next, log], do: method(c, "run", nil)
+    call = &%{"kind" => "call", "method" => &1}
+
+    {ways, regions} =
+      if caught = opts[:caught],
+        do: {[edge(2, 3)], [%{"nodes" => [1, 2], "handler" => 3, "exception" => caught}]},
+        else: {[edge(2, 3)], []}
+
+    nodes = [%{"kind" => "initial"}, call.("lib.Events#publish()V"), call.(saved.key)]
+    nodes = nodes ++ [call.(log.key), %{"kind" => "return"}, %{"kind" => "final"}]
+
+    place =
+      method(
+        orders,
+        "place",
+        flow(nodes, [edge(0, 1), edge(1, 2), edge(3, 4), edge(4, 5) | ways], regions)
+      )
+
+    nodes = [%{"kind" => "initial"}, call.(place.key), call.(next.key), %{"kind" => "return"}]
+
+    handle =
+      method(
+        web,
+        "handle",
+        flow(nodes ++ [%{"kind" => "final"}], for(i <- 0..3, do: edge(i, i + 1)))
+      )
+
+    event = Element.new("message", "app", "event")
+
+    on =
+      for {{code, attributes}, i} <- Enum.with_index(listeners) do
+        listener = method(class("L#{i}"), "on", code)
+        {listener, Link.new("listens", listener.id, event.id, attributes)}
+      end
+
+    links =
+      [
+        Link.new(
+          "publishes",
+          place.id,
+          event.id,
+          Map.merge(%{"nodes" => [1]}, opts[:sent] || %{})
+        )
+      ] ++
+        for(
+          {from, to} <- [{place, saved}, {place, log}, {handle, place}, {handle, next}],
+          do: Link.new("calls", from.id, to.id)
+        )
+
+    {[web, orders, place, handle, saved, next, log, event | Enum.map(on, &elem(&1, 0))],
+     links ++ Enum.map(on, &elem(&1, 1))}
+  end
+
+  defp returning,
+    do:
+      flow([%{"kind" => "initial"}, %{"kind" => "return"}, %{"kind" => "final"}], [
+        edge(0, 1),
+        edge(1, 2)
+      ])
+
+  @at_once %{"synchronous" => true}
+  @all %{"Orders" => :yes, "Saved" => :yes, "Next" => :yes, "Log" => :yes}
+
+  test "after an event whose listener always throws, neither the sender nor its callers go on" do
+    assert runs(events([{throwing(@ends), @at_once}])) == %{"Orders" => :yes}
+
+    assert runs(events([{returning(), @at_once}, {throwing(@ends), @at_once}])) == %{
+             "Orders" => :yes
+           }
+
+    assert runs(events([{returning(), @at_once}])) == @all
+  end
+
+  test "a sender that catches what a listener throws goes on behind its handler" do
+    caught = %{"Orders" => :yes, "Next" => :yes, "Log" => :yes}
+    assert runs(events([{throwing(@ends), @at_once}], caught: @ends)) == caught
+    assert runs(events([{throwing(@ends), @at_once}], caught: "any")) == caught
+  end
+
+  test "a listener that runs later, or only possibly, does not keep the sender from going on" do
+    for attributes <- [
+          %{},
+          %{"synchronous" => false},
+          Map.put(@at_once, "phase", "after_commit"),
+          Map.put(@at_once, "condition", "#event.paid")
+        ],
+        do: assert(runs(events([{throwing(@ends), attributes}])) == @all)
+
+    assert runs(events([{throwing(@ends), @at_once}], sent: %{"heuristic" => true})) == @all
+  end
+
+  test "code round a listener that catches what it throws, or runs it apart, lets the sender go on" do
+    for {code, runs} <- [
+          {catching(@ends), @all},
+          {"async", @all},
+          {"transaction", %{"Orders" => :yes}}
+        ] do
+      {elements, links} = events([{throwing(@ends), @at_once}])
+      listener = Enum.find(elements, &(&1.key == "o.L0#on()V"))
+      advice = advice(code, 0)
+
+      round =
+        Link.new("intercepts", advice.id, listener.id, %{"phase" => "around", "order" => [0, 0]})
+
+      assert runs({[advice | elements], [round | links]}) == runs
+    end
+  end
+
+  # A listener that throws, and `n` senders, each of an event that the next one listens to,
+  # and all of them of one that all listen to.
+  defp senders(n) do
+    event = &Element.new("message", "app", "event #{&1}")
+    nodes = [%{"kind" => "initial"}, %{"kind" => "call", "method" => "lib.Events#publish()V"}]
+
+    sends =
+      flow(
+        nodes ++ [%{"kind" => "return"}, %{"kind" => "final"}],
+        for(i <- 0..2, do: edge(i, i + 1))
+      )
+
+    first = method(class("L"), "on", throwing(@ends))
+    methods = [first | for(i <- 1..n, do: method(class("S#{i}"), "on", sends))]
+    all = event.("all")
+
+    publishes = fn m, to -> Link.new("publishes", m.id, to.id, %{"nodes" => [1]}) end
+
+    links =
+      for {m, i} <- Enum.with_index(methods), to <- [event.(i), all] do
+        before = if to == all, do: all, else: event.(i - 1)
+        listens = Link.new("listens", m.id, to.id, @at_once)
+        if i > 0, do: [listens, publishes.(m, before)], else: [listens]
+      end
+
+    {methods ++ [all | for(i <- 0..n, do: event.(i))], List.flatten(links)}
+  end
+
+  test "events that lead on to others count once, also in a circle" do
+    {elements, links} = senders(5)
+    {elements, _, changed, _} = settle(elements, links)
+    assert length(changed) == 5
+
+    refute Enum.any?(elements, fn e ->
+             Enum.any?(
+               get_in(e.attributes, ["control_flow", "edges"]) || [],
+               &(&1["to"] == 3 and e.key != "o.L#on()V")
+             )
+           end)
+  end
+
+  test "the work grows with the senders" do
+    count = fn n ->
+      {elements, links} = senders(n)
+      by_id = Map.new(elements, &{&1.id, &1})
+      targets = CallTargets.find(elements, links)
+
+      SdmapTest.CallCount.total([Returns], fn ->
+        Returns.settle(elements, links, targets, by_id)
+      end)
+    end
+
+    assert count.(200) / count.(100) < 2.2
   end
 end

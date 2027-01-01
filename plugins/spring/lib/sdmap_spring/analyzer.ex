@@ -198,6 +198,7 @@ defmodule SdmapSpring.Analyzer do
   }
 
   alias SdmapJavaFlow.{Injection, Texts}
+  alias SdmapReach.Returns
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options, Parallel}
   alias SdmapSpec.{Contract, PatternPairs}
 
@@ -499,7 +500,7 @@ defmodule SdmapSpring.Analyzer do
     requested = for %{requested: ids} <- read, id <- ids, into: MapSet.new(), do: id
     injected = for %{injected: i} <- read, one <- i, into: %{}, do: one
     in_code = Parallel.async(fn -> Transactions.in_code(input.elements) end)
-    by_id = Map.new(input.elements, &{&1.id, &1})
+    by_id = input.elements |> Map.new(&{&1.id, &1}) |> Returns.after_events(calls)
     links = Map.new(read, &{&1.source, &1.links})
     daos = Map.new(read, &{&1.source, &1.daos})
 

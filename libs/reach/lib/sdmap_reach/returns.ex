@@ -3,7 +3,8 @@
 
 defmodule SdmapReach.Returns do
   @moduledoc """
-  Where a method goes on after a call whose aspects change how it ends.
+  Where a method goes on after a call whose aspects change how it ends, or after an event
+  whose listener always throws.
 
   An analyzer of a language reads from the code that a call always throws,
   or that it may return. Code that intercepts the called method changes
@@ -29,6 +30,11 @@ defmodule SdmapReach.Returns do
   tells: a transaction lets an exception pass, and a caller does not wait
   for code that runs asynchronously.
 
+  Code that listens to an event at once (`SdmapReach.Concurrent.at_once?/1`) runs as if the
+  sender called it. If it always throws, the sender does not go on, and neither does who
+  calls the sender, if that then always throws, too. A listener that may throw is no other
+  than a call that may.
+
   The work grows with the calls, and with the size of the control flows of
   the callers that it changes.
   """
@@ -48,23 +54,44 @@ defmodule SdmapReach.Returns do
   @spec settle([Element.t()], [Link.t()], CallTargets.t(), %{String.t() => Element.t()}) ::
           {[Element.t()], [Link.t()], [Element.t()], [Link.t()]} | nil
   def settle(elements, links, targets, by_id) do
+    codes = codes(links, by_id)
+
+    changed =
+      elements
+      |> by_aspects(links, codes, targets, by_id)
+      |> by_listeners(links, codes, fn -> targets end, by_id)
+
+    if changed != %{}, do: corrected(elements, links, by_id, changed)
+  end
+
+  defp by_aspects(elements, links, codes, targets, by_id) do
     waiting =
       for %{id: id, attributes: %{"control_flow" => %{"returning" => _}}} <- elements, do: id
 
-    codes = codes(links, by_id)
-
     if waiting != [] or codes != %{} do
       ctx = context(by_id, links, codes, targets)
-      callers = callers(links, MapSet.new(waiting), ctx)
 
-      changed =
-        for {id, calls} <- callers,
-            {_, _, _} = c <- [caller(by_id[id], calls)],
-            into: %{},
-            do: {id, c}
-
-      if changed != %{}, do: corrected(elements, links, by_id, changed)
+      for {id, calls} <- callers(links, MapSet.new(waiting), ctx),
+          {_, _, _} = c <- [caller(by_id[id], calls)],
+          into: %{},
+          do: {id, c}
+    else
+      %{}
     end
+  end
+
+  @doc """
+  `by_id` with where methods go on after events whose listeners always throw, for an
+  analyzer that asks before all links are known. What the calls run is only found if there
+  is such a listener.
+  """
+  @spec after_events(%{String.t() => Element.t()}, [Link.t()]) :: %{String.t() => Element.t()}
+  def after_events(by_id, links) do
+    targets = fn -> CallTargets.find(Map.values(by_id), links) end
+
+    %{}
+    |> by_listeners(links, %{}, targets, by_id)
+    |> Enum.reduce(by_id, fn {id, {flow, _, _}}, by_id -> with_flow(by_id, id, flow) end)
   end
 
   @doc """
@@ -330,12 +357,156 @@ defmodule SdmapReach.Returns do
      if(thrown && classes, do: Enum.uniq(classes ++ thrown))}
   end
 
+  # ---- The listeners ----
+
+  # What `changed` says of the callers, and how code goes on after events whose listeners
+  # always throw.
+  defp by_listeners(changed, links, codes, targets, by_id) do
+    heard = links |> Enum.filter(&heard?/1) |> Enum.group_by(& &1.to, & &1.from)
+
+    ends =
+      for {_, listeners} <- heard, id <- listeners, never?(by_id[id]), into: %{}, do: {id, nil}
+
+    if ends == %{} do
+      changed
+    else
+      by_id =
+        Enum.reduce(changed, by_id, fn {id, {flow, _, _}}, by_id -> with_flow(by_id, id, flow) end)
+
+      ends = for {id, _} <- ends, never?(by_id[id]), into: %{}, do: {id, own_thrown(by_id[id])}
+
+      targets = targets.()
+
+      ctx =
+        by_id
+        |> changing(links, codes, targets)
+        |> Map.merge(%{
+          heard: heard,
+          listens: for({contract, ids} <- heard, id <- ids, do: {id, contract}) |> grouped(),
+          sends:
+            for(
+              %{type: "publishes", attributes: %{"nodes" => nodes}} = l <- links,
+              is_map_key(heard, l.to) and not SdmapReach.unsure?(l),
+              do: {l.to, {l.from, nodes}}
+            )
+            |> grouped(),
+          calls:
+            for(
+              %{type: "calls", from: from, to: to} <- links,
+              id <- Map.get(CallTargets.reached(targets), {from, to}, [to]),
+              do: {id, {from, to}}
+            )
+            |> grouped()
+        })
+
+      {sent, ctx} = sent(Map.keys(ends), ends, ctx)
+      thrown_on(sent, ends, changed, ctx)
+    end
+  end
+
+  defp heard?(%{type: "listens"} = l),
+    do: Concurrent.at_once?(l) and not SdmapReach.unsure?(l)
+
+  defp heard?(_link), do: false
+
+  defp grouped(pairs), do: Enum.group_by(pairs, &elem(&1, 0), &elem(&1, 1))
+
+  defp with_flow(by_id, id, flow),
+    do: Map.update!(by_id, id, &put_in(&1.attributes["control_flow"], flow))
+
+  defp never?(%{attributes: %{"control_flow" => %{"truncated" => false} = flow}}),
+    do: match?({:no, _}, ending(flow, next(flow["edges"]), [0]))
+
+  defp never?(_method), do: false
+
+  # The nodes of senders that do not end since one of these listeners always throws, for each
+  # event once. Another listener of the event may throw something else first.
+  defp sent(ids, ends, ctx) do
+    contracts =
+      for id <- ids,
+          contract <- Map.get(ctx.listens, id, []),
+          is_map_key(ctx.sends, contract),
+          {:no, classes} <- [ends_one(ctx.by_id[id], {:no, ends[id]}, %{parent: nil}, nil, ctx)],
+          into: %{},
+          do: {contract, if(match?([_], ctx.heard[contract]), do: classes)}
+
+    sent =
+      for {contract, classes} <- contracts,
+          {from, nodes} <- ctx.sends[contract],
+          do: {from, {:nodes, nodes, {:no, classes}}}
+
+    {sent, %{ctx | sends: Map.drop(ctx.sends, Map.keys(contracts))}}
+  end
+
+  # The calls of these methods that do not always return, if nothing that they run does.
+  defp called(ids, ends, ctx) do
+    for {from, to} = call <- ids |> Enum.flat_map(&Map.get(ctx.calls, &1, [])) |> Enum.uniq(),
+        methods = Map.get(ctx.reached, call, [to]),
+        Enum.all?(methods, &is_map_key(ends, &1)),
+        caller = ctx.by_id[from],
+        ending =
+          methods
+          |> Enum.map(&ends_one(ctx.by_id[&1], {:no, ends[&1]}, caller, ctx.passing[call], ctx))
+          |> joined(true),
+        elem(ending, 0) != :yes,
+        do: {from, {:calls, ctx.by_id[to].key, ending}}
+  end
+
+  # Changes the code that something is `thrown` in, then who calls it or hears its events, if
+  # it does not return any more. Each method gets there once.
+  defp thrown_on([], _ends, changed, _ctx), do: changed
+
+  defp thrown_on(thrown, ends, changed, ctx) do
+    now =
+      for {id, at} <- grouped(thrown),
+          not is_map_key(ends, id),
+          {flow, _, _} = c <- [caller(ctx.by_id[id], calls_of(at), nodes_of(at))],
+          do: {id, c, flow, at}
+
+    ctx = %{
+      ctx
+      | by_id: Enum.reduce(now, ctx.by_id, fn {id, _, flow, _}, m -> with_flow(m, id, flow) end)
+    }
+
+    changed = Enum.into(now, changed, fn {id, c, _, _} -> {id, c} end)
+
+    new =
+      for {id, _, flow, at} <- now, never?(ctx.by_id[id]), into: %{}, do: {id, classes(flow, at)}
+
+    ends = Map.merge(ends, new)
+
+    called = called(Map.keys(new), ends, ctx)
+    {sent, ctx} = sent(Map.keys(new), ends, ctx)
+    thrown_on(called ++ sent, ends, changed, ctx)
+  end
+
+  defp calls_of(at),
+    do: for({:calls, key, ending} <- at, do: {key, fn _ -> {ending, {:yes, nil}} end})
+
+  defp nodes_of(at), do: for({:nodes, nodes, ending} <- at, i <- nodes, do: {i, ending})
+
+  # What a method throws that ends where these are thrown, if nowhere else.
+  defp classes(%{"nodes" => nodes, "edges" => edges}, at) do
+    next = next(edges)
+    keys = for {:calls, key, _} <- at, do: key
+    known = for {:nodes, nodes, _} <- at, i <- nodes, do: i
+    nodes = List.to_tuple(nodes)
+
+    last = for i <- reach([0], next), not is_map_key(next, i), do: i
+    thrown = Enum.map(at, fn {_, _, {_, classes}} -> classes end)
+
+    if Enum.all?(last, &(&1 in known or elem(nodes, &1)["method"] in keys)) and nil not in thrown,
+      do: thrown |> Enum.concat() |> Enum.uniq() |> Enum.sort()
+  end
+
   # ---- The flow of a caller ----
 
   # The flow of a caller with the edges as its calls end, and of its nodes
   # those that nothing reaches in it and those that may run or not. `nil`
-  # if nothing changes.
-  defp caller(%{attributes: %{"control_flow" => %{"truncated" => false} = flow}}, calls) do
+  # if nothing changes. `ends` has more nodes with how they end.
+  defp caller(method, calls, ends \\ [])
+
+  defp caller(%{attributes: %{"control_flow" => %{"truncated" => false} = flow}}, calls, ends) do
     {returning, flow} = Map.pop(flow, "returning", [])
     nodes = List.to_tuple(flow["nodes"])
     calls = Map.new(calls)
@@ -353,10 +524,12 @@ defmodule SdmapReach.Returns do
           ending != own,
           do: {i, ending}
 
+    changed = changed ++ ends
+
     if changed != [] or returning != [], do: led(flow, returning, throws, changed)
   end
 
-  defp caller(_method, _calls), do: nil
+  defp caller(_method, _calls, _ends), do: nil
 
   defp led(flow, returning, throws, changed) do
     count = length(flow["nodes"])

@@ -26,7 +26,10 @@ defmodule SdmapReach.Escapes do
 
   alias SdmapSdk.{Element, Link}
 
-  @typedoc "A method that runs another: by a `calls` link, or as nothing in its code shows (`nil`)."
+  @typedoc """
+  A method that runs another: by a `calls` link, through the contract that its `publishes`
+  link names, or as nothing in its code shows (`nil`).
+  """
   @type edge :: {from :: String.t(), to :: String.t(), Link.t() | nil}
 
   @doc """
@@ -154,6 +157,7 @@ defmodule SdmapReach.Escapes do
 
   defp at(nil, _link, _by_id), do: []
   defp at(_flow, nil, _by_id), do: []
+  defp at(_flow, %Link{type: "publishes"} = link, _by_id), do: link.attributes["nodes"] || []
   defp at(flow, %Link{to: to}, by_id), do: Map.get(flow.at, by_id[to].key, [])
 
   ## The code of a method

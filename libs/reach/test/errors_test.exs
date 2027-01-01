@@ -206,6 +206,39 @@ defmodule SdmapReach.ErrorsTest do
     assert comes_out?(&flow([call(&1), @return, @return], [{"any", [2], 3}]), &thrown/1)
   end
 
+  # Whether o.Gone, which a listener throws, may come out of `get`, which sends the event with
+  # this flow, by the attributes of the link of the listener.
+  defp heard?(flow, attributes) do
+    app = app()
+    listener = method(app.handlers, "on", %{"control_flow" => thrown(app.gone_new)})
+    event = Element.new("message", "app", "event")
+    app = put_in(app.get.attributes["control_flow"], flow)
+
+    links = [
+      Link.new("publishes", app.get.id, event.id, %{"nodes" => [1]}),
+      Link.new("listens", listener.id, event.id, attributes),
+      calls(listener, app.gone_new)
+    ]
+
+    "missing" in handlers(app, [listener, event], links)["get"]
+  end
+
+  test "an error of a listener comes to who sends the event, if that waits for it" do
+    send = %{"kind" => "call", "method" => "lib.Events#publish()V"}
+    sends = flow([send, @return])
+    catches = flow([send, @return, @return], [{"o.Gone", [1], 3}])
+
+    assert heard?(sends, %{"synchronous" => true})
+    refute heard?(catches, %{"synchronous" => true})
+    refute heard?(sends, %{})
+    refute heard?(sends, %{"synchronous" => false})
+    refute heard?(sends, %{"synchronous" => true, "phase" => "after_commit"})
+
+    # Where the transaction ends, the handler round the event is left.
+    assert heard?(catches, %{"phase" => "before_commit"})
+    refute heard?(catches, %{"synchronous" => false, "phase" => "before_commit"})
+  end
+
   test "a handler that throws the error again leaves it to the next one" do
     again = fn regions -> &flow([call(&1), @return, @throw, @return], regions) end
 
@@ -419,6 +452,36 @@ defmodule SdmapReach.ErrorsTest do
 
       SdmapTest.CallCount.total([Errors, SdmapReach.Escapes, SdmapReach.Effects, Index], fn ->
         Errors.settle(elements, links, targets, by_id)
+      end)
+    end
+
+    assert count.(200) < 2.2 * count.(100)
+  end
+
+  test "the work grows with the senders and listeners of an event, not with their pairs" do
+    count = fn n ->
+      app = app()
+      event = Element.new("message", "app", "event")
+      senders = for i <- 1..n, do: method(app.web, "send#{i}")
+      listeners = for i <- 1..n, do: method(app.handlers, "on#{i}")
+
+      links =
+        links(app) ++
+          for(s <- senders, do: Link.new("publishes", s.id, event.id, %{"nodes" => [1]})) ++
+          for(
+            l <- listeners,
+            link <- [
+              Link.new("listens", l.id, event.id, %{"synchronous" => true}),
+              calls(l, app.gone_new)
+            ],
+            do: link
+          )
+
+      elements = [event | Map.values(app) ++ senders ++ listeners]
+      targets = CallTargets.find(elements, links)
+
+      SdmapTest.CallCount.total([Errors, SdmapReach.Escapes, SdmapReach.Effects, Index], fn ->
+        Errors.settle(elements, links, targets, by_id(elements))
       end)
     end
 
