@@ -340,49 +340,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
   # The golden files of the plugins, with their enrichments applied
   # as the core does.
-  defp sample_app(goldens \\ @goldens) do
-    lines =
-      goldens
-      |> Enum.flat_map(&(&1 |> File.read!() |> String.split("\n", trim: true)))
-      |> Enum.map(&JSON.decode!/1)
-
-    enrichments =
-      lines |> Enum.filter(&Map.has_key?(&1, "enrich")) |> Enum.group_by(& &1["enrich"])
-
-    elements =
-      for l <- lines, Map.has_key?(l, "id") do
-        e = %Element{
-          id: l["id"],
-          type: l["type"],
-          key: l["key"],
-          name: l["name"],
-          source: l["source"],
-          parent: l["parent"],
-          layers: l["layers"],
-          attributes: l["attributes"]
-        }
-
-        for en <- Map.get(enrichments, e.id, []), reduce: e do
-          e ->
-            %{
-              e
-              | layers: Enum.sort(Enum.uniq(e.layers ++ en["layers"])),
-                attributes:
-                  Map.merge(e.attributes, en["attributes"], fn
-                    "containers", old, new -> Map.merge(new, old)
-                    _key, _old, new -> new
-                  end)
-            }
-        end
-      end
-
-    links =
-      for l <- lines,
-          Map.has_key?(l, "from"),
-          do: Link.new(l["type"], l["from"], l["to"], l["attributes"])
-
-    {elements, links}
-  end
+  defp sample_app(goldens \\ @goldens), do: SdmapWebmap.Goldens.map(goldens)
 
   @nasty [
     "<script>alert(1)</script>",

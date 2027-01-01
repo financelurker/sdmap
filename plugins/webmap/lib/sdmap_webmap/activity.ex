@@ -200,7 +200,9 @@ defmodule SdmapWebmap.Activity do
   alias SdmapReach.{Chains, Concurrent, Interceptions, Places}
   alias SdmapReach.Effects, as: Reached
   alias SdmapSdk.{ClassName, ControlFlow}
-  alias SdmapWebmap.Activity.{Aspects, EffectSets, Parallel, Pipeline, Shared}
+  alias SdmapWebmap.Activity.{Aspects, EffectSets, Kept, Known, Parallel, Pipeline, Shared}
+
+  import SdmapWebmap.Activity.Known, only: [ask: 2, at: 2]
 
   @type env :: %{
           optional(:kept) => Shared.kept(),
@@ -264,7 +266,8 @@ defmodule SdmapWebmap.Activity do
   reaches and those of them that do not always happen
   (`t:SdmapReach.Effects.unsure/0`) as `t:places/0` in that tuple, and for each contract that code
   requests or publishes to, the place of its effect and those of the messages
-  it carries (`by_contract`). `roots` has for the place of each joined table
+  it carries (`by_contract`). `digests` has the digest of each effect with all that a step
+  tells of it, by its place. `roots` has for the place of each joined table
   (see `t:joined/0`) those of the effects of its root tables, in order, and
   `joined` these places. `behind` has, for each contract that code requests or
   publishes to, the methods of the map that receive it, when they run if the sender
@@ -283,6 +286,7 @@ defmodule SdmapWebmap.Activity do
   @type effects :: %{
           optional(:given) => %{{String.t(), String.t()} => String.t()},
           all: tuple(),
+          digests: tuple(),
           by_method: %{SdmapReach.Effects.key() => {places(), places(), {places(), places()}}},
           by_contract: %{String.t() => places()},
           entered: %{
@@ -312,7 +316,6 @@ defmodule SdmapWebmap.Activity do
 
   # The effects of code that has none (`t:SdmapReach.Effects.found/0`).
   @none {[], [], {[], [], []}}
-  @no_effects %{by_method: %{}, reading: %{}}
 
   # At most this many effects of a call, then their number and the list of all
   # for the panel (see `SdmapWebmap.Activity.EffectSets`).
@@ -335,22 +338,23 @@ defmodule SdmapWebmap.Activity do
   @doc """
   The activities of the behaviours `methods` of the bean with element
   number `own` and of the helpers they reach, directly or through other
-  helpers, by `key/2`.
+  helpers (`SdmapWebmap.Activity.Kept.placed/1` gives them by `key/2`), and the
+  methods of other classes that these reach.
   """
-  @spec bean([SdmapSdk.Element.t()], env(), non_neg_integer() | nil) ::
-          {%{String.t() => map()}, [SdmapSdk.Element.t()]}
+  @spec bean([SdmapSdk.Element.t()], env() | Known.asking(), non_neg_integer() | nil) ::
+          {[Kept.kept()], [SdmapSdk.Element.t()]}
   def bean(methods, env, own) do
-    {acc, outside} = reach(methods, env, own, {%{}, []}, %{}, in_turn(env))
-    {acc, outside |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id)}
+    {kept, outside} = reach(methods, env, own, {[], []}, %{}, in_turn(env))
+    {kept, outside |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id)}
   end
 
   @doc """
   The activity of an interceptor that a framework provides: an action for
   each code that intercepts it, which opens that code's activity.
   """
-  @spec provided(String.t(), env()) :: map()
-  def provided(id, %{aspects: index} = env) do
-    {items, also} = Aspects.provided(index, id)
+  @spec provided(String.t(), env() | Known.asking()) :: map()
+  def provided(id, env) do
+    {items, also} = ask(env, {:provided, id})
     {_numbers, {_next, actions}} = items_json(items, {1, []}, env)
     actions = Enum.reverse(actions)
     last = length(actions) + 1
@@ -376,67 +380,54 @@ defmodule SdmapWebmap.Activity do
 
   # The number of code and the file that holds its activity.
   defp opened(id, env) do
-    n = env.numbers[id]
-    {n, n && (file(n, env) || (env.by_id[id] && class_file(env.by_id[id], env)))}
+    n = ask(env, {:number, id})
+    {n, n && (file(n, env) || class_file(ask(env, {:element, id}), env))}
   end
 
   @typedoc """
   Maps a function over a list, in order, calling it with each item and
   the `env` that `classes/3` got (or the same term, read from elsewhere).
-  It may put something else in the place of each activity of a result, such
-  as its text; `classes/3` returns that.
   """
-  @type mapper :: ([SdmapSdk.Element.t()], (SdmapSdk.Element.t(), env() -> term()) -> [term()])
+  @type mapper :: ([SdmapSdk.Element.t()], (SdmapSdk.Element.t(), map() -> term()) -> [term()])
 
   @doc """
   The activities of the methods `methods` of classes that are no beans
   (see `class_file/2`) and of those that they reach in such classes,
-  directly or through others: by the file of each class, by `key/2`.
-  The methods found in each round are built by `map`, which may spread
-  them over schedulers.
+  directly or through others: `SdmapWebmap.Activity.Kept.placed/1` gives them
+  by the file of each class and `key/2`. The methods found in each round are
+  built by `map`, which may spread them over schedulers.
   """
-  @spec classes([SdmapSdk.Element.t()], env(), mapper()) ::
-          %{String.t() => %{String.t() => term()}}
+  @spec classes([SdmapSdk.Element.t()], env() | Known.asking(), mapper()) :: [Kept.kept()]
   def classes(methods, env, map) do
-    {acc, []} = reach(methods, Map.put(env, :in_classes, true), nil, {%{}, []}, %{}, map)
-
-    Enum.reduce(acc, %{}, fn {{file, key}, activity}, files ->
-      Map.update(files, file, %{key => activity}, &Map.put(&1, key, activity))
-    end)
+    {kept, []} = reach(methods, Map.put(env, :in_classes, true), nil, {[], []}, %{}, map)
+    kept
   end
 
   defp in_turn(env), do: fn list, fun -> Enum.map(list, &fun.(&1, env)) end
 
   # What is outside is collected in reverse.
-  defp reach([], _env, _own, {acc, outside}, _seen, _map), do: {acc, Enum.reverse(outside)}
+  defp reach([], _env, _own, {kept, outside}, _seen, _map),
+    do: {Enum.reverse(kept), Enum.reverse(outside)}
 
-  defp reach(methods, env, own, {acc, outside}, seen, map) do
+  defp reach(methods, env, own, found, seen, map) do
     seen = Enum.reduce(methods, seen, &Map.put(&2, &1.id, true))
     in_classes? = env[:in_classes] == true
 
-    {acc, next, outside} =
+    {next, found} =
       methods
       |> map.(fn m, env ->
-        built(m, if(in_classes?, do: Map.put(env, :in_classes, true), else: env), own)
+        env = if in_classes?, do: Map.put(env, :in_classes, true), else: env
+        Kept.unit(env, {m.id, own, in_classes?}, fn -> built(m, env, own) end)
       end)
-      |> Enum.reduce({acc, [], outside}, fn
-        nil, state ->
-          state
+      |> Enum.reduce({[], found}, fn {refs, unit}, {next, {kept, outside}} ->
+        # Methods of other beans are built in their bean's file.
+        refs = Enum.reject(refs, &match?({:bean, _, _}, &1))
 
-        {placed, refs}, {acc, next, outside} ->
-          acc =
-            Enum.reduce(placed, acc, fn {place, activity}, acc ->
-              Map.put(acc, place, activity)
-            end)
+        {inside, more} =
+          Enum.split_with(refs, &(in_classes? or not match?({:class, _, _}, &1)))
 
-          # Methods of other beans are built in their bean's file.
-          refs = Enum.reject(refs, &match?({:bean, _, _}, &1))
-
-          {inside, more} =
-            Enum.split_with(refs, &(in_classes? or not match?({:class, _, _}, &1)))
-
-          {acc, Enum.reduce(inside, next, &[target(&1) | &2]),
-           Enum.reduce(more, outside, &[target(&1) | &2])}
+        {Enum.reduce(inside, next, &[target(&1, env) | &2]),
+         {[unit | kept], Enum.reduce(more, outside, &[target(&1, env) | &2])}}
       end)
 
     next =
@@ -446,7 +437,7 @@ defmodule SdmapWebmap.Activity do
       |> Enum.uniq_by(& &1.id)
       |> Enum.sort_by(& &1.id)
 
-    reach(next, env, own, {acc, outside}, seen, map)
+    reach(next, env, own, found, seen, map)
   end
 
   # The activities of `m` where they go, its own first, and what they
@@ -482,14 +473,14 @@ defmodule SdmapWebmap.Activity do
   # its own and the class's number, such as "12@40".
   defp variant(m, class, env) do
     with true <- m |> variant_classes(env) |> is_map_key(class.id),
-         n when n != nil <- env.numbers[class.id] do
+         n when n != nil <- ask(env, {:number, class.id}) do
       key(m, env) <> "@" <> Integer.to_string(n)
     else
       _ -> nil
     end
   end
 
-  defp variant_classes(m, env), do: env |> Map.get(:variants, %{}) |> Map.get(m.id, %{})
+  defp variant_classes(m, env), do: ask(env, {:variants, m.id})
 
   # Where an activity goes: under its key in the bean's file, or in the
   # file of its class.
@@ -498,9 +489,12 @@ defmodule SdmapWebmap.Activity do
     if env[:in_classes] == true, do: {class_file(m, env), key}, else: key
   end
 
-  defp target({:class, _file, element}), do: element
-  defp target({:bean, _file, element}), do: element
-  defp target(%SdmapSdk.Element{} = element), do: element
+  # What an activity reaches, as the element or as its id (see `Kept.unit/3`).
+  defp target(target, env \\ nil)
+
+  defp target({kind, _file, target}, env) when kind in [:class, :bean], do: target(target, env)
+  defp target(%SdmapSdk.Element{} = element, _env), do: element
+  defp target(id, %{tables: tables}), do: Map.fetch!(tables.by_id, id)
 
   @doc """
   The methods that each anonymous class (`Outer$1`) declares, by the key
@@ -544,10 +538,11 @@ defmodule SdmapWebmap.Activity do
   that a framework provides (`provided/2`), otherwise `nil`.
   """
   @spec class_file(SdmapSdk.Element.t(), env()) :: String.t() | nil
-  def class_file(%SdmapSdk.Element{type: "component", id: id}, env), do: env[:classes][id]
+  def class_file(%SdmapSdk.Element{type: "component", id: id}, env),
+    do: ask(env, {:class_file, id})
 
   def class_file(%SdmapSdk.Element{parent: parent}, env) when is_binary(parent),
-    do: env |> Map.get(:classes, %{}) |> Map.get(parent)
+    do: ask(env, {:class_file, parent})
 
   def class_file(_method, _env), do: nil
 
@@ -592,9 +587,11 @@ defmodule SdmapWebmap.Activity do
     all = Tuple.to_list(outside.all)
     roots = join_roots(all)
     behind = behind(all, links, by_id)
+    received = for e <- all, do: received?(e, behind)
 
     %{
       all: outside.all,
+      digests: digests(all, outside.all, roots, received),
       by_method: reached.by_method,
       by_contract: outside.by_contract,
       entered: reached.entered,
@@ -613,12 +610,21 @@ defmodule SdmapWebmap.Activity do
       behind: behind,
       goes_on:
         for(
-          {effect, i} <- Enum.with_index(all),
-          received?(effect, behind),
+          {true, i} <- Enum.with_index(received),
           into: MapSet.new(),
           do: i
         )
     }
+  end
+
+  # The digest of each effect, by its place, with all that a step tells of it.
+  defp digests(all, by_place, roots, received) do
+    all
+    |> Enum.zip(received)
+    |> Enum.with_index(fn {effect, received?}, i ->
+      Known.digest({effect, received?, for(r <- Map.get(roots, i, []), do: elem(by_place, r))})
+    end)
+    |> List.to_tuple()
   end
 
   # The methods behind each contract among the effects `all`.
@@ -985,104 +991,32 @@ defmodule SdmapWebmap.Activity do
   # Whether a method is a boundary: it has effects of its own and calls no
   # further code of the application.
   defp boundary?(nil, _env), do: false
-
-  defp boundary?(%SdmapSdk.Element{id: id}, env) do
-    case env |> Map.get(:effects, %{by_method: %{}}) |> Map.fetch!(:by_method) |> Map.get(id) do
-      {direct, _all, _possible} when direct != [] ->
-        not MapSet.member?(Map.get(env, :calling, MapSet.new()), id)
-
-      _ ->
-        false
-    end
-  end
+  defp boundary?(%SdmapSdk.Element{id: id}, env), do: ask(env, {:boundary?, id})
 
   # The effects of a call of `target`: its direct ones and all it
   # reaches (see `effects/4`), without those that a chain in
   # the application of the calling method does not have.
   defp leaving(nil, _env), do: @none
 
-  defp leaving(%SdmapSdk.Element{} = method, env), do: method |> called_id(env) |> found(env)
+  defp leaving(%SdmapSdk.Element{} = method, %{caller: caller} = env)
+       when caller != nil and caller.id != method.id and not is_map_key(env, :alone),
+       do: ask(env, {:leaving, method, caller})
+
+  defp leaving(%SdmapSdk.Element{} = method, env),
+    do: method.id |> for_caller(env) |> found(env)
 
   # The effects kept under a key (see `effects/4`), as `leaving/2` gives
   # them.
-  defp found(id, env) do
-    effects = Map.get(env, :effects, @no_effects)
-    key = in_transaction(id, effects, env)
-
-    case {for_entry(Map.get(effects.by_method, key), key, effects, env), foreign(effects, env)} do
-      {nil, _there} ->
-        @none
-
-      {found, nil} ->
-        found
-
-      {{direct, all, may}, there} ->
-        {Places.difference(direct, there), Places.difference(all, there), may}
-    end
-    |> at(called(id, effects, env))
-  end
-
-  # The key of what the method whose activity is built calls in a transaction
-  # that only reads.
-  defp in_transaction({id, running}, effects, env) when is_list(running),
-    do: {in_transaction(id, effects, env), running}
-
-  defp in_transaction(id, %{reading: reading}, %{caller: %{id: caller}}),
-    do: if(is_map_key(reading, {caller, id}), do: {:reading, id}, else: id)
-
-  defp in_transaction(id, _effects, _env), do: id
-
-  # Whether the method whose activity is built surely runs what that of a key does.
-  defp called({id, running}, effects, env) when is_list(running), do: called(id, effects, env)
-
-  defp called(id, %{unsure: unsure, unused: unused}, %{caller: %{id: caller}}) do
-    cond do
-      {caller, id} in unused -> :never
-      {caller, id} in unsure -> :possible
-      true -> :always
-    end
-  end
-
-  defp called(_id, _effects, _env), do: :always
-
-  # The key of a method's effects where the method whose activity is built
-  # calls it (see `effects/4`).
-  defp called_id(%{id: called, parent: class}, %{aspects: %{} = index, caller: caller} = env) do
-    id = for_caller(called, env)
-
-    case caller.id != called && SdmapUml.Interceptors.running(index, id, class, caller) do
-      [_ | _] = running -> {id, running}
-      _ -> id
-    end
-  end
-
-  defp called_id(%{id: id}, env), do: for_caller(id, env)
+  defp found(key, env), do: ask(env, {:found, key, env[:caller]})
 
   # What the method whose activity is built runs of another for the constants that it gives.
-  defp for_caller(id, %{effects: %{given: given}, caller: %{id: caller}}) when caller != id,
-    do: Map.get(given, {caller, id}, id)
+  defp for_caller(id, %{caller: %{id: caller} = method} = env) when caller != id,
+    do: ask(env, {:given, id, method})
 
   defp for_caller(id, _env), do: id
 
-  # In the activity of a method that runs for entries alone, what a call
-  # reaches for them.
-  defp for_entry(effects, id, %{entered: entered}, %{caller: %SdmapSdk.Element{id: caller}})
-       when effects != nil do
-    case entered do
-      %{^caller => %{^id => {all, unsure}}} -> {elem(effects, 0), all, unsure}
-      _ -> effects
-    end
-  end
-
-  defp for_entry(effects, _id, _all, _env), do: effects
-
-  # The effects that a chain in the application of the method whose
-  # activity is built does not have (see `effects/4`): nil
-  # in a map without shared code, and none for shared code itself.
-  defp foreign(%{elsewhere: by_home}, %{caller: %SdmapSdk.Element{source: source}}),
-    do: by_home[source]
-
-  defp foreign(_effects, _env), do: nil
+  # Whether the map knows of code that intercepts, unless it has run already (`alone`).
+  defp aspects?(env), do: not is_map_key(env, :alone) and ask(env, {:aspects?})
 
   # The effects of an action as JSON: as `effects_json/2`, but a message
   # from the action's side: what it sends goes in, what it receives comes
@@ -1117,13 +1051,19 @@ defmodule SdmapWebmap.Activity do
 
     case Enum.split(numbers, @max_effects) do
       {_, []} ->
-        Enum.map(numbers, &effect_json(&1, env.effects.all, env.numbers))
+        Enum.map(numbers, &shown_effect(&1, env))
 
       {first, _others} ->
-        Enum.map(first, &effect_json(&1, env.effects.all, env.numbers)) ++
-          [length(numbers), {:listed, EffectSets.key(numbers), numbers}]
+        Enum.map(first, &shown_effect(&1, env)) ++
+          [
+            length(numbers),
+            {:listed, EffectSets.key(numbers, Known.effects(env).digests), numbers}
+          ]
     end
   end
+
+  defp shown_effect(number, env),
+    do: effect_json(number, Known.effects(env).all, Known.effect_numbers(env))
 
   @doc """
   All effects of a method, such as one that receives a contract, as numbers for
@@ -1146,7 +1086,7 @@ defmodule SdmapWebmap.Activity do
   # Each effect as whether it is deeper in the flow (0 or 1, see `happens/1`), goes on
   # in the map (8) and happens in another thread (16), its place among all and how many tables it joins.
   defp each_effect({parts, unsure, joins}, env) do
-    received = env[:effects][:goes_on] || MapSet.new()
+    received = Map.get(Known.effects(env), :goes_on, MapSet.new())
     later = unsure |> elem(2) |> Places.to_list() |> MapSet.new()
 
     for {set, deep} <- parts, {i, happens} <- Reached.with_happens(set, unsure) do
@@ -1161,7 +1101,7 @@ defmodule SdmapWebmap.Activity do
   defp in_order({_direct, [], unsure}, _env), do: {[], unsure, %{}}
 
   defp in_order({direct, all, unsure}, env) do
-    {hidden, joins} = fold_joins(all, env.effects)
+    {hidden, joins} = fold_joins(all, Known.effects(env))
     shown = Places.difference(all, hidden)
 
     {[{Places.intersection(shown, direct), 0}, {Places.difference(shown, direct), 1}], unsure,
@@ -1177,7 +1117,7 @@ defmodule SdmapWebmap.Activity do
   end
 
   defp effect_shape(i, env) do
-    case elem(env.effects.all, i) do
+    case Known.effect(env, i) do
       {:joined, effect, _roots} -> elem(effect, 2)
       effect -> elem(effect, 2)
     end
@@ -1244,7 +1184,7 @@ defmodule SdmapWebmap.Activity do
   """
   @spec key(SdmapSdk.Element.t(), env()) :: String.t()
   def key(%SdmapSdk.Element{id: id}, env) do
-    case env.numbers[id] do
+    case ask(env, {:number, id}) do
       nil -> "~" <> binary_part(id, 0, min(12, byte_size(id)))
       n -> Integer.to_string(n)
     end
@@ -1277,13 +1217,16 @@ defmodule SdmapWebmap.Activity do
         activity =
           activity |> with_aspects(method, env, places) |> with_sent(method, placement, env)
 
-        case env |> Map.get(:offered, %{}) |> Map.get(method.id, []) do
+        case ask(env, {:messages, method.id}) do
           [] ->
             {activity, helpers}
 
           list ->
-            {Map.put(activity, "messages", Enum.map(list, &written_effect(&1, 0, env.numbers))),
-             helpers}
+            {Map.put(
+               activity,
+               "messages",
+               Enum.map(list, &written_effect(&1, 0, message_numbers(&1, env)))
+             ), helpers}
         end
 
       _ ->
@@ -1291,24 +1234,22 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
+  defp message_numbers({_name, _tech, _shape, _dir, _data, id}, env),
+    do: if(id, do: %{id => ask(env, {:number, id})}, else: %{})
+
   # The cross-cutting behaviour (see `SdmapWebmap.Activity.Aspects`) as `aspects`.
   defp with_aspects(activity, method, env, {requests, objects, at_steps, accesses}) do
-    case Map.get(env, :aspects) do
-      %{methods: m, contracts: c} = index
-      when map_size(m) > 0 or map_size(c) > 0 or map_size(index.leaving) > 0 or
-             map_size(index.at_steps) > 0 or map_size(index.callbacks) > 0 ->
-        index = Aspects.with_effects(index, Map.get(env, :effects, @no_effects))
-        calls = calls(activity, method, index, env, {requests, objects, at_steps})
-        {own, also} = Aspects.own(index, method.id)
-        also = Aspects.also(also, unplaced(activity, method, index, env, requests))
+    if ask(env, {:intercepts?}) do
+      calls = calls(activity, method, env, {requests, objects, at_steps})
+      {own, also} = ask(env, {:own, method.id})
+      also = Aspects.also(also, unplaced(activity, method, env, requests))
 
-        activity
-        |> marked(calls)
-        |> with_steps(calls, requests, accesses, Map.put(env, :caller, method))
-        |> with_place({own, also}, env)
-
-      _ ->
-        activity
+      activity
+      |> marked(calls)
+      |> with_steps(calls, requests, accesses, Map.put(env, :caller, method))
+      |> with_place({own, also}, env)
+    else
+      activity
     end
   end
 
@@ -1417,7 +1358,7 @@ defmodule SdmapWebmap.Activity do
   defp called_effects(called, env) do
     id = for_caller(called, env)
     {direct, all, unsure} = found(id, env)
-    all = if Aspects.calls_back?(env.aspects, id), do: direct, else: all
+    all = if ask(env, {:calls_back?, id}), do: direct, else: all
     {direct, all, unsure}
   end
 
@@ -1442,7 +1383,7 @@ defmodule SdmapWebmap.Activity do
       {first, unsure, joins}
       |> each_effect(env)
       |> Enum.take(@max_effects)
-      |> Enum.map(&(&1 |> effect_number(env, true) |> effect_json(env.effects.all, env.numbers)))
+      |> Enum.map(&(&1 |> effect_number(env, true) |> shown_effect(env)))
 
     case Enum.sum_by(parts, fn {set, _deep} -> Places.size(set) end) do
       size when size > @max_effects -> first ++ [size]
@@ -1497,44 +1438,42 @@ defmodule SdmapWebmap.Activity do
   # class of object (`objects`) has what intercepts it for that class, and one
   # for a lambda that of its body. What intercepts a step of the method
   # (`at_steps`) is there, whatever the step does.
-  defp calls(activity, method, index, env, {requests, objects, at_steps}) do
+  defp calls(activity, method, env, {requests, objects, at_steps}) do
     for {[kind, _line, _text, target | _] = node, i} <- Enum.with_index(activity["nodes"]),
         at_step = Map.get(at_steps, i, {[], []}),
         request? <- [i in requests],
         {callee, class} <- [
           if(!request?, do: callee(kind, target, objects[i], env)) || {nil, nil}
         ],
-        out = outgoing(node, if(request?, do: method.id, else: callee), index, env),
+        out = outgoing(node, if(request?, do: method.id, else: callee), env),
         callee != nil or at_step != {[], []} or out != {[], nil},
-        {place, runs} = at_node(index, callee, class, method, at_step, out, env),
-        {place, runs} != {{[:place], nil}, :always} or branch?(index, callee, class),
+        {place, runs} = at_node(callee, class, method, at_step, out, env),
+        {place, runs} != {{[:place], nil}, :always} or branch?(callee, class, env),
         do: {i, place, {callee, runs}}
   end
 
   # The other branches may have some: this one has only its own effects.
-  defp branch?(index, callee, class), do: class != nil and is_map_key(index.methods, callee)
+  defp branch?(callee, class, env),
+    do: class != nil and callee != nil and ask(env, {:intercepts?, callee})
 
-  defp at_node(index, nil, _class, _method, at_step, out, _env),
-    do: Aspects.step(index, at_step, out)
+  defp at_node(nil, _class, _method, at_step, out, env), do: ask(env, {:step, at_step, out})
 
-  defp at_node(index, callee, class, method, at_step, out, env),
-    do: Aspects.call(index, callee, parent_of(callee, env), method, class, at_step, out)
+  defp at_node(callee, class, method, at_step, out, env),
+    do: ask(env, {:call, callee, parent_of(callee, env), method, class, at_step, out})
 
   # The method that a node calls, with the class of the object if it is the
   # branch for one.
-  defp callee("action", n, class, env) when is_integer(n), do: {env.ids[n], class}
+  defp callee("action", n, class, env) when is_integer(n), do: {ask(env, {:id, n}), class}
   defp callee("lambda", _n, {:body, id}, _env), do: {id, nil}
   defp callee(_kind, _n, _class, _env), do: nil
 
   # What a call that leaves code passes (see
   # `SdmapWebmap.Activity.Aspects.leaving/3`), unless it opens: then it is there
   # at the step that leaves.
-  defp outgoing(_node, _method_id, %{leaving: leaving}, _env) when leaving == %{}, do: {[], nil}
-
-  defp outgoing([kind, _, _, _, _, _, [nil, effects] | _], method_id, index, env)
+  defp outgoing([kind, _, _, _, _, _, [nil, effects] | _], method_id, env)
        when kind in ["action", "lambda"] and method_id != nil do
-    left = contracts_left(effects, env)
-    passed = for {name, id} <- left, do: {name, Aspects.leaving(index, method_id, id)}
+    left = if ask(env, {:leaves?}), do: contracts_left(effects, env), else: []
+    passed = for {name, id} <- left, do: {name, ask(env, {:passes, method_id, id})}
 
     case passed |> Enum.map(&elem(&1, 1)) |> Enum.uniq() do
       [] ->
@@ -1548,15 +1487,15 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  defp outgoing(_node, _method_id, _index, _env), do: {[], nil}
+  defp outgoing(_node, _method_id, _env), do: {[], nil}
 
   # The contracts among the direct effects of a node, with their names.
   defp contracts_left(effects, env) do
     for [name, _tech, _shape, _dir, deep, _data, n | _] when deep in [0, 2, 8, 10] <-
           made(effects, env),
         is_integer(n),
-        id = env.ids[n],
-        match?(%{type: type} when type in ["operation", "channel"], env.by_id[id]),
+        id = ask(env, {:id, n}),
+        match?(%{type: type} when type in ["operation", "channel"], ask(env, {:element, id})),
         uniq: true,
         do: {name, id}
   end
@@ -1571,10 +1510,10 @@ defmodule SdmapWebmap.Activity do
   end
 
   # What the method passes as it leaves code at no node of the activity.
-  defp unplaced(_activity, _method, %{leaving: leaving}, _env, _requests) when leaving == %{},
-    do: nil
+  defp unplaced(activity, method, env, requests),
+    do: if(ask(env, {:leaves?}), do: left_unplaced(activity, method, env, requests))
 
-  defp unplaced(activity, method, index, env, requests) do
+  defp left_unplaced(activity, method, env, requests) do
     there =
       for {[_, _, _, _, _, _, [_ref, effects] | _], i} <- Enum.with_index(activity["nodes"]),
           i in requests,
@@ -1585,14 +1524,14 @@ defmodule SdmapWebmap.Activity do
     texts =
       for {name, id} = left <- contracts_left(Map.get(activity, "effects", []), env),
           left not in there,
-          text <- passed_text({name, Aspects.leaving(index, method.id, id)}),
+          text <- passed_text({name, ask(env, {:passes, method.id, id})}),
           do: text
 
     if texts != [], do: SdmapUml.Aspects.joined(texts)
   end
 
   defp parent_of(id, env) do
-    case env.by_id[id] do
+    case ask(env, {:element, id}) do
       %SdmapSdk.Element{parent: parent} -> parent
       _ -> nil
     end
@@ -1695,8 +1634,8 @@ defmodule SdmapWebmap.Activity do
     for {i, t, _guard} <- edges, is_map_key(split, i), into: others, do: {t, split[i]}
   end
 
-  defp at_steps(%{aspects: %{} = index, caller: caller}), do: Aspects.at_steps(index, caller.id)
-  defp at_steps(_env), do: %{}
+  defp at_steps(%{caller: caller} = env),
+    do: if(aspects?(env), do: ask(env, {:at_steps, caller.id}), else: %{})
 
   # A step that something intercepts stands in the activity, also one that
   # otherwise only gives an object to the next or says nothing.
@@ -1732,7 +1671,7 @@ defmodule SdmapWebmap.Activity do
   end
 
   def step_label(%{"kind" => "call", "method" => key} = n, env) when is_binary(key),
-    do: call_label(n, key, env.by_key[key], env)
+    do: call_label(n, key, ask(env, {:code, key}), env)
 
   def step_label(_node, _env), do: nil
 
@@ -1752,7 +1691,7 @@ defmodule SdmapWebmap.Activity do
       direct
       |> Places.to_list()
       |> Enum.group_by(fn i ->
-        case elem(env.effects.all, i) do
+        case Known.effect(env, i) do
           {:joined, {_name, _tech, _shape, dir, _data, id}, _roots} -> {dir, id}
           {_name, _tech, _shape, dir, _data, id} -> {dir, id}
         end
@@ -1811,24 +1750,17 @@ defmodule SdmapWebmap.Activity do
     requests ++ by_framework(nodes, env)
   end
 
-  defp by_framework(nodes, %{aspects: %{methods: m} = index, caller: caller} = env)
-       when map_size(m) > 0 do
+  defp by_framework(nodes, %{caller: caller} = env) do
     for {%{"kind" => "call", "method" => key}, i} <- Enum.with_index(nodes),
-        %{id: id, parent: class} <- [env.by_key[key]],
-        is_map_key(m, id) and Aspects.async?(index, id, class, caller, env.by_id),
+        aspects?(env),
+        %{} = code <- [ask(env, {:code, key})],
+        ask(env, {:async?, code, caller}),
         do: i
   end
 
-  defp by_framework(_nodes, _env), do: []
-
   # Where the method's requests and publications are made (see
   # `SdmapUml.Requests`).
-  defp placement(method, env) do
-    case Map.get(env, :requests) do
-      nil -> SdmapUml.Requests.nothing()
-      index -> SdmapUml.Requests.place(method, index)
-    end
-  end
+  defp placement(method, env), do: ask(env, {:place, method})
 
   # ---- Returns ----
 
@@ -1958,15 +1890,17 @@ defmodule SdmapWebmap.Activity do
     request = fn {h, possible, received} ->
       mark = handler_mark(possible or mark != "", received)
 
-      {:request, line, contract <> " → " <> handler_label(h, env) <> mark, env.numbers[h.id],
-       effects}
+      {:request, line, contract <> " → " <> handler_label(h, env) <> mark,
+       ask(env, {:number, h.id}), effects}
     end
 
-    case SdmapUml.Requests.handlers(links, env.requests) do
+    case ask(env, {:handlers, links}) do
       [] ->
         # In the order of their names.
-        contracts = links |> Enum.map(&env.by_id[&1.to]) |> Enum.sort_by(&{&1.name, &1.id})
-        leaves = for c <- contracts, n = env.numbers[c.id], uniq: true, do: n
+        contracts =
+          links |> Enum.map(&ask(env, {:element, &1.to})) |> Enum.sort_by(&{&1.name, &1.id})
+
+        leaves = for c <- contracts, n = ask(env, {:number, c.id}), uniq: true, do: n
 
         {:request, line, contract <> " → no provider in the map" <> mark, {:leaves, leaves},
          effects}
@@ -1988,7 +1922,7 @@ defmodule SdmapWebmap.Activity do
 
   # The effects of a link to a contract.
   defp asked(%{to: to} = link, env) do
-    places = Map.get(env.effects.by_contract, to, [])
+    places = ask(env, {:contract, to})
     at({places, places, {[], [], []}}, SdmapReach.runs(link))
   end
 
@@ -1996,7 +1930,7 @@ defmodule SdmapWebmap.Activity do
   defp contract_label(links, env) do
     links
     |> Enum.map(fn l ->
-      case env.by_id[l.to] do
+      case ask(env, {:element, l.to}) do
         nil -> @hidden
         contract -> SdmapUml.Requests.contract_name(contract)
       end
@@ -2014,13 +1948,20 @@ defmodule SdmapWebmap.Activity do
   """
   @spec offer(SdmapSdk.Element.t(), boolean(), env()) :: list()
   def offer(code, possible, env) do
-    file = env.files[code.id]
-    [env.numbers[code.id], file, file && key(code, env), handler_label(code, env), possible]
+    file = ask(env, {:file, code.id})
+
+    [
+      ask(env, {:number, code.id}),
+      file,
+      file && key(code, env),
+      handler_label(code, env),
+      possible
+    ]
   end
 
   defp handler_label(h, env) do
     # A label for other maps, with no other class beside it.
-    env = Map.delete(env, :namesakes)
+    env = Map.put(env, :short, true)
 
     owner =
       case bean_of(h, env) do
@@ -2098,7 +2039,7 @@ defmodule SdmapWebmap.Activity do
 
   defp classify(%{"kind" => "create"} = n, env, own) do
     class = text(n["class"])
-    shown = env.by_key[class]
+    shown = ask(env, {:code, class})
     label = "new " <> class_named(class, env)
 
     cond do
@@ -2108,7 +2049,7 @@ defmodule SdmapWebmap.Activity do
       (call = constructor(n, label, env, own)) != nil ->
         call
 
-      shown && Map.has_key?(env.numbers, shown.id) ->
+      shown && ask(env, {:number, shown.id}) != nil ->
         {:create, line(n), label}
 
       hidden?(class, env) ->
@@ -2127,7 +2068,7 @@ defmodule SdmapWebmap.Activity do
 
   defp classify(%{"kind" => "call", "lambda" => true} = n, env, own) do
     key = text(n["method"])
-    body = env.by_key[key]
+    body = ask(env, {:code, key})
 
     if lambda_body?(body),
       do: lambda(line(n), body, env, own),
@@ -2136,13 +2077,13 @@ defmodule SdmapWebmap.Activity do
 
   defp classify(%{"kind" => "call"} = n, env, own) do
     key = text(n["method"])
-    called(n, key, env.by_key[key], env, own)
+    called(n, key, ask(env, {:code, key}), env, own)
   end
 
   defp classify(n, _env, _own), do: {:fold, line(n), [], [], [], []}
 
   defp called(n, key, target, env, own) do
-    case SdmapUml.Prepare.step(key, Map.get(env, :builders, %{})) do
+    case ask(env, {:prepares, key}) do
       nil -> plain_call(n, key, target, env, own)
       prepared -> prepare(line(n), call_label(n, key, target, env), prepared)
     end
@@ -2151,12 +2092,12 @@ defmodule SdmapWebmap.Activity do
   # A constructor of the application whose code causes something: a call
   # that opens it, as of any other method.
   defp constructor(%{"method" => key} = n, label, env, own) when is_binary(key) do
-    with %SdmapSdk.Element{} = target <- env.by_key[key],
+    with %SdmapSdk.Element{} = target <- ask(env, {:code, key}),
          effects when effects != @none <- leaving(target, env) do
       helper = helper(target, env, own)
 
       if intercepted?(target, env),
-        do: intercepted(helper, line(n), label, env.numbers[target.id], target, env),
+        do: intercepted(helper, line(n), label, ask(env, {:number, target.id}), target, env),
         else: fold(line(n), label <> "()", [], helper, effects, ending(target, key, helper, env))
     else
       _ -> nil
@@ -2170,7 +2111,7 @@ defmodule SdmapWebmap.Activity do
   # lambda. They come from `anonymous_classes/1`, made once per output.
   defp anonymous_methods(class, env, own) do
     if own_code?(class, env) do
-      for m <- env |> Map.get(:anonymous, %{}) |> Map.get(class, []),
+      for m <- ask(env, {:anonymous, class}),
           helper = helper(m, env, own),
           do: {method_name(m.key) <> "()", helper, leaving(m, env), nil}
     else
@@ -2232,9 +2173,9 @@ defmodule SdmapWebmap.Activity do
       end
 
     with %SdmapSdk.Element{} <- body,
-         %{} = requests <- Map.get(env, :requests),
+         true <- ask(env, {:requests?}),
          [{_i, links} | _] <-
-           body |> SdmapUml.Requests.place(requests) |> Map.get(:calls) |> Enum.sort() do
+           body |> placement(env) |> Map.get(:calls) |> Enum.sort() do
       case request(nil, links, env) do
         {:request, _, label, _, _} -> label
         {:dispatch, _, label, _} -> label
@@ -2276,7 +2217,7 @@ defmodule SdmapWebmap.Activity do
       not is_map(Map.get(attributes, "control_flow")) or boundary?(target, env) -> nil
       own != nil and bean_of(target, env) == own -> helper_of_bean(target, env)
       file = class_file(target, env) -> {:class, file, target}
-      file = env |> Map.get(:files, %{}) |> Map.get(target.id) -> {:bean, file, target}
+      file = ask(env, {:file, target.id}) -> {:bean, file, target}
       true -> nil
     end
   end
@@ -2284,7 +2225,7 @@ defmodule SdmapWebmap.Activity do
   defp helper(_target, _env, _own), do: nil
 
   defp helper_of_bean(target, env),
-    do: if(not MapSet.member?(env.behaviours, target.id), do: target)
+    do: if(not ask(env, {:behaviour?, target.id}), do: target)
 
   # Why the map ends at a call of code of the application (a class in one
   # of the map's own packages, see `root/1`) that opens nothing and is no
@@ -2314,8 +2255,8 @@ defmodule SdmapWebmap.Activity do
   defp own_code?(class, env) do
     case String.split(class, ".", parts: 3) do
       [_class] -> false
-      [package, _class] -> MapSet.member?(env.roots, package)
-      [first, second, _rest] -> MapSet.member?(env.roots, first <> "." <> second)
+      [package, _class] -> ask(env, {:root?, package})
+      [first, second, _rest] -> ask(env, {:root?, first <> "." <> second})
     end
   end
 
@@ -2330,7 +2271,7 @@ defmodule SdmapWebmap.Activity do
        when is_binary(parent) do
     with %{"name" => field, "access" => access} when is_binary(field) <- p,
          dir when dir != nil <- %{"read" => :in, "write" => :out}[access] do
-      class = env.by_id[parent]
+      class = ask(env, {:element, parent})
       {text, _type} = field(class && class.key, field, env)
       {dir, text}
     else
@@ -2345,15 +2286,15 @@ defmodule SdmapWebmap.Activity do
   defp field(class_key, field, env) do
     field = text(field)
 
-    case env.fields[text(class_key)][field] do
+    case ask(env, {:field, text(class_key), field}) do
       nil -> {field, nil}
       type -> {field <> " : " <> simple(type), type}
     end
   end
 
   defp bean_class?(type, env) do
-    case type && env.by_key[type] do
-      %{id: id} -> Map.has_key?(env.beans, env.numbers[id] || -1)
+    case type && ask(env, {:code, type}) do
+      %{} = class -> class_bean(class, env) != nil
       _ -> false
     end
   end
@@ -2361,7 +2302,7 @@ defmodule SdmapWebmap.Activity do
   defp call(node, target, key, env, own) do
     line = line(node)
 
-    case target && env.numbers[target.id] do
+    case target && ask(env, {:number, target.id}) do
       nil ->
         helper = helper(target, env, own)
 
@@ -2388,7 +2329,7 @@ defmodule SdmapWebmap.Activity do
   defp call(node, target, key, env, own, class) do
     line = line(node)
     bean = class_bean(class, env)
-    n = env.numbers[target.id]
+    n = ask(env, {:number, target.id})
 
     cond do
       bean == nil or bean == own or n == nil ->
@@ -2440,9 +2381,9 @@ defmodule SdmapWebmap.Activity do
   end
 
   defp class_bean(%SdmapSdk.Element{id: id}, env) do
-    case env.numbers[id] do
+    case ask(env, {:number, id}) do
       nil -> nil
-      n -> env.beans[n]
+      n -> ask(env, {:bean, n})
     end
   end
 
@@ -2479,21 +2420,7 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  defp targets(target, n, env) do
-    case Map.get(env, :dispatch) do
-      nil ->
-        []
-
-      index ->
-        SdmapReach.Dispatch.targets(
-          index,
-          target,
-          n,
-          Map.get(env, :caller),
-          Map.get(env, :this)
-        )
-    end
-  end
+  defp targets(target, n, env), do: ask(env, {:targets, target, n, env[:caller], env[:this]})
 
   # The guard of a branch, its node, and what `calls/5` needs to know.
   defp branch(n, class, m, env, own) do
@@ -2514,14 +2441,14 @@ defmodule SdmapWebmap.Activity do
   # Short also where others share the name: it has one line, and the call
   # that it leads to has the whole name.
   defp branch_label(class, _method, env),
-    do: SdmapReach.Dispatch.class_name(env.dispatch, class)
+    do: ask(env, {:class_name, class})
 
   # The name of a method's class, as `SdmapReach.Dispatch.class_name/2` gives
   # it, for a lambda body with where it is.
   defp class_label(method, env) do
     class =
-      case {Map.get(env, :dispatch), env.by_id[method.parent]} do
-        {%{}, %SdmapSdk.Element{type: "unit"} = c} ->
+      case {ask(env, {:dispatch?}), ask(env, {:element, method.parent})} do
+        {true, %SdmapSdk.Element{type: "unit"} = c} ->
           dispatched_name(c, env)
 
         _ ->
@@ -2538,7 +2465,7 @@ defmodule SdmapWebmap.Activity do
       bean != nil and bean != own ->
         {:action, line, name_of(bean, env) <> "." <> target.name, n, leaving(target, env)}
 
-      MapSet.member?(env.behaviours, target.id) ->
+      ask(env, {:behaviour?, target.id}) ->
         {:action, line, target.name, n, leaving(target, env)}
 
       intercepted?(target, env) ->
@@ -2576,10 +2503,8 @@ defmodule SdmapWebmap.Activity do
   # map: it is an action, for its frames and its mark.
   defp intercepted?(_target, %{framed: true}), do: true
 
-  defp intercepted?(target, %{aspects: %{} = index, caller: caller}),
-    do: Aspects.call(index, target.id, target.parent, caller) != {{[:place], nil}, :always}
-
-  defp intercepted?(_target, _env), do: false
+  defp intercepted?(target, %{caller: caller} = env),
+    do: not is_map_key(env, :alone) and ask(env, {:intercepted?, target, caller})
 
   defp intercepted(nil, line, label, n, target, env),
     do: {:action, line, label, n, leaving(target, env)}
@@ -2588,16 +2513,16 @@ defmodule SdmapWebmap.Activity do
     do: {:action, line, label, n, leaving(target, env), helper}
 
   defp bean_of(%{type: "function", parent: parent}, env) when is_binary(parent) do
-    case env.numbers[parent] do
+    case ask(env, {:number, parent}) do
       nil -> nil
-      class -> env.beans[class]
+      class -> ask(env, {:bean, class})
     end
   end
 
   defp bean_of(_element, _env), do: nil
 
   defp name_of(number, env) do
-    bean = env.by_id[env.ids[number]]
+    bean = ask(env, {:element, ask(env, {:id, number})})
     among(bean.name, bean.name, bean.key, env)
   end
 
@@ -2607,13 +2532,13 @@ defmodule SdmapWebmap.Activity do
   end
 
   defp dispatched_name(class, env),
-    do: among(SdmapReach.Dispatch.class_name(env.dispatch, class), class.name, class.key, env)
+    do: among(ask(env, {:class_name, class}), class.name, class.key, env)
 
   # What a class is called in a label (`shown`). If others of the map share
   # its `name` (`namesakes`), its key goes with it until the activity is
   # complete: `told_apart/1` then gives it the name that it needs there.
   defp among(shown, name, key, env) do
-    if name in Map.get(env, :namesakes, []),
+    if not is_map_key(env, :short) and ask(env, {:namesake?, name}),
       do: Enum.join([shown, shown, key, ""], @mark),
       else: shown
   end
@@ -2686,7 +2611,7 @@ defmodule SdmapWebmap.Activity do
         (target != nil and target.attributes["kind"] == "constructor")
 
   defp owner_key(%{parent: parent}, env) when is_binary(parent) do
-    case env.by_id[parent] do
+    case ask(env, {:element, parent}) do
       nil -> nil
       class -> class.key
     end
@@ -2699,8 +2624,8 @@ defmodule SdmapWebmap.Activity do
   # packages), was not analyzed into the map: its name stays out. Other
   # classes the map does not show are those of libraries and the JDK.
   defp hidden?(class, env) do
-    class != "" and not Map.has_key?(env.by_key, class) and
-      MapSet.member?(env.roots, root(class))
+    class != "" and not ask(env, {:code?, class}) and
+      ask(env, {:root?, root(class)})
   end
 
   @doc false
@@ -2762,18 +2687,14 @@ defmodule SdmapWebmap.Activity do
 
   defp follow(ids, {env, own, sure?} = scope, seen, acc) do
     found =
-      for id <- ids, call <- env.calls |> Map.get(id, []) |> flat_calls(sure?) do
-        case call do
-          [n, _class, bean] when is_integer(n) and bean != own -> {:name, name_of(bean, env)}
-          [n, _class, ^own] when is_integer(n) -> {:next, env.ids[n]}
-          _ -> nil
-        end
+      for id <- ids, {n, bean} <- ask(env, {:calls, id, sure?}) do
+        if bean == own, do: {:next, ask(env, {:id, n})}, else: {:name, name_of(bean, env)}
       end
 
     next =
       for {:next, id} <- found,
           not MapSet.member?(seen, id),
-          not MapSet.member?(env.behaviours, id),
+          not ask(env, {:behaviour?, id}),
           uniq: true,
           do: id
 
@@ -2785,7 +2706,7 @@ defmodule SdmapWebmap.Activity do
       else: follow(next, scope, seen, [names | acc])
   end
 
-  defp resources(ids, env), do: Enum.flat_map(ids, &Map.get(env.resources, env.numbers[&1], []))
+  defp resources(ids, env), do: Enum.flat_map(ids, &ask(env, {:resources, &1}))
 
   @doc """
   The names of the resources that each element refers to, of the elements that
@@ -2980,7 +2901,7 @@ defmodule SdmapWebmap.Activity do
           dispatch(
             n["dispatch"] == true,
             n,
-            ctx.env.by_key[n["method"]],
+            ask(ctx.env, {:code, n["method"]}),
             n["method"],
             ctx.env,
             ctx.own
@@ -3118,7 +3039,7 @@ defmodule SdmapWebmap.Activity do
       for {j, [i]} <- calls,
           lambda = elem(raw, i),
           elem(raw, j)["method"] == lambda["method"],
-          lambda_body?(env.by_key[lambda["method"]]),
+          lambda_body?(ask(env, {:code, lambda["method"]})),
           into: nodes do
         {j, step(line(elem(raw, j)), chip(lambda, env, own))}
       end
@@ -3144,21 +3065,15 @@ defmodule SdmapWebmap.Activity do
 
   defp made_chip(n, env, own), do: chip(n, env, own)
 
-  defp never?(%{"kept" => true, "method" => key}, %{handed: handed, caller: caller} = env),
-    do: is_map_key(env.by_key, key) and {caller.id, env.by_key[key].id} not in handed
+  defp never?(%{"kept" => true, "method" => key}, %{caller: caller} = env) do
+    code = ask(env, {:code, key})
+    code != nil and not ask(env, {:handed?, caller.id, code.id})
+  end
 
   defp never?(_node, _env), do: false
 
   defp possible({text, helper, effects, ends}),
     do: {text <> " (possible)", helper, at(effects, :possible), ends}
-
-  # The effects of a step that runs so.
-  defp at(effects, :always), do: effects
-
-  defp at({direct, all, {_possible, _conditional, later}}, :possible),
-    do: {direct, all, {all, [], later}}
-
-  defp at(_effects, :never), do: @none
 
   # A lambda or method reference passed to a call the map does not show
   # (`tx.execute(λ)`, `retry(λ)`, `future.thenApply(repo::save)`, see
@@ -3212,7 +3127,7 @@ defmodule SdmapWebmap.Activity do
         reduce: nodes do
       nodes ->
         chips =
-          for key <- keys, target = env.by_key[key], target != nil do
+          for key <- keys, target = ask(env, {:code, key}), target != nil do
             handed_chip(key, raw_nodes, env, own)
           end
 
@@ -3222,12 +3137,14 @@ defmodule SdmapWebmap.Activity do
 
   # Where the method goes on to what it intercepts (a step `proceed`), it
   # runs one of these methods: each a step behind the call that opens it.
-  defp proceeding(nodes, attributes, %{aspects: %{} = index, caller: caller} = env, own) do
-    {methods, count} = Map.get(index.intercepted, caller.id, {[], 0})
-    # What intercepts the method has run already where the call goes on.
-    env = %{env | aspects: nil}
+  defp proceeding(nodes, attributes, %{caller: caller} = env, own) do
+    {methods, count} =
+      if ask(env, {:aspects?}), do: ask(env, {:goes_on_to, caller.id}), else: {[], 0}
 
-    chips = for id <- methods, do: chip(%{"method" => env.by_id[id].key}, env, own)
+    # What intercepts the method has run already where the call goes on.
+    env = Map.put(env, :alone, true)
+
+    chips = for id <- methods, do: chip(%{"method" => ask(env, {:element, id}).key}, env, own)
     chips = if count > 1, do: Enum.map(chips, &possible/1), else: chips
 
     to =
@@ -3252,8 +3169,6 @@ defmodule SdmapWebmap.Activity do
                   prepared}
                ))
   end
-
-  defp proceeding(nodes, _attributes, _env, _own), do: nodes
 
   # One of several lambdas of the method that the call may run (without
   # `kept`) counts like a branch of the code.
@@ -3298,7 +3213,7 @@ defmodule SdmapWebmap.Activity do
   # writes it, the node's `text`: `&Repo.save/1`), each with what opens
   # and why the map ends there, if it does.
   defp chip(%{"method" => key} = n, env, own) do
-    target = env.by_key[key]
+    target = ask(env, {:code, key})
 
     if lambda_body?(target) do
       {:lambda, line, helper, effects, ends} = lambda(line(n), target, env, own)
@@ -3396,7 +3311,7 @@ defmodule SdmapWebmap.Activity do
   defp handed_parts(node, given, raw_nodes, env, own) do
     chips =
       for key <- node["handed"] || [],
-          env.by_key[key] != nil,
+          ask(env, {:code?, key}),
           not Enum.any?(given, &(&1["method"] == key)),
           do: handed_chip(key, raw_nodes, env, own)
 
@@ -3432,7 +3347,7 @@ defmodule SdmapWebmap.Activity do
   # creation the class.
   defp pipeline_arg(%{"kind" => "call", "method" => key} = n, _error?, env, own)
        when is_binary(key) do
-    body = env.by_key[key]
+    body = ask(env, {:code, key})
 
     cond do
       never?(n, env) ->
@@ -3511,7 +3426,7 @@ defmodule SdmapWebmap.Activity do
       &(&1["kind"] == "call" and &1["lambda"] != true and is_binary(&1["method"]) and
           own_code?(&1["method"] |> String.split("#") |> hd(), env))
     )
-    |> Enum.map(&call_label(&1, &1["method"], env.by_key[&1["method"]], env))
+    |> Enum.map(&call_label(&1, &1["method"], ask(env, {:code, &1["method"]}), env))
     |> Enum.uniq()
     |> Enum.take(3)
     |> Enum.join(", ")
@@ -3945,7 +3860,7 @@ defmodule SdmapWebmap.Activity do
          n,
          ins,
          outs,
-         [file(env.numbers[caller.id], env), action_effects_json(effects, env)]
+         [ask(env, {:file, caller.id}), action_effects_json(effects, env)]
        ]
 
   # An action that opens the activity of the method for the object's
@@ -4079,7 +3994,7 @@ defmodule SdmapWebmap.Activity do
   defp loop_item_json({:test, condition, on, back}, _env), do: ["test", condition, on, back]
 
   defp action_json(line, label, n, effects, ins, outs, env) do
-    file = if not boundary?(env.by_id[env.ids[n]], env), do: file(n, env)
+    file = if not boundary?(ask(env, {:element, ask(env, {:id, n})}), env), do: file(n, env)
     ["action", line, label, n, ins, outs, [file, action_effects_json(effects, env)]]
   end
 
@@ -4112,5 +4027,5 @@ defmodule SdmapWebmap.Activity do
   defp ref(%SdmapSdk.Element{} = element, env), do: key(element, env)
 
   # The file with the activity of method number `n`, if any.
-  defp file(n, env), do: env |> Map.get(:files, %{}) |> Map.get(env.ids[n])
+  defp file(n, env), do: ask(env, {:file, ask(env, {:id, n})})
 end

@@ -1444,10 +1444,10 @@ defmodule SdmapCore.Build do
 
         {:sources, files} ->
           with :render <- update_sources(config, output, module, built, keys, files),
-               do: render_output(config, output, module, built, keys, loc, progress)
+               do: render_output(config, output, module, built, {keys, use_cache}, loc, progress)
 
         :stale ->
-          render_output(config, output, module, built, keys, loc, progress)
+          render_output(config, output, module, built, {keys, use_cache}, loc, progress)
       end
 
     {output, prepared}
@@ -1516,13 +1516,34 @@ defmodule SdmapCore.Build do
   defp output_keys(config, output, built, module),
     do: OutputCache.keys(config, output, built.key, built.map, module)
 
-  defp render_output(config, output, module, built, keys, loc, progress) do
+  defp render_output(config, output, module, built, {keys, use_cache}, loc, progress) do
     if keys, do: OutputCache.delete(config.cache_dir, output.pointer)
 
     input = %{output_input(config, built) | progress: output_report(output, progress)}
+    _ = Code.ensure_loaded(module)
 
-    with {:ok, files} <- call_output(module, input, output.options, loc),
-         do: {:rendered, files, keys, loc}
+    result =
+      if keys != nil and function_exported?(module, :render_after, 3) do
+        state = if use_cache, do: OutputCache.state(config.cache_dir, output.pointer, keys)
+        render_after(module, input, output.options, state, loc)
+      else
+        call_output(input, &module.render(&1, output.options), loc)
+      end
+
+    case result do
+      {:ok, files} -> {:rendered, files, nil, keys, loc}
+      {:ok, files, state} -> {:rendered, files, state, keys, loc}
+      {:error, _} = error -> error
+    end
+  end
+
+  # A state that the output cannot use must not fail each build from now on.
+  defp render_after(module, input, options, state, loc) do
+    result = call_output(input, &module.render_after(&1, options, state), loc)
+
+    if state != nil and match?({:error, _}, result),
+      do: render_after(module, input, options, nil, loc),
+      else: result
   end
 
   # The entry goes first: what a build leaves half replaced is rendered whole.
@@ -1535,10 +1556,12 @@ defmodule SdmapCore.Build do
     {:ok, output.dir}
   end
 
-  defp finish_output({:rendered, files, keys, loc}, config, output, progress) do
+  defp finish_output({:rendered, files, state, keys, loc}, config, output, progress) do
     with :ok <- Writer.write(output.dir, files, loc, output_report(output, progress)) do
       if keys,
         do: OutputCache.put(config.cache_dir, output.pointer, keys, OutputCache.files(files))
+
+      if state, do: OutputCache.put_state(config.cache_dir, output.pointer, keys, state)
 
       {:ok, output.dir}
     end
@@ -1672,10 +1695,13 @@ defmodule SdmapCore.Build do
     empty ++ unknown
   end
 
-  defp call_output(module, input, options, loc) do
-    case Isolated.run(input, &module.render(&1, options)) do
+  defp call_output(input, render, loc) do
+    case Isolated.run(input, render) do
       {:ok, {:ok, files}} when is_list(files) ->
         {:ok, files}
+
+      {:ok, {:ok, files, state}} when is_list(files) and is_binary(state) ->
+        {:ok, files, state}
 
       {:ok, {:error, %Diagnostic{} = d}} ->
         {:error, [locate(d, loc)]}

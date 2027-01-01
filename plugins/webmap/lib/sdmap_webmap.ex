@@ -69,9 +69,17 @@ defmodule SdmapWebmap do
   end
 
   @impl true
-  def render(input, _options) do
+  def render(input, _options), do: {:ok, with_page(Uml.files(input), input)}
+
+  @impl true
+  def render_after(input, _options, state) do
+    {files, state} = Uml.files_after(input, state)
+    {:ok, with_page(files, input), state}
+  end
+
+  defp with_page(files, input) do
     index = String.replace(@index_template, "{{title}}", html_escape(input.name))
-    {:ok, [{"index.html", index} | Uml.files(input) ++ @asset_contents]}
+    [{"index.html", index} | files ++ @asset_contents]
   end
 
   @impl true

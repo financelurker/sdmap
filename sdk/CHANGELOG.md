@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The choices of `SdmapSdk.Link` take for a text also the constant of a caller that leads to it
   (`given`), as well as the call that makes it.
+- An output may implement `render_after/3`: it renders like `render/2`, gets what it kept at
+  its last rendering, and gives what to keep for the next one. SDMap keeps that in its cache.
 - `Link.possible?/1` tells whether what a link stands for only possibly holds.
 - The input of an analyzer has the function `apart`: it runs a step that needs much
   memory in a process of its own, and shares its result. `Analyzer.in_place/1`, the

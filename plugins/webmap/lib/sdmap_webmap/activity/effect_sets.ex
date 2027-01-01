@@ -23,10 +23,20 @@ defmodule SdmapWebmap.Activity.EffectSets do
   """
   @type difference :: {non_neg_integer() | nil, set(), set()}
 
-  @doc "The key of a list: the same for the same effects."
-  @spec key(set()) :: String.t()
-  def key(set) do
-    set |> Enum.map(&<<&1::64>>) |> SdmapSpec.Id.digest() |> binary_part(0, 16)
+  @doc """
+  The key of a list: the same for the same effects, whatever others the map has.
+  `digests` are those of all effects, by their places
+  (`t:SdmapWebmap.Activity.effects/0`), which the numbers hold.
+  """
+  @spec key(set(), tuple()) :: String.t()
+  def key(set, digests) do
+    set
+    |> Enum.map(fn number ->
+      <<before::binary-size(2), place::32, behind::binary-size(2)>> = <<number::64>>
+      [before, elem(digests, place), behind]
+    end)
+    |> SdmapSpec.Id.digest()
+    |> binary_part(0, 16)
   end
 
   @doc """
