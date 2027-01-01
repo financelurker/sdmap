@@ -1305,8 +1305,8 @@ defmodule SdmapWebmap.UmlTest do
     # Each of two gets the event: no choice of one of them. Their order is only known where
     # the map gives it.
     for {first, second, known} <- [
-          {%{}, %{}, []},
-          {%{"precedence" => 2}, %{"precedence" => 1}, [true]}
+          {%{}, %{}, "listeners in any order"},
+          {%{"precedence" => 2}, %{"precedence" => 1}, ""}
         ] do
       at_once = fn m, more ->
         Link.new("listens", m.id, event.id, Map.put(more, "synchronous", true))
@@ -1315,11 +1315,11 @@ defmodule SdmapWebmap.UmlTest do
       {_files, elements} =
         built.([at_once.(handler, first), at_once.(y, second), sends | links])
 
-      assert ["request", _, "", handlers, nil, [], true, false | ^known] =
+      assert ["request", _, "", handlers, nil, [], true, false, [[^known, [0, 1]]]] =
                List.last(elements["#{number.(run)}"]["calls"])
 
       assert length(handlers) == 2
-      if known != [], do: assert(hd(hd(handlers)) == number.(y))
+      if known == "", do: assert(hd(hd(handlers)) == number.(y))
     end
 
     # What waits for the end of a transaction says so, and the sender whether one begins with it.

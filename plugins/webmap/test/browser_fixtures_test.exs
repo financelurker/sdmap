@@ -1025,6 +1025,34 @@ defmodule SdmapWebmap.BrowserFixturesTest do
        structures ++ classes ++ beans, links}
   end
 
+  # All three of Bell, Ledger and Mail hear of what onCounter() counted, one of them in a
+  # thread of its own.
+  defp across_counts(shop, package, contract, sells) do
+    counted = SdmapSpec.Contract.attribute("message", "spring_event", "shop", "Counted")
+    count = contract.(shop, "channel", "spring_event shop Counted", "Counted", counted)
+
+    [{_, _, counter} | hearing] =
+      counts =
+      for {class, more} <- [
+            {"Counter", %{"control_flow" => sells}},
+            {"Bell", %{}},
+            {"Ledger", %{}},
+            {"Mail", %{}}
+          ] do
+        unit = fixture_class(package, class, [])
+        code = fixture_method(unit, "on#{class}()", "public", more)
+        {unit, fixture_bean(shop, unit, "service"), code}
+      end
+
+    listens =
+      for {{_, _, code}, waits?} <- Enum.zip(hearing, [true, true, false]),
+          do: Link.new("listens", code.id, count.id, %{"synchronous" => waits?})
+
+    represents = for {unit, bean, _} <- counts, do: Link.new("represents", bean.id, unit.id)
+    sends = Link.new("publishes", counter.id, count.id, %{"lines" => [10]})
+    {[count | Enum.flat_map(counts, &Tuple.to_list/1)], [sends | listens ++ represents]}
+  end
+
   # The maps of the `across-*` fixture, by name.
   defp across_maps do
     items = SdmapSpec.Contract.attribute("call", "http", nil, "GET /items/{}")
@@ -1115,6 +1143,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         {unit, fixture_bean(shop, unit, "service"), code}
       end
 
+    {count_elements, count_links} = across_counts(shop, shop_package, contract, sells)
+
     transactions =
       Element.new("function", "shop", "Transactions#around()",
         name: "Transactions",
@@ -1129,6 +1159,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     shop_map =
       {[table, transactions, sale | shop_elements] ++
+         count_elements ++
          [stock, events, item, told, ask, topic, log_topic] ++
          Enum.flat_map([log | takers] ++ sales, &Tuple.to_list/1),
        shop_links ++
@@ -1137,6 +1168,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
            do: Link.new("represents", bean.id, unit.id)
          ) ++
          for({_, _, code} <- takers, do: Link.new("listens", code.id, log_topic.id)) ++
+         count_links ++
          [
            Link.new("intercepts", transactions.id, till.id, around),
            Link.new("intercepts", transactions.id, refund.id, around),

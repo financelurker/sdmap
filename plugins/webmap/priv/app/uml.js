@@ -1517,7 +1517,8 @@
         // A request (see SdmapWebmap.Uml): a message to the lane of its
         // handler, a ref to the handler's flow and the reply back, if any
         // comes; with several handlers, an alt fragment with a ref for each,
-        // or a par of a message that several may take; with none in the
+        // a par of a message that several may take, or one after another what
+        // all the listeners of an event do; with none in the
         // map, a note that says so.
         if (c[0] === "request") {
           var hs = c[3], may = function (k) { return c[4] && c[4][k] || ""; };
@@ -1527,11 +1528,11 @@
             else push({ kind: "note", to: own, text: c[1] + " → no provider in the map" });
             continue;
           }
-          var sent = function (c, h, to) {
-            var k = c[3].indexOf(h);
-            push({ kind: "msg", to: to, text: c[1], method: h[0], open: c[7] });
+          var sent = function (c, h, to, beside) {
+            var k = c[3].indexOf(h), open = c[7] || beside;
+            push({ kind: "msg", to: to, text: c[1], method: h[0], open: open });
             push({ kind: "ref", to: to, method: h[0], mark: c[4] && c[4][k] || "", effects: effectsAt(method, h[0]) });
-            if (!c[7]) push({ kind: "reply", to: to, text: c[2] });
+            if (!open) push({ kind: "reply", to: to, text: c[2] });
           };
           var laneOf = function (h) { return lane(has(h[2]) ? h[2] : h[1]); };
           if (waiting && !run.apart && c[9]) {
@@ -1540,6 +1541,14 @@
               return !c[9][k];
             });
             if (!hs.length) { push({ kind: "prepare", to: own, text: c[1] }); continue; }
+          }
+          if (hs.length > 1 && Array.isArray(c[8])) {
+            c[8].forEach(function (group) {
+              var all = hs.filter(function (h) { return group[1].indexOf(c[3].indexOf(h)) >= 0; });
+              if (group[0] && all.length > 1) push({ kind: "note", to: own, text: group[0] });
+              all.forEach(function (h) { sent(c, h, laneOf(h), group[2]); });
+            });
+            continue;
           }
           if (hs.length > 1 && c[6]) {
             fragment(c[8] ? "par one or each of" : "par one or each of, order not fixed", hs.map(function (h) {
