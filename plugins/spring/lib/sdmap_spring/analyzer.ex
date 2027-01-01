@@ -451,15 +451,13 @@ defmodule SdmapSpring.Analyzer do
 
     {elements, additions} = results |> Enum.flat_map(& &1.elements) |> elements(input.elements)
 
-    {stored_links, unsettled, transactions} = stored(results, input, elements, base, groups)
+    found = Enum.flat_map(results, & &1.links) ++ heard_across(results)
+    calls = input.links ++ of_events(found, elements)
 
-    links =
-      EventPhases.settled(
-        Enum.flat_map(results, & &1.links) ++ heard_across(results),
-        input,
-        base,
-        transactions
-      )
+    {stored_links, unsettled, transactions} =
+      stored(results, input, calls, elements, base, groups)
+
+    links = EventPhases.settled(found, input, base, transactions)
 
     {:ok,
      %Contribution{
@@ -477,11 +475,24 @@ defmodule SdmapSpring.Analyzer do
      }}
   end
 
+  # The links that publish an event of Spring in the application, or listen to one.
+  defp of_events(links, elements) do
+    channels =
+      for %{type: "channel", attributes: %{"contract" => %{"technology" => "spring_event"}}} = e <-
+            elements,
+          into: MapSet.new(),
+          do: e.id
+
+    for %{type: type, to: to} = l when type in ["listens", "publishes"] <- links,
+        to in channels,
+        do: l
+  end
+
   defp sources_of(parts, source), do: Enum.map(parts[source.id], & &1.source)
 
   # The accesses of all artifacts, with what depends on the transactions, which
   # reach over the artifacts: so this is done once, not for each of them.
-  defp stored(results, input, elements, base, applications) do
+  defp stored(results, input, calls, elements, base, applications) do
     # A JAR that cannot be read has none.
     read = for %{stored: stored} <- results, do: stored
     settings = for %{settings: s} <- read, one <- s, into: %{}, do: one
@@ -510,7 +521,7 @@ defmodule SdmapSpring.Analyzer do
       groups
       |> Parallel.stream(fn group ->
         java = %{Java.of(base, group) | by_id: by_id}
-        transactions = Transactions.new(java, input.links, settings, in_code, requested, injected)
+        transactions = Transactions.new(java, calls, settings, in_code, requested, injected)
 
         {unsaved, unsettled} =
           Unsaved.accesses(java, Java.classes(java), input.links, transactions, input.elements)

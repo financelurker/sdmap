@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Concurrent.apart?/1`: whether a node of a `control_flow` runs what it gets in
+  a thread of its own.
 - The edges of a decision or a `switch` on a parameter or a field of `this` say for which
   constants the code goes that way (`given`).
 - `SdmapJavaArchive.TextFlow.substitute/2`: a value with what a call passes in place of the

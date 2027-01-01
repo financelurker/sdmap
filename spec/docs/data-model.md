@@ -1739,7 +1739,9 @@ A `writes` link to a relational table (`sql`) has `persists: possible` if the
 method makes the write in a transaction that only reads, or that the code may roll
 back without an exception (`setRollbackOnly()`): the write runs, but it may not be
 stored. The same holds where the code begins the transaction itself and may
-roll it back before the method returns. On a `calls` link it says the same of the links of the called
+roll it back before the method returns, where a transactional method always ends with
+an exception that rolls it back, and for an entity that JPA saves once the transaction
+round it has ended (a listener after the commit). On a `calls` link it says the same of the links of the called
 method itself to such tables, for this call only. It holds neither for other
 data that the method writes, such as a file, nor for what it calls in turn, nor
 behind a contract. The `spring` analyzer sets it:
@@ -2786,7 +2788,7 @@ that gets there. Where one thing is the cause, `reason` names it, and
 | `recursion` | the function calls itself, by itself or through others |
 | `rejected` | an exception or an error answer always follows, so an entry that ends without one did not write this |
 | `size` | the function is too large to follow, or touches too much |
-| `transaction` | the code writes in a transaction that only reads or that the code may roll back (`persists`, see [Links](#links)), so what it writes may not be stored |
+| `transaction` | the code writes in a transaction that only reads or that the code may roll back, or once it has ended (`persists`, see [Links](#links)), so what it writes may not be stored |
 | `unsaved` | the code sets the value on the object, and nothing in the map saves it |
 
 An access with `stays` is a write of an entry that may end with an exception or

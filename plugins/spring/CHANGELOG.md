@@ -134,6 +134,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A transaction belongs to its thread: what runs in one of its own (`@Async`, `new Thread`,
+  `runAsync`, an executor) no longer counts as part of the caller's. A synchronous listener runs in
+  the transaction of the publisher.
+- What a transactional method writes that always ends with an exception which rolls back
+  (`rollbackFor`, `noRollbackFor`) may not be stored. So may not what JPA saves in a listener
+  after the commit outside of a transaction of its own.
+- `@Async` on the method of an interface makes the listener of the class asynchronous.
 - A `@TransactionalEventListener` surely runs only if its phase comes: not for an event that is
   published without a transaction (unless it has `fallbackExecution`), before the method fails,
   or in a transaction that may be rolled back. Otherwise `listens` has `runs: possible`. One

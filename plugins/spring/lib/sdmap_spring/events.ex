@@ -55,7 +55,8 @@ defmodule SdmapSpring.Events do
 
   A listener is synchronous (it runs in the publisher's thread, before
   publishing returns) unless it is transactional or annotated with
-  `@Async`, on the method or its class. The `condition` of the annotation
+  `@Async`, wherever Spring finds that: on the method, its class, or the method
+  or type above it. The `condition` of the annotation
   is kept as written.
 
   Publishers (`publishers/4`):
@@ -115,13 +116,12 @@ defmodule SdmapSpring.Events do
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
-  alias SdmapSpring.{AnnotationCode, Beans, Data, Java, Libraries}
+  alias SdmapSpring.{AnnotationCode, Aspects, Beans, Data, Java, Libraries}
 
   @event_listener "org.springframework.context.event.EventListener"
   @transactional "org.springframework.transaction.event.TransactionalEventListener"
   @module_listener "org.springframework.modulith.events.ApplicationModuleListener"
   @listener_annotations [@event_listener, @transactional, @module_listener]
-  @async "org.springframework.scheduling.annotation.Async"
   @application_listener "org.springframework.context.ApplicationListener"
   @alias_for "org.springframework.core.annotation.AliasFor"
   @bean "org.springframework.context.annotation.Bean"
@@ -299,7 +299,7 @@ defmodule SdmapSpring.Events do
   end
 
   defp annotated_listener(java, class, m, {a, phase}) do
-    async? = phase != nil or async?(java, class, m)
+    async? = phase != nil or Aspects.async?(java, class, m)
 
     for event <- annotation_events(java, class, a, m) do
       %{
@@ -373,11 +373,6 @@ defmodule SdmapSpring.Events do
       _ -> "after_commit"
     end
   end
-
-  defp async?(java, class, m),
-    do:
-      Java.has?(java, Java.annotations(m), @async) or
-        Java.has?(java, Java.annotations(class), @async)
 
   defp annotation_events(java, class, annotation, m) do
     named =
@@ -533,7 +528,7 @@ defmodule SdmapSpring.Events do
         %{
           event: event,
           method: m,
-          synchronous: not async?(java, class, m),
+          synchronous: not Aspects.async?(java, class, m),
           phase: nil,
           condition: nil,
           heuristic: false
@@ -644,7 +639,7 @@ defmodule SdmapSpring.Events do
         %{
           event: event,
           method: m,
-          synchronous: not async?(java, class, m),
+          synchronous: not Aspects.async?(java, class, m),
           phase: nil,
           condition: nil,
           heuristic: true
