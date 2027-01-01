@@ -63,7 +63,7 @@ defmodule SdmapSpring.TransactionsTest do
     states = fn injected ->
       java = Java.of(Java.base(elements), artifact)
       links = [link("calls", "Use#go()V", "Store#save()V")]
-      transactions = Transactions.new(java, links, %{}, %{}, MapSet.new(["Use#go()V"]), injected)
+      transactions = Transactions.new(java, links, %{}, %{}, %{"Use#go()V" => :request}, injected)
 
       for %{key: key} = m <- elements,
           key in ["A#save()V", "B#save()V"],
@@ -167,12 +167,15 @@ defmodule SdmapSpring.TransactionsTest do
   @rollback @manager <> "#rollback()V"
   @template "org.springframework.transaction.support.TransactionTemplate#execute()V"
   @undo "org.springframework.transaction.TransactionStatus#setRollbackOnly()V"
+  @synchronizations "org.springframework.transaction.support.TransactionSynchronizationManager"
+  @register @synchronizations <> "#registerSynchronization()V"
   @publish "org.springframework.context.ApplicationEventPublisher#publishEvent()V"
 
   # The `persists` of what methods write and call, where each runs these calls in turn, the
   # last one returns, and `if` goes on or returns at once. `settings` are the methods in a
-  # transaction, or with `:async`, and `events` who publishes to whom, with the listener's phase,
-  # or `:aside` in a thread of its own, or `{from, channel}` for one more publisher.
+  # transaction, with `:async`, or run by a framework (`:request`, `:outside`), and `events`
+  # who publishes to whom, with the listener's phase, `:aside` in a thread of its own or
+  # `:contained` with its errors, or `{from, channel}` for one more publisher.
   defp stored(methods, settings \\ [], events \\ []) do
     for %{type: type, attributes: %{"persists" => how}} = l when type != "listens" <-
           marked_links(methods, settings, events),
@@ -225,18 +228,20 @@ defmodule SdmapSpring.TransactionsTest do
 
     links =
       for {name, steps} <- methods,
-          to <- steps |> Enum.map(&with({:lambda, to} <- &1, do: to)) |> Enum.uniq(),
+          to <- steps |> Enum.map(&called/1) |> Enum.uniq(),
           to in names do
         link("calls", "C##{name}()V", "C##{to}()V")
       end
 
+    {started, settings} = Enum.split_with(settings, &(elem(&1, 1) in [:request, :outside]))
+    started = Map.new(started, fn {name, how} -> {"C##{name}()V", how} end)
     aspects = Enum.map(settings, &aspect(artifact, &1))
     events = Enum.flat_map(events, &heard(methods, &1))
     settings = Transactions.settings(java, aspects)
     java = %{java | by_id: Returns.after_events(java.by_id, links ++ events)}
 
     transactions =
-      Transactions.new(java, links ++ events, settings, Transactions.in_code(functions))
+      Transactions.new(java, links ++ events, settings, Transactions.in_code(functions), started)
 
     {java, functions, links, events, transactions}
   end
@@ -265,13 +270,22 @@ defmodule SdmapSpring.TransactionsTest do
 
   defp heard(methods, {from, to, phase}) do
     at = Enum.find_index(methods[from], &(&1 == @publish))
-    how = if is_binary(phase), do: %{"phase" => phase}, else: %{"synchronous" => phase != :aside}
+
+    how =
+      case phase do
+        :contained -> %{"synchronous" => true, "errors" => "contained"}
+        phase when is_binary(phase) -> %{"phase" => phase}
+        phase -> %{"synchronous" => phase != :aside}
+      end
 
     [
       link("publishes", "C##{from}()V", from, %{"nodes" => [at]}),
       link("listens", "C##{to}()V", from, how)
     ]
   end
+
+  defp called({how, to}) when how in [:lambda, :of_bean, :register], do: to
+  defp called(step), do: step
 
   defp short(id), do: id |> String.trim_leading("C#") |> String.trim_trailing("()V")
 
@@ -301,6 +315,14 @@ defmodule SdmapSpring.TransactionsTest do
   defp given(node, _i), do: node
 
   defp call({:lambda, name}), do: name |> call() |> Map.put("lambda", true)
+
+  defp call({:of_bean, name}),
+    do:
+      {:lambda, name} |> call() |> Map.put("on", %{"field" => "bean", "of" => %{"this" => true}})
+
+  defp call({:register, name}),
+    do: @register |> call() |> Map.put("handed", ["C##{name}()V"])
+
   defp call(:if), do: %{"kind" => "decision"}
   defp call(:throw), do: %{"kind" => "throw"}
   defp call({:run, key}), do: %{"kind" => "call", "method" => key, "parallel" => true}
@@ -344,6 +366,47 @@ defmodule SdmapSpring.TransactionsTest do
     # Outside of a transaction whoever calls the method, or only as far as the map tells.
     assert heard.([@publish], [a: :async], "after_commit", true) == :never
     assert heard.([@publish], [], "after_commit", true) == :possible
+    assert heard.([@publish], [a: :request], "after_commit", true) == :never
+    assert heard.([@publish], [a: :outside], "after_commit", true) == :never
+  end
+
+  test "an event from a thread of its own reaches no listener with a phase" do
+    run = "java.util.concurrent.ExecutorService#submit(Ljava/lang/Runnable;)V"
+    methods = [a: [{:lambda, :b}, {:run, run}], b: [@publish], c: [:save]]
+    assert heard_in(methods, [a: %{}], [{:b, :c, "after_commit"}]) == %{"c" => :never}
+
+    # One of a bean begins one there, as its proxy is passed.
+    begins = [a: %{}, b: %{}]
+    assert heard_in(methods, begins, [{:b, :c, "after_commit"}]) == %{"c" => :possible}
+    methods = Keyword.put(methods, :a, [{:of_bean, :b}, {:run, run}])
+    assert heard_in(methods, begins, [{:b, :c, "after_commit"}]) == %{"c" => :always}
+  end
+
+  test "what a transaction runs while or after it commits publishes too late for that" do
+    heard = fn callback, phase, settings ->
+      methods = [{:a, [{:register, callback}]}, {callback, [@publish]}, {:c, [:save]}]
+      heard_in(methods, settings, [{callback, :c, phase}])["c"]
+    end
+
+    for {callback, phases} <- [
+          beforeCommit: [:never, :always, :possible, :always],
+          afterCommit: [:never, :always, :never, :always],
+          afterCompletion: [:never, :never, :never, :never]
+        ] do
+      phases = Enum.zip(~w(before_commit after_commit after_rollback after_completion), phases)
+      for {phase, runs} <- phases, do: assert(heard.(callback, phase, a: %{}) == runs)
+    end
+
+    assert heard.(:beforeCommit, "before_commit", a: %{"read_only" => true}) == :possible
+
+    methods = [a: [@publish], b: [@publish], c: [:save]]
+    events = [{:a, :b, "before_commit"}, {:b, :c, "before_commit"}]
+    assert heard_in(methods, [a: %{}], events) == %{"b" => :always, "c" => :never}
+
+    # JPA no longer stores an entity then. It does before.
+    stores = &stored([{:a, [{:register, &1}]}, {&1, [:entity]}], a: %{})
+    assert %{"afterCommit" => "possible"} = stores.(:afterCommit)
+    assert stores.(:beforeCommit) == %{}
   end
 
   test "an event that a listener publishes after the commit reaches no listener with a phase" do
@@ -426,6 +489,17 @@ defmodule SdmapSpring.TransactionsTest do
     assert stored(fails.(runtime), a: %{"no_rollback_for" => [runtime]}) == %{}
     # One that no class tells may roll back.
     assert stored(fails.("other.Unknown"), a: %{}) == lost
+  end
+
+  test "an error that a multicaster contains does not undo what the publisher wrote" do
+    begun = [a: [@begin, :save, @publish, @commit], b: [:if, @fails]]
+    assert stored(begun, [], [{:a, :b, nil}]) == %{"a" => "unless_error"}
+    assert stored(begun, [], [{:a, :b, :contained}]) == %{}
+
+    # A listener that joins the transaction rolls it back all the same.
+    joined = [a: [:save, @publish], b: [@fails]]
+    assert stored(joined, [a: %{}], [{:a, :b, :contained}]) == %{}
+    assert %{"a" => "possible"} = stored(joined, [a: %{}, b: %{}], [{:a, :b, :contained}])
   end
 
   test "a transaction does not go on in another thread" do
@@ -613,7 +687,7 @@ defmodule SdmapSpring.TransactionsTest do
       methods = for i <- 0..n, do: element("function", key.(i), "C", %{})
       java = Java.of(Java.base([artifact, class | methods]), artifact)
       links = for i <- 1..n, do: link("calls", key.(i - 1), key.(i))
-      requested = MapSet.new(1..n, &key.(&1 - 1))
+      requested = Map.new(1..n, &{key.(&1 - 1), :request})
 
       aspects = [link("intercepts", Aspect.id(artifact, "spring", "transaction"), key.(n))]
 

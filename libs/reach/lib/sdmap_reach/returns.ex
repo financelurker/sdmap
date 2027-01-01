@@ -462,7 +462,7 @@ defmodule SdmapReach.Returns do
   end
 
   defp heard?(%{type: "listens"} = l),
-    do: Concurrent.at_once?(l) and not SdmapReach.unsure?(l)
+    do: Concurrent.fails_sender?(l) and not SdmapReach.unsure?(l)
 
   defp heard?(_link), do: false
 

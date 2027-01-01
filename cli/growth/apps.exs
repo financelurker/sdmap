@@ -18,6 +18,7 @@ defmodule SdmapCli.Growth.Apps do
   @autowired "@org.springframework.beans.factory.annotation.Autowired"
   @configuration "@org.springframework.context.annotation.Configuration"
   @modulith "org.springframework.modulith.events"
+  @multicaster "#{@spring}.context.event.SimpleApplicationEventMulticaster"
   @pool "org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor"
 
   @grpc Path.expand("../../plugins/jar/test/fixtures/grpc-app", __DIR__)
@@ -481,13 +482,17 @@ defmodule SdmapCli.Growth.Apps do
 
   # Asynchronous methods, beans that could be their executor, some of them with code around
   # each task, streams that one method
-  # hands to the next, and events that wait for the end of a transaction.
+  # hands to the next, and events that wait for the end of a transaction, also those that it
+  # sends after the commit. The errors of the other listeners end in a handler.
   defp sources(:async, n) do
     [
       {"app.About", "public class About<T> { }"},
       {"app.Main",
        "#{@configuration} @#{@spring}.scheduling.annotation.EnableAsync " <>
-         "@#{@spring}.transaction.annotation.EnableTransactionManagement public class Main {}"}
+         "@#{@spring}.transaction.annotation.EnableTransactionManagement public class Main { " <>
+         "#{@bean} public #{@multicaster} applicationEventMulticaster() { " <>
+         "#{@multicaster} m = new #{@multicaster}(); " <>
+         "m.setErrorHandler(t -> System.out.println(t)); return m; } }"}
       | Enum.flat_map(1..n, fn i ->
           [
             {"app.S#{i}",
@@ -537,12 +542,17 @@ defmodule SdmapCli.Growth.Apps do
                  steps.add(() -> tell(x + 1));
                  steps.forEach(Runnable::run);
                  other.tell(x);
+                 #{@spring}.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                   new #{@spring}.transaction.support.TransactionSynchronization() {
+                     public void afterCommit() { events.publishEvent(new Done(x)); }
+                   });
                }
                public static class Told extends app.About<Done> { }
                public void tell(int x) { events.publishEvent(new Done(x)); events.publishEvent(new Told()); }
                @TransactionalEventListener @#{@spring}.core.annotation.Order(#{i})
                public void done(Done d) { System.out.println(d); }
-               @TransactionalEventListener public void told(app.About<Done> d) { System.out.println(d); }
+               @#{@spring}.scheduling.annotation.Async @TransactionalEventListener
+               public void told(app.About<Done> d) { System.out.println(d); }
              }
              """},
             {"app.C#{i}",
@@ -1145,6 +1155,16 @@ defmodule SdmapCli.Growth.Apps do
           "#{@spring}.transaction.event.TransactionalEventListener",
           "TransactionPhase phase() default TransactionPhase.AFTER_COMMIT;"
         ),
+        {"#{@spring}.transaction.support.TransactionSynchronization",
+         "public interface TransactionSynchronization { default void afterCommit() {} }"},
+        {"#{@spring}.transaction.support.TransactionSynchronizationManager",
+         "public class TransactionSynchronizationManager { " <>
+           "public static void registerSynchronization(TransactionSynchronization s) {} }"},
+        {"#{@spring}.util.ErrorHandler",
+         "public interface ErrorHandler { void handleError(Throwable t); }"},
+        {@multicaster,
+         "public class SimpleApplicationEventMulticaster { " <>
+           "public void setErrorHandler(#{@spring}.util.ErrorHandler h) {} }"},
         {"#{@spring}.transaction.support.TransactionTemplate",
          "public class TransactionTemplate { " <>
            "public void executeWithoutResult(java.util.function.Consumer<Object> c) {} }"},

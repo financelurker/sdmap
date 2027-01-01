@@ -128,9 +128,9 @@ defmodule SdmapSpring.Events do
     Aspects,
     Beans,
     Data,
+    EventThreads,
     Java,
     Libraries,
-    Registrations,
     ToldTypes
   }
 
@@ -162,7 +162,6 @@ defmodule SdmapSpring.Events do
              for(m <- @multicasters, do: {m, "multicastEvent"})
 
   # An executor that runs its tasks in the calling thread.
-  @sync_executor "org.springframework.core.task.SyncTaskExecutor"
 
   # Types that say nothing about which event is published.
   @unspecific [
@@ -216,7 +215,8 @@ defmodule SdmapSpring.Events do
   an `ApplicationListener`, or what its `getOrder` gives. `callback` marks an entity callback of Spring Data, which
   hears an event but publishes nothing that it returns. `beans` are the
   classes of the beans the method runs on, where it is inherited. `takes` is what it asks of
-  an event beside its class (`hears/2`).
+  an event beside its class (`hears/2`). `lane` and `contained` tell of its thread and
+  its errors (`SdmapSpring.EventThreads`).
   """
   @type listener :: %{
           optional(:takes) => takes(),
@@ -228,7 +228,9 @@ defmodule SdmapSpring.Events do
           required(:condition) => String.t() | nil,
           required(:heuristic) => boolean(),
           optional(:callback) => true,
-          optional(:beans) => [String.t()] | nil
+          optional(:beans) => [String.t()] | nil,
+          optional(:lane) => String.t() | nil,
+          optional(:contained) => boolean()
         }
 
   @typedoc """
@@ -293,41 +295,7 @@ defmodule SdmapSpring.Events do
       conditional? = Enum.all?(classes, &(&1 in java.conditional))
       Map.merge(l, %{beans: beans, heuristic: l.heuristic or conditional?})
     end)
-    |> aside(java)
-  end
-
-  # Whether the listeners run in the publisher's thread: one with a phase waits for the
-  # transaction there, the multicaster may send any other aside.
-  defp aside(listeners, java) do
-    if multicast_aside?(java),
-      do: for(l <- listeners, do: %{l | synchronous: l.synchronous and l.phase != nil}),
-      else: listeners
-  end
-
-  # Whether the application makes the multicaster of the context itself and gives it an
-  # executor, which then runs each listener.
-  defp multicast_aside?(java) do
-    Enum.any?(java.methods_of, fn {_class, methods} ->
-      Enum.any?(methods, fn m ->
-        Beans.bean_method?(java, m) and
-          Registrations.bean_name(m) == "applicationEventMulticaster" and
-          executor_given?(get_in(m.attributes, ["control_flow", "nodes"]) || [])
-      end)
-    end)
-  end
-
-  defp executor_given?(nodes) do
-    Enum.any?(nodes, fn
-      %{"method" => "org.springframework.context.event." <> call, "from" => [given]} ->
-        call =~ "Multicaster#setTaskExecutor(" and given != %{"constant" => "null"} and
-          not match?(
-            %{"class" => @sync_executor},
-            is_map(given) && Enum.at(nodes, given["node"] || 0)
-          )
-
-      _ ->
-        false
-    end)
+    |> EventThreads.settled(java)
   end
 
   # None for a class with type parameters, whose beans may each hear another
@@ -814,7 +782,7 @@ defmodule SdmapSpring.Events do
 
     unresolved = for {_class, m, []} <- found, do: m
 
-    {listeners |> Enum.sort_by(&{&1.event, &1.method.key}) |> aside(java),
+    {listeners |> Enum.sort_by(&{&1.event, &1.method.key}) |> EventThreads.settled(java),
      Enum.sort_by(unresolved, & &1.key)}
   end
 

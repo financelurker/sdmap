@@ -10,6 +10,7 @@ defmodule SdmapSpring.Executors do
   makes it. `tasks/2` finds what the code hands such an executor itself, and `wrapping/3` where a decorator runs the task.
   """
 
+  alias SdmapJavaArchive.Concurrent
   alias SdmapJavaFlow.{Reaching, Types}
   alias SdmapSdk.Element
   alias SdmapSpring.{Beans, Java, Registrations}
@@ -17,6 +18,9 @@ defmodule SdmapSpring.Executors do
   @decorating ~r/#(setTask|task)Decorator\(/
   @future "java.util.concurrent.CompletableFuture#"
   @running ~r/#(execute|submit\w*|schedule\w*)\(Ljava\/(lang\/Runnable|util\/concurrent\/Callable);/
+  @spring "org.springframework.scheduling.concurrent."
+  # Each has one thread where the code sets no number.
+  @pools ~w(ThreadPoolTaskExecutor ThreadPoolTaskScheduler)
   @decorator "org.springframework.core.task.TaskDecorator"
 
   @doc """
@@ -180,6 +184,37 @@ defmodule SdmapSpring.Executors do
     do: not is_map_key(node, "lambda") and Java.method(java, key) != nil
 
   defp own_call?(_java, _node), do: false
+
+  @doc """
+  Whether the executor that a `@Bean` method makes has just one thread, so that it runs its
+  tasks one after another, in the order in which it gets them: one of the JDK
+  (`SdmapJavaArchive.Concurrent.one_thread?/1`), or one of Spring that the method gives no more
+  threads. A pool of Spring adds some beside the first ones only if its queue is full.
+  """
+  @spec one_thread?(Element.t()) :: boolean()
+  def one_thread?(method) do
+    nodes = nodes(method)
+    made = for %{"kind" => "return", "value" => %{"node" => i}} <- nodes, do: Enum.at(nodes, i)
+
+    case Enum.uniq(made) do
+      [%{"kind" => "create", "class" => @spring <> pool}] when pool in @pools -> one_of?(nodes)
+      [made] -> Concurrent.one_thread?(made)
+      _ -> false
+    end
+  end
+
+  # Whether the setters leave a pool of Spring with one thread.
+  defp one_of?(nodes) do
+    sizes =
+      for %{"method" => key, "from" => [given]} <- nodes, do: {setter(key), given["constant"]}
+
+    others = for {set, n} <- sizes, set in ~w(setPoolSize setCorePoolSize), n != "1", do: n
+
+    others == [] and
+      ({"setMaxPoolSize", "1"} in sizes or not List.keymember?(sizes, "setQueueCapacity", 0))
+  end
+
+  defp setter(key), do: key |> to_string() |> String.split(["#", "("]) |> Enum.at(1)
 
   @doc "What `decorators/2` tells, for the executor that one method makes."
   @spec decorators_in(SdmapJavaFlow.context(), Element.t()) :: [{String.t(), boolean()}]

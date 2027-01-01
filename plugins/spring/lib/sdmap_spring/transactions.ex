@@ -8,7 +8,14 @@ defmodule SdmapSpring.Transactions do
   writes but that its code may roll back (`:undone`, `setRollbackOnly()`), or outside of
   one (`:none`), once one has ended, as Spring calls the listeners of the events in it
   (`:over`), in an HTTP request for which JPA keeps the loaded objects until
-  its end (`:request`, Spring Boot's `spring.jpa.open-in-view`).
+  its end (`:request`, Spring Boot's `spring.jpa.open-in-view`). `:none` is what the map tells:
+  a caller that it does not know may begin one. `:outside` is surely outside of one: in a thread
+  of its own, in what a request, a schedule or the start of the application runs, or in what
+  leaves the transaction round it (`NOT_SUPPORTED`).
+
+  While a transaction commits, its listeners with the phase `BEFORE_COMMIT` and its
+  synchronizations still run in it (`:committing`), and so do those of `afterCommit`
+  (`:committed`). What they publish is heard once it has ended, but no longer before it commits.
 
   A method runs in one if it is transactional and its proxy is passed, or if its
   callers run in one, so several of these may hold. A transaction round
@@ -17,7 +24,7 @@ defmodule SdmapSpring.Transactions do
   counts.
 
   A transaction belongs to its thread: what runs in one of its own (`@Async`, a new thread,
-  an executor) starts without. What publishes an event calls its `synchronous` listeners in its thread.
+  an executor) surely starts without. What publishes an event calls its `synchronous` listeners in its thread.
 
   JPA does not store what code saves in a transaction that only reads, and
   a database may refuse other writes there. `unstored/3` marks these writes with
@@ -45,7 +52,7 @@ defmodule SdmapSpring.Transactions do
       begin(); orders.save(o); if (bad(o)) throw new Bad(); commit();
   """
 
-  alias SdmapJavaArchive.{Concurrent, Exceptions}
+  alias SdmapJavaArchive.{Callbacks, Concurrent, Exceptions}
   alias SdmapJavaFlow.{Classes, Undoing}
   alias SdmapReach.{CalleesFirst, Origins}
   alias SdmapSdk.{Aspect, Element, Link}
@@ -56,6 +63,8 @@ defmodule SdmapSpring.Transactions do
   @unchecked ~w(java.lang.RuntimeException java.lang.Error)
   @read_only ~r/^org\.springframework\.transaction\.support\.\w+#setReadOnly\(/
 
+  # The states without a transaction.
+  @without [:none, :outside, :request]
   # The states in which any write may be lost.
   @lossy [:reads, :undone]
   # Where the callback of a transaction runs that has ended, there is none to join.
@@ -64,6 +73,9 @@ defmodule SdmapSpring.Transactions do
   @apart ~w(requires_new not_supported never)
   # A method that runs in a thread of its own, where no transaction goes on.
   @own_thread %{"thread" => "own"}
+
+  # In the place of the method for a channel whose listeners keep their errors.
+  @contained %{key: nil, attributes: %{}}
 
   @enforce_keys [:settings, :calls, :states, :callers, :writing, :undone, :begun, :own, :failed]
   defstruct @enforce_keys
@@ -95,7 +107,17 @@ defmodule SdmapSpring.Transactions do
         }
 
   @type settings :: %{String.t() => [map()]}
-  @type state :: :writes | :undone | :reads | :over | :none | :request
+  @type started :: %{String.t() => :request | :outside}
+  @type state ::
+          :writes
+          | :undone
+          | :reads
+          | :committing
+          | :committed
+          | :over
+          | :none
+          | :outside
+          | :request
 
   # The methods that a call may run, by the class of the object, and how. Many
   # calls share one, so that the work does not grow with calls times methods.
@@ -103,9 +125,19 @@ defmodule SdmapSpring.Transactions do
 
   # How a method is called: through its proxy, past it (`:inside`), as a
   # lambda that a `TransactionTemplate` runs in one of some states, as one that runs in
-  # a thread of its own (`:apart`), as a listener that is called once the transaction has
-  # ended (`:after`), or as one that is run at an unknown time.
-  @type how :: :proxy | :inside | {:template, [state()]} | :apart | :after | :unknown
+  # a thread of its own, past its proxy (`:apart`) or through it (`:aside`), as what
+  # is called while the transaction commits (`:committing`), when it just has
+  # (`:committed`) or once it has ended (`:after`), or as one that is run at an unknown time.
+  @type how ::
+          :proxy
+          | :inside
+          | {:template, [state()]}
+          | :apart
+          | :aside
+          | :committing
+          | :committed
+          | :after
+          | :unknown
 
   @doc """
   The settings of the transactional methods of an artifact by their ids, from the
@@ -137,14 +169,14 @@ defmodule SdmapSpring.Transactions do
   The transactions of the methods. `links` are those of the map so far, with those of the
   methods that publish and hear events (`publishes` and `listens` to the same channel),
   `settings` those of the transactional methods (`settings/2`), `in_code` what
-  methods do themselves (`in_code/1`), `requested` the ids of the methods that
-  requests run with `:request`, `injected` the beans in the fields
+  methods do themselves (`in_code/1`), `started` the methods that a framework runs without a
+  transaction, by their ids: with `:request`, or else `:outside`, `injected` the beans in the fields
   (`SdmapJavaFlow.Injection.in_fields/2`). What the callers of a
-  method, and theirs, hand down to it is passed on once for each of the six
+  method, and theirs, hand down to it is passed on once for each of the nine
   states, so this is linear in the calls and in what the called methods may run.
   """
-  @spec new(Java.t(), [Link.t()], settings(), in_code(), MapSet.t(), Classes.in_fields()) :: t()
-  def new(java, links, settings, in_code, requested \\ MapSet.new(), injected \\ %{}) do
+  @spec new(Java.t(), [Link.t()], settings(), in_code(), started(), Classes.in_fields()) :: t()
+  def new(java, links, settings, in_code, started \\ %{}, injected \\ %{}) do
     # Those of `by_id` tell where a method goes on after its events.
     methods =
       for {_, methods} <- java.methods_of,
@@ -157,7 +189,7 @@ defmodule SdmapSpring.Transactions do
           is_map_key(methods, from) and is_map_key(methods, to),
           do: {from, to}
 
-    {events, publishing} = events(links, methods)
+    {events, publishing, contained} = events(links, methods)
     calls = calls |> calls(methods, java, injected) |> Map.merge(events, &both/3)
     run = for {_, called} <- calls, {_, call} <- called, uniq: true, do: call
     called = for {run, _how} <- run, id <- run, into: MapSet.new(), do: id
@@ -166,13 +198,12 @@ defmodule SdmapSpring.Transactions do
     failing = failing(around, java)
     undone = undone(in_code, :marks, calls, settings, failing)
     rolled = undone(in_code, :undoes, calls, settings)
-    own = own(methods, {calls, publishing}, in_code, {undone, rolled})
+    own = own(Map.merge(methods, contained), {calls, publishing}, in_code, {undone, rolled})
     ways = {calls, undone, own}
 
     start =
       for {id, _method} <- methods,
-          outside = if(id in requested, do: :request, else: :none),
-          state <- alone(settings[id], id in called, begins?(in_code, id), outside),
+          state <- alone(settings[id], id in called, begins?(in_code, id), started[id] || :none),
           do: {id, undo(state, is_map_key(undone, id))}
 
     states = spread(Enum.sort(start), ways, settings, %{})
@@ -193,7 +224,7 @@ defmodule SdmapSpring.Transactions do
 
   # Spring calls the listeners of an event where it is published. The channel stands between
   # them like a method, so that this does not grow with publishers times listeners. Also the
-  # nodes that publish.
+  # nodes that publish, and the channels from which no error of a listener comes back.
   defp events(links, methods) do
     by_type = &for(%{type: ^&1, from: from} = l <- links, is_map_key(methods, from), do: l)
     {publishes, listens} = {by_type.("publishes"), by_type.("listens")}
@@ -206,13 +237,19 @@ defmodule SdmapSpring.Transactions do
         for l <- listens, l.to in published, do: {l.to, {l.from, {[l.from], heard(l.attributes)}}}
 
     calls = calls |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) |> Map.new(&with_map/1)
-    {calls, Map.new(publishes, &{{&1.from, &1.to}, &1.attributes["nodes"] || []})}
+    nodes = Map.new(publishes, &{{&1.from, &1.to}, &1.attributes["nodes"] || []})
+
+    failing =
+      for l <- listens, l.attributes["errors"] != "contained", into: MapSet.new(), do: l.to
+
+    contained = for to <- published, to not in failing, into: %{}, do: {to, @contained}
+    {calls, nodes, contained}
   end
 
   # How a listener is called: in the transaction, once it has ended, or in another thread.
   defp heard(%{"phase" => phase}) when phase in @ended, do: :after
-  defp heard(%{"phase" => _phase}), do: :proxy
-  defp heard(%{"synchronous" => false}), do: :apart
+  defp heard(%{"phase" => _before_commit}), do: :committing
+  defp heard(%{"synchronous" => false}), do: :aside
   defp heard(_listens), do: :proxy
 
   defp with_map({from, called}), do: {from, Map.new(called)}
@@ -266,7 +303,7 @@ defmodule SdmapSpring.Transactions do
     end
   end
 
-  # A channel has no method. Its listeners may throw.
+  # A channel has no method. Its listeners may throw, if their errors are not contained.
   defp throws?(method), do: method == nil or is_map_key(method.attributes, "control_flow")
 
   defp state(nil, _open), do: :outer
@@ -334,18 +371,6 @@ defmodule SdmapSpring.Transactions do
   def fails?(transactions, method, i) do
     method.id in transactions.failed and
       not Undoing.returns?(method.attributes["control_flow"], i)
-  end
-
-  @doc """
-  Whether a method that runs in no transaction does so whoever calls it: in a thread of its
-  own, or because it leaves that of its caller.
-  """
-  @spec outside?(t(), Element.t()) :: boolean()
-  def outside?(transactions, method) do
-    case transactions.settings[method.id] do
-      nil -> false
-      all -> Enum.all?(all, &(&1["propagation"] in ~w(not_supported never)))
-    end
   end
 
   @doc "Whether a method never runs in the transaction of its caller."
@@ -423,7 +448,7 @@ defmodule SdmapSpring.Transactions do
 
   # The states in which a write may be lost. JPA stores an entity at the end of a transaction,
   # so not after it. Other writes are stored there, as the connection is still open.
-  defp lossy(%{attributes: %{"lifecycle" => _}}), do: [:over | @lossy]
+  defp lossy(%{attributes: %{"lifecycle" => _}}), do: [:over, :committed | @lossy]
   defp lossy(_link), do: @lossy
 
   # Whether a method called so from one of some states may lose what it writes, by the states
@@ -457,13 +482,20 @@ defmodule SdmapSpring.Transactions do
           not begins?(in_code, from),
           {_, {run, how}} <- called,
           to <- run,
-          how not in [:apart, :after],
-          how != :proxy or not Enum.any?(settings[to] || [], &apart?/1),
+          joins?(how, settings[to] || []),
           reduce: %{},
           do: (callers -> Map.update(callers, to, [from], &[from | &1]))
 
     Origins.leading(marks, callers)
   end
+
+  # Whether what is called so can still undo what its caller wrote.
+  defp joins?(how, _settings) when how in [:apart, :aside, :committed, :after], do: false
+
+  defp joins?(how, settings) when how in [:proxy, :committing],
+    do: not Enum.any?(settings, &apart?/1)
+
+  defp joins?(_how, _settings), do: true
 
   # The methods round which Spring begins a transaction, or joins one, and that always end with
   # an exception which rolls it back.
@@ -572,18 +604,18 @@ defmodule SdmapSpring.Transactions do
 
   # What a call of a transactional method makes of the caller's state.
   defp within(%{"thread" => "own"} = setting, _outer),
-    do: setting |> Map.delete("thread") |> within(:none)
+    do: setting |> Map.delete("thread") |> within(:outside)
 
   defp within(%{"propagation" => p}, outer) when p in ~w(not_supported never),
-    do: [if(outer == :request, do: outer, else: :none)]
+    do: [if(outer == :request, do: outer, else: :outside)]
 
   defp within(%{"propagation" => "supports"}, outer), do: [outer]
 
   defp within(%{"propagation" => "requires_new"} = s, _outer),
-    do: within(Map.delete(s, "propagation"), :none)
+    do: within(Map.delete(s, "propagation"), :outside)
 
-  defp within(%{"read_only" => true}, outer) when outer in [:none, :request], do: [:reads]
-  defp within(_settings, outer) when outer in [:none, :request], do: [:writes]
+  defp within(%{"read_only" => true}, outer) when outer in @without, do: [:reads]
+  defp within(_settings, outer) when outer in @without, do: [:writes]
   defp within(_settings, outer), do: [outer]
 
   defp spread([], _calls, _settings, found), do: found
@@ -613,15 +645,25 @@ defmodule SdmapSpring.Transactions do
 
   defp handed({:template, states}, _settings, _state), do: states
 
-  defp handed(:apart, _settings, _outer), do: [:none]
+  defp handed(:apart, _settings, _outer), do: [:outside]
+  defp handed(:aside, settings, _outer), do: handed(:proxy, settings, :outside)
+  defp handed(:committed, settings, _outer), do: handed(:proxy, settings, :committed)
 
-  defp handed(:after, settings, outer) when outer not in [:none, :request],
+  defp handed(:after, settings, outer) when outer not in @without,
     do: handed(:proxy, settings, :over)
 
-  defp handed(:after, settings, outer), do: handed(:proxy, settings, outer)
+  defp handed(:committing, settings, :writes), do: handed(:proxy, settings, :committing)
 
-  defp handed(:unknown, _settings, outer) when outer in [:writes, :undone, :request],
-    do: [outer, :none]
+  # What only reads may lose its writes also then.
+  defp handed(:committing, settings, :reads),
+    do: Enum.flat_map([:committing, :reads], &handed(:proxy, settings, &1))
+
+  defp handed(how, settings, outer) when how in [:after, :committing],
+    do: handed(:proxy, settings, outer)
+
+  defp handed(:unknown, _settings, outer)
+       when outer in [:writes, :undone, :committing, :committed, :request],
+       do: [outer, :none]
 
   defp handed(:proxy, [_ | _] = settings, state), do: Enum.flat_map(settings, &within(&1, state))
   defp handed(_how, _settings, state), do: [state]
@@ -640,7 +682,7 @@ defmodule SdmapSpring.Transactions do
 
         {from,
          {for(to <- called, do: {to, by_key[methods[to].key], on.(to, from, by_key)}),
-          users(nodes), template(by_key)}}
+          Map.merge(users(nodes), synchronizations(nodes)), template(by_key)}}
       end
 
     on = for {_, {called, _, _}} <- sites, {to, _, on} <- called, uniq: true, do: {to, on}
@@ -652,7 +694,7 @@ defmodule SdmapSpring.Transactions do
     Map.new(sites, fn {from, {called, users, template}} ->
       {from,
        Map.new(called, fn {to, at, on} ->
-         {to, {run[{to, on}], how(at, users, template)}}
+         {to, {run[{to, on}], users[methods[to].key] || how(at, users, template)}}
        end)}
     end)
   end
@@ -671,6 +713,20 @@ defmodule SdmapSpring.Transactions do
         into: users,
         do: {i, elem(all, at)}
   end
+
+  # The methods that the transaction calls of what code registers with it, and when.
+  defp synchronizations(nodes) do
+    for %{"kind" => "call", "method" => key, "handed" => handed} <- nodes,
+        Callbacks.methods(key) != [],
+        run <- handed,
+        [_, name] <- [Regex.run(~r/#(\w+)\(/, run)],
+        into: %{},
+        do: {run, ends(name)}
+  end
+
+  defp ends("afterCommit"), do: :committed
+  defp ends("afterCompletion"), do: :after
+  defp ends(_before), do: :committing
 
   # Which template the code sets to read only is not looked at.
   defp template(by_key) do
@@ -732,10 +788,17 @@ defmodule SdmapSpring.Transactions do
 
   defp lambda(node, user, template) do
     cond do
-      (user["method"] || "") =~ @templates -> template
-      Concurrent.apart?(user) -> :apart
-      node["kept"] || user["parallel"] -> :unknown
-      true -> :inside
+      (user["method"] || "") =~ @templates ->
+        template
+
+      Concurrent.apart?(user) ->
+        if(node["on"] in [nil, %{"this" => true}], do: :apart, else: :aside)
+
+      node["kept"] || user["parallel"] ->
+        :unknown
+
+      true ->
+        :inside
     end
   end
 end

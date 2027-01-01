@@ -343,6 +343,26 @@ defmodule SdmapJavaArchive.Concurrent do
   def apart?(_node), do: false
 
   @doc """
+  Whether a node makes an executor with just one thread, which runs its tasks one after
+  another, in the order in which it gets them.
+
+      iex> single = "java.util.concurrent.Executors#newSingleThreadExecutor()Ljava/util/concurrent/ExecutorService;"
+      iex> SdmapJavaArchive.Concurrent.one_thread?(%{"method" => single})
+      true
+      iex> fixed = "java.util.concurrent.Executors#newFixedThreadPool(I)Ljava/util/concurrent/ExecutorService;"
+      iex> for n <- ~w(1 2), do: SdmapJavaArchive.Concurrent.one_thread?(%{"method" => fixed, "from" => [%{"constant" => n}]})
+      [true, false]
+  """
+  @spec one_thread?(map()) :: boolean()
+  def one_thread?(%{"method" => "java.util.concurrent.Executors#new" <> made} = node) do
+    made =~ ~r/\ASingleThread(Scheduled)?Executor\(/ or
+      (made =~ ~r/\A(Fixed|Scheduled)ThreadPool\(/ and
+         match?([%{"constant" => "1"} | _], node["from"]))
+  end
+
+  def one_thread?(_node), do: false
+
+  @doc """
   Whether a call of the method surely runs the task that it gets as argument `n`: an
   executor or a scheduler does, also one of a library.
 

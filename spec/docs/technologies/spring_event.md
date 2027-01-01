@@ -34,7 +34,9 @@ on the channels of payloads, and so does a listener of
 `PayloadApplicationEvent` without a payload class. By default a listener
 runs in the thread of the publisher, before publishing returns: its
 `listens` link has `synchronous: true` (see
-[link attributes](../data-model.md#links)).
+[link attributes](../data-model.md#links)). A multicaster with an `ErrorHandler` that
+throws nothing gives it `errors: contained`; an executor with one thread behind
+`@Async` is its `lane`.
 
 **Stored events:** Spring Modulith stores an event for each listener that
 waits for the commit, until that has run. Code that asks for what is still

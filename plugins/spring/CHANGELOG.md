@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `listens` says which listeners share an executor with one thread (`lane`), from `@Async`, and
+  whether the multicaster keeps their errors (`errors: contained`).
 - The `TaskDecorator` of an executor bean runs before each task that the code hands it
   (`executor.execute(() -> work())`, `CompletableFuture.runAsync(task, executor)`), not only
   before `@Async` methods. The code that it gives back in the place of the task runs `around`
@@ -165,6 +167,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error `unreadable_code`. It ended the analyzer.
 - The topics of a Kafka container and the changes that a transaction stores are found also
   behind code that never runs.
+- A `@TransactionalEventListener` no longer counts as possible for an event that is surely
+  published without a transaction: in a thread of its own (a lambda for an executor, `new
+  Thread`, `CompletableFuture`), or in what a request or a schedule runs without one.
+- What a transaction publishes while it commits, or in `afterCommit` of a
+  `TransactionSynchronization`, comes too late for a listener with `BEFORE_COMMIT`. It counted as
+  certain.
+- The flow goes on after an event whose listener fails where the `ErrorHandler` of the
+  application's multicaster takes the error. It ended there.
 - A Kafka listener with a filter (`filter` of `@KafkaListener`, `setRecordFilterStrategy`), or
   with an interceptor that may return null, may not get a record: it no longer counts as
   certain, and the code of the filter runs before it.

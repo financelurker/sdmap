@@ -1048,6 +1048,8 @@
               "attributes": {
                 "properties": {
                   "synchronous": {"type": "boolean"},
+                  "lane": {"$ref": "#/$defs/text"},
+                  "errors": {"const": "contained"},
                   "precedence": {"type": "integer"},
                   "phase": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
                   "condition": {"$ref": "#/$defs/text"}
