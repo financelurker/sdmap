@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ControlFlow.numbered/1`: the nodes that may run, each with the number by which edges,
+  regions and values name it. The place in the list of `ControlFlow.nodes/1` is another one
+  where the flow has nodes that never run.
 - The choices of `SdmapSdk.Link` take for a text also the constant of a caller that leads to it
   (`given`), as well as the call that makes it.
 - An output may implement `render_after/3`: it renders like `render/2`, gets what it kept at

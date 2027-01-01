@@ -100,7 +100,7 @@ defmodule SdmapSpring.KafkaContainers do
           nodes = nodes(m),
           %{"kind" => "call", "method" => @package <> _ = key} = node <- nodes,
           key =~ @listens,
-          at = topics_at(node["on"], List.to_tuple(nodes)),
+          at = topics_at(node["on"], List.to_tuple(m.attributes["control_flow"]["nodes"])),
           at != nil,
           do: {m, node, at}
 
@@ -386,7 +386,7 @@ defmodule SdmapSpring.KafkaContainers do
     do: Enum.flat_map(values, &objects(ctx, method, &1, depth + 1))
 
   defp objects(ctx, method, %{"node" => i}, depth) do
-    case method |> nodes() |> Enum.at(i) do
+    case Enum.at(method.attributes["control_flow"]["nodes"], i) do
       %{"kind" => "create"} = node -> created(ctx, method, node, depth)
       %{"kind" => "call", "lambda" => true, "method" => key} -> [{:code, key}]
       %{"kind" => "call", "method" => key} -> returned(ctx, Java.method(ctx.java, key), depth)

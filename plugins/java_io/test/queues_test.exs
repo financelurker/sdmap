@@ -8,6 +8,8 @@ defmodule SdmapJavaIo.QueuesTest do
 
   alias SdmapJavaIo.{Analyzer, Queues}
 
+  Code.require_file("../../../spec/test/support/dead_step.ex", __DIR__)
+
   setup_all do
     input = input()
     {:ok, files} = Analyzer.analyze(input)
@@ -180,6 +182,23 @@ defmodule SdmapJavaIo.QueuesTest do
     assert [%{element: id, attributes: %{"diagnostics" => [note]}}] = c.enrichments
     assert method(by_id(input, c)[id]) == "Many#put"
     assert %{"code" => "open_queue", "analyzer" => "java_queue", "line" => _} = note
+  end
+
+  test "a step that never runs changes nothing of what follows it", %{input: input} = context do
+    input = %{input | elements: SdmapTest.DeadStep.insert(input.elements)}
+    {:ok, c} = Queues.analyze(input)
+    moved = %{input: input, c: c}
+
+    for %{type: "channel", name: queue} <- context.c.elements do
+      assert uses(moved, queue) == uses(context, queue)
+    end
+
+    for queue <- ["Queues.waiting", "Asking.Job.back"], attribute <- ["calls", "uses"] do
+      assert named(moved, queue, attribute) == named(context, queue, attribute)
+    end
+
+    lines = fn c -> for l <- c.links, do: {l.type, l.from, l.to, l.attributes["lines"]} end
+    assert lines.(c) == lines.(context.c)
   end
 
   test "the order of the input changes nothing", %{input: input, c: c} do

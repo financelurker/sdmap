@@ -8,6 +8,8 @@ defmodule SdmapSpring.KafkaContainersTest do
 
   alias SdmapSpring.Analyzer
 
+  Code.require_file("../../../spec/test/support/dead_step.ex", __DIR__)
+
   # What the analyzer finds in the messaging app whose library
   # `spring-kafka-3.3.1.jar` has become `library`.
   defp found(library \\ "spring-kafka-3.3.1.jar", change \\ & &1) do
@@ -91,5 +93,11 @@ defmodule SdmapSpring.KafkaContainersTest do
              {"FailureConfig#lambda$returnsContainer$" <> _, "exchanges", nil},
              {_, "returns", nil}
            ] = links(found(), "listens", ~r/^FailureConfig#/)
+  end
+
+  test "a step that never runs changes nothing of what follows it" do
+    used = &for(type <- ["publishes", "listens"], do: links(&1, type, ~r/./))
+    moved = &(&1 |> List.wrap() |> SdmapTest.DeadStep.insert() |> hd())
+    assert used.(found("spring-kafka-3.3.1.jar", moved)) == used.(found())
   end
 end

@@ -178,7 +178,7 @@ defmodule SdmapJavaIo.Queues do
 
   # The methods that the functions of a chain are, and the contracts that they use.
   defp handed(take, links, methods) do
-    nodes = methods[take.method] |> nodes() |> List.to_tuple()
+    nodes = List.to_tuple(nodes(methods[take.method]))
     keys = for i <- take.functions, into: %{}, do: {elem(nodes, i)["method"], true}
     {calls, uses} = Enum.split_with(links, &(&1.type == "calls"))
     at = take.nodes ++ take.functions
@@ -236,14 +236,14 @@ defmodule SdmapJavaIo.Queues do
     Link.put_places(attributes, for(i <- use.nodes, do: {Enum.at(nodes, i)["line"], i}))
   end
 
-  defp nodes(method), do: ControlFlow.nodes(method.attributes["control_flow"])
+  defp nodes(method), do: method.attributes["control_flow"]["nodes"]
 
   # ---- What belongs to the message ----
 
   # The `calls` and `uses` of the link of a method that listens, where it
   # does more before it takes an object than after.
   defp following(take, method, links, keys) do
-    nodes = method |> nodes() |> Enum.with_index()
+    nodes = ControlFlow.numbered(method.attributes["control_flow"])
     after? = later(take.nodes, method.attributes["control_flow"], nodes)
     named = for {node, i} <- nodes, key <- called(node), do: {key, i}
     named = Enum.group_by(named, &elem(&1, 0), &elem(&1, 1))

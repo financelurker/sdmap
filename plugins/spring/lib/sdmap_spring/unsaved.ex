@@ -480,10 +480,8 @@ defmodule SdmapSpring.Unsaved do
   defp storing(method, transactions, java) do
     {_calls, before} = before_writing(method, transactions, java)
     before = MapSet.new(before)
-    nodes = ControlFlow.nodes(method.attributes["control_flow"])
-
-    by_key =
-      for {%{"method" => key}, i} <- Enum.with_index(nodes), i in before, do: {key, i}
+    nodes = ControlFlow.numbered(method.attributes["control_flow"])
+    by_key = for {%{"method" => key}, i} <- nodes, i in before, do: {key, i}
 
     by_key = Enum.group_by(by_key, &elem(&1, 0), &elem(&1, 1))
 
@@ -501,8 +499,8 @@ defmodule SdmapSpring.Unsaved do
     keys =
       for id <- Transactions.writing(transactions, method), m = java.by_id[id], do: m.key
 
-    nodes = if keys == [], do: [], else: ControlFlow.nodes(flow)
-    calls = for {%{"method" => key}, i} <- Enum.with_index(nodes), key in keys, do: i
+    nodes = if keys == [], do: [], else: ControlFlow.numbered(flow)
+    calls = for {%{"method" => key}, i} <- nodes, key in keys, do: i
 
     {calls, if(calls == [], do: [], else: leading(flow, MapSet.new(calls)))}
   end

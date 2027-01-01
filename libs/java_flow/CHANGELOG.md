@@ -89,6 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Where a method has code that never runs, the steps behind that code were taken for others:
+  the objects that it passes, and the queues that it uses. The analysis of a queue could end
+  there.
 - An enum whose code makes an array of texts (`new String[] {"on"}`) no longer ends the analysis.
 - A text from a field of a JPA entity has `{}` there (`products/{}/`) and no longer only the
   value that code stores (`products/DEFAULT/`), since the database fills the field too.
