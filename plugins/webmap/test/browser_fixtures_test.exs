@@ -79,6 +79,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
                   do: Path.expand("../../#{p}/test/golden/shop-app.jsonl", __DIR__)
                 )
 
+  @sources [%{id: "app", type: "jar", mode: :pinned, snapshot: String.duplicate("0", 64)}]
+
   setup do
     case System.get_env("SDMAP_BROWSER_FIXTURES") do
       nil -> flunk("set SDMAP_BROWSER_FIXTURES to the directory to write to")
@@ -292,15 +294,16 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   end
 
   test "writes a large map", %{dir: dir} do
-    {elements, links} = large(400, 50)
-    write(Path.join(dir, "large"), "Large map", elements, links)
+    # Shared, as SDMap gives its outputs the map (`shared` in `SdmapSdk.Output.Input`).
+    :persistent_term.put({__MODULE__, :large}, large(400, 50))
+    on_exit(fn -> :persistent_term.erase({__MODULE__, :large}) end)
+    {elements, links} = :persistent_term.get({__MODULE__, :large})
+    write(Path.join(dir, "large"), "Large map", elements, links, [], @sources, true)
   end
 
   # The views are the defaults a core derives: augmented (all
   # abstractions), if there are any, then code.
-  @sources [%{id: "app", type: "jar", mode: :pinned, snapshot: String.duplicate("0", 64)}]
-
-  defp write(dir, name, elements, links, inferences \\ [], sources \\ @sources) do
+  defp write(dir, name, elements, links, inferences \\ [], sources \\ @sources, shared \\ false) do
     layers = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
     from = for %{type: "represents", from: f} <- links, into: MapSet.new(), do: f
 
@@ -313,6 +316,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     input = %SdmapSdk.Output.Input{
       name: name,
+      shared: shared,
       sources: sources,
       elements: Enum.sort_by(elements, & &1.id),
       links: Enum.sort_by(links, &Link.sort_key/1),
