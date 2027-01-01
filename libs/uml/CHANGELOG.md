@@ -101,6 +101,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapUml.Layout` arranges diagrams whose boxes and labels have the same sizes and whose
+  lines join the same boxes once. `SdmapUml.Layout.Arranged.keeping/2` takes what the last
+  rendering arranged and gives what to keep for the next.
 - Sequence diagrams and the uses of components leave out what a method does not do for the
   constants that a call gives it, and show each such call with its own steps in their order.
 - A line that runs straight on through several points counts as one when its label is

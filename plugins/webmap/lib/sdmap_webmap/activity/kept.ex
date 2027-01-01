@@ -3,7 +3,8 @@
 
 defmodule SdmapWebmap.Activity.Kept do
   @moduledoc """
-  The activities of the last rendering, to take those again that would be the same.
+  The activities of the last rendering, to take those again that would be the same, beside
+  the diagrams that it arranged (see `SdmapUml.Layout.Arranged`).
 
   The activities of a method are made at once (`unit/3`), from the answers to the
   questions that `SdmapWebmap.Activity.Known` notes. `state/3` keeps them with these
@@ -17,6 +18,7 @@ defmodule SdmapWebmap.Activity.Kept do
   """
 
   alias SdmapSdk.Parallel
+  alias SdmapUml.Layout.Arranged
   alias SdmapWebmap.Activity.{Known, Shared}
 
   # With more questions answered in another way than this, all is made: few methods
@@ -190,22 +192,38 @@ defmodule SdmapWebmap.Activity.Kept do
     ArgumentError -> decode(nil)
   end
 
-  @doc "The text of a state, for `packed/1`: it goes to another process without a copy."
-  @spec encode(state()) :: binary()
-  def encode(state), do: :erlang.term_to_binary(state)
+  @doc "The diagrams from the text that `unpacked/1` gives; none for `nil` or what cannot be read."
+  @spec arranged(binary() | nil) :: Arranged.kept()
+  def arranged(nil), do: %{}
 
-  @doc "The text of a state in less space."
-  @spec packed(binary()) :: binary()
-  def packed(text), do: :erlang.term_to_binary(text, compressed: 1)
+  def arranged(text) do
+    :erlang.binary_to_term(text, [:safe])
+  rescue
+    ArgumentError -> %{}
+  end
 
-  @doc "The text that `packed/1` got, `nil` for `nil` and for what cannot be read."
-  @spec unpacked(binary() | nil) :: binary() | nil
-  def unpacked(nil), do: nil
+  @doc """
+  The text of a state or of diagrams that are arranged, for `packed/1`: it goes to another
+  process without a copy.
+  """
+  @spec encode(state() | Arranged.kept()) :: binary()
+  def encode(kept), do: :erlang.term_to_binary(kept)
+
+  @doc "The texts of a state and of the diagrams in less space."
+  @spec packed([binary()]) :: binary()
+  def packed([_state, _arranged] = texts), do: :erlang.term_to_binary(texts, compressed: 1)
+
+  @doc "The texts that `packed/1` got, `nil` each for `nil` and for what cannot be read."
+  @spec unpacked(binary() | nil) :: [binary() | nil]
+  def unpacked(nil), do: [nil, nil]
 
   def unpacked(packed) do
-    with text when not is_binary(text) <- :erlang.binary_to_term(packed, [:safe]), do: nil
+    case :erlang.binary_to_term(packed, [:safe]) do
+      [state, arranged] when is_binary(state) and is_binary(arranged) -> [state, arranged]
+      _ -> [nil, nil]
+    end
   rescue
-    ArgumentError -> nil
+    ArgumentError -> [nil, nil]
   end
 
   @doc """
