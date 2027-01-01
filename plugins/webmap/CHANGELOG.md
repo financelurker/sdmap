@@ -51,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A call of an interface with one implementation is shown as possible where a class that could not
+  be read may implement it too.
+- The web map says "possibly no provider in the map", and so for implementations, entries and
+  receivers, where a class file or an artifact could not be read: it may be there.
+- Code after a call that can throw nothing, in the same `try`, is no longer shown as conditional
+  (`unless … is thrown`): the analysis says which calls throw nothing (`throws: false`), except where
+  something that intercepts the called method, such as the commit of a transaction, may throw.
 - A click on a note, on what comes before a step or on stored data inside a sequence drawn in another marks
   the frame of that sequence. It selected its method, but nothing was marked.
 - An activity names a routine of a database as it is called, no longer `artifact.place_order()`.

@@ -52,7 +52,7 @@ defmodule SdmapWebmap.Uml do
   """
 
   alias SdmapLifecycle.Report
-  alias SdmapReach.{CallTargets, Concurrent, MethodRun, Order, Surely, Transaction}
+  alias SdmapReach.{CallTargets, Concurrent, MethodRun, Order, Surely, Transaction, Words}
   alias SdmapSdk.Parallel
   alias SdmapSpec.CanonicalJson
   alias SdmapUml.{Frames, Layout}
@@ -370,6 +370,8 @@ defmodule SdmapWebmap.Uml do
       "mermaid" => leaf_mermaid(layout.boxes, ctx),
       "element_files" => element_numbers([lineage, used.classes, lifecycle], numbers)
     }
+
+    map = Map.merge(map, unread(full_elements))
 
     step.(6)
 
@@ -1069,6 +1071,10 @@ defmodule SdmapWebmap.Uml do
 
   defp json({:list, items}), do: ["[", items |> Enum.map(&json/1) |> Enum.intersperse(","), "]"]
   defp json(value), do: CanonicalJson.encode!(value)
+
+  # That some of what the map describes was not read.
+  defp unread(elements),
+    do: if(Words.unread?(elements), do: %{"unread" => true}, else: %{})
 
   defp source(s),
     do: %{

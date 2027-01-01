@@ -605,6 +605,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A call of an interface with one implementation is shown as possible where a class that could not
+  be read may implement it too.
+- Queries and diagrams say "possibly no provider in the map", and so for listeners, publishers
+  and entries and among several maps, where a class file or an artifact could not be read: it may be
+  there. In JSON, `"unread": true`.
+- Code after a call that can throw nothing, in the same `try`, is no longer shown as conditional
+  (`unless … is thrown`): the analysis says which calls throw nothing (`throws: false`), except where
+  something that intercepts the called method, such as the commit of a transaction, may throw.
 - Queries and diagrams no longer show what follows the sending of an event as sure to happen if a
   synchronous listener always throws. They show the handler that catches the error of a listener.
 - What one call reads is shown before what it writes: a removal reads the lines of an order

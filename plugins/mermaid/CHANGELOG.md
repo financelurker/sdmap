@@ -109,6 +109,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A call of an interface with one implementation is shown as possible where a class that could not
+  be read may implement it too.
+- Diagrams and the README say "possibly no implementation in the map" and "possibly no entry in
+  the map" where a class file or an artifact could not be read: it may be there.
 - Classes of the same name in one diagram are told apart by their package.
 - A listener with a condition is shown as `(possible)`.
 - Sequence diagrams: a call passes a proxy if it is made on an injected

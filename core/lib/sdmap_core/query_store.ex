@@ -17,7 +17,8 @@ defmodule SdmapCore.QueryStore do
                           SHA-256 of every file
           meta.bin        the analyzers' status and the diagnostics of the map
           contracts.bin   the contracts by which flows go on in other maps
-                          (`SdmapCore.Across.contracts/2`)
+                          (`SdmapCore.Across.contracts/2`), and whether some of
+                          the map was not read (`SdmapReach.Words.unread?/1`)
           whole/          the index of the whole map
           0/, 1/, …       the index of each view, in the order of the views,
                           with the shadows of the view; the rows that it
@@ -42,7 +43,7 @@ defmodule SdmapCore.QueryStore do
   alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.{CanonicalJson, Id}
 
-  @format 17
+  @format 18
   @dir ~r/\A\.?index-[0-9a-f]{64}(\.\d+\.tmp)?\z/
 
   @typedoc """
@@ -210,7 +211,11 @@ defmodule SdmapCore.QueryStore do
 
   # The contracts by which flows go on in other maps (`SdmapCore.Across`).
   defp contracts_bin(elements, links),
-    do: :erlang.term_to_binary(Across.contracts(elements, links), [:deterministic])
+    do:
+      :erlang.term_to_binary(
+        {Across.contracts(elements, links), SdmapReach.Words.unread?(elements)},
+        [:deterministic]
+      )
 
   defp manifest(tmp, key, views) do
     files =
@@ -428,12 +433,13 @@ defmodule SdmapCore.QueryStore do
   @doc """
   The map cache key of the configuration's store, and a function that
   reads the contracts by which flows go on in other maps
-  (`SdmapCore.Across.contracts/2`) from it: `{:ok, contracts}`, or
+  (`SdmapCore.Across.contracts/2`) from it, and whether some of the map
+  was not read: `{:ok, contracts, unread?}`, or
   `:miss` if they cannot be read. `:miss` if there is no store. Opens
   no index.
   """
   @spec contracts(Config.t(), Plugins.t(), keyword()) ::
-          {:ok, String.t(), (-> {:ok, [Across.contract()]} | :miss)} | :miss
+          {:ok, String.t(), (-> {:ok, [Across.contract()], boolean()} | :miss)} | :miss
   def contracts(config, plugins, opts \\ [])
   def contracts(%Config{cache_dir: nil}, _plugins, _opts), do: :miss
 
@@ -452,8 +458,9 @@ defmodule SdmapCore.QueryStore do
   defp read_contracts(path, size, digest) do
     with {:ok, data} <- File.read(path),
          true <- byte_size(data) == size and sha256([data]) == digest,
-         contracts when is_list(contracts) <- :erlang.binary_to_term(data, [:safe]) do
-      {:ok, contracts}
+         {contracts, unread?} when is_list(contracts) and is_boolean(unread?) <-
+           :erlang.binary_to_term(data, [:safe]) do
+      {:ok, contracts, unread?}
     else
       _ -> :miss
     end

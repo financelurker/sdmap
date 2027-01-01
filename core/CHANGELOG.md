@@ -110,6 +110,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A call of an interface with one implementation is shown as possible where a class that could not
+  be read may implement it too.
+- The results of `SdmapCore.Query.impact/4` and, in a view with abstractions, the steps of
+  `chain/4` say with `unread` that some of what the map describes was not read, so that what
+  takes a request or message on may be there. `SdmapCore.Across` keeps the maps that this holds for.
+- Code after a call that can throw nothing, in the same `try`, is no longer shown as conditional
+  (`unless … is thrown`): the analysis says which calls throw nothing (`throws: false`), except where
+  something that intercepts the called method, such as the commit of a transaction, may throw.
 - A chain and what an entry sets off say `if none` for what runs only if an `Optional` has no value,
   and no longer that this follows what runs only for its value.
 - What is sent because a method failed has no condition where the method always fails.

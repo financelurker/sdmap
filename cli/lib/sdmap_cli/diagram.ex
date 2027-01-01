@@ -47,7 +47,8 @@ defmodule SdmapCli.Diagram do
 
   @typedoc """
   Where the diagram gets its map from: the
-  diagnostics of the analysis, whether the map is stale, the starts of an
+  diagnostics of the analysis, whether the map is stale, whether some of what it
+  describes was not read (`unread`), the starts of an
   entry (`{:ok, starts}`, or an error message) and, for these starts and a
   depth, `{by_id, calls, crossings, dispatches, builders, aspects}` as
   `SdmapUml.Sequence.mermaid/8` takes them, and for a view name (or `nil`) what the abstract diagram needs:
@@ -60,6 +61,7 @@ defmodule SdmapCli.Diagram do
                %{
                  diagnostics: [SdmapSdk.Diagnostic.t()],
                  stale: boolean(),
+                 unread: boolean(),
                  starts: (String.t() -> {:ok, [Sequence.entry()]} | {:error, String.t()}),
                  graph: ([Sequence.entry()], pos_integer() ->
                            {map(), map(), map(), map(), map(), Sequence.interceptors() | nil}),
@@ -349,6 +351,7 @@ defmodule SdmapCli.Diagram do
          %{
            diagnostics: built.diagnostics,
            stale: false,
+           unread: SdmapReach.Words.unread?(elements),
            starts: fn entry ->
              entries = Sequence.entry_points(elements, links)
 
@@ -465,6 +468,7 @@ defmodule SdmapCli.Diagram do
        %{
          diagnostics: loaded.diagnostics,
          stale: stale,
+         unread: Index.unread?(index),
          starts: fn entry ->
            sequence_starts(entry, indexed_entry_points(index, entry), all_entries, fn query ->
              ([Index.element(index, query)] ++ Index.refs(index, :key, query))
@@ -980,8 +984,10 @@ defmodule SdmapCli.Diagram do
   defp sequences(found, starts, depth, graph, structures?) do
     {by_id, calls, crossings, dispatches, builders, aspects} = graph
 
-    sequence =
-      &Sequence.mermaid(&1, depth, by_id, calls, crossings, dispatches, builders, aspects)
+    sequence = fn start ->
+      start = Map.put(start, :unread, found.unread)
+      Sequence.mermaid(start, depth, by_id, calls, crossings, dispatches, builders, aspects)
+    end
 
     if structures? do
       levels = if depth == 1, do: "1 level deep", else: "#{depth} levels deep"

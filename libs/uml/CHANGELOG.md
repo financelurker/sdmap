@@ -209,6 +209,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A sequence diagram says "possibly no implementation in the map" where some of what the map
+  describes was not read.
 - `SdmapUml.Sequence` no longer fails where a listener with a transaction of its own sends an
   event to one that waits for the end of it.
 - The labels of lines in structure diagrams lie beside their line and cover

@@ -163,7 +163,8 @@ defmodule SdmapUml.Sequence do
   An entry point: the element reached from outside and the method that
   serves it, with what its link names of what methods call and use for it, when a
   listener runs (`SdmapReach.Words.received/1`), and the transaction that it comes with
-  (`SdmapReach.Transaction.entered/1`).
+  (`SdmapReach.Transaction.entered/1`), and whether some of what the map describes was not
+  read (`SdmapReach.Words.unread?/1`).
   """
   @type entry :: %{
           required(:element) => SdmapSdk.Element.t(),
@@ -171,7 +172,8 @@ defmodule SdmapUml.Sequence do
           optional(:calls) => SdmapReach.named() | nil,
           optional(:beans) => [String.t()] | nil,
           optional(:received) => [String.t()],
-          optional(:within) => :none | nil
+          optional(:within) => :none | nil,
+          optional(:unread) => boolean()
         }
 
   @typedoc """
@@ -1716,6 +1718,8 @@ defmodule SdmapUml.Sequence do
       lifelines([first | around(entry_frames, classes(tree, by_id), &classes(&1, by_id))])
 
     ids = lifelines |> Enum.with_index() |> Map.new(fn {c, i} -> {c, "p#{i + 1}"} end)
+    none = Words.about_all("no implementation in the map", Map.get(entry, :unread, false))
+    ids = Map.put(ids, :no_implementation, none)
     by_id = told_apart(by_id, lifelines)
 
     mark = Aspects.mark(runs, Map.get(entry, :received, []))
@@ -2123,7 +2127,7 @@ defmodule SdmapUml.Sequence do
   defp alternatives_messages([], name, from, ids, _by_id, _arrow) do
     [
       "  alt #{Mermaid.escape_wrapped(name)}",
-      "  Note over #{ids[from]}: no implementation in the map",
+      "  Note over #{ids[from]}: #{ids.no_implementation}",
       "  end"
     ]
   end

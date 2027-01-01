@@ -92,6 +92,7 @@ defmodule SdmapUml do
     builders = SdmapUml.Prepare.builders(elements)
     aspects = SdmapUml.Sequence.aspects(elements, links, targets)
     reached = reached(elements, links, by_id, crossings, targets)
+    unread? = SdmapReach.Words.unread?(elements)
 
     for entry <- SdmapUml.Sequence.entry_points(elements, links) do
       %{
@@ -100,7 +101,7 @@ defmodule SdmapUml do
         type: :sequence_diagram,
         text:
           SdmapUml.Sequence.mermaid(
-            entry,
+            Map.put(entry, :unread, unread?),
             depth,
             by_id,
             calls,

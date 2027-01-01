@@ -2531,6 +2531,33 @@ test.describe("aspects", () => {
 test.describe("frames", () => {
   test.skip(!maps.includes("frames"), "no frames map");
 
+  test("says what no code in the map does as only possible where some of it was not read", async ({ page }) => {
+    // The map as it comes where a class file could not be read.
+    await page.addInitScript(() => {
+      let api;
+      Object.defineProperty(window, "SDMAP_UML", {
+        configurable: true,
+        get: () => api,
+        set: (value) => {
+          const map = value.map;
+          value.map = (d) => map(Object.assign(d, { unread: true }));
+          api = value;
+        },
+      });
+    });
+    const errors = await open(page, "frames");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    const box = '#uml g.behaviour:has(> text.behaviour:text-is("sell()"))';
+    expect(await flyTo(page, await numberOf(page, "SaleService", "component"))).toBe(true);
+    await zoomToNode(page, box);
+    await zoomToNode(page, box + " > g.flow");
+    await expect.poll(() => texts(page, box + " > g.flow > text.flow-note-text")).toEqual(
+      ["λ", "possibly no implementation in the map"]);
+    await expectClean(page, "sequence of a map that was not read in full");
+    await shot(page, "frames", "sequence-unread");
+    expect(errors).toEqual([]);
+  });
+
   test("shows every call that an aspect intercepts with it, in the sequence and the activity", async ({ page }) => {
     const errors = await open(page, "frames");
     await page.selectOption("#uml-flow-mode", "sequence");

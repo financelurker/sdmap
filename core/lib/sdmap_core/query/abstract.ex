@@ -46,7 +46,8 @@ defmodule SdmapCore.Query.Abstract do
   `configuration`) ends the chain, unless code writes it and a trigger
   stands for data arriving there (`ends?` says whether one does): then the
   chain goes on to the code that handles the trigger. A contract
-  that no method of the map offers ends it with `end: "no_provider"`.
+  that no method of the map offers ends it with `end: "no_provider"`, and
+  with `unread: true` if one may be in what was not read of the map.
 
   The functions passed in give the map: `next` the next steps of an
   element as the plain chain follows them, for a method with the steps
@@ -86,6 +87,7 @@ defmodule SdmapCore.Query.Abstract do
           label: (Element.t() -> String.t()),
           sure: (Link.t(), SdmapReach.home() -> [String.t()]),
           ends?: (Element.t() -> boolean()),
+          unread: boolean(),
           number: (String.t() -> term()),
           leads?: (term(), marks -> {boolean(), marks})
         }
@@ -94,7 +96,7 @@ defmodule SdmapCore.Query.Abstract do
   The steps of the chain from `start`, depth first, at most `max` deep.
   Each step is a `t:SdmapCore.Query.step/0` with the fields `shown` (the
   element that shows the step's element in the view), `condition`,
-  `after`, `then`, `while`, `end` and `calls` in addition, and `cut`: whether
+  `after`, `then`, `while`, `end`, `unread` and `calls` in addition, and `cut`: whether
   the chain goes on there deeper than `max`.
   """
   @spec chain(Element.t(), map_access(map()), pos_integer() | :all) :: [map()]
@@ -167,6 +169,7 @@ defmodule SdmapCore.Query.Abstract do
           seen: seen,
           ends: data,
           end: ends,
+          unread: unread?(ends, access),
           cut: cut,
           condition: use.condition,
           after: use.after,
@@ -211,6 +214,9 @@ defmodule SdmapCore.Query.Abstract do
 
   defp ending(_use, _seen, _data, _access), do: nil
 
+  # Whether what was not read may go on where the chain ends.
+  defp unread?(ends, access), do: ends == "no_provider" and access.unread
+
   defp any_order?(%{link: %{type: "publishes"}, contract: contract}, access),
     do: Transaction.order(for {l, _, _} <- access.next.(contract, access.home), do: l) == :any
 
@@ -236,6 +242,7 @@ defmodule SdmapCore.Query.Abstract do
         any_order: false,
         later: later(access, link),
         end: nil,
+        unread: false,
         cut: false,
         calls: []
       },

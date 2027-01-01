@@ -655,7 +655,7 @@ defmodule SdmapCli.Query do
 
   @doc """
   The query with what it needs to follow its flow into the other maps of
-  the user (`across`): their pairs (`SdmapCli.Across`), their names by
+  the user (`across`): their pairs (`SdmapCli.Across`), whether some of one was not read, their names by
   configuration, where each answers from (`source_of`, as for
   `answer_maps/4`) and how to open one. Unchanged for --config, with
   `cross: false`, for other commands than `chain`, `impact`, `path`,
@@ -669,10 +669,11 @@ defmodule SdmapCli.Query do
     with {:ok, targets} <- SdmapCli.Project.all(),
          names = Map.new(targets, fn {name, path} -> {path, name} end),
          true <- Map.has_key?(names, Path.expand(query.config || "")) or query.config == nil,
-         {pairs, back} when map_size(pairs) > 0 <- SdmapCli.Across.both(plugins) do
+         {pairs, back, unread} when map_size(pairs) > 0 <- SdmapCli.Across.both(plugins) do
       across = %{
         pairs: pairs,
         back: back,
+        unread: unread != [],
         names: names,
         paths: Map.new(targets),
         open: &open_map(&1, &2, plugins, source_of)
@@ -780,9 +781,16 @@ defmodule SdmapCli.Query do
 
       name ->
         ways = %{pairs: across.pairs, leaves: &leaving/1, ask: ask}
-        name |> Maps.follow(start.id, items, ways) |> flatten(0, [])
+
+        name
+        |> Maps.follow(start.id, items, ways)
+        |> flatten(0, [])
+        |> Enum.map(&unread(&1, across))
     end
   end
+
+  defp unread(%{end: "no_provider_maps"} = step, across), do: %{step | unread: across.unread}
+  defp unread(step, _across), do: step
 
   defp leaving(items), do: for(s <- items, leaves?(s), do: s.element.id)
 
@@ -816,7 +824,7 @@ defmodule SdmapCli.Query do
   # Where a flow goes on in other maps, it does not end; where it does
   # not, no map provides the contract.
   defp among_maps(%{end: "no_provider"} = step, []), do: %{step | end: "no_provider_maps"}
-  defp among_maps(%{end: _} = step, [_ | _]), do: %{step | end: nil}
+  defp among_maps(%{end: _} = step, [_ | _]), do: %{step | end: nil, unread: false}
   defp among_maps(step, _steps), do: step
 
   defp crossed_steps(step, depth, later) do
@@ -847,7 +855,8 @@ defmodule SdmapCli.Query do
 
         Map.merge(result, %{
           across: q.across.pairs |> follow.(&impact_leaves/1) |> Impact.across(),
-          back: back
+          back: back,
+          unread: q.across.unread
         })
     end
   end
@@ -1908,6 +1917,7 @@ defmodule SdmapCli.Query do
       "any_order" => step.any_order,
       "calls" => step.calls
     }
+    |> Map.merge(if(step.unread, do: %{"unread" => true}, else: %{}))
   end
 
   defp abstract_json(_step), do: %{}
@@ -2177,8 +2187,13 @@ defmodule SdmapCli.Query do
 
   defp end_text(%{seen: true}), do: "(shown above)"
   defp end_text(%{end: "data"}), do: "(ends the chain)"
-  defp end_text(%{end: "no_provider"}), do: "(no provider in the map)"
-  defp end_text(%{end: "no_provider_maps"}), do: "(no provider among the maps)"
+
+  defp end_text(%{end: "no_provider"} = step),
+    do: "(#{Words.about_all("no provider in the map", step.unread)})"
+
+  defp end_text(%{end: "no_provider_maps"} = step),
+    do: "(#{Words.about_all("no provider among the maps", step.unread)})"
+
   defp end_text(%{cut: true}), do: "(#{Words.deeper()})"
   defp end_text(_step), do: nil
 

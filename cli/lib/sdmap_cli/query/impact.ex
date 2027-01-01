@@ -74,6 +74,7 @@ defmodule SdmapCli.Query.Impact do
         lookup: Map.get(result, :lookup, fn _id -> nil end),
         across: Map.get(result, :across),
         back: Map.get(result, :back),
+        unread: Map.get(result, :unread, false),
         limit: limit
       })
 
@@ -206,9 +207,9 @@ defmodule SdmapCli.Query.Impact do
   defp unsent(t, st) do
     cond do
       t.called or not message?(t.entry) -> nil
-      st.back == nil -> "no publisher in the map"
+      st.back == nil -> Words.about_all("no publisher in the map", st.unread)
       Map.has_key?(st.back.onward, t.entry.id) -> nil
-      true -> "no publisher among the maps"
+      true -> Words.about_all("no publisher among the maps", st.unread)
     end
   end
 
@@ -286,16 +287,16 @@ defmodule SdmapCli.Query.Impact do
     [line | detail_lines(e, indent <> "  ", st)] ++ onward
   end
 
-  defp unreceived(e, %{across: nil}), do: missing(e.link.type, "in the map")
+  defp unreceived(e, %{across: nil} = st), do: missing(e.link.type, "in the map", st)
 
   defp unreceived(e, st) do
     if Map.has_key?(st.across.onward, e.element.id),
       do: nil,
-      else: missing(e.link.type, "among the maps")
+      else: missing(e.link.type, "among the maps", st)
   end
 
-  defp missing("publishes", where), do: "no listener " <> where
-  defp missing(_type, where), do: "no provider " <> where
+  defp missing("publishes", where, st), do: Words.about_all("no listener " <> where, st.unread)
+  defp missing(_type, where, st), do: Words.about_all("no provider " <> where, st.unread)
 
   # Where the flow goes on in other maps from the contract of `e`: each
   # map, with the effects there indented under it. Several maps that offer
@@ -1089,7 +1090,12 @@ defmodule SdmapCli.Query.Impact do
           ]
           |> Enum.any?(&(length(&1) > limit))
     })
+    |> Map.merge(unread_json(result))
   end
+
+  # Only where some of what a map describes was not read.
+  defp unread_json(%{unread: true}), do: %{"unread" => true}
+  defp unread_json(_result), do: %{}
 
   @doc "When something happens (`t:SdmapReach.Concurrent.later/0`) in JSON; nil: at once."
   @spec later_json([String.t()]) :: String.t() | nil

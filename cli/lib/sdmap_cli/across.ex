@@ -14,15 +14,17 @@ defmodule SdmapCli.Across do
   """
 
   alias SdmapCore.{Across, Config, MapCache, Plugins, QueryStore}
+  alias SdmapReach.Words
   alias SdmapSpec.CanonicalJson
 
   @doc """
   The pairs of the user's maps (`SdmapCore.Across.pairs/1`) and where each
-  offered contract is met from (`SdmapCore.Across.back/1`): from the file
+  offered contract is met from (`SdmapCore.Across.back/1`), and the names of
+  the maps of which some was not read: from the file
   if it is up to date, else found again and written. `nil` if there are no
   maps or folders.
   """
-  @spec both([module()]) :: {Across.pairs(), Across.back()} | nil
+  @spec both([module()]) :: {Across.pairs(), Across.back(), [String.t()]} | nil
   def both(plugins) do
     with {:ok, path} <- file(),
          {:ok, [_ | _] = targets} <- SdmapCli.Project.all() do
@@ -41,11 +43,11 @@ defmodule SdmapCli.Across do
         # Without built maps, nothing is kept.
         maps == [] ->
           _ = File.rm(path)
-          {%{}, %{}}
+          {%{}, %{}, []}
 
-        match?({:ok, _, _}, cached = Across.read(path, key)) ->
-          {_, pairs, back} = cached
-          {pairs, back}
+        match?({:ok, _, _, _}, cached = Across.read(path, key)) ->
+          {_, pairs, back, unread} = cached
+          {pairs, back, unread}
 
         true ->
           found(path, key, maps)
@@ -64,7 +66,7 @@ defmodule SdmapCli.Across do
   @spec ensure([module()]) :: :ok
   def ensure(plugins) do
     with {:ok, targets} <- SdmapCli.Project.all() do
-      {pairs, back} = both(plugins) || {%{}, %{}}
+      {pairs, back, unread} = both(plugins) || {%{}, %{}, []}
 
       webmaps =
         for {name, config_path} <- targets, dir <- outputs(config_path, "webmap"), do: {name, dir}
@@ -80,7 +82,7 @@ defmodule SdmapCli.Across do
       from = from(back, contracts)
 
       for {name, dir} <- webmaps,
-          do: write_web(web_file(dir), web(name, {to, from}, contracts))
+          do: write_web(web_file(dir), web(name, {to, from}, contracts, name in unread))
 
       mermaids =
         for {name, config_path} <- targets,
@@ -95,7 +97,7 @@ defmodule SdmapCli.Across do
             do: {name, {dir, diagrams}}
 
       for {name, dir} <- mermaids,
-          do: write_web(mermaid_file(dir), mermaid(name, pairs, diagrams))
+          do: write_web(mermaid_file(dir), mermaid(name, pairs, diagrams, unread != []))
     end
 
     :ok
@@ -109,16 +111,18 @@ defmodule SdmapCli.Across do
   it), with the diagrams of the other maps that it goes on in
   (`→ one of:` where several maps offer a request, `→ each of:` where
   several hear a message, `(possible)` where they only may meet), or `(no
-  provider among the maps)`. `pairs` are those of `both/1`, `diagrams`
+  provider among the maps)`, possibly if some of them was not read in full
+  (`unread?`). `pairs` are those of `both/1`, `diagrams`
   the folder and the diagrams (`across.json`) of each map's Mermaid output
   by its map. Written beside the folder, as `<folder>.across.md`, so that
   each map's outputs stay its own.
   """
-  @spec mermaid(String.t(), Across.pairs(), %{String.t() => {Path.t(), map()}}) ::
+  @spec mermaid(String.t(), Across.pairs(), %{String.t() => {Path.t(), map()}}, boolean()) ::
           iodata() | nil
-  def mermaid(name, pairs, diagrams) do
+  def mermaid(name, pairs, diagrams, unread?) do
     with {dir, %{"sequences" => sequences}} <- diagrams[name] do
-      sections = sections(sequences, name, pairs, dir, diagrams)
+      none = Words.about_all("no provider among the maps", unread?)
+      sections = sections(sequences, {name, none}, pairs, dir, diagrams)
 
       [
         "# ",
@@ -142,7 +146,13 @@ defmodule SdmapCli.Across do
   end
 
   # A contract that a flow crosses: where it goes on, if it leaves the map.
-  defp leaf([id, technology, contract, concept, open, happens], name, pairs, dir, diagrams) do
+  defp leaf(
+         [id, technology, contract, concept, open, happens],
+         {name, none},
+         pairs,
+         dir,
+         diagrams
+       ) do
     label = [
       "«",
       md(technology || "?"),
@@ -153,7 +163,7 @@ defmodule SdmapCli.Across do
 
     case Map.get(pairs, {name, id}, []) do
       [] when open ->
-        ["- ", label, " (no provider among the maps)\n"]
+        ["- ", label, " (", none, ")\n"]
 
       [] ->
         []
@@ -210,7 +220,8 @@ defmodule SdmapCli.Across do
   other maps leaves through, by `map:number`, where it comes from: `[map,
   number, label, possible]` for each contract there (`number` `nil` where
   that map has no web map), sorted; and the folders of the web maps it
-  goes on in or comes from, relative to this one's. All are empty where no
+  goes on in or comes from, relative to this one's; `unread` if some of this
+  map was not read (`unread?`). The first three are empty where no
   flow of the map goes on in another or comes from one. The
   page reads it from beside its folder, as `<folder>.across.js`, which no
   output of the map holds, so that each map's outputs stay its own; where
@@ -220,13 +231,15 @@ defmodule SdmapCli.Across do
   @spec web(
           String.t(),
           {%{String.t() => map()}, %{String.t() => map()}},
-          %{String.t() => {Path.t(), map()}}
+          %{String.t() => {Path.t(), map()}},
+          boolean()
         ) :: iodata() | nil
-  def web(name, {to, from}, contracts) do
+  def web(name, {to, from}, contracts, unread?) do
     with {dir, _own} <- contracts[name] do
       own = to |> Map.get(name, %{}) |> by_name(4)
       met = from |> Map.get(name, %{}) |> by_name(2)
-      across(others(name, dir, Map.values(own) ++ Map.values(met), contracts), own, met)
+      others = others(name, dir, Map.values(own) ++ Map.values(met), contracts)
+      across(others, own, met, if(unread?, do: %{"unread" => true}, else: %{}))
     end
   end
 
@@ -269,7 +282,7 @@ defmodule SdmapCli.Across do
           do:
             write_web(
               mermaid_file(dir),
-              mermaid(name, %{}, %{name => {dir, %{"sequences" => %{}}}})
+              mermaid(name, %{}, %{name => {dir, %{"sequences" => %{}}}}, false)
             )
     end
 
@@ -295,10 +308,10 @@ defmodule SdmapCli.Across do
     end
   end
 
-  defp across(maps, to, from),
+  defp across(maps, to, from, more \\ %{}),
     do: [
       "SDMAP_ACROSS(",
-      CanonicalJson.encode!(%{"maps" => maps, "to" => to, "from" => from}),
+      CanonicalJson.encode!(Map.merge(more, %{"maps" => maps, "to" => to, "from" => from})),
       ");\n"
     ]
 
@@ -373,15 +386,15 @@ defmodule SdmapCli.Across do
   end
 
   defp found(path, key, maps) do
-    pairs =
-      Across.pairs(
-        for {name, _key, services, read} <- maps,
-            {:ok, contracts} <- [read.()],
-            do: {name, services, contracts}
-      )
+    found =
+      for {name, _key, services, read} <- maps,
+          {:ok, contracts, unread?} <- [read.()],
+          do: {{name, services, contracts}, unread?}
 
-    _ = Across.write(path, key, pairs)
-    {pairs, Across.back(pairs)}
+    pairs = found |> Enum.map(&elem(&1, 0)) |> Across.pairs()
+    unread = for {{name, _, _}, true} <- found, do: name
+    _ = Across.write(path, key, pairs, unread)
+    {pairs, Across.back(pairs), unread}
   end
 
   defp file do

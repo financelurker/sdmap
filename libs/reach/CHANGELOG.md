@@ -185,6 +185,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A call that only one class implements is possible, not certain, where a class that was not read
+  may be below the called type too (`SdmapReach.Unread.below/2`).
+- `SdmapReach.Words.unread?/1` tells whether some of what a map describes was not read, and
+  `about_all/2` words what is said about the whole map as only possible then.
+- `SdmapReach.Skipped` takes a call with `throws: false` as one that skips nothing, and
+  `settled/3`, which `SdmapReach.CallTargets.settled/4` applies, leaves that out where something
+  that intercepts the call may throw.
 - On which object a method calls another is right also behind code that never runs.
 - `SdmapReach.EachElement` says `if none` for what a chain runs only without an element, such as the
   function of `orElseGet`.

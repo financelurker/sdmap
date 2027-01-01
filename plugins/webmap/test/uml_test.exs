@@ -349,6 +349,23 @@ defmodule SdmapWebmap.UmlTest do
     {entry, search}
   end
 
+  test "the start file says that some of what the map describes was not read" do
+    map = fn attributes ->
+      base = input()
+
+      elements =
+        for e <- base.elements,
+            do: if(e.type == "artifact", do: %{e | attributes: attributes}, else: e)
+
+      {_, content} = %{base | elements: elements} |> files() |> List.keyfind("uml/map.js", 0)
+      {"map", [map]} = call(content)
+      map
+    end
+
+    assert map.(%{"unread" => "incomplete"})["unread"] == true
+    refute Map.has_key?(map.(%{}), "unread")
+  end
+
   test "names the artifacts for the search, those of one name with their source" do
     base = input()
     [artifact] = for %{type: "artifact"} = e <- base.elements, do: e

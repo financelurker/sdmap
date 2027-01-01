@@ -78,6 +78,7 @@ defmodule SdmapReach.Dispatch do
   of their method.
   """
 
+  alias SdmapReach.Unread
   alias SdmapSdk.{ControlFlow, Element, Parallel}
 
   # The fields of a class with more of them are looked up by their names.
@@ -899,7 +900,13 @@ defmodule SdmapReach.Dispatch do
   a class that the map does not hold, such as one that a `ServiceLoader`
   finds or a caller outside the map passes. The map knows the object of a
   call on `this`, one whose injection point names its beans, and one that is
-  made in sight. `CallTargets.sure/3` reads both.
+  made in sight.
+
+  None either, but for an object made in sight, where a class that was not read (attribute
+  `unread`) may run in place of the one method: in a call of a method of its super class or of an
+  interface of it, or, if what it says of these was not read, of any interface. A
+  class below one that the map has, in an artifact that it does not, is not known.
+  `CallTargets.sure/3` reads both.
   """
   @spec certain(t(), [SdmapSdk.Link.t()]) :: %{{String.t(), String.t()} => [String.t()]}
   def certain(index, links), do: Map.merge(entered(index, links), unknown(index))
@@ -908,36 +915,48 @@ defmodule SdmapReach.Dispatch do
     # Many places share a group.
     alone = for {group, targets} <- index.groups, one?(targets), into: MapSet.new(), do: group
 
+    unread = Unread.below(Map.values(index.by_id), &Map.get(index.parents, &1, []))
+
     for {{from, to, node}, group} <- index.places,
         group in alone,
         target = index.by_id[to],
-        not code?(target) and not match?([{_class, ^to} | _], index.groups[group]),
-        not known?(index, target, node, index.by_id[from]),
+        below? <- [not code?(target) and not match?([{_, ^to} | _], index.groups[group])],
+        unread? <- [unread?(unread, index.by_id[target.parent], below?)],
+        below? or unread?,
+        known = known(index, target, node, index.by_id[from]),
+        known == :unknown or (unread? and known != :made),
         into: %{},
         do: {{from, to}, []}
   end
+
+  # Whether a class that was not read may have a method in place of this one.
+  defp unread?(nil, _class, _below?), do: false
+  defp unread?(:any, class, below?), do: below? and class.attributes["kind"] == "interface"
+  defp unread?(types, class, _below?), do: class.key in types
 
   defp one?([]), do: false
   defp one?([{_class, id} | rest]), do: Enum.all?(rest, &(elem(&1, 1) == id))
 
   # Whether the map knows each class that the object of a call can be of,
-  # and what the call runs for it.
-  defp known?(_index, _target, %{"this" => true}, _caller), do: true
+  # and what the call runs for it: `:made` if it is made in sight.
+  defp known(_index, _target, %{"this" => true}, _caller), do: :known
 
-  defp known?(index, target, node, caller) do
+  defp known(index, target, node, caller) do
     class = this_class(index, %{"this" => true}, caller, nil)
     at = {class, receiver(index, target, node)}
     {_refs, points} = origins_at(index, called_of(index, target), node, caller, at)
 
-    keys =
+    {keys, known} =
       if named?(points) do
-        Enum.concat(points)
+        {Enum.concat(points), :known}
       else
         {caller, value} = object(index, node, caller)
-        made_anywhere(index, caller, value)
+        {made_anywhere(index, caller, value), :made}
       end
 
-    is_list(keys) and run_for(index, target, Enum.uniq(keys)) != []
+    if is_list(keys) and run_for(index, target, Enum.uniq(keys)) != [],
+      do: known,
+      else: :unknown
   end
 
   defp entered(index, links) do

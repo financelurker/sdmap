@@ -352,11 +352,81 @@ defmodule SdmapCliAcrossTest do
     lists = {%{"a" => %{"a:5" => to}}, %{"a" => %{"a:5" => from}}}
     contracts = %{"a" => {"/a/web", %{}}, "b" => {"/b/web", %{}}}
 
-    "SDMAP_ACROSS(" <> json = IO.iodata_to_binary(SdmapCli.Across.web("a", lists, contracts))
+    "SDMAP_ACROSS(" <> json =
+      IO.iodata_to_binary(SdmapCli.Across.web("a", lists, contracts, false))
+
     %{"to" => to, "from" => from} = json |> String.trim_trailing(");\n") |> JSON.decode!()
 
     assert for([_, n | _] <- to["a:5"], do: n) == [7, 3, nil]
     assert for([_, n | _] <- from["a:5"], do: n) == [9, 2]
+  end
+
+  test "what was not read of a map may hold what no map has", %{tmp_dir: dir} do
+    add_maps(dir)
+    half = binary_part(File.read!(class_file(dir, "orders")), 0, 40)
+
+    lines = fn args ->
+      args |> run() |> elem(1) |> String.split("\n") |> Enum.filter(&(&1 =~ "no "))
+    end
+
+    impact = ["query", "impact", "POST /orders/{id}/pay", "--map", "orders"]
+
+    # The class file of a map that a flow leaves for, then one of the map itself.
+    for {broken, alone} <- [{"shipping", ""}, {"orders", "possibly "}] do
+      for map <- ["shipping", "orders"], do: break(dir, map, if(map == broken, do: half))
+      for map <- ["orders", "payments", "shipping"], do: run(["run", map])
+
+      assert [_ | _] = across = lines.(impact)
+      assert Enum.all?(across, &(&1 =~ "possibly no provider among the maps"))
+      assert [_ | _] = own = lines.(impact ++ ["--no-cross"])
+
+      assert Enum.all?(
+               own,
+               &(&1 =~ "(#{alone}no provider in the map)" or
+                   &1 =~ "#{alone}no listener in the map")
+             )
+
+      out = Path.join(dir, "home/.local/share/sdmap")
+      assert File.read!(Path.join(out, "#{broken}/webmap.across.js")) =~ ~s("unread":true)
+      diagrams = File.read!(Path.join(out, "shipping/mermaid.across.md"))
+      assert diagrams =~ "(possibly no provider among the maps)"
+    end
+
+    json = JSON.decode!(elem(run(impact ++ ["--no-cross", "--format", "json"]), 1))
+    assert %{"results" => [%{"unread" => true}]} = json
+
+    chain = ["query", "chain", "POST /orders/{id}/pay", "--map", "orders", "--no-cross"]
+    assert elem(run(chain), 1) =~ "(possibly no provider in the map)"
+
+    %{"results" => steps} =
+      JSON.decode!(elem(run(chain ++ ["--format", "json"]), 1))
+
+    assert for(%{"end" => "no_provider"} = s <- steps, uniq: true, do: s["unread"]) == [true]
+
+    drawn = ["diagram", "sequence", "POST /orders/{id}/pay", "--map", "orders", "--no-cross"]
+    assert elem(run(drawn), 1) =~ "#40;possibly outside the map#41;"
+  end
+
+  # A class file of a map.
+  defp class_file(dir, map),
+    do: [dir, map, "classes/**/*.class"] |> Path.join() |> Path.wildcard() |> hd()
+
+  # Puts a class file with these bytes into the JAR of a map, or takes it out.
+  defp break(dir, map, bytes) do
+    root = Path.join(dir, map)
+    file = Path.join(root, "classes/Broken.class")
+    if bytes, do: File.write!(file, bytes), else: File.rm(file)
+
+    jar = [
+      "--create",
+      "--file",
+      Path.join(root, "app.jar"),
+      "-C",
+      Path.join(root, "classes"),
+      "."
+    ]
+
+    {_, 0} = System.cmd("jar", jar, stderr_to_stdout: true)
   end
 
   test "a flow goes on in the maps that offer its contracts", %{tmp_dir: dir} do

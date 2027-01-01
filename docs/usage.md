@@ -374,6 +374,16 @@ Something may be missing there:
 - ProductFileManagerImpl.addProductImage: lines 195, 220: the path of a file access has no constant part, so the file is not known
 ```
 
+If an artifact could not be read, or a class file in it, the map may miss more than
+that: who hears an event, or what implements an interface. Every answer and every
+diagram then says `possibly no listener in the map` instead of `no listener in the map`,
+and so for a provider, a publisher, an implementation and an entry. A call of an
+interface that one class implements is then `possible` where the class that could not be
+read may implement it too: where the head of its file is whole, this holds for its own
+interfaces and its super class only, else for every interface. Not marked is that such a
+class without a whole head may also override a method of an ordinary class. `query show`
+names the reason at the artifact (`unread`), and `sdmap run` warns about each file.
+
 `path FROM TO` then shows what lies between two elements, such as a
 trigger and an effect from `impact`: the effects on the way, the decisions
 that must hold, and the branches that leave the way. On a terminal, both

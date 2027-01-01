@@ -87,7 +87,7 @@ defmodule SdmapCore.Query.Index do
         `{{:exposed, id}, n}` for each that it lists by default, with its
         number among them,
       * `{:gaps, gaps}`, only in the index of the whole map: what
-        `gaps/1` gives,
+        `gaps/1` gives, and `{:unread, unread}` (see `unread?/1`),
       * the steps of all chains, only in the index of the whole map (see
         `SdmapCore.Query.Ways`): `{{:ways, kind}, {starts, data}}`,
         `{{:effect, n}, link}`, `{{:nodes, id}, nodes}`,
@@ -222,7 +222,12 @@ defmodule SdmapCore.Query.Index do
     rows =
       if whole? do
         targets = Dispatched.targets(apart, reaches, certain, objects, by_id)
-        rows = [{:gaps, gap_rows(elements, all, saving)} | rows]
+
+        rows = [
+          {:gaps, gap_rows(elements, all, saving)},
+          {:unread, SdmapReach.Words.unread?(elements)} | rows
+        ]
+
         ways(rows, ids, apart, targets) ++ rows
       else
         rows
@@ -600,6 +605,10 @@ defmodule SdmapCore.Query.Index do
   """
   @spec gaps(t()) :: [{non_neg_integer(), String.t(), String.t() | nil}]
   def gaps(index), do: lookup(index, :gaps, [])
+
+  @doc "Whether some of what the map describes was not read (`SdmapReach.Words.unread?/1`)."
+  @spec unread?(t()) :: boolean()
+  def unread?(index), do: lookup(index, :unread, false)
 
   @doc """
   The index with elements whose control flow is empty (`%{}`, where they

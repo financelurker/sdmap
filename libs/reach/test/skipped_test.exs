@@ -9,6 +9,7 @@ defmodule SdmapReach.SkippedTest do
   use ExUnitProperties
 
   alias SdmapReach.{Dominators, Skipped}
+  alias SdmapSdk.{Element, Link}
   alias SdmapTest.CallCount
 
   defp flow(kinds, edges, regions) do
@@ -38,6 +39,37 @@ defmodule SdmapReach.SkippedTest do
     assert Skipped.of(read, 2, [2]) == [{1, 3, "E"}]
     # Its own exception does not count, nor one that the way comes back from.
     for node <- [1, 3, 4], do: assert(Skipped.of(read, node, [node]) == [])
+  end
+
+  test "a call that throws nothing skips nothing, unless other code goes round it" do
+    flow = flow(@kinds, @edges, [{[1, 2], 3, "E"}])
+    call = %{"kind" => "call", "method" => "A#next()", "throws" => false}
+    flow = put_in(flow["nodes"], List.replace_at(flow["nodes"], 1, call))
+    assert Skipped.of(read(flow), 2, [2]) == []
+
+    method = &Element.new("function", "s", &1, attributes: &2)
+    caller = method.("A#run()", %{"control_flow" => flow})
+
+    [next, above, sub] =
+      for key <- ["A#next()", "Port#next()", "Sub#next()"], do: method.(key, %{})
+
+    commit = Element.new("component", "s", "aspect", attributes: %{"aspect" => %{}})
+    elements = [caller, next, above, sub, commit]
+    by_id = Map.new(elements, &{&1.id, &1})
+    settled = &Skipped.settled(elements, &1, by_id)
+    intercepts = &Link.new("intercepts", commit.id, &1, &2)
+
+    assert settled.([]) == %{}
+    assert settled.([intercepts.(above.id, %{})]) == %{}
+
+    for links <- [
+          [intercepts.(next.id, %{})],
+          [intercepts.(sub.id, %{}), Link.new("implements", sub.id, next.id)],
+          [intercepts.(caller.id, %{"scope" => %{"nodes" => [1]}})]
+        ] do
+      assert %{attributes: %{"control_flow" => flow}} = settled.(links)[caller.id]
+      assert Skipped.of(read(flow), 2, [2]) == [{1, 3, "E"}]
+    end
   end
 
   test "what the handler does as well is not skipped" do
@@ -203,6 +235,36 @@ defmodule SdmapReach.SkippedTest do
     count = fn n ->
       flow = long(n)
       CallCount.total([Skipped, Dominators], fn -> read(flow) end)
+    end
+
+    assert count.(400) < 2.5 * count.(200)
+  end
+
+  # n methods that each call the one before, in n classes one above the other; all are
+  # intercepted.
+  test "what may throw after all is found with work that grows with the methods" do
+    count = fn n ->
+      methods =
+        for i <- 1..n do
+          nodes = [%{"kind" => "call", "method" => "C#{i - 1}#m()", "throws" => false}]
+          attributes = %{"control_flow" => %{"nodes" => nodes, "edges" => []}}
+          Element.new("function", "s", "C#{i}#m()", attributes: attributes)
+        end
+
+      links =
+        for(
+          [a, b] <- Enum.chunk_every(methods, 2, 1, :discard),
+          do: Link.new("implements", b.id, a.id)
+        ) ++
+          for(m <- methods, do: Link.new("intercepts", hd(methods).id, m.id))
+
+      by_id = Map.new(methods, &{&1.id, &1})
+
+      {settled, counts} =
+        CallCount.by_function([Skipped], fn -> Skipped.settled(methods, links, by_id) end)
+
+      assert map_size(settled) == n - 1
+      counts |> Enum.map(&elem(&1, 1)) |> Enum.sum()
     end
 
     assert count.(400) < 2.5 * count.(200)
