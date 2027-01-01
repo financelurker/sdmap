@@ -209,19 +209,18 @@ defmodule SdmapUml.Requests do
   end
 
   @doc """
-  Whether the listeners of what `links` send run in an order that nothing fixes, `:any`
-  (`SdmapReach.Transaction.any_order?/1`), one after another, `:fixed`, or beside each other,
-  `nil`.
+  In which order the listeners of what `links` send run (`SdmapReach.Transaction.order/1`):
+  in `:any` if that is so for one of several contracts, else beside each other.
   """
   @spec order([Link.t()], t()) :: :any | :fixed | nil
   def order(links, index) do
-    listens =
-      for offers <- offers(links, index), do: for({offer, _code, _possible} <- offers, do: offer)
+    orders =
+      for offers <- offers(links, index),
+          do: Transaction.order(for {offer, _code, _possible} <- offers, do: offer)
 
-    cond do
-      Enum.any?(listens, &Transaction.any_order?/1) -> :any
-      match?([_], listens) and Transaction.in_turn?(hd(listens)) -> :fixed
-      true -> nil
+    case orders do
+      [order] -> order
+      orders -> if :any in orders, do: :any
     end
   end
 

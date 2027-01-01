@@ -195,7 +195,7 @@ defmodule SdmapWebmap.Activity.Aspects do
     |> Interceptors.own(method_id)
     |> Enum.map(&{&1.link, index.elements[&1.link.from]})
     |> Transaction.scope()
-    |> Transaction.opens?(false)
+    |> Transaction.opens?(nil)
   end
 
   defp place(index, entries, callbacks, outgoing \\ {[], nil}) do

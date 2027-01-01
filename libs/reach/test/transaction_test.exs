@@ -21,17 +21,16 @@ defmodule SdmapReach.TransactionTest do
 
     assert for(
              s <- [:joins, :own, :none, nil],
-             in_one? <- [false, true],
-             do: Transaction.opens?(s, in_one?)
+             within <- [nil, Transaction.enter(nil, :own)],
+             do: Transaction.opens?(s, within)
            ) ==
              [true, false, true, true, false, false, false, false]
   end
 
   test "the order of listeners is only open between those that run one after another" do
     open? = fn ways ->
-      Transaction.any_order?(
-        for {way, i} <- Enum.with_index(ways), do: Link.new("listens", "l#{i}", "e", way)
-      )
+      listens = for {way, i} <- Enum.with_index(ways), do: Link.new("listens", "l#{i}", "e", way)
+      Transaction.order(listens) == :any
     end
 
     late = %{"phase" => "after_commit"}
@@ -40,5 +39,24 @@ defmodule SdmapReach.TransactionTest do
     refute open?.([late, %{"phase" => "after_rollback"}])
     assert open?.([late, late])
     assert open?.([Map.put(late, "precedence", 1), late])
+  end
+
+  test "what waits runs where the transaction ends, as often as its event is sent" do
+    outer = Transaction.enter(nil, :joins)
+    each = Transaction.under(outer, :each)
+    # What one that waits sends itself waits behind it, as often as it.
+    first = Transaction.waiting(each, :before)
+    first = Transaction.wait(first, :behind, :from_first, Transaction.waiting(first, :behind))
+    each = Transaction.wait(each, :before, :first, first)
+    # Once in a loop, a branch in it says no less.
+    branch = Transaction.under(each, :sometimes)
+    branch = Transaction.wait(branch, :behind, :last, nil)
+    left = Transaction.back(outer, branch)
+
+    assert left.often == :once
+    assert {ended, nil} = Transaction.leave(nil, :joins, left)
+    assert ended == [each: :first, each: :from_first, each: :last]
+    assert Transaction.leave(outer, :joins, left) == {[], left}
+    assert Transaction.leave(outer, :none, nil) == {[], outer}
   end
 end

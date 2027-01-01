@@ -8,7 +8,12 @@ defmodule SdmapReach.Transaction do
 
   A listener whose `listens` link has a `phase` runs neither when the event is sent nor
   behind the method that sends it, but where the transaction ends: behind the outermost call
-  that runs in it. Those before the commit come first.
+  that runs in it. Those before the commit come first. Code in another thread or on the other
+  side of a request has none of the caller's transaction.
+
+  A reader that goes through the steps of an entry keeps a `t:within/0`: it `enter/2`s and
+  `leave/3`s each call, says which steps the code does only sometimes or again and again
+  (`under/2`), and gives what waits to `wait/4`. `leave/3` gives that back where it runs.
   """
 
   alias SdmapReach.Concurrent
@@ -52,9 +57,96 @@ defmodule SdmapReach.Transaction do
 
   defp begins?(_link, _code), do: false
 
-  @doc "Whether a call with this scope begins a transaction, by whether its caller is in one."
-  @spec opens?(scope(), boolean()) :: boolean()
-  def opens?(scope, in_one?), do: scope == :own or (scope == :joins and not in_one?)
+  @typedoc """
+  The transaction that a step runs in, `nil` if in none: how often the step runs within it,
+  and what waits for its end, the last first. Without a transaction that the reader knows,
+  what waits runs as the event is sent.
+  """
+  @type within(step) ::
+          %{often: often(), waiting: [{:before | :behind, often(), step}]} | nil
+
+  @typedoc "Whether a step surely runs (once), only sometimes, or again and again."
+  @type often :: :once | :sometimes | :each
+
+  @doc """
+  The transaction that a call with this scope runs in, from that of its caller.
+
+      iex> alias SdmapReach.Transaction
+      iex> caller = Transaction.enter(nil, :joins)
+      iex> caller = Transaction.wait(caller, :behind, :listener, nil)
+      iex> Transaction.enter(caller, :joins) == caller
+      true
+      iex> Transaction.leave(nil, :joins, caller)
+      {[once: :listener], nil}
+  """
+  @spec enter(within(step), scope()) :: within(step) when step: term()
+  def enter(_within, :none), do: nil
+
+  def enter(within, scope),
+    do: if(opens?(scope, within), do: %{often: :once, waiting: []}, else: within)
+
+  @doc "Whether a call with this scope begins a transaction, by that of its caller."
+  @spec opens?(scope(), within(term())) :: boolean()
+  def opens?(scope, within), do: scope == :own or (scope == :joins and within == nil)
+
+  @doc """
+  The steps that run behind a call with this scope, since its transaction ends there, in
+  their order, each with how often it runs, and the transaction of the caller. `left` is that
+  of the call once all its steps are done.
+  """
+  @spec leave(within(step), scope(), within(step)) :: {[{often(), step}], within(step)}
+        when step: term()
+  def leave(within, scope, left) do
+    cond do
+      opens?(scope, within) ->
+        {left.waiting |> Enum.reverse() |> in_order(), within}
+
+      scope == :none ->
+        {[], within}
+
+      true ->
+        {[], left}
+    end
+  end
+
+  defp in_order(waiting) do
+    {before, behind} = Enum.split_with(waiting, &(elem(&1, 0) == :before))
+    for {_at, often, step} <- before ++ behind, do: {often, step}
+  end
+
+  @doc """
+  The transaction for steps that the code does only `:sometimes`, or for `:each` of several.
+  """
+  @spec under(within(step), often()) :: within(step) when step: term()
+  def under(nil, _often), do: nil
+  def under(%{often: :each} = within, _often), do: within
+  def under(within, :once), do: within
+  def under(within, often), do: %{within | often: often}
+
+  @doc "The transaction `within` once the steps are done that ran `under/2` something in it."
+  @spec back(within(step), within(step)) :: within(step) when step: term()
+  def back(_within, nil), do: nil
+  def back(nil, _left), do: nil
+  def back(within, left), do: %{left | often: within.often}
+
+  @doc """
+  The transaction in which what waits for the end of `within` runs itself: still this one
+  before the commit, and none behind it.
+  """
+  @spec waiting(within(step), :before | :behind) :: within(step) when step: term()
+  def waiting(within, :before), do: %{within | waiting: []}
+  def waiting(_within, :behind), do: nil
+
+  @doc """
+  The transaction `within` with a `step` that waits for its end, and behind that what this
+  one sends itself that waits (`left`, the transaction of `waiting/2` once the step is done).
+  """
+  @spec wait(within(step), :before | :behind, step, within(step)) :: within(step)
+        when step: term()
+  def wait(within, at, step, left) do
+    more = if left, do: left.waiting, else: []
+    %{within | waiting: more ++ [{at, within.often, step} | within.waiting]}
+  end
 
   @doc """
   Whether a listener runs before the end of the sender's transaction, or behind it; `nil` if
@@ -66,52 +158,45 @@ defmodule SdmapReach.Transaction do
   def end_of(_link), do: nil
 
   @doc """
-  Whether the order is open in which these listeners of an event run: two run at the same
-  moment, and no `precedence` says which one first. Those in threads of their own run beside each
-  other anyway.
+  In which order the listeners of one event run: `:fixed` one after another, or in `:any`
+  order, as two run at the same moment and no `precedence` says which one first; `nil` if
+  some have a thread of their own and run beside the others anyway.
 
       iex> listens = &SdmapSdk.Link.new("listens", &1, "event", &2)
       iex> at_once = %{"synchronous" => true}
-      iex> SdmapReach.Transaction.any_order?([listens.("a", at_once), listens.("b", at_once)])
-      true
+      iex> SdmapReach.Transaction.order([listens.("a", at_once), listens.("b", at_once)])
+      :any
       iex> late = %{"phase" => "after_commit"}
-      iex> SdmapReach.Transaction.any_order?([listens.("a", at_once), listens.("b", late)])
-      false
+      iex> SdmapReach.Transaction.order([listens.("a", at_once), listens.("b", late)])
+      :fixed
       iex> first = &Map.put(at_once, "precedence", &1)
-      iex> SdmapReach.Transaction.any_order?([listens.("a", first.(1)), listens.("b", first.(2))])
-      false
+      iex> SdmapReach.Transaction.order([listens.("a", first.(1)), listens.("b", first.(2))])
+      :fixed
+      iex> SdmapReach.Transaction.order([listens.("a", at_once), listens.("b", %{})])
+      nil
   """
-  @spec any_order?([Link.t()]) :: boolean()
-  def any_order?(listens) do
-    for(%Link{attributes: a} = l <- listens, in_turn?(l), do: {a["phase"], a["precedence"]})
+  @spec order([Link.t()]) :: :any | :fixed | nil
+  def order(listens) do
+    in_turn = Enum.filter(listens, &in_turn?/1)
+
+    cond do
+      any_order?(in_turn) -> :any
+      length(in_turn) == length(listens) -> :fixed
+      true -> nil
+    end
+  end
+
+  defp any_order?(in_turn) do
+    for(%Link{attributes: a} <- in_turn, do: {a["phase"], a["precedence"]})
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Enum.any?(fn {_phase, given} ->
       match?([_, _ | _], given) and (nil in given or given != Enum.uniq(given))
     end)
   end
 
-  @doc """
-  Whether these listeners run one after another in an order that is known: none has a thread
-  of its own, and the order is not open (`any_order?/1`).
-  """
-  @spec in_turn?([Link.t()] | Link.t()) :: boolean()
-  def in_turn?(listens) when is_list(listens),
-    do: Enum.all?(listens, &in_turn?/1) and not any_order?(listens)
-
-  def in_turn?(%Link{type: type, attributes: a} = l) do
+  # Whether nothing else of the event runs beside this one.
+  defp in_turn?(%Link{type: type, attributes: a} = l) do
     type == "listens" and
       (Concurrent.at_once?(l) or (a["phase"] != nil and a["synchronous"] != false))
-  end
-
-  @doc """
-  What waits for the end of a transaction, `{end_of, step}`, in the order in which it runs.
-
-      iex> SdmapReach.Transaction.in_order(behind: 1, before: 2, behind: 3)
-      [2, 1, 3]
-  """
-  @spec in_order([{:before | :behind, step}]) :: [step] when step: term()
-  def in_order(waiting) do
-    {before, behind} = Enum.split_with(waiting, &(elem(&1, 0) == :before))
-    Enum.map(before ++ behind, &elem(&1, 1))
   end
 end

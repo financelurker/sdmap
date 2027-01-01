@@ -97,7 +97,8 @@ defmodule SdmapCli.Diagram.Abstract do
       drawn: %{},
       home: home,
       entered: entered(steps),
-      transaction: nil
+      within: nil,
+      left: nil
     }
 
     {caller, state} = lifeline(state, :caller, "Caller")
@@ -595,46 +596,34 @@ defmodule SdmapCli.Diagram.Abstract do
 
   # A listener that waits for the end of the sender's transaction is drawn there, if the
   # diagram has it.
-  defp at_its_time({%{link: link}, _} = listener, use, channel, %{transaction: %{} = t} = state) do
-    way = if t.left, do: Enum.take(use.path, -t.left), else: use.path
-    maybe = sent(t.maybe, way)
-    inside = %{state | transaction: %{t | left: nil, maybe: maybe}}
+  defp at_its_time({%{link: link}, _} = listener, use, channel, %{within: %{}} = state) do
+    way = if state.left, do: Enum.take(use.path, -state.left), else: use.path
+    within = Transaction.under(state.within, often(way))
 
     case Transaction.end_of(link) do
       nil ->
-        if Concurrent.at_once?(link),
-          do: listened(listener, channel, inside) |> back_in(t),
-          else: in_scope(:none, nil, state, &listened(listener, channel, &1))
+        within = if Concurrent.at_once?(link), do: within
+        {lines, done} = listened_in(within, listener, channel, state)
+        within = if within, do: Transaction.back(state.within, done.within), else: state.within
+        {lines, %{done | within: within}}
 
       at ->
-        {lines, state} =
-          if at == :before,
-            do: listened(listener, channel, inside) |> back_in(t),
-            else: in_scope(:none, nil, state, &listened(listener, channel, &1))
+        {lines, done} =
+          within |> Transaction.waiting(at) |> listened_in(listener, channel, state)
 
-        lines =
-          if maybe do
-            {block, text} = Words.sent(maybe, use.element.name)
-            ["  #{block} #{Mermaid.escape_wrapped(text)}"] ++ Frames.indent(lines) ++ ["  end"]
-          else
-            lines
-          end
-
-        {[], update_in(state.transaction.waiting, &[{at, lines} | &1])}
+        within = Transaction.wait(within, at, {use.element.name, lines}, done.within)
+        {[], %{done | within: Transaction.back(state.within, within)}}
     end
   end
 
   defp at_its_time(listener, _use, channel, state), do: listened(listener, channel, state)
 
-  # Whether the event is only sent on some ways, or again and again, for what stands at the
-  # end of `way` in code that is run so itself (`SdmapReach.Words.sent/2`).
-  defp sent(:each, _way), do: :each
-
-  defp sent(maybe, way) do
+  # How often the code goes a way.
+  defp often(way) do
     cond do
       Enum.any?(way, &again?/1) -> :each
-      Enum.any?(way, &(&1.condition != :always)) -> true
-      true -> maybe
+      Enum.any?(way, &(&1.condition != :always)) -> :sometimes
+      true -> :once
     end
   end
 
@@ -643,8 +632,11 @@ defmodule SdmapCli.Diagram.Abstract do
 
   defp again?(_at), do: false
 
-  defp back_in({lines, state}, %{left: left, maybe: maybe}),
-    do: {lines, %{state | transaction: %{state.transaction | left: left, maybe: maybe}}}
+  # The listener, all of whose way lies in the transaction `within`.
+  defp listened_in(within, listener, channel, state) do
+    {lines, done} = listened(listener, channel, %{state | within: within, left: nil})
+    {lines, %{done | left: state.left}}
+  end
 
   defp listened({listener, uses}, channel, state) do
     {to, state} = shown_lifeline(state, listener)
@@ -657,19 +649,24 @@ defmodule SdmapCli.Diagram.Abstract do
   # What `draw` gives in the transaction that a call with this scope runs in, and behind it
   # what waits for its end, if it begins one. `left` is how many places of a path (`path` of
   # a use) lie within the call, `nil` for all.
-  defp in_scope(scope, left, %{transaction: outer} = state, draw) do
-    if Transaction.opens?(scope, outer != nil) do
-      {lines, state} =
-        draw.(%{state | transaction: %{left: left, maybe: false, waiting: []}})
+  defp in_scope(scope, left, state, draw) do
+    left = if Transaction.opens?(scope, state.within), do: left, else: state.left
+    within = Transaction.enter(state.within, scope)
+    {lines, done} = draw.(%{state | within: within, left: left})
+    {ended, within} = Transaction.leave(state.within, scope, done.within)
 
-      waiting = state.transaction.waiting |> Enum.reverse() |> Enum.uniq()
+    ended =
+      for {often, {name, lines}} <- Enum.uniq(ended),
+          line <- sent(Words.sent(often, name), lines),
+          do: line
 
-      {lines ++ Enum.concat(Transaction.in_order(waiting)), %{state | transaction: outer}}
-    else
-      {lines, state} = draw.(if scope == :none, do: %{state | transaction: nil}, else: state)
-      {lines, if(scope == :none, do: %{state | transaction: outer}, else: state)}
-    end
+    {lines ++ ended, %{done | within: within, left: state.left}}
   end
+
+  defp sent(nil, lines), do: lines
+
+  defp sent({block, text}, lines),
+    do: ["  #{block} #{Mermaid.escape_wrapped(text)}"] ++ Frames.indent(lines) ++ ["  end"]
 
   # The listeners in other maps take the place of the step into them.
   defp across(listeners) do

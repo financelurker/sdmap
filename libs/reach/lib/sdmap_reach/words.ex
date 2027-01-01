@@ -7,7 +7,7 @@ defmodule SdmapReach.Words do
   blocks (`SdmapReach.Blocks`) and the ways of its decisions.
   """
 
-  alias SdmapReach.{Concurrent, Condition}
+  alias SdmapReach.{Concurrent, Condition, Transaction}
   alias SdmapSdk.Link
 
   # How many decisions the text of a condition names.
@@ -123,16 +123,17 @@ defmodule SdmapReach.Words do
 
   def received(_link), do: []
 
-  @doc "What an event says whose listeners `SdmapReach.Transaction.any_order?/1` is true for."
+  @doc "What an event says whose listeners run in `:any` order (`SdmapReach.Transaction.order/1`)."
   @spec any_order() :: String.t()
   def any_order, do: "listeners in any order"
 
   @doc """
-  When what waits for an event called `name` runs, if the event is only sent on some of the
-  ways (`true`), or again and again (`:each`): the kind of its block, and the words.
+  When what waits for an event called `name` runs, by how often the code sends it: the
+  kind of its block, and the words; `nil` if it surely does.
   """
-  @spec sent(true | :each, String.t()) :: {String.t(), String.t()}
-  def sent(true, name), do: {"opt", "if #{name} was sent"}
+  @spec sent(Transaction.often(), String.t()) :: {String.t(), String.t()} | nil
+  def sent(:once, _name), do: nil
+  def sent(:sometimes, name), do: {"opt", "if #{name} was sent"}
   def sent(:each, name), do: {"loop", "for each #{name} sent"}
 
   @doc "What a step says behind which a bound leaves out what follows."
