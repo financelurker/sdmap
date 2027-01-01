@@ -535,7 +535,7 @@ defmodule SdmapJavaArchive.Reflection do
   # are, which takes less time and memory than to make them anew.
   defp plain(flow) do
     for key <- ["nodes", "edges"], Enum.any?(flow[key], &named_at?/1), reduce: flow do
-      flow -> %{flow | key => Enum.map(flow[key], &plain_at/1)}
+      flow -> %{flow | key => Enum.map(flow[key], &if(named_at?(&1), do: plain_at(&1), else: &1))}
     end
   end
 

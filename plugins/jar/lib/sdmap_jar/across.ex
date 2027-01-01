@@ -358,14 +358,15 @@ defmodule SdmapJar.Across do
   # another source, the keys the call named and names now, whether it is
   # dispatched, and its place among the caller's calls.
   defp gained(known) do
-    found =
+    asked =
       for %{open: open} <- known.sources,
           {_caller, refs} <- open,
           {{class, _, _} = ref, virtual?, _before} <- refs,
           is_map_key(known.owner, class),
           uniq: true,
-          into: %{},
-          do: {{ref, virtual?}, found(known, ref, virtual?)}
+          do: {ref, virtual?}
+
+    found = Map.new(asked, fn {ref, virtual?} = call -> {call, found(known, ref, virtual?)} end)
 
     for %{id: source, open: open} <- known.sources,
         {caller, refs} <- open,

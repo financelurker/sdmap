@@ -631,11 +631,18 @@ defmodule SdmapSpring.Analyzer do
       groups
       |> Parallel.stream(fn group ->
         java = %{Java.of(base, group) | by_id: by_id}
-        transactions = Transactions.new(java, calls, settings, in_code, requested, injected)
 
-        {unsaved, unsettled} =
-          Unsaved.accesses(java, Java.classes(java), input.links, transactions, input.elements)
+        transactions =
+          Parallel.async(
+            fn -> Transactions.new(java, calls, settings, in_code, requested, injected) end,
+            beside?(java)
+          )
 
+        changes =
+          Unsaved.changes(java, Java.classes(java), input.links, settings, input.elements)
+
+        transactions = Parallel.await(transactions)
+        {unsaved, unsettled} = Unsaved.accesses(java, changes, transactions)
         {transactions, unsaved, unsettled}
       end)
       |> Enum.to_list()
@@ -994,6 +1001,15 @@ defmodule SdmapSpring.Analyzer do
         beside?(java)
       )
 
+    around_task =
+      Parallel.async(
+        fn ->
+          {Authentication.links(java, classes, archive.elements, archive.links),
+           AnnotationCode.around_tasks(called, classes)}
+        end,
+        beside?(java)
+      )
+
     startup = Startup.analyze(java, classes, proxied, homes)
     archive.step.(4)
     archive.step.(5)
@@ -1217,6 +1233,7 @@ defmodule SdmapSpring.Analyzer do
       )
 
     archive.step.(28)
+    {asking, around_tasks} = Parallel.await(around_task)
 
     result = %{
       events: event_facts,
@@ -1250,7 +1267,7 @@ defmodule SdmapSpring.Analyzer do
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
           with_beans(job_links ++ startup.links ++ listens ++ file_triggers.links, java) ++
-          Authentication.links(java, classes, archive.elements, archive.links) ++
+          asking ++
           config_links ++
           injects ++
           renders ++
@@ -1264,7 +1281,7 @@ defmodule SdmapSpring.Analyzer do
           http_links ++
           kafka_links ++
           failing(java, called, failures) ++
-          AnnotationCode.around_tasks(called, classes) ++
+          around_tasks ++
           amqp_links ++
           file_access.links ++
           aop.links ++ aspect_links,

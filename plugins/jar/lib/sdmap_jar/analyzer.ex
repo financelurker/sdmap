@@ -1077,9 +1077,9 @@ defmodule SdmapJar.Analyzer do
         fn -> Lambdas.read(classes, hierarchy, overriding) end,
         fn ->
           passing = Passed.passing(classes)
-
-          {Kept.read(classes, hierarchy, passing, overriding, injected),
-           Concurrent.read(classes, hierarchy, passing)}
+          concurrent = Parallel.async(fn -> Concurrent.read(classes, hierarchy, passing) end)
+          kept = Kept.read(classes, hierarchy, passing, overriding, injected)
+          {kept, Parallel.await(concurrent)}
         end
       ]
       |> Enum.map(fn read -> SdmapSdk.Parallel.async(fn -> apart.(read) end) end)
@@ -1505,8 +1505,8 @@ defmodule SdmapJar.Analyzer do
     virtual =
       for {ref, kind} <- invocations, kind in [:virtual, :interface], into: MapSet.new(), do: ref
 
-    results =
-      for {ref, _kind} <- invocations, uniq: true, do: {ref, Hierarchy.resolve(hierarchy, ref)}
+    refs = for {ref, _kind} <- invocations, uniq: true, do: ref
+    results = for ref <- refs, do: {ref, Hierarchy.resolve(hierarchy, ref)}
 
     inherited = for {ref, {:inherited, ref}} <- results, ref in virtual, do: ref
 

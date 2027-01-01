@@ -77,59 +77,73 @@ defmodule SdmapSpring.Unsaved do
   @needs_given ~r/^java\.util\.\w+#(<init>|copyOf|\w+All)\(|\.CollectionUtils#|^org\.hibernate\.Hibernate#(initialize|unproxy|size|contains|get)\(/
   @library_repository ~r/^org\.springframework\.data\.[\w.]+Repository$/
 
+  @typedoc "What `changes/5` finds: nil if nothing is stored."
+  @opaque changes ::
+            {stored :: map(), lifecycles :: map(), [Changes.change()], unsettled :: [Element.t()]}
+            | nil
+
   @doc """
-  The writes and reads, as accesses for `SdmapSpring.Data.join/2`. `links` are those of
-  the map so far, `transactions` those of the methods, `elements` the
-  elements of the map. With them the warnings where methods that call each
-  other were not read to the end.
+  The changes of stored objects, for `accesses/3`. `links` are those of the map so far,
+  `settings` those of the transactional methods, `elements` the elements of the map.
   """
-  @spec accesses(Java.t(), [Element.t()], [Link.t()], Transactions.t(), [Element.t()]) ::
-          {[{String.t(), Element.t(), String.t(), map()}], [Diagnostic.t()]}
-  def accesses(java, classes, links, transactions, elements) do
+  @spec changes(Java.t(), [Element.t()], [Link.t()], Transactions.settings(), [Element.t()]) ::
+          changes()
+  def changes(java, classes, links, settings, elements) do
     class_by_id = for %{type: "unit"} = e <- elements, into: %{}, do: {e.id, e}
     stored = stored(java, links, class_by_id)
 
     repositories =
       for r <- Data.jpa_repositories(java, classes), into: %{}, do: {r.class.key, r.entity}
 
-    if stored.fields == %{} do
-      {[], []}
-    else
+    if stored.fields != %{} do
       lifecycles = Lifecycle.entities(stored.entities, class_by_id)
 
       {found, unsettled} =
-        Changes.find(java, Types.new(java), knowledge(java, stored, repositories, transactions))
+        Changes.find(java, Types.new(java), knowledge(java, stored, repositories, settings))
 
-      own = for c <- found, is_map_key(java.classes, owner(c.method.key)), do: c
-      {loads, changes} = Enum.split_with(own, &match?({:loads, _}, &1.meaning))
-
-      later =
-        for {id, method} <- Map.new(changes, &{&1.method.id, &1.method}),
-            {calls, before} = before_writing(method, transactions, java),
-            into: %{},
-            do: {id, MapSet.new(calls ++ before)}
-
-      changes =
-        for change <- changes,
-            states = Transactions.of(transactions, change.method),
-            do: {change, runs(states, change, change.node in later[change.method.id])}
-
-      tables = stored.tables
-      {never, kept} = Enum.split_with(changes, &(elem(&1, 1) == :never))
-      by_callers = never |> Enum.map(&elem(&1, 0)) |> by_callers(transactions, java)
-
-      writes =
-        for {change, runs} <- kept ++ Enum.map(by_callers, &{&1, :possible}),
-            table <- change.meaning.tables,
-            write = {"writes", change.method, table, attributes(change, runs, lifecycles)},
-            write <- [write | removed(write, change.meaning, java, tables, lifecycles)],
-            do: write
-
-      reads = Enum.flat_map(loads, &loaded(&1, java, stored, lifecycles))
-
-      {writes ++ reads,
-       for(m <- unsettled, is_map_key(java.classes, owner(m.key)), do: unsettled(m))}
+      {stored, lifecycles, found, unsettled}
     end
+  end
+
+  @doc """
+  The writes and reads, as accesses for `SdmapSpring.Data.join/2`, of the `changes`
+  (`changes/5`) in the `transactions` of the methods. With them the warnings where methods
+  that call each other were not read to the end.
+  """
+  @spec accesses(Java.t(), changes(), Transactions.t()) ::
+          {[{String.t(), Element.t(), String.t(), map()}], [Diagnostic.t()]}
+  def accesses(_java, nil, _transactions), do: {[], []}
+
+  def accesses(java, {stored, lifecycles, found, unsettled}, transactions) do
+    own = for c <- found, is_map_key(java.classes, owner(c.method.key)), do: c
+    {loads, changes} = Enum.split_with(own, &match?({:loads, _}, &1.meaning))
+
+    later =
+      for {id, method} <- Map.new(changes, &{&1.method.id, &1.method}),
+          {calls, before} = before_writing(method, transactions, java),
+          into: %{},
+          do: {id, MapSet.new(calls ++ before)}
+
+    changes =
+      for change <- changes,
+          states = Transactions.of(transactions, change.method),
+          do: {change, runs(states, change, change.node in later[change.method.id])}
+
+    tables = stored.tables
+    {never, kept} = Enum.split_with(changes, &(elem(&1, 1) == :never))
+    by_callers = never |> Enum.map(&elem(&1, 0)) |> by_callers(transactions, java)
+
+    writes =
+      for {change, runs} <- kept ++ Enum.map(by_callers, &{&1, :possible}),
+          table <- change.meaning.tables,
+          write = {"writes", change.method, table, attributes(change, runs, lifecycles)},
+          write <- [write | removed(write, change.meaning, java, tables, lifecycles)],
+          do: write
+
+    reads = Enum.flat_map(loads, &loaded(&1, java, stored, lifecycles))
+
+    {writes ++ reads,
+     for(m <- unsettled, is_map_key(java.classes, owner(m.key)), do: unsettled(m))}
   end
 
   defp unsettled(method),
@@ -337,9 +351,9 @@ defmodule SdmapSpring.Unsaved do
 
   ## Which calls load and store entities
 
-  defp knowledge(java, stored, repositories, transactions) do
+  defp knowledge(java, stored, repositories, settings) do
     %{
-      source: &source(java, repositories, transactions, &1),
+      source: &source(java, repositories, settings, &1),
       field: &field(stored, &1, &2),
       collection: &collection(stored, &1, &2, &3),
       settles: &settles(java, repositories, &1),
@@ -379,7 +393,7 @@ defmodule SdmapSpring.Unsaved do
         do: what
   end
 
-  defp source(java, repositories, transactions, key) do
+  defp source(java, repositories, settings, key) do
     {owner, name} = split(key)
     called = Classes.method(java, key)
 
@@ -387,7 +401,7 @@ defmodule SdmapSpring.Unsaved do
       owner in @managers and name == "persist" -> [{{:argument, 0}, nil, true}]
       gives?(owner, name, key) -> [{:result, nil, true}]
       repository?(repositories, called, owner) -> loaded(repositories[owner], name)
-      called && Transactions.own?(transactions, called) -> [:none]
+      called && Transactions.own?(settings, called) -> [:none]
       true -> []
     end
   end

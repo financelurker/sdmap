@@ -407,21 +407,17 @@ defmodule SdmapJavaFlow.Injection do
   defp fits?(bean, class, type), do: not own?(bean, class) and same_type?(bean, type)
 
   defp same_type?(bean, {type, arguments}),
-    do: Enum.all?(bean.generics, &same?(&1, type, arguments))
+    do: Enum.all?(Map.get(bean.generics, type, []), &same?(&1, arguments))
 
   defp own?(bean, class), do: bean.classes == [class.key]
 
-  defp same?(generic, type, arguments) do
-    case Classes.type_arguments(generic) do
-      {^type, theirs} when length(theirs) == length(arguments) ->
-        theirs
-        |> Enum.zip(arguments)
-        |> Enum.all?(fn {a, b} -> open?(a) or open?(b) or a == b end)
-
-      _ ->
-        true
-    end
+  defp same?(theirs, arguments) when length(theirs) == length(arguments) do
+    theirs
+    |> Enum.zip(arguments)
+    |> Enum.all?(fn {a, b} -> open?(a) or open?(b) or a == b end)
   end
+
+  defp same?(_theirs, _arguments), do: true
 
   defp open?(type), do: String.contains?(type, "?") or not String.contains?(type, ".")
 
@@ -530,7 +526,7 @@ defmodule SdmapJavaFlow.Injection do
   # The beans that the classes with a stereotype and the Spring XML files
   # declare, by each type they can be injected as. A bean is a map of its
   # `names`, its declared `type`, all `types` it can be injected as and
-  # the generic ones among them (`generics`), its `classes` (the keys of
+  # the arguments of the generic ones among them (`generics`), its `classes` (the keys of
   # the classes its objects may be of, or of the function of a lambda;
   # nil if unknown), whether it is `primary`, and its `qualifiers`.
   defp index(java, beans) do
@@ -564,8 +560,7 @@ defmodule SdmapJavaFlow.Injection do
   end
 
   defp closed(bean, type) do
-    with [arguments] <-
-           for(g <- bean.generics, {^type, args} <- [Classes.type_arguments(g)], do: args),
+    with [arguments] <- Map.get(bean.generics, type, []),
          false <- arguments == [] or Enum.any?(arguments, &open?/1),
          do: arguments,
          else: (_ -> nil)
@@ -699,7 +694,10 @@ defmodule SdmapJavaFlow.Injection do
     Map.merge(candidate, %{
       type: type,
       types: Enum.uniq(keys ++ named ++ jdk ++ executor) -- [@object],
-      generics: List.wrap(generic) ++ generics,
+      generics:
+        (List.wrap(generic) ++ generics)
+        |> Enum.map(&Classes.type_arguments/1)
+        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
       classes: classes
     })
   end

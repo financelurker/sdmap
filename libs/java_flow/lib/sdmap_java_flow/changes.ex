@@ -141,13 +141,14 @@ defmodule SdmapJavaFlow.Changes do
     groups = order(methods, targets, sources)
 
     # What is known about each method that one of these calls, by its key.
-    facts =
+    keys =
       for {ids, _} <- groups,
           id <- ids,
           {%{"method" => key}, _} <- elem(by_id[id], 1),
           uniq: true,
-          into: %{},
-          do: {key, facts(key, sources[key], knowledge)}
+          do: key
+
+    facts = Map.new(keys, &{&1, facts(&1, sources[&1], knowledge)})
 
     ctx = Map.put(ctx, :facts, facts)
 

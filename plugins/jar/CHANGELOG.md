@@ -207,6 +207,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A method that many call is resolved once, not for each call, also over several sources, and
+  what runs in other threads is read beside the callbacks. The result is the same.
 - After a change to one of several applications in a map, only the classes of that one are
   analyzed again; what the others give comes from the cache.
 - Large artifacts take less time: more steps work on the classes on several cores. The
