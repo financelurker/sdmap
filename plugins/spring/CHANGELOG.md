@@ -179,6 +179,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was left out with an error.
 - Code that the analyzer fails on leaves out only the control flow of its method, with the
   error `unreadable_code`. It ended the analyzer.
+- Where the application has an `ApplicationEventPublisher` or an `ApplicationEventMulticaster`
+  of its own, its code decides about an event. It counted as surely published and delivered,
+  also where that code drops some events. Code that always goes on to Spring changes nothing.
+  The same holds for any method that publishes an event it gets only sometimes.
 - The topics of a Kafka container and the changes that a transaction stores are found also
   behind code that never runs.
 - A `@TransactionalEventListener` no longer counts as possible for an event that is surely

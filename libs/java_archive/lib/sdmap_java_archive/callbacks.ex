@@ -9,7 +9,8 @@ defmodule SdmapJavaArchive.Callbacks do
   here may keep the function or drop it.
 
   A new library needs an entry here only if it runs what it gets in any case.
-  Without one, what a function does counts as possible.
+  Without one, what a function does counts as possible. The same holds for an interface that
+  calls a method of its own (`default/1`).
   """
 
   # What runs each function that it gets, each time it returns normally.
@@ -48,8 +49,29 @@ defmodule SdmapJavaArchive.Callbacks do
   # What a transaction calls of each synchronization that code registers with it.
   @registers ~r/^org\.springframework\.transaction\.support\.TransactionSynchronizationManager#registerSynchronization\(/
   @synchronization ~w(afterCommit afterCompletion beforeCommit beforeCompletion)
+  # Methods of interfaces that have code themselves, which calls another one.
+  @default %{
+    {"org.springframework.context.ApplicationEventPublisher", "publishEvent",
+     "(Lorg/springframework/context/ApplicationEvent;)V"} => "(Ljava/lang/Object;)V"
+  }
 
   alias SdmapJavaArchive.Descriptor
+
+  @doc """
+  The method that a call surely reaches of a class which does not have the called one
+  itself, as the interface calls it there; `nil` if that is not known.
+
+      iex> event = "(Lorg/springframework/context/ApplicationEvent;)V"
+      iex> SdmapJavaArchive.Callbacks.default({"org.springframework.context.ApplicationEventPublisher", "publishEvent", event})
+      {"org.springframework.context.ApplicationEventPublisher", "publishEvent", "(Ljava/lang/Object;)V"}
+      iex> SdmapJavaArchive.Callbacks.default({"java.util.List", "forEach", "(Ljava/util/function/Consumer;)V"})
+      nil
+  """
+  @spec default({String.t(), String.t(), String.t()}) ::
+          {String.t(), String.t(), String.t()} | nil
+  def default({class, name, _} = ref) do
+    with descriptor when descriptor != nil <- @default[ref], do: {class, name, descriptor}
+  end
 
   @doc """
   Whether a call of the method surely runs the function that it gets as

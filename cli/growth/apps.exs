@@ -493,6 +493,10 @@ defmodule SdmapCli.Growth.Apps do
          "@Transactional @#{@spring}.transaction.event.TransactionalEventListener " <>
          "public @interface After { @#{@spring}.core.annotation.AliasFor(" <>
          "annotation = Transactional.class, attribute = \"readOnly\") boolean reads(); }"},
+      {"app.Own",
+       "public record Own(#{@spring}.context.ApplicationEventPublisher to, boolean on) " <>
+         "implements #{@spring}.context.ApplicationEventPublisher { " <>
+         "public void publishEvent(Object e) { if (on) to.publishEvent(e); } }"},
       {"app.Main",
        "#{@configuration} @#{@spring}.scheduling.annotation.EnableAsync " <>
          "@#{@spring}.transaction.annotation.EnableTransactionManagement public class Main { " <>
@@ -553,6 +557,7 @@ defmodule SdmapCli.Growth.Apps do
                      public void afterCommit() { events.publishEvent(new Done(x)); }
                    });
                }
+               public void maybe(int x) { new app.Own(events, x > 0).publishEvent(new Done(x)); }
                public static class Told extends app.About<Done> { }
                public void tell(int x) { events.publishEvent(new Done(x)); events.publishEvent(new Told()); }
                @TransactionalEventListener @#{@spring}.core.annotation.Order(#{i})

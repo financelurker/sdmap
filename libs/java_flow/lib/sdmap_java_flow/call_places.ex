@@ -107,6 +107,30 @@ defmodule SdmapJavaFlow.CallPlaces do
     if n < tuple_size(nodes), do: elem(nodes, n)
   end
 
+  @doc """
+  The node with its number, or `nil`, of each of `sites`: all sites of `method`, in the order
+  of the code, that call one of several methods, or all that refer to one. Where the object is
+  known to be of a class of the source, the node names the method of that class and not the one
+  that the bytecode has: `one?` tells for a class and a method name whether it may be one of
+  them. If it is not clear which node is which site, such a node is none of them.
+  """
+  @spec nodes(Element.t(), [site()], (String.t(), String.t() -> boolean())) ::
+          [{site(), {non_neg_integer(), map()} | nil}]
+  def nodes(method, sites, one?) do
+    places = read(method)
+    lambda? = match?([%{lambda: true} | _], sites)
+
+    found =
+      for {{{owner, name, _}, ^lambda?}, nodes} <- places,
+          one?.(owner, name),
+          node <- Tuple.to_list(nodes),
+          do: node
+
+    if length(found) == length(sites),
+      do: Enum.zip(sites, Enum.sort_by(found, &elem(&1, 0))),
+      else: for(site <- sites, do: {site, node(places, site)})
+  end
+
   @doc "The place of a call site, or `{nil, nil}`."
   @spec place(t(), site()) :: Link.place()
   def place(places, site) do

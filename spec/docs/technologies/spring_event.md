@@ -48,4 +48,12 @@ and each of these listeners `listens` on it with `runs: possible` and no
 Modulith sends to a broker has a component of the setup of that broker as
 listener (see [`kafka`](kafka.md) and [`amqp`](amqp.md)).
 
+**Own publishers and multicasters:** the application may implement
+`ApplicationEventPublisher` or extend the multicaster. Where its code goes on
+to Spring only sometimes, the `publishes` link of who calls such a publisher
+has `runs: possible`, and so has the `listens` link of each listener behind
+such a multicaster. The call itself is a `calls` link to the method of the
+application. The same holds for any method that gets an event and publishes it
+only sometimes, such as only if a publisher is set.
+
 **Attribute `spring_event`:** `class`, the event class of the address.

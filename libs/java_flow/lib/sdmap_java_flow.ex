@@ -137,9 +137,11 @@ defmodule SdmapJavaFlow do
   class is not known. There, `guess` is the class that a call names which
   makes the object from a class object (`mapper.map(source, X.class)`), and
   `declared` the types that the parameters, results and loop variables it
-  goes through declare, from there to the call.
+  goes through declare, from there to the call. With `possible`, a method on the way runs the
+  call, or the one that passes the object on, only sometimes.
   """
   @type site :: %{
+          optional(:possible) => true,
           optional(:guess) => String.t(),
           optional(:declared) => [String.t()],
           method: Element.t(),
@@ -868,9 +870,22 @@ defmodule SdmapJavaFlow do
       open
     else
       at = {method, index, open}
-      Enum.flat_map(calls, &from_caller(ctx, &1, at, {levels - 1, left}, seen, next))
+
+      calls
+      |> Enum.flat_map(&from_caller(ctx, &1, at, {levels - 1, left}, seen, next))
+      |> sometimes(method, node)
     end
   end
+
+  # What callers pass is `possible` where the method runs the node only sometimes.
+  defp sometimes(found, method, %{"at" => at}) do
+    if always?(method, at), do: found, else: Enum.map(found, &possible(&1, method))
+  end
+
+  defp sometimes(found, _method, _node), do: found
+
+  defp possible(%{method: %{id: id}} = site, %{id: id}), do: site
+  defp possible(site, _method), do: Map.put(site, :possible, true)
 
   # What one caller passes at one call: found by `next`, or, where the
   # caller hands the method out as a lambda or a method reference, by what
