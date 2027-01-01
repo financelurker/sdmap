@@ -136,6 +136,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapReach.CallTargets.settled/4` finds the targets of all calls a second time only where
+  calls that are gone can change them: one of a bridge method, or one that told what a
+  method gets. Else it finds only those of the methods that changed. With `shared?` it uses
+  all cores. The results are the same.
 - `SdmapReach.Effects` takes effects as places and gives sets of them as
   `t:SdmapReach.Places.t/0` instead of sorted lists, which take less time and memory.
 - `SdmapReach.Errors` leaves out an error that a `catch` on the way stops

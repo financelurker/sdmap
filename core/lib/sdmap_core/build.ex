@@ -650,7 +650,7 @@ defmodule SdmapCore.Build do
     shared? = shared?(state)
 
     {elements, links, targets, index} =
-      SdmapReach.CallTargets.settled(elements, links, by_id)
+      SdmapReach.CallTargets.settled(elements, links, by_id, shared?)
 
     targets =
       SdmapReach.CallTargets.with_given(targets, SdmapReach.Given.find(index, links))

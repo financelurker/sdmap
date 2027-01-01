@@ -15,7 +15,7 @@ defmodule SdmapReach.CallTargets do
   """
 
   alias SdmapReach.{Dispatch, Given, Interceptions, Passing, Results, Returns, Surely}
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.{Element, Link, Parallel}
 
   @enforce_keys [:index, :calls, :methods, :certain, :variants, :passing]
   defstruct @enforce_keys ++ [conditional: %{}, given: %{variants: %{}, calls: %{}}]
@@ -105,13 +105,14 @@ defmodule SdmapReach.CallTargets do
 
   Where the change leaves alone what the calls run, that is found once. The
   steps that follow do not ask which links code follows only under a
-  condition; `with_conditional/2` adds these.
+  condition; `with_conditional/2` adds these. With `shared?`, elements and
+  links go to other processes without a copy, and these do a part of it.
   """
-  @spec settled([Element.t()], [Link.t()], %{String.t() => Element.t()}) ::
+  @spec settled([Element.t()], [Link.t()], %{String.t() => Element.t()}, boolean()) ::
           {[Element.t()], [Link.t()], t(), Dispatch.t()}
-  def settled(elements, links, by_id) do
-    index = Dispatch.index_of(elements, links, by_id)
-    targets = found(index, elements, links)
+  def settled(elements, links, by_id, shared? \\ false) do
+    index = Dispatch.index_of(elements, links, by_id, shared?)
+    targets = found(index, elements, links, shared?)
     links = Results.settle(elements, links, targets, by_id)
 
     case Returns.settle(elements, links, targets, by_id) do
@@ -121,24 +122,45 @@ defmodule SdmapReach.CallTargets do
       {elements, links, changed, gone} ->
         new = Map.new(changed, &{&1.id, &1})
 
-        if Dispatch.same?(index, gone, changed) do
-          index = Dispatch.replace(index, new)
-          {elements, links, %{targets | certain: Dispatch.certain(index, links)}, index}
-        else
-          index = Dispatch.index_of(elements, links, Map.merge(by_id, new))
-          {elements, links, found(index, elements, links), index}
+        case Dispatch.relinked(index, new, links, gone) do
+          nil ->
+            index = Dispatch.index_of(elements, links, Map.merge(by_id, new), shared?)
+            {elements, links, found(index, elements, links, shared?), index}
+
+          index ->
+            {elements, links, found_again(targets, index, new, links), index}
         end
     end
   end
 
-  defp found(index, elements, links) do
-    reached = Dispatch.reached(index, elements)
+  # What is found with an index of `Dispatch.relinked/4`: other than before for the calls of
+  # the methods that are new, and by where the links lead.
+  defp found_again(targets, index, new, links) do
+    calls =
+      for {{from, _} = call, n} <- targets.calls,
+          not is_map_key(new, from),
+          into: Dispatch.reached(index, Map.values(new)),
+          do: {call, targets.methods[n]}
 
+    found = of(calls, Dispatch.certain(index, links), Passing.find(index, links), %{})
+    %{found | index: targets.index, variants: targets.variants}
+  end
+
+  defp found(index, elements, links, shared? \\ false) do
     variants =
-      Map.new(Dispatch.variants(index), fn {id, classes} -> {id, Enum.map(classes, & &1.id)} end)
+      Parallel.async(
+        fn ->
+          Map.new(Dispatch.variants(index), fn {id, classes} ->
+            {id, Enum.map(classes, & &1.id)}
+          end)
+        end,
+        shared?
+      )
 
-    targets = of(reached, Dispatch.certain(index, links), Passing.find(index, links), %{})
-    %{targets | index: Dispatch.pack(index), variants: variants}
+    certain = Parallel.async(fn -> Dispatch.certain(index, links) end, shared?)
+    reached = Dispatch.reached(index, elements)
+    targets = of(reached, Parallel.await(certain), Passing.find(index, links), %{})
+    %{targets | index: Dispatch.pack(index), variants: Parallel.await(variants)}
   end
 
   @doc """
