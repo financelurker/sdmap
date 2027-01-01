@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Together` tells which JARs of a map may run in one JVM.
 - An executor of Spring, such as a `ThreadPoolTaskExecutor`, is a bean also for a point of the
   type `Executor`, `TaskExecutor` or `AsyncTaskExecutor`.
 - Objects are followed over more stops: a method reference that the method itself or a method

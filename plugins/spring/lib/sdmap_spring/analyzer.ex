@@ -199,7 +199,7 @@ defmodule SdmapSpring.Analyzer do
     Zip
   }
 
-  alias SdmapJavaFlow.{Injection, Texts, Undoing}
+  alias SdmapJavaFlow.{Injection, Texts, Together, Undoing}
   alias SdmapReach.Returns
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options, Parallel}
   alias SdmapSpec.{Contract, PatternPairs}
@@ -404,14 +404,108 @@ defmodule SdmapSpring.Analyzer do
   @impl true
   def analyze(input) do
     limits = Zip.limits(input.options)
-    Others.with_reader(input.elements, input.read, limits, &analyze(input, limits, &1))
+    {parts, input} = apart(input)
+
+    case parts do
+      [part] -> {:ok, analyze_part(part, input, limits)}
+      _ -> {:ok, input |> each_part(parts, limits) |> joined()}
+    end
+  end
+
+  defp each_part(input, parts, limits) do
+    SdmapSdk.Analyzer.map_nested(
+      input,
+      parts,
+      "applications",
+      & &1.name,
+      &analyze_part(&1, &2, limits)
+    )
+  end
+
+  # What the analysis of one part gives, from an earlier build if nothing that it
+  # depends on has changed.
+  defp analyze_part(part, input, limits) do
+    input = %{
+      input
+      | sources: part.sources,
+        elements: in_order(input.elements, part.elements),
+        links: in_order(input.links, part.links)
+    }
+
+    sources = for s <- input.sources, do: {s.id, s.items}
+
+    input.keep.({sources, limits, input.elements, input.links}, fn ->
+      Others.with_reader(input.elements, input.read, limits, &analyze(input, limits, &1))
+    end)
+  end
+
+  # The applications of the map with what may run with each, and the input with only
+  # what they have in common: the elements of other sources that this analyzer reads.
+  # Elements and links have their places in the input with them.
+  defp apart(input) do
+    groups = running_together(input)
+    part = for {group, n} <- Enum.with_index(groups), source <- group, into: %{}, do: {source, n}
+    kinds = MapSet.new(reads(), &(&1 |> String.split([":", "."]) |> hd()))
+    elements = placed(input.elements, &(part[&1.source] || (&1.type in kinds and :common)))
+    of = for {n, all} <- elements, {_place, e} <- all, into: %{}, do: {e.id, n}
+    links = placed(input.links, &part_of_link(of[&1.from], of[&1.to]))
+    sources = Enum.group_by(input.sources, &part[&1.id])
+
+    parts =
+      for {[name | _], n} <- Enum.with_index(groups) do
+        links = Map.get(links, n, [])
+        %{name: name, sources: sources[n], elements: elements[n], links: links}
+      end
+
+    common = &Map.get(&1, :common, [])
+    {parts, %{input | elements: common.(elements), links: common.(links)}}
+  end
+
+  # The sources of the JARs that may run together (`Together.groups/4`).
+  defp running_together(input) do
+    jars = for s <- input.sources, s.type == "jar", into: MapSet.new(), do: s.id
+    artifacts = for %{type: "artifact"} = e <- input.elements, e.source in jars, do: e
+    libraries = Enum.filter(input.elements, &(&1.type in ["artifact", "library"]))
+
+    bundled =
+      for {source, homes} <- SdmapSql.homes_by_source(artifacts, libraries),
+          {home, _namespace} <- homes,
+          home.source != source,
+          do: {source, home.source}
+
+    Together.groups(artifacts, bundled, input.elements, input.links)
+  end
+
+  # The items with their places, by what `part` says of each; without those of none.
+  defp placed(items, part) do
+    for({item, i} <- Enum.with_index(items), n = part.(item), do: {n, {i, item}})
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  defp part_of_link(from, to) when nil in [from, to], do: nil
+  defp part_of_link(:common, to), do: to
+  defp part_of_link(from, _to), do: from
+
+  # What is common and what is of one part, as it was in the input.
+  defp in_order(common, own), do: for({_i, item} <- :lists.keymerge(1, common, own), do: item)
+
+  # What the parts give, each thing once.
+  defp joined(results) do
+    {elements, _none} = results |> Enum.flat_map(& &1.elements) |> elements([])
+
+    %Contribution{
+      elements: elements,
+      links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
+      enrichments: results |> Enum.flat_map(& &1.enrichments) |> one_per_known_table(),
+      diagnostics: results |> Enum.flat_map(& &1.diagnostics) |> Enum.uniq()
+    }
   end
 
   defp analyze(input, limits, others) do
     artifacts =
       for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
 
-    sources = Enum.filter(input.sources, &(&1.type == "jar" and artifacts[&1.id] != nil))
+    sources = input.sources
     ids = Enum.map(sources, & &1.id)
     base = Java.base(input.elements, ids)
     own = Map.take(artifacts, ids)
@@ -467,21 +561,20 @@ defmodule SdmapSpring.Analyzer do
     {unstored, stored_links} = Enum.split_with(stored_links, &(&1.type == "listens"))
     links = unstored(links, unstored)
 
-    {:ok,
-     %Contribution{
-       elements: elements,
-       links: Enum.uniq_by(links ++ stored_links, &Link.sort_key/1),
-       enrichments:
-         one_per_known_table(Enum.flat_map(results, & &1.enrichments)) ++
-           additions ++ containers(input.elements),
-       diagnostics:
-         Enum.uniq(
-           diagnostics ++
-             unheard ++
-             unsettled ++
-             Enum.flat_map(imported, &elem(&1, 1).diagnostics)
-         )
-     }}
+    %Contribution{
+      elements: elements,
+      links: Enum.uniq_by(links ++ stored_links, &Link.sort_key/1),
+      enrichments:
+        one_per_known_table(Enum.flat_map(results, & &1.enrichments)) ++
+          additions ++ containers(input.elements),
+      diagnostics:
+        Enum.uniq(
+          diagnostics ++
+            unheard ++
+            unsettled ++
+            Enum.flat_map(imported, &elem(&1, 1).diagnostics)
+        )
+    }
   end
 
   # The `links` with what `listeners` say of what they write (`persists`).
