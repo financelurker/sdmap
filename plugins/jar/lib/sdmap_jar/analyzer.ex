@@ -119,7 +119,7 @@ defmodule SdmapJar.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJar.{Across, Answers, Files, Handed, Injected, Kept, Lambdas, LoadTime, Woven}
+  alias SdmapJar.{Across, Answers, Files, Handed, Injected, Kept, Keyed, Lambdas, LoadTime, Woven}
 
   alias SdmapJavaArchive.{
     Applications,
@@ -1101,6 +1101,8 @@ defmodule SdmapJar.Analyzer do
 
     method_elements = Map.merge(inherited_methods, own_methods)
 
+    only_kept = Keyed.only_kept(Map.values(own_methods), kept.picks)
+
     # Ranked by first occurrence in the caller's code: `order` is 0, 1, 2,
     # … over the caller's calls links.
     calls =
@@ -1109,6 +1111,7 @@ defmodule SdmapJar.Analyzer do
           own = {class.name, method.name, method.descriptor},
           from = method_elements[own],
           {{target, attributes}, rank} <- ranked[own],
+          attributes["handed"] != true or {from.key, method_key(target)} not in only_kept,
           to = method_elements[target],
           to != nil,
           do: Link.new("calls", from.id, to.id, Map.put(attributes, "order", rank))

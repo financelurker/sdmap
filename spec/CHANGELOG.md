@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `picks` of a `call` node: which method runs for which key, such as in
+  `Map.of("open", this::open, "close", this::close).get(name).run()`. It is optional.
+- The values `class_of` and `instance_of`, with which `given` says for which classes of an
+  object the code goes a way (`value instanceof Order`). A reader that does not know them
+  takes the way as possible.
 - `persists` on `listens`: what the listener writes in the transaction of a publisher may not be
   stored, as one of them may lose it. It is optional.
 - A `component` of the setup may `listens` on a channel and `publishes` to one: a framework that

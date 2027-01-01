@@ -48,6 +48,8 @@ defmodule SdmapJavaArchive.Reflection do
   @invokes "java.lang.reflect.Method#invoke("
   @handles {"invoke",
             "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;"}
+  # What gets the keys of a map.
+  @keyed ~r/^java\.util\.(concurrent\.)?\w*Map#(entry|get|of|put|putIfAbsent)\(/
   # What has values in a node or an edge.
   @valued ~w(on of value from same_as throws_if when)
   @instruction ~w(arguments from handed indirect on plain_result standard_library)
@@ -59,7 +61,7 @@ defmodule SdmapJavaArchive.Reflection do
   them. A flow lists as `"replaced"` the methods that its nodes no longer
   call. `services` maps an interface to the classes that the artifact names
   as its providers. Class constants lose their `"class"` (see
-  `SdmapJavaArchive.ControlFlow`), which only this module reads.
+  `SdmapJavaArchive.ControlFlow`), but for the keys of maps: no other code reads it.
   """
   @spec resolve([class], %{String.t() => [String.t()]}) :: [class]
         when class: %{:name => String.t(), :methods => [map()], optional(atom()) => term()}
@@ -539,10 +541,13 @@ defmodule SdmapJavaArchive.Reflection do
 
   defp plain_at(at) do
     Map.new(at, fn
+      {"from", values} -> {"from", if(keyed?(at), do: values, else: unnamed(values))}
       {key, value} when key in @valued -> {key, unnamed(value)}
       other -> other
     end)
   end
+
+  defp keyed?(at), do: is_binary(at["method"]) and at["method"] =~ @keyed
 
   defp named_at?(at) do
     Enum.any?(@valued, fn key ->

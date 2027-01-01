@@ -697,7 +697,7 @@ defmodule SdmapJar.AnalyzerTest do
 
     Map.merge(source, %{
       sources: [source.id],
-      kept: Kept.read([], none, [], [], %{fields: %{}, parameters: %{}, named: %{}}),
+      kept: Kept.read([], none, [], [], %{fields: %{}, parameters: %{}, named: %{}, keyed: %{}}),
       concurrent: Concurrent.read([], none, []),
       uses: []
     })
@@ -1700,6 +1700,64 @@ defmodule SdmapJar.AnalyzerTest do
       refute Map.has_key?(node, "standard_library")
     end
 
+    test "a key that is known picks the one that a map or a constant keeps for it" do
+      c = handed_app()
+      keyed = "io.sdmap.handed.Keyed#"
+      called = &for {to, a} <- calls_of(c, keyed <> &1), do: {to, a["handed"] == true}
+
+      assert called.("constant()V") == [{keyed <> "close()V", false}]
+      assert called.("ofClass()V") == [{keyed <> "close()V", false}]
+      assert called.("ofRegistered()V") == [{keyed <> "open()V", false}]
+
+      # A key that the code does not tell, or one that is put twice.
+      both = [{keyed <> "close()V", true}, {keyed <> "open()V", true}]
+      assert Enum.sort(called.("ofUnknown()V")) == both
+      assert Enum.sort(called.("ofTwice()V")) == both
+
+      # What a caller gives picks one for it, as does the constant of an enum.
+      run = "java.lang.Runnable#run()V"
+      of = &Enum.map(&1, fn {is, runs} -> %{"is" => is, "runs" => keyed <> runs} end)
+
+      assert node_of(c, keyed <> "job(Ljava/lang/String;)V", run)["picks"] == %{
+               "tests" => %{"parameter" => 0},
+               "of" =>
+                 of.([
+                   {%{"constant" => ~s("close")}, "close()V"},
+                   {%{"constant" => ~s("open")}, "open()V"}
+                 ])
+             }
+
+      mode = "io.sdmap.handed.Keyed$Mode#"
+
+      assert node_of(c, mode <> "run()V", run)["picks"] == %{
+               "tests" => %{"this" => true},
+               "of" =>
+                 of.([
+                   {%{"static" => mode <> "CLOSE"}, "close()V"},
+                   {%{"static" => mode <> "OPEN"}, "open()V"}
+                 ])
+             }
+
+      # An object is there by what it says of itself.
+      get = "java.util.Map#get(Ljava/lang/Object;)Ljava/lang/Object;"
+      sms = [%{"class" => "io.sdmap.handed.Keyed$Sms"}]
+      assert node_of(c, keyed <> "ofType()V", get)["objects"] == sms
+
+      # So it does by what it takes.
+      supports = "io.sdmap.handed.Keyed$Sms#supports(Ljava/lang/Object;)Z"
+      %Element{attributes: a} = Enum.find(c.elements, &(&1.key == supports))
+
+      assert [
+               %{"value" => %{"constant" => "0"}},
+               %{"value" => %{"constant" => "1"}, "when" => [takes]}
+             ] = Enum.find_value(a["control_flow"]["nodes"], & &1["by_way"])
+
+      assert takes == %{
+               "tests" => %{"class_of" => %{"parameter" => 0}},
+               "in" => [%{"instance_of" => "io.sdmap.handed.Store"}]
+             }
+    end
+
     test "each of several lambdas that a field keeps may be the one called" do
       c = handed_app()
       all = "io.sdmap.handed.Registry#all()V"
@@ -1718,8 +1776,6 @@ defmodule SdmapJar.AnalyzerTest do
       c = handed_app()
       plans = "io.sdmap.handed.Plans#"
       batch = "io.sdmap.handed.Plans$Batch#run()V"
-      steps = ["io.sdmap.handed.Plans$Step#lambda$static$0(Lio/sdmap/handed/Store;)V"]
-      steps = ["io.sdmap.handed.Store#open()V" | steps]
 
       # Only what a call gains: neither constructors nor lambdas it makes.
       reached = fn method ->
@@ -1737,12 +1793,11 @@ defmodule SdmapJar.AnalyzerTest do
       # The list is asked, not what is in it.
       assert reached.("none()Z") == []
 
-      # A constant of an enum, by its field and by a getter.
-      assert Enum.sort(reached.("constant()V")) == Enum.sort(for s <- steps, do: {s, true})
+      # The constant of an enum has its own, by its field and by a getter.
+      open = {"io.sdmap.handed.Store#open()V", false}
       getter = {"io.sdmap.handed.Plans$Step#action()Ljava/util/function/Consumer;", false}
-
-      assert Enum.sort(reached.("getter()V")) ==
-               Enum.sort([getter | for(s <- steps, do: {s, true})])
+      assert reached.("constant()V") == [open]
+      assert Enum.sort(reached.("getter()V")) == Enum.sort([getter, open])
 
       # What a method returns, and what one that is given an object calls.
       assert reached.("returned()V") == [{@task_run, false}]

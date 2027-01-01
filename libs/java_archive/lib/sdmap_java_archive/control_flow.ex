@@ -273,6 +273,7 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   # Whether the instruction may ask something of a value.
   defp asks?({_pc, {:call, {_, name, _}, _}}), do: name == "equals"
+  defp asks?({_pc, {:instanceof, class}}), do: class != nil
   defp asks?({_pc, instruction}), do: targets(instruction) != []
 
   defp returned(blocks, succs, starts, %{code: code} = method) when code != %{},
@@ -1329,6 +1330,8 @@ defmodule SdmapJavaArchive.ControlFlow do
     end
   end
 
+  defp value({:class_of, value}, index), do: %{"class_of" => value(value, index)}
+  defp value({:instance_of, class}, _index), do: %{"instance_of" => class}
   defp value({:each, class}, _index), do: %{"each" => class}
   defp value({:each, class, held}, _index), do: %{"field" => held, "of" => %{"each" => class}}
   # Until all classes are known (`SdmapJavaArchive.Constants`).

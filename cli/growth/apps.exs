@@ -34,6 +34,7 @@ defmodule SdmapCli.Growth.Apps do
       conditional: {50, 100},
       plain: {100, 200},
       branches: {4, 8},
+      keyed: {100, 200},
       jdbc: {100, 200},
       queries: {100, 200},
       arguments: {50, 100},
@@ -322,6 +323,46 @@ defmodule SdmapCli.Growth.Apps do
           ]
         end)
     ]
+  end
+
+  # Code and objects that maps, an enum and Spring keep by keys, ten in each, with callers
+  # that give one, and handlers that say themselves what they are for.
+  defp sources(:keyed, n) do
+    Enum.flat_map(1..div(n, 10), fn g ->
+      keys = ((g - 1) * 10 + 1)..(g * 10)
+      all = fn separator, text -> Enum.map_join(keys, separator, text) end
+
+      [
+        {"app.Handler#{g}",
+         "public interface Handler#{g} { String type(); boolean supports(Object o); void handle(); }"},
+        {"app.Mode#{g}",
+         "public enum Mode#{g} { #{all.(", ", &"M#{&1}(Jobs#{g}::j#{&1})")}; " <>
+           "final Runnable code; Mode#{g}(Runnable code) { this.code = code; } " <>
+           "void run() { code.run(); } }"},
+        {"app.Jobs#{g}",
+         ~s"""
+         import java.util.*;
+         #{@service} public class Jobs#{g} {
+           private final Map<String, Runnable> jobs = new HashMap<>();
+           private final Map<String, Handler#{g}> byType = new HashMap<>();
+           #{@autowired} private List<Handler#{g}> handlers;
+           #{@autowired} private Map<String, Handler#{g}> beans;
+           public Jobs#{g}(List<Handler#{g}> all) {
+             #{all.("\n", &~s|register("j#{&1}", Jobs#{g}::j#{&1});|)}
+             for (Handler#{g} h : all) byType.put(h.type(), h);
+           }
+           void register(String name, Runnable job) { jobs.put(name, job); }
+           void named(String name) { jobs.get(name).run(); }
+           void typed(String name) { byType.get(name).handle(); }
+           void bean(String name) { beans.get(name).handle(); }
+           void asked(Object o) { for (Handler#{g} h : handlers) if (h.supports(o)) h.handle(); }
+           #{all.("\n", &~s|static void j#{&1}() { System.getProperty("j#{&1}"); }|)}
+           #{all.("\n", &~s|void c#{&1}() { jobs.get("j#{&1}").run(); }|)}
+         }
+         """}
+        | Enum.flat_map(keys, &keyed(&1, g))
+      ]
+    end)
   end
 
   # Plain Java: proxies whose handlers call their target, fields that hide
@@ -950,6 +991,31 @@ defmodule SdmapCli.Growth.Apps do
       end
 
     servers ++ services
+  end
+
+  # A handler of the group `g`, and a caller that gives the keys for it.
+  defp keyed(i, g) do
+    [
+      {"app.O#{i}", "public class O#{i} {}"},
+      {"app.H#{i}",
+       ~s"""
+       #{@service} public class H#{i} implements Handler#{g} {
+         public String type() { return "h#{i}"; }
+         public boolean supports(Object o) { return o instanceof O#{i}; }
+         public void handle() { System.getProperty("h#{i}"); }
+       }
+       """},
+      {"app.C#{i}",
+       ~s"""
+       #{@service} public class C#{i} {
+         #{@autowired} private Jobs#{g} jobs;
+         public void go() {
+           jobs.named("j#{i}"); jobs.typed("h#{i}"); jobs.bean("h#{i}");
+           jobs.asked(new O#{i}()); Mode#{g}.M#{i}.run();
+         }
+       }
+       """}
+    ]
   end
 
   # What the i-th entity and service refer to: the one before, or the first

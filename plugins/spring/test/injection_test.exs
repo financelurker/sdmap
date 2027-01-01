@@ -247,6 +247,26 @@ defmodule SdmapJavaFlow.InjectionTest do
     assert arrives.(scheduling <> "TaskScheduler") == []
   end
 
+  test "a map of beans has them by their names, if its keys are texts" do
+    store = @package <> "Store"
+
+    keyed = fn generic ->
+      elements =
+        change("Client", fn a ->
+          field(a, "stores", &Map.put(&1, "generic_type", generic))
+        end)
+
+      artifact = Enum.find(elements, &(&1.type == "artifact"))
+      java = Java.of(Java.base(elements), artifact)
+      found = Injection.beyond(java, Java.classes(java), &(&1.name != "Store"))
+      for {name, _} <- found.keyed[{@package <> "Client", "stores"}] || [], do: name
+    end
+
+    assert keyed.("java.util.Map<java.lang.String, #{store}>") == ["fileStore", "memory"]
+    assert keyed.("java.util.Map<java.lang.Class<?>, #{store}>") == []
+    assert keyed.("java.util.Map") == []
+  end
+
   test "a qualifier that no bean has leaves the beans open" do
     unknown =
       change("Client", fn a ->

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A call runs only what the key that it gives `picks`, and only the object that says that it is
+  for what the call gives (`if (handler.supports(name)) handler.handle(…)`), also by the class
+  of an object that the caller creates.
 - `SdmapReach.Words.deeper/0`: what a step says behind which a bound leaves out what follows.
 - `SdmapReach.Transaction`: where the transaction of a sender ends, and whether the listeners
   of an event have an order. `SdmapReach.offerers/2` gives listeners in the order in which
@@ -163,6 +166,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- What a method does for a constant of its caller is no longer sure where it stands in a branch
+  and gets a constant as well.
 - Behind a `listens` link with `persists`, what the listener writes may not be stored.
 - `Returns`: after an event with a synchronous listener that always throws, the sender does not go
   on, and neither does its caller. A sender that catches the error goes on in its handler.

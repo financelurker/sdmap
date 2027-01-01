@@ -40,6 +40,21 @@ defmodule SdmapJavaArchive.HierarchyTest do
     assert resolve(classes, "x.Unknown", "m") == :unresolved
   end
 
+  test "objects/2 gives the classes that may have objects of a type" do
+    classes = [
+      interface("Top", []),
+      interface("Sub", interfaces: ["Top"]),
+      class("Base", access: ["public", "abstract"], interfaces: ["Sub"]),
+      class("B", super: "Base"),
+      class("A", interfaces: ["Top"]),
+      class("Other", [])
+    ]
+
+    hierarchy = Hierarchy.new(classes)
+    assert Hierarchy.objects(hierarchy, ["Top", "Sub"]) == %{"Top" => ["A", "B"], "Sub" => ["B"]}
+    assert Hierarchy.objects(hierarchy, []) == %{}
+  end
+
   test "a super class method wins over a default method" do
     classes = [
       interface("a.Api", methods: [method("m")]),

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A key that is known picks the one method or object that a map or an enum keeps for it, in place
+  of all that may run: `jobs.get("close").run()`, `Mode.CLOSE.run()`, a map that Spring fills
+  with beans, one that a method such as `register("close", …)` fills, one by class, and one by
+  what each handler says of itself (`toMap(Handler::type, h -> h)`).
 - What an own `ThreadPoolExecutor` runs around each task (`beforeExecute`, `afterExecute`) is
   called also where a field or parameter holds the pool, and a task that a field or parameter
   declared with its class holds is called where an executor or a thread gets it.

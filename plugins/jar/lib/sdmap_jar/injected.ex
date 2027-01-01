@@ -18,11 +18,12 @@ defmodule SdmapJar.Injected do
   alias SdmapJavaFlow.{Injection, Stereotypes}
   alias SdmapSdk.Element
 
-  @typedoc "What arrives at fields and parameters, and the beans by name."
+  @typedoc "What arrives at fields and parameters, the beans by name, and those in maps."
   @type t :: %{
           fields: %{{String.t(), String.t()} => [Injection.source()]},
           parameters: %{{String.t(), non_neg_integer()} => [Injection.source()]},
-          named: %{String.t() => [Injection.source()]}
+          named: %{String.t() => [Injection.source()]},
+          keyed: %{{String.t(), String.t()} => [{String.t(), Injection.source()}]}
         }
 
   @doc """

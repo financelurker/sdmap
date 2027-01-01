@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Injection.beyond/3` gives the beans in the maps that Spring injects by their
+  names (`keyed`).
 - `SdmapJavaFlow.Together` tells which JARs of a map may run in one JVM.
 - An executor of Spring, such as a `ThreadPoolTaskExecutor`, is a bean also for a point of the
   type `Executor`, `TaskExecutor` or `AsyncTaskExecutor`.

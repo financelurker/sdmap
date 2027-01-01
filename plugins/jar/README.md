@@ -111,7 +111,9 @@ class stores there (`SdmapJar.Kept`), or injected by Spring: what the
 `@Bean` method of a `Runnable` returns, chosen by the rules of
 `SdmapJavaFlow.Injection` (`SdmapJar.Injected`). One is a plain call; of several,
 each link has `handed: true`, since the code does not tell which one
-runs. So has a link to what a method hands to a lambda
+runs. A key that the code names picks one of them (`handlers.get("first")`, the
+constant of an enum), and for one that a caller gives the node says what each
+`picks` (`SdmapJar.Keyed`). `handed: true` has also a link to what a method hands to a lambda
 (`tasks.forEach(t -> t.run())`), or passes to a method of the source that
 calls it (`run(new Task())`).
 
