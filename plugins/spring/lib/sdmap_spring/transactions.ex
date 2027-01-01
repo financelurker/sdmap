@@ -349,9 +349,9 @@ defmodule SdmapSpring.Transactions do
   end
 
   @doc "Whether a method never runs in the transaction of its caller."
-  @spec own?(t(), Element.t()) :: boolean()
-  def own?(transactions, method) do
-    transactions.settings |> Map.get(method.id, []) |> Enum.any?(&apart?/1)
+  @spec own?(settings(), Element.t()) :: boolean()
+  def own?(settings, method) do
+    settings |> Map.get(method.id, []) |> Enum.any?(&apart?/1)
   end
 
   defp apart?(%{"thread" => "own"}), do: true

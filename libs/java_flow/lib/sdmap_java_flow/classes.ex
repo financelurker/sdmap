@@ -147,10 +147,10 @@ defmodule SdmapJavaFlow.Classes do
   """
   @spec type_arguments(String.t()) :: {String.t(), [String.t()]}
   def type_arguments(type) do
-    case String.split(type, "<", parts: 2) do
+    case :binary.split(type, "<") do
       [raw, rest] ->
         if String.ends_with?(rest, ">"),
-          do: {raw, split_arguments(String.slice(rest, 0..-2//1))},
+          do: {raw, rest |> binary_part(0, byte_size(rest) - 1) |> split_arguments()},
           else: {raw, []}
 
       [raw] ->
@@ -213,19 +213,23 @@ defmodule SdmapJavaFlow.Classes do
 
   defp held({raw, _args}, _holders), do: {raw, false}
 
-  defp split_arguments(text) do
-    {parts, current, _depth} =
-      text
-      |> String.graphemes()
-      |> Enum.reduce({[], "", 0}, fn
-        ",", {parts, current, 0} -> {[current | parts], "", 0}
-        "<", {parts, current, d} -> {parts, current <> "<", d + 1}
-        ">", {parts, current, d} -> {parts, current <> ">", d - 1}
-        c, {parts, current, d} -> {parts, current <> c, d}
-      end)
+  defp split_arguments(text),
+    do: text |> split_arguments(text, 0, 0) |> Enum.map(&String.trim/1)
 
-    [current | parts] |> Enum.reverse() |> Enum.map(&String.trim/1)
-  end
+  # `length` bytes of `from` are the argument so far, within `depth` others.
+  defp split_arguments(<<?,, rest::binary>>, from, length, 0),
+    do: [binary_part(from, 0, length) | split_arguments(rest, rest, 0, 0)]
+
+  defp split_arguments(<<?<, rest::binary>>, from, length, depth),
+    do: split_arguments(rest, from, length + 1, depth + 1)
+
+  defp split_arguments(<<?>, rest::binary>>, from, length, depth),
+    do: split_arguments(rest, from, length + 1, depth - 1)
+
+  defp split_arguments(<<_, rest::binary>>, from, length, depth),
+    do: split_arguments(rest, from, length + 1, depth)
+
+  defp split_arguments(<<>>, from, length, _depth), do: [binary_part(from, 0, length)]
 
   @doc "The method's name and descriptor, which identify it within its class hierarchy."
   @spec signature(Element.t()) :: String.t()

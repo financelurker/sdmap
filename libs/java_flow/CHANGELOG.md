@@ -94,6 +94,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaFlow.Changes.find/3` looks up a method that many call once, not for each call, and
+  `SdmapJavaFlow.Injection` reads the generic types of a bean once. The result is the same.
 - `SdmapJavaFlow.Queues` looks at the places of a queue on several cores, and at nothing
   more where the code has no queue or sink. The result is the same.
 - `SdmapJavaFlow.Constraints.index/2` takes what `SdmapJavaFlow.Types.new/1` gives, so

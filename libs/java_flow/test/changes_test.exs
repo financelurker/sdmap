@@ -184,6 +184,19 @@ defmodule SdmapJavaFlow.ChangesTest do
     assert count.(200) < 2.2 * count.(100)
   end
 
+  test "a method that many call is looked up once" do
+    methods =
+      for i <- 1..50, do: method("p.C#{i}#start()V", [call(@load), call(@load)])
+
+    java = classes(methods, %{})
+    types = Types.new(java)
+
+    {_found, counts} =
+      SdmapTest.CallCount.by_function(Changes, fn -> Changes.find(java, types, knowledge()) end)
+
+    assert counts[{Changes, :facts, 3}] == 1
+  end
+
   test "methods that call each other in a circle, with work that grows with their number" do
     count = fn n ->
       java = classes(circle(n), %{})

@@ -287,6 +287,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Large applications take less time: the transactions are read beside the changes of stored
+  objects, and the security rules beside the other steps. The result is the same.
 - After a change to one of several applications in a map, only that one, with the JARs that
   may run with it, is analyzed again. What the others gave comes from the cache.
 - The listeners of an event are looked up by its class instead of comparing every event with
