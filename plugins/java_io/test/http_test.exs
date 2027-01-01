@@ -74,6 +74,18 @@ defmodule SdmapJavaIo.HttpTest do
     assert again.links == context.c.links
   end
 
+  test "a class that requests may have a method without code", %{input: input, c: c} do
+    elements =
+      Enum.map(input.elements, fn e ->
+        if e.key =~ "JdkRequests#<init>",
+          do: %{e | attributes: Map.delete(e.attributes, "control_flow")},
+          else: e
+      end)
+
+    assert elements != input.elements
+    assert {:ok, ^c} = Http.analyze(%{input | elements: elements})
+  end
+
   test "options are refused" do
     assert Http.validate_options(%{}) == :ok
 

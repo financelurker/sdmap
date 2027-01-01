@@ -149,7 +149,9 @@ defmodule SdmapJar.Keyed do
     do: for([key, value] <- Enum.chunk_every(from, 2, 2, :discard), do: {key, value})
 
   defp made_of(%{"method" => "java.util.Map#ofEntries(" <> _, "from" => from}, at, _depth) do
-    for value <- Enum.flat_map(from, &Map.get(&1, "computed", [&1])),
+    # What is not known of the arguments is nil.
+    for %{} = all <- from,
+        value <- Map.get(all, "computed", [all]),
         %{"node" => i} <- [value],
         %{"method" => "java.util.Map#entry(" <> _, "from" => [key, value]} <- [elem(at, i)],
         do: {key, value}

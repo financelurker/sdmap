@@ -110,6 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An abstract method in a class that asks a `URLConnection` no longer ends the analysis.
 - A write by JDBC says whether the code may roll it back, or an exception undoes it before
   the code commits (`persists`).
 - What is put into a queue in the field of another object leads on to the code that takes it.

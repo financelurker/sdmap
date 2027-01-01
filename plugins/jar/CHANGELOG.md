@@ -360,6 +360,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An entry of `Map.ofEntries` of which nothing is known no longer ends the analysis.
 - After `future.get()` on a task that always throws, only the `catch` runs, and of the callbacks
   of such a future only that of `exceptionally`.
 - A build no longer stops with "the map violates the specification" where a call surely runs a

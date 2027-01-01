@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An enum whose code makes an array of texts (`new String[] {"on"}`) no longer ends the analysis.
 - A text from a field of a JPA entity has `{}` there (`products/{}/`) and no longer only the
   value that code stores (`products/DEFAULT/`), since the database fills the field too.
 
