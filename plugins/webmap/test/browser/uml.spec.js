@@ -3435,6 +3435,24 @@ test.describe("across-shop", () => {
     expect(errors).toEqual([]);
   });
 
+  // It waits for the transaction of the method that called the sender, too: it stands there,
+  // and where the event is sent, a note says so.
+  for (const mode of ["sequence", "activity"]) {
+    test("shows a listener at the end of the transaction that another method begins, in the " + mode, async ({ page }) => {
+      const errors = await open(page, "across-shop");
+      await page.selectOption("#uml-flow-mode", mode);
+      expect(await flyTo(page, await numberOf(page, "Desk", "component"))).toBe(true);
+      const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"onDesk()\"))";
+      const step = mode === "sequence" ? " text.flow-ref-text" : " text.act-text";
+      await zoomUntil(page, box, box + step, 6);
+      const top = (what) => page.locator(box + step).filter({ hasText: what }).first().evaluate((e) => e.getBoundingClientRect().top);
+      expect(await top("onTill")).toBeLessThan(await top("onReceipts"));
+      await shot(page, "across-shop", "commit-deeper-" + mode);
+      await expectClean(page, "a listener behind another method");
+      expect(errors).toEqual([]);
+    });
+  }
+
   // One that the sender tells of again and again runs for each time.
   test("shows a listener that waits for the commit for each event that was sent", async ({ page }) => {
     const errors = await open(page, "across-shop");

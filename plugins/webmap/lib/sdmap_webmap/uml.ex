@@ -52,12 +52,12 @@ defmodule SdmapWebmap.Uml do
   """
 
   alias SdmapLifecycle.Report
-  alias SdmapReach.{CallTargets, Concurrent, MethodRun, Order, Surely}
+  alias SdmapReach.{CallTargets, Concurrent, MethodRun, Order, Surely, Transaction}
   alias SdmapSdk.Parallel
   alias SdmapSpec.CanonicalJson
   alias SdmapUml.{Frames, Layout}
   alias SdmapUml.Layout.{Arranged, Box, Line, Path}
-  alias SdmapWebmap.{Activity, Numbers, Structures}
+  alias SdmapWebmap.{Activity, AtEnd, Numbers, Structures}
   alias SdmapWebmap.Activity.{EffectSets, Kept, Known, Shared}
 
   # The steps of preparing the files, for the progress of the output;
@@ -280,7 +280,7 @@ defmodule SdmapWebmap.Uml do
     lineage = lineage.()
     lifecycle = lifecycle(numbers, by_id, full_links)
 
-    {calls, calls_on} =
+    {calls, calls_on, ends} =
       calls(
         full_links,
         by_id,
@@ -307,6 +307,7 @@ defmodule SdmapWebmap.Uml do
       labels: labels(shown, by_id),
       calls: calls,
       calls_on: calls_on,
+      ends: ends,
       leading: leading(calls, calls_on, full_links, numbers, by_id),
       dispatch: dispatch,
       effects: code.effects,
@@ -816,6 +817,7 @@ defmodule SdmapWebmap.Uml do
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,
       requests: ctx.requests,
+      ends: ctx.ends,
       anonymous: Activity.anonymous_classes(by_key),
       namesakes: ctx.namesakes
     }
@@ -1257,6 +1259,12 @@ defmodule SdmapWebmap.Uml do
   # calls], …]], as `SdmapUml.Frames` and `SdmapUml.Sequence` have it.
   # ["ends", text, whether by an exception] says how the calls before it end,
   # and ["note", text] what the method waits for.
+  #
+  # If the map has listeners that wait for the end of a transaction (`SdmapWebmap.AtEnd`), a
+  # method that begins one ends with ["ended", [[how often, listener], …]], each as `row/4`
+  # gives it, with `true` behind them where more are left out; what the code does in a lambda
+  # that begins one is ["transaction", what that does with the one round it, its calls]; and
+  # ["outside"] ends the calls of a method that only something without a transaction runs.
   defp calls(links, by_id, numbers, beans, dispatching, making, round, shared?) do
     {dispatches, dispatch, variants} = dispatching
     {builders, requests} = making
@@ -1285,6 +1293,8 @@ defmodule SdmapWebmap.Uml do
       proceeds: proceeds,
       messages: messages(links, by_id),
       roots: roots(by_id),
+      # What runs at the end of a transaction, if anything in the map waits for it.
+      begins: if(waits?(links), do: SdmapUml.Sequence.begins(links)),
       components:
         for({c, b} <- beans, match?(%{type: "component"}, by_id[ids[b]]), into: %{}, do: {c, b})
     }
@@ -1304,6 +1314,8 @@ defmodule SdmapWebmap.Uml do
         {from, list, calls_on(from, Map.get(variants, from, []), list, env, beans)}
       end)
 
+    {made, ends} = with_ends(made, env, if(env.begins, do: alone(links, dispatches)))
+
     plain = Map.new(made, fn {from, list, _on} -> {from, list} end)
 
     provided =
@@ -1315,8 +1327,98 @@ defmodule SdmapWebmap.Uml do
 
     on = for {from, _list, on} <- made, on != %{}, into: %{}, do: {from, on}
 
-    {Map.merge(plain, provided), on}
+    {Map.merge(plain, provided), on, ends}
   end
+
+  defp waits?(links), do: Enum.any?(links, &(Transaction.end_of(&1) != nil))
+
+  # The methods that only something from outside runs, which surely comes without a
+  # transaction.
+  defp alone(links, dispatches) do
+    called =
+      for l <- links, l.type == "calls", into: MapSet.new(), do: l.to
+
+    called =
+      for {_, methods} <- dispatches, is_list(methods), m <- methods, into: called, do: m.id
+
+    entries =
+      for l <- links,
+          l.type in ["exposes", "handles", "listens"],
+          not MapSet.member?(called, l.from),
+          reduce: %{} do
+        all -> Map.update(all, l.from, Transaction.entered(l), &(&1 && Transaction.entered(l)))
+      end
+
+    for {id, :none} <- entries, into: MapSet.new(), do: id
+  end
+
+  # The calls made, with what runs at the end of each transaction (`SdmapWebmap.AtEnd`).
+  # Also these by the method or lambda.
+  defp with_ends(made, _env, nil),
+    do: {for({from, {list, _items}, on} <- made, do: {from, list, calls_only(on)}), %{}}
+
+  defp with_ends(made, env, alone) do
+    rows =
+      for(
+        {from, {_, items}, on} <- made,
+        {class, items} <- [{nil, items} | class_items(on)],
+        into: %{},
+        do: {{from, class}, items}
+      )
+      |> AtEnd.rows()
+
+    lambdas =
+      for {{_from, to}, scope} <- env.begins,
+          Transaction.opens?(scope, nil),
+          into: MapSet.new(),
+          do: to
+
+    ends =
+      for {{id, nil}, rows} <- rows, id in lambdas or begins?(id, env), into: %{}, do: {id, rows}
+
+    made =
+      for {from, {list, _items}, on} <- made do
+        outside = if from in alone and is_map_key(rows, {from, nil}), do: [["outside"]], else: []
+
+        {from, ended(list, {from, nil}, rows) ++ outside,
+         Map.new(on, fn {n, {class, {list, _items}}} ->
+           {n, ended(list, {from, class}, rows) ++ outside}
+         end)}
+      end
+
+    {made, ends}
+  end
+
+  defp begins?(id, env), do: env.aspects |> Activity.Aspects.scope(id) |> Transaction.opens?(nil)
+
+  defp calls_only(on), do: Map.new(on, fn {n, {_class, {list, _items}}} -> {n, list} end)
+  defp class_items(on), do: for({_n, {class, {_list, items}}} <- on, do: {class, items})
+
+  # The places for what runs at the end, with that.
+  defp ended(calls, {from, _class} = key, rows) do
+    Enum.flat_map(calls, fn
+      ["ended", id] ->
+        ended_json(rows[if(id == from, do: key, else: {id, nil})])
+
+      ["transaction", scope, calls] ->
+        [["transaction", scope, ended(calls, key, rows)]]
+
+      ["frame", name, parts] ->
+        [["frame", name, for([text, calls] <- parts, do: [text, ended(calls, key, rows)])]]
+
+      ["step", place, text, calls, mark] ->
+        [["step", place, text, ended(calls, key, rows), mark]]
+
+      call ->
+        [call]
+    end)
+  end
+
+  defp ended_json(nil), do: []
+  defp ended_json(rows), do: [["ended", Enum.map(rows, &row_json/1)]]
+
+  defp row_json(:more), do: true
+  defp row_json({how, %{json: json}}), do: [to_string(how), json]
 
   # Whether an element is code, such as a method or a routine of a database, and no part
   # of the code.
@@ -1348,12 +1450,110 @@ defmodule SdmapWebmap.Uml do
 
   defp calls_json(from, env, beans) do
     env = %{env | caller: env.by_id[from]}
+    steps = from |> method_calls(env, [from]) |> prepare_steps() |> uniq_calls()
+    list = Enum.flat_map(steps, &call_json(&1, env, beans))
 
-    from
-    |> method_calls(env, [from])
-    |> prepare_steps()
-    |> uniq_calls()
-    |> Enum.flat_map(&call_json(&1, env, beans))
+    if env.begins do
+      {list ++ if(begins?(from, env), do: [["ended", from]], else: []),
+       AtEnd.items(steps, reader(env, beans))}
+    else
+      {list, []}
+    end
+  end
+
+  # What the steps of a method do for the end of a transaction.
+  defp reader(env, beans) do
+    %{
+      call: fn id, class ->
+        called = env.by_id[id]
+        class = class && env.by_id[class]
+        scope = Activity.Aspects.scope(env.aspects, called, env.caller, class && class.key)
+
+        if scope in [:joins, nil] and not async?(called, env.caller, env),
+          do: [{id, class && class.id}],
+          else: []
+      end,
+      sent: fn links ->
+        case SdmapUml.Requests.listens(links, env.requests) do
+          [] ->
+            []
+
+          all ->
+            event = event(links, env, beans)
+            Enum.flat_map(all, &sent_to(&1, event, env, beans))
+        end
+      end
+    }
+  end
+
+  # What holds for all listeners of what the code sends with `links`.
+  defp event(links, env, beans) do
+    [["request", label, _reply, _handlers | _]] = call_json({:request, links}, env, beans)
+
+    names =
+      for l <- links, c = env.by_id[l.to], uniq: true, do: SdmapUml.Requests.contract_name(c)
+
+    any_order =
+      for {_moment, :any, [_, _ | _] = all} <- SdmapUml.Requests.groups(links, env.requests) || [],
+          one <- all,
+          into: MapSet.new(),
+          do: elem(one, 0).id
+
+    possible =
+      for {h, possible, _} <- SdmapUml.Requests.handlers(links, env.requests),
+          into: %{},
+          do: {h.id, possible}
+
+    %{
+      label: label,
+      contract: Enum.join(names, " | "),
+      unsure?: Enum.all?(links, &SdmapReach.unsure?/1),
+      open?: Enum.all?(links, &one_way?(&1, env)),
+      any_order: any_order,
+      possible: possible
+    }
+  end
+
+  # A listener that runs for what the code sends: at the end of the transaction, with what
+  # it sends itself, if it runs in that still, or at once.
+  defp sent_to({link, code}, event, env, beans) do
+    goes_on =
+      if Activity.Aspects.scope(env.aspects, code, nil, nil) in [:joins, nil],
+        do: [{:call, {code.id, nil}}],
+        else: []
+
+    told? = is_map_key(link.attributes, "fallback")
+
+    case Transaction.settle(link, Transaction.enter(nil, :joins)) do
+      {:now, _} ->
+        if Concurrent.at_once?(link), do: goes_on, else: []
+
+      {at, link} ->
+        row({at, link, code, told?}, event, env, beans) ++
+          if(at == :before, do: goes_on, else: [])
+    end
+  end
+
+  # As the page gets it: [when it runs, what the code sends, the listener as a call, its
+  # mark, whether nothing comes back, its effects, what to say of the order of the listeners].
+  defp row({at, link, code, told?}, event, env, beans) do
+    possible = if told?, do: SdmapReach.unsure?(link), else: event.possible[code.id]
+    received = SdmapReach.Words.received(link)
+    mark = received_mark(possible and not event.unsure?, received)
+    said = if code.id in event.any_order, do: SdmapReach.Words.any_order(), else: ""
+
+    for id <- List.wrap(shown(code.id, env)), call <- call_json(id, env, beans) do
+      effects = row_effects(code.id, :always, env)
+
+      {:row,
+       %{
+         at: at,
+         id: code.id,
+         contract: event.contract,
+         mark: if(event.unsure?, do: received_mark(true, received), else: mark),
+         json: [to_string(at), event.label, call, mark, event.open?, effects, said]
+       }}
+    end
   end
 
   # The calls of a method that runs for an object of a class below its
@@ -1363,10 +1563,10 @@ defmodule SdmapWebmap.Uml do
     for class <- classes,
         n = env.numbers[class.id],
         n != nil,
-        list = calls_json(from, %{env | this: class}, beans),
-        list != plain,
+        {list, _items} = made = calls_json(from, %{env | this: class}, beans),
+        list != elem(plain, 0),
         into: %{},
-        do: {Integer.to_string(n), list}
+        do: {Integer.to_string(n), {class.id, made}}
   end
 
   # The calls of a method in the order of its control flow, in the frames of its
@@ -1565,6 +1765,10 @@ defmodule SdmapWebmap.Uml do
           parts = Enum.reject(parts, &match?({_text, []}, &1))
           if parts == [], do: {acc, seen}, else: {[{:frame, name, parts} | acc], round}
 
+        {:transaction, scope, id, calls}, {acc, seen} ->
+          round = Map.take(seen, [:proceed])
+          {[{:transaction, scope, id, uniq_calls(calls, round)} | acc], round}
+
         {:proceed, _} = c, {acc, seen} ->
           if seen[:proceed], do: {acc, seen}, else: {[c | acc], %{proceed: true}}
 
@@ -1628,6 +1832,13 @@ defmodule SdmapWebmap.Uml do
     [["frame", name, parts]]
   end
 
+  # What the code does in a transaction that it begins with a lambda.
+  defp call_json({:transaction, scope, id, calls}, env, beans) do
+    calls = Enum.flat_map(calls, &call_json(&1, env, beans))
+    ends = if Transaction.opens?(scope, nil), do: [["ended", id]], else: []
+    [["transaction", to_string(scope), calls ++ ends]]
+  end
+
   defp call_json({:ends, how, text}, _env, _beans), do: [["ends", text, how in [:throw, :fail]]]
   defp call_json({:text, text}, _env, _beans), do: [["note", text]]
 
@@ -1668,14 +1879,14 @@ defmodule SdmapWebmap.Uml do
     sent = Enum.flat_map(contracts, &(get_in(env.messages, [&1.id, :in]) || []))
     received = Enum.flat_map(contracts, &(get_in(env.messages, [&1.id, :out]) || []))
 
-    ends = SdmapUml.Requests.ends(links, env.requests)
+    waits = waits(links, unsure?, env)
 
     handlers =
       for {h, possible, received} <- SdmapUml.Requests.handlers(links, env.requests),
           id = shown(h.id, env),
           c <- call_json(id, env, beans),
           uniq: true,
-          do: {c, received_mark(possible and not unsure?, received), to_string(ends[h.id])}
+          do: {c, received_mark(possible and not unsure?, received), Map.get(waits, h.id, 0)}
 
     order =
       with [_, _ | _] <- handlers,
@@ -1684,7 +1895,7 @@ defmodule SdmapWebmap.Uml do
            else: (_ -> SdmapUml.Requests.order(links, env.requests) == :fixed)
 
     marks = Enum.map(handlers, &elem(&1, 1))
-    ends = if ends != %{}, do: Enum.map(handlers, &elem(&1, 2))
+    ends = if waits != %{}, do: Enum.map(handlers, &elem(&1, 2))
     handlers = Enum.map(handlers, &elem(&1, 0))
 
     [
@@ -1715,6 +1926,29 @@ defmodule SdmapWebmap.Uml do
   defp call_json(to, env, beans) do
     class = class_number(env.by_id[to], env.numbers) || env.numbers[to]
     [with_bean([env.numbers[to], class], class, beans)]
+  end
+
+  # The listeners that wait for the end of a transaction, each with `without_end/2`.
+  defp waits(links, unsure?, env) do
+    for {link, code} <- SdmapUml.Requests.listens(links, env.requests),
+        Transaction.end_of(link) != nil,
+        into: %{},
+        do: {code.id, without_end(link, unsure?)}
+  end
+
+  # What a listener that waits for the end of a transaction does without one: its mark if it
+  # runs at once, `false` if it does not run, `true` if the map does not tell.
+  defp without_end(link, unsure?) do
+    case Transaction.settle(link, :none) do
+      {:now, link} ->
+        received_mark(SdmapReach.unsure?(link) and not unsure?, SdmapReach.Words.received(link))
+
+      {:never, _link} ->
+        false
+
+      {nil, _link} ->
+        true
+    end
   end
 
   defp received_mark(false, []), do: ""
@@ -1758,7 +1992,7 @@ defmodule SdmapWebmap.Uml do
   # maps (`uml/across.json`); whether it sends a message; and whether nothing comes
   # back; the listeners of an event by when they run (`listeners/4`), else whether several
   # run one after another in a known order; and which wait
-  # for the end of the transaction, "before" it or "behind" it, each or "". What is empty
+  # for the end of the transaction (`without_end/2`), each or 0. What is empty
   # at the end is left out if the map has a handler.
   defp request_tail([], _possible, contracts, unanswered?, {numbers, _order, _ends}) do
     message? = Enum.any?(contracts, &(&1.type == "channel"))
@@ -1871,6 +2105,9 @@ defmodule SdmapWebmap.Uml do
   defp names_of({:at_step, _step, _node, calls}, env),
     do: Enum.flat_map(calls, &names_of(&1, env))
 
+  defp names_of({:transaction, _scope, _id, calls}, env),
+    do: Enum.flat_map(calls, &names_of(&1, env))
+
   defp names_of({:frame, _name, parts}, env),
     do: for({_kind, calls} <- parts, call <- calls, name <- names_of(call, env), do: name)
 
@@ -1948,6 +2185,8 @@ defmodule SdmapWebmap.Uml do
   defp visible_call({id, node}, to, target, env, seen) do
     if synthetic?(target) do
       calls = method_calls(to, env, [to | seen])
+      scope = env.begins[{id, to}]
+      calls = if scope, do: [{:transaction, scope, to, calls}], else: calls
       if MapSet.member?(env.possible, {id, to}), do: Enum.map(calls, &possibly/1), else: calls
     else
       case Map.get(env.dispatches, {id, to}) do
@@ -1966,6 +2205,9 @@ defmodule SdmapWebmap.Uml do
 
   defp possibly({:frame, name, parts}),
     do: {:frame, name, for({text, calls} <- parts, do: {text, Enum.map(calls, &possibly/1)})}
+
+  defp possibly({:transaction, scope, id, calls}),
+    do: {:transaction, scope, id, Enum.map(calls, &possibly/1)}
 
   defp possibly({:at_step, step, node, calls}),
     do: {:at_step, step, node, Enum.map(calls, &possibly/1)}
@@ -2033,6 +2275,9 @@ defmodule SdmapWebmap.Uml do
     |> Enum.reduce([], fn
       {:frame, name, parts}, acc ->
         [{:frame, name, for({text, calls} <- parts, do: {text, prepare_steps(calls)})} | acc]
+
+      {:transaction, scope, id, calls}, acc ->
+        [{:transaction, scope, id, prepare_steps(calls)} | acc]
 
       {:prepare, more}, [{:prepare, before} | acc] ->
         [{:prepare, SdmapUml.Prepare.join(before, more)} | acc]
@@ -2157,9 +2402,9 @@ defmodule SdmapWebmap.Uml do
     if own == nil and placed == [] do
       json
     else
-      # Whether what the method sends waits for the end of its transaction.
-      begins =
-        if Activity.Aspects.begins?(env.aspects, e.id), do: %{"transaction" => true}, else: %{}
+      # What a call of the method does with the transaction of its caller.
+      scope = Activity.Aspects.scope(env.aspects, e.id)
+      begins = if scope, do: %{"transaction" => to_string(scope)}, else: %{}
 
       Map.put(json, "aspects", Map.merge(%{"own" => own, "calls" => placed}, begins))
     end
@@ -2222,6 +2467,9 @@ defmodule SdmapWebmap.Uml do
       ["frame", name, parts] ->
         ["frame", name, for([text, calls] <- parts, do: [text, leading_calls(calls, ctx)])]
 
+      ["transaction", scope, calls] ->
+        ["transaction", scope, leading_calls(calls, ctx)]
+
       call ->
         call
     end)
@@ -2267,6 +2515,8 @@ defmodule SdmapWebmap.Uml do
       ["set", _field, _class] -> []
       ["alt", _called, targets | _labels] -> ways(targets)
       ["frame", _name, parts] -> parts |> in_parts() |> ways()
+      ["transaction", _scope, calls] -> ways(calls)
+      ["outside"] -> []
       ["note", _text] -> []
       ["ends", _text, _thrown] -> []
       ["prepare", _text] -> []
@@ -2330,6 +2580,8 @@ defmodule SdmapWebmap.Uml do
   defp proceeding(["frame", _name, parts]),
     do: parts |> in_parts() |> Enum.flat_map(&proceeding/1)
 
+  defp proceeding(["transaction", _scope, calls]), do: Enum.flat_map(calls, &proceeding/1)
+
   defp proceeding(_call), do: []
 
   # The methods called by alts without a target, each as a call.
@@ -2338,6 +2590,7 @@ defmodule SdmapWebmap.Uml do
       ["alt", _called, [], _labels, _places, n] -> [[n]]
       ["frame", _name, parts] -> parts |> in_parts() |> unreached()
       ["step", _place, _text, calls, _mark] -> unreached(calls)
+      ["transaction", _scope, calls] -> unreached(calls)
       _call -> []
     end)
   end
@@ -2349,6 +2602,7 @@ defmodule SdmapWebmap.Uml do
         ["alt" | _] -> []
         ["frame", _name, parts] -> plain_calls(in_parts(parts))
         ["step", _place, _text, calls, _mark] -> plain_calls(calls)
+        ["transaction", _scope, calls] -> plain_calls(calls)
         call -> [call]
       end)
 

@@ -1398,9 +1398,11 @@
   // last step, and `round` for code that goes round them, or `part` for a
   // part of a fragment (`name`: such as `opt` or `par`, or `alt` with the called
   // method), with how many parts it is in and has inside.
-  // Listeners that wait for the end of a transaction that begins with the method
-  // stand behind its steps.
-  function flowModel(starts, own, behaviours, bare) {
+  // Listeners that wait for the end of a transaction stand behind the steps of the method
+  // (or lambda) that it begins with, also of an event that another method sends. `within`
+  // is the transaction that the flow comes in: the method that it begins with, false for
+  // none, or undefined if the caller does not know.
+  function flowModel(starts, own, behaviours, bare, within) {
     var lanes = [own], steps = [], more = false, complete = true, spans = [], left = {}, here = inOther || data.name;
     // Each helper is followed into once in a row of steps, and the walk stops
     // once the flow is full: helpers that call each other must not make it
@@ -1419,9 +1421,6 @@
     // (`path`). One without a step (`silent`) has none until the walk is out of
     // the next helper with steps; `led` counts calls of what stands above.
     var silent = {}, quiet = [], led = 0;
-    // What waits for the end of the transaction, if there is one: `run` says whether it
-    // is only sent on some ways (`maybe`), again and again (`each`), or in another thread (`apart`).
-    var waiting = null;
     function again(run) {
       run.followed = {};
       run.path.forEach(function (n) { run.followed[n] = true; });
@@ -1443,13 +1442,13 @@
         // named by its label (c[3], as the activity names the branch).
         if (c[0] === "alt") {
           var alts = c[2], guards = c[3] || [];
-          if (c[4]) { alternatives(c, method); continue; }
+          if (c[4]) { alternatives(c, method, run.within); continue; }
           if (!alts.length && crossed(c[1], effectsAt(method, c[5]))) continue;
           push({ kind: "alt", to: own, alt: { text: c[1], head: true, none: !alts.length, last: !alts.length }, effects: effectsAt(method, c[5]) });
           for (var j = 0; j < alts.length && !more; j++) {
             var a = alts[j], alt = { guard: a ? a[1] : null, label: guards[j], first: j === 0, last: j === alts.length - 1 };
             if (!a) push({ kind: "alt", to: own, alt: alt });
-            else push({ kind: "ref", to: lane(has(a[2]) ? a[2] : a[1]), method: a[0], cls: a[1], alt: alt, effects: effectsAt(method, a[0]) });
+            else push({ kind: "ref", to: lane(has(a[2]) ? a[2] : a[1]), method: a[0], cls: a[1], alt: alt, effects: effectsAt(method, a[0]), within: run.within });
           }
           continue;
         }
@@ -1489,9 +1488,8 @@
           fragment(c[1], c[2].map(function (part) {
             return ["[" + part[0] + "]", function () {
               var inner = Object.create(run);
-              if (c[1] !== "par") inner.maybe = run.maybe || c[1] !== "critical" || part !== c[2][0];
-              else if (part[0] !== "meanwhile") inner.apart = true;
-              if (c[1] === "loop") inner.each = true;
+              // Another thread has none of the transaction.
+              if (c[1] === "par" && part[0] !== "meanwhile") inner.within = false;
               again(run);
               walk(part[1], method, inner);
             }];
@@ -1502,6 +1500,16 @@
         // How the steps before it end: by an exception (`thrown`), it says
         // nothing without them.
         if (c[0] === "ends") { push({ kind: "note", to: own, text: c[1], thrown: c[2] }); continue; }
+        // What runs at the end of a transaction stands there (see `ended`).
+        if (c[0] === "ended" || c[0] === "outside") continue;
+        // What the code does in a transaction that it begins with a lambda.
+        if (c[0] === "transaction") {
+          var inside = Object.create(run), begins = opens(c[1], run.within);
+          inside.within = begins ? { n: method, here: true } : c[1] === "none" ? false : run.within;
+          walk(c[2], method, inside);
+          if (begins) ended(c[2], inside.within);
+          continue;
+        }
         // What the method waits for (see `SdmapUml.Sequence`).
         if (c[0] === "note") { push({ kind: "note", to: own, text: c[1] }); continue; }
         // Calls that only prepare a message: one step on the caller's lane.
@@ -1521,50 +1529,59 @@
         // all the listeners of an event do; with none in the
         // map, a note that says so.
         if (c[0] === "request") {
-          var hs = c[3], may = function (k) { return c[4] && c[4][k] || ""; };
+          var hs = c[3], waits = c[9] || [], may = function (h) {
+            var k = c[3].indexOf(h), at = waits[k];
+            return run.within === false && typeof at === "string" ? at : c[4] && c[4][k] || "";
+          };
           if (!hs.length) {
             var to = crossOf(here, c[5] || []);
             if (to) crossSteps(c[1], c[2], to, c[6], null, c[7]);
             else push({ kind: "note", to: own, text: c[1] + " → no provider in the map" });
             continue;
           }
-          var sent = function (c, h, to, beside) {
-            var k = c[3].indexOf(h), open = c[7] || beside;
-            push({ kind: "msg", to: to, text: c[1], method: h[0], open: open });
-            push({ kind: "ref", to: to, method: h[0], mark: c[4] && c[4][k] || "", effects: effectsAt(method, h[0]) });
-            if (!open) push({ kind: "reply", to: to, text: c[2] });
+          var sent = function (h, to, beside) {
+            // A listener that runs as the event is sent has the transaction of the sender, a
+            // request comes with none.
+            var at = waits[c[3].indexOf(h)], now = !at && at !== "" || run.within === false && at !== true;
+            delivered(c[1], c[2], h, to, { open: (c[7] || beside) && !(now && typeof at === "string"), mark: may(h), effects: effectsAt(method, h[0]),
+              within: !c[6] ? false : now && (typeof at === "string" || !c[7] && !beside) ? run.within : undefined });
           };
-          var laneOf = function (h) { return lane(has(h[2]) ? h[2] : h[1]); };
-          if (waiting && !run.apart && c[9]) {
+          if (run.within !== undefined && c[9]) {
+            var out = [];
             hs = hs.filter(function (h, k) {
-              if (c[9][k]) waiting.push({ at: c[9][k], text: c[1], maybe: run.maybe, each: run.each, add: sent.bind(null, c, h), lane: laneOf.bind(null, h) });
-              return !c[9][k];
+              var stays = waits[k] === 0 || run.within === false && waits[k] !== false;
+              if (!stays) out.push((nameFor(h[1]) || "…") + "." + (labelFor(h[0]) || "…"));
+              return stays;
             });
-            if (!hs.length) { push({ kind: "prepare", to: own, text: c[1] }); continue; }
+            if (out.length && !hs.length) push({ kind: "prepare", to: own, text: c[1] });
+            // Where the transaction begins is in sight, or named.
+            if (out.length && !run.within) push({ kind: "note", to: own, text: "no transaction, so it does not run: " + out.join(", ") });
+            else if (out.length && !run.within.here) push({ kind: "note", to: own, text: "at the end of the transaction of " + (labelFor(run.within.n) || "…") + ": " + out.join(", ") });
+            if (!hs.length) continue;
           }
           if (hs.length > 1 && Array.isArray(c[8])) {
             c[8].forEach(function (group) {
               var all = hs.filter(function (h) { return group[1].indexOf(c[3].indexOf(h)) >= 0; });
               if (group[0] && all.length > 1) push({ kind: "note", to: own, text: group[0] });
-              all.forEach(function (h) { sent(c, h, laneOf(h), group[2]); });
+              all.forEach(function (h) { sent(h, laneOf(h), group[2]); });
             });
             continue;
           }
           if (hs.length > 1 && c[6]) {
             fragment(c[8] ? "par one or each of" : "par one or each of, order not fixed", hs.map(function (h) {
-              return ["[" + (nameFor(h[1]) || "…") + "]", function () { sent(c, h, laneOf(h)); }];
+              return ["[" + (nameFor(h[1]) || "…") + "]", function () { sent(h, laneOf(h)); }];
             }));
             continue;
           }
           if (hs.length > 1) {
             push({ kind: "alt", to: own, alt: { text: c[1], head: true, last: false } });
             for (var q = 0; q < hs.length && !more; q++) {
-              push({ kind: "ref", to: laneOf(hs[q]), method: hs[q][0], mark: may(q), effects: effectsAt(method, hs[q][0]),
+              push({ kind: "ref", to: laneOf(hs[q]), method: hs[q][0], mark: may(hs[q]), effects: effectsAt(method, hs[q][0]), within: c[6] ? undefined : false,
                 alt: { guard: hs[q][1], first: q === 0, last: q === hs.length - 1 } });
             }
             continue;
           }
-          sent(c, hs[0], laneOf(hs[0]));
+          sent(hs[0], laneOf(hs[0]));
           continue;
         }
         if (typeof c[0] === "string") {
@@ -1598,16 +1615,44 @@
         var ref = { kind: "ref", to: has(c[2]) ? c[2] : c[1], method: c[0], cls: c[1], effects: effectsAt(method, c[0]) };
         ref.mark = call && call[3] || run.step && run.step.mark;
         ref.also = call && call[2];
+        ref.within = run.within;
+        ref.direct = !call && c[2] === run.own;
         around(call ? call[1] : [null], false, function (st) { lane(st.to); push(st); }.bind(null, ref));
       }
     }
+    // A request or a message `text` that the handler `h` on the lane `to` gets, and the reply.
+    function delivered(text, reply, h, to, at) {
+      push({ kind: "msg", to: to, text: text, method: h[0], open: at.open });
+      push({ kind: "ref", to: to, method: h[0], mark: at.mark, effects: at.effects, within: at.within });
+      if (!at.open) push({ kind: "reply", to: to, text: reply });
+    }
+    function laneOf(h) { return lane(has(h[2]) ? h[2] : h[1]); }
+    // What runs at the end of the transaction that begins with these calls (see `calls/8` of
+    // SdmapWebmap.Uml): before the commit still in it, else without one.
+    function ended(list, it) {
+      var said = "";
+      (list || []).forEach(function (c) {
+        if (c[0] !== "ended") return;
+        c[1].forEach(function (row) {
+          if (row === true) { more = true; return; }
+          var often = row[0], w = row[1], name = w[1];
+          if (w[6] && said !== w[0] + name) push({ kind: "note", to: own, text: w[6] });
+          said = w[0] + name;
+          var add = function () {
+            delivered(name, "", w[2], laneOf(w[2]), { open: w[4], mark: w[3], effects: w[5], within: w[0] === "before" ? { n: it.n } : false });
+          };
+          if (often === "once") add();
+          else fragment(often === "each" ? "loop" : "opt", [[often === "each" ? "[for each " + name + " sent]" : "[if " + name + " was sent]", add]]);
+        });
+      });
+    }
     // A dispatched call with what intercepts its alternatives (c[4], each
     // [items, text, mark], or null): a fragment with a part for each.
-    function alternatives(c, method) {
+    function alternatives(c, method, within) {
       var rows = c[2].length ? c[2] : [undefined];
       fragment("alt " + c[1], rows.map(function (a, j) {
         var placed = c[4][j] || [[null]], mark = placed[2] || "";
-        var step = a ? { kind: "ref", to: has(a[2]) ? a[2] : a[1], method: a[0], cls: a[1], mark: mark, effects: effectsAt(method, a[0]) } :
+        var step = a ? { kind: "ref", to: has(a[2]) ? a[2] : a[1], method: a[0], cls: a[1], mark: mark, effects: effectsAt(method, a[0]), within: within } :
           { kind: "note", to: own, text: (a === null ? "λ" : "no implementation in the map") + mark, effects: effectsAt(method, c[5]) };
         step.also = placed[1];
         var guard = a === undefined ? "" : "[" + ((c[3] || [])[j] || nameFor(a && a[1]) || "…") + "]";
@@ -1716,7 +1761,11 @@
       var run = { own: own, followed: {}, path: [st[0]] }, placed = !bare && ownAspects(st[0]) || [[null]];
       run.followed[st[0]] = true;
       var e = elementOf(st[0]);
-      waiting = e && e.aspects && e.aspects.transaction ? [] : null;
+      // A call without what intercepts the method passes no code that begins a transaction.
+      var scope = st[4] ? null : e && e.aspects && e.aspects.transaction, list = calls(st[0], st[1]) || [];
+      var begins = opens(scope, within), last = list[list.length - 1];
+      run.within = begins ? { n: st[0], here: true } : scope === "none" ? false : within && { n: within.n };
+      if (run.within === undefined && last && last[0] === "outside") run.within = false;
       around(placed[0], true, function () {
         push({ kind: "call", to: own, method: st[0], also: placed[1] });
         var at = steps.length, known = calls(st[0], st[1]) !== null;
@@ -1726,18 +1775,16 @@
         // take that.
         if (known && steps.length === at && st[3]) crossed(contractText(st[3]), st[3]);
       });
-      ["before", "behind"].forEach(function (at) {
-        (waiting || []).forEach(function (w) {
-          if (w.at !== at) return;
-          if (w.maybe) fragment(w.each ? "loop" : "opt", [[w.each ? "[for each " + w.text + " sent]" : "[if " + w.text + " was sent]", function () { w.add(w.lane()); }]]);
-          else w.add(w.lane());
-        });
-      });
+      if (begins) ended(list, run.within);
     });
     // A full flow has no steps for what comes after it.
     spans = spans.filter(function (sp) { return sp.b >= sp.a; });
     return { lanes: lanes, names: laneNames(lanes), steps: steps, more: more, complete: complete, spans: spans, left: Object.keys(left).length };
   }
+
+  // Whether a call begins a transaction, by what it does with that of its caller (see
+  // `SdmapReach.Transaction`).
+  function opens(scope, within) { return scope === "own" || scope === "joins" && !within; }
 
   // What runs round the whole flow of a method ([items, text]), and what at
   // its call of `callee` ([callee, items, text, mark]; see `place_json/3` of
@@ -2173,7 +2220,8 @@
     var c = st.cross;
     if (!c) {
       return { type: "flow", map: inOther, chain: crossChain, method: st.method, cls: st.cls, to: st.to, effects: st.effects,
-        title: labelFor(st.method) || "…", cache: (inOther ? "x:" + inOther + ":" : "") + "ref:" + st.to + ":" + st.method + ":" + st.cls };
+        within: st.within, direct: st.direct, title: labelFor(st.method) || "…", cache: (inOther ? "x:" + inOther + ":" : "") + "ref:" + st.to + ":" + st.method + ":" + st.cls +
+          ":" + (st.within ? st.within.n : st.within) + (st.direct ? ":direct" : "") };
     }
     var place = c.map + ":" + c.n;
     if (crossChain.indexOf(place) >= 0) return { type: "recursive" };
@@ -2206,7 +2254,7 @@
         model = flowModel([[t.method, e["class"], own]], own, {}, false);
       } else {
         if (callsFor(t.method, t.cls) === null) { fetchFlowCalls(t.method); return; }
-        model = flowModel([[t.method, t.cls, t.to, t.effects]], t.to, {}, true);
+        model = flowModel([[t.method, t.cls, t.to, t.effects, t.direct]], t.to, {}, true, t.within);
       }
     });
     if (model) flowCache[t.cache] = { version: flowVersion, model: model };

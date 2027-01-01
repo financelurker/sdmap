@@ -70,6 +70,11 @@ defmodule SdmapCore.FoundTest do
     marked = Link.new("calls", "a", "b", %{"persists" => "possible"})
     found = %Found{} |> Found.add([], %{}, [call]) |> Found.add([], %{}, [marked])
     assert [%{attributes: %{"order" => 1, "persists" => "possible"}}] = found.links
+
+    begun = Link.new("calls", "a", "b", %{"transaction" => %{}})
+    found = Found.add(found, [], %{}, [begun])
+    assert [%{attributes: %{"persists" => "possible", "transaction" => %{}}}] = found.links
+    assert Found.found(hd(found.links)) == call
   end
 
   test "adding to n elements and links takes a walk over them" do

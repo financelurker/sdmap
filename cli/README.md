@@ -342,7 +342,8 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   provider in the map)` for a request or message that no source of the map
   serves. A listener that may not receive the message, such as one
   with a condition, has `(possible)`, and says when it runs if not just as the
-  message comes: `(after commit)`, `(after rollback)`, `(asynchronous)`,
+  message comes: `(after commit)`, `(after rollback)`, `(after commit or at once without a
+  transaction)`, `(asynchronous)`,
   `(if #order.paid)`. A step that the code starts in another thread and does not
   wait for has `(asynchronous)` too. What a pipeline of the code runs for what
   it goes through says so: `for each Order`, with `if kept` behind a filter, `may

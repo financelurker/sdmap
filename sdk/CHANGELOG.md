@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An analyzer may add `transaction` to a `calls` link of another one (`"calls.transaction"`).
 - `ControlFlow.numbered/1`: the nodes that may run, each with the number by which edges,
   regions and values name it. The place in the list of `ControlFlow.nodes/1` is another one
   where the flow has nodes that never run.

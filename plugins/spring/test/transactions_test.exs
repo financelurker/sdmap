@@ -323,6 +323,13 @@ defmodule SdmapSpring.TransactionsTest do
   defp call({:register, name}),
     do: @register |> call() |> Map.put("handed", ["C##{name}()V"])
 
+  defp call({:propagation, text}),
+    do:
+      @template
+      |> String.replace("#execute()", "#setPropagationBehavior(I)")
+      |> call()
+      |> Map.put("arguments", [text])
+
   defp call(:if), do: %{"kind" => "decision"}
   defp call(:throw), do: %{"kind" => "throw"}
   defp call({:run, key}), do: %{"kind" => "call", "method" => key, "parallel" => true}
@@ -368,6 +375,24 @@ defmodule SdmapSpring.TransactionsTest do
     assert heard.([@publish], [], "after_commit", true) == :possible
     assert heard.([@publish], [a: :request], "after_commit", true) == :never
     assert heard.([@publish], [a: :outside], "after_commit", true) == :never
+  end
+
+  test "a listener with a phase says what it does without a transaction if only that decides" do
+    told = fn methods, settings ->
+      {java, functions, _links, links, transactions} =
+        run(methods ++ [b: [:save]], settings, [{:a, :b, "after_commit"}])
+
+      {settled, _} =
+        EventPhases.settled(links, %{elements: functions}, %{java: java}, [transactions], true)
+
+      for(%{type: "listens", attributes: a} <- settled, do: Map.take(a, ["fallback", "runs"]))
+    end
+
+    both = [a: [@publish], c: [:a], d: [:a]]
+    assert told.(both, c: %{}, d: :request) == [%{"fallback" => false, "runs" => "possible"}]
+    assert told.([a: [@publish]], a: %{}) == [%{"fallback" => false}]
+    # A transaction that may end otherwise decides, too.
+    assert told.([a: [@publish, {:throw, "shop.Unknown"}]], a: %{}) == [%{"runs" => "possible"}]
   end
 
   test "an event from a thread of its own reaches no listener with a phase" do
@@ -453,6 +478,24 @@ defmodule SdmapSpring.TransactionsTest do
     # A method that other code calls elsewhere, too, stores what it writes there.
     assert stored([a: [@begin, :b, @rollback], c: [@begin, :b, @commit]] ++ write) ==
              %{{"a", "b"} => "possible", {"c", "b"} => "unless_error"}
+  end
+
+  test "the call of what a template runs has the settings of its transaction" do
+    begun = fn methods ->
+      for %{type: "calls", attributes: %{"transaction" => settings}} = l <-
+            marked_links(methods, [], []),
+          do: {short(l.from), short(l.to), settings}
+    end
+
+    template = [{:lambda, :b}, @template]
+    assert begun.(a: template, b: [:save]) == [{"a", "b", %{}}]
+    assert begun.(a: [:b], b: [:save]) == []
+
+    set = &[a: [{:propagation, &1} | template], b: [:save]]
+    assert begun.(set.("3")) == [{"a", "b", %{"propagation" => "requires_new"}}]
+    # What the code does not tell, the link does not say, nor do those of other templates.
+    assert begun.(set.(nil)) == []
+    assert begun.([c: [{:lambda, :d}, @template], d: []] ++ set.("3")) |> length() == 1
   end
 
   test "what a template runs is undone by its rollback, or by an exception on the way" do

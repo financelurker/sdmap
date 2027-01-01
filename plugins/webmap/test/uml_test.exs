@@ -1331,10 +1331,93 @@ defmodule SdmapWebmap.UmlTest do
     {_files, elements} = built.([Link.new("listens", y.id, event.id, late), round, sends | links])
     page = elements["#{number.(run)}"]
 
-    assert ["request", _, "", [_], [" (after commit)"], [], true, _, true, ["behind"]] =
+    assert ["request", _, "", [_], [" (after commit)"], [], true, _, true, [true]] =
+             Enum.at(page["calls"], -2)
+
+    assert ["ended", [["once", ["behind", said, [_, _], " (after commit)", _, [], ""]]]] =
              List.last(page["calls"])
 
-    assert page["aspects"]["transaction"]
+    assert said =~ "Shipped"
+    assert page["aspects"]["transaction"] == "joins"
+
+    # A method that a request runs comes without one: the page knows what the listener does.
+    for {fallback, without} <- [{true, ""}, {false, false}] do
+      only = Map.merge(late, %{"fallback" => fallback, "runs" => "possible"})
+      {_files, elements} = built.([Link.new("listens", y.id, event.id, only), sends | links])
+
+      assert [["request", _, _, _, _, _, true, _, true, [^without]]] =
+               Enum.take(elements["#{number.(run)}"]["calls"], -1)
+    end
+  end
+
+  test "the end of a transaction is that of a lambda with which the code begins one" do
+    link = Link.new("calls", "a", "b", %{"transaction" => %{}})
+    assert SdmapUml.Sequence.begins([link]) == %{{"a", "b"} => :joins}
+
+    base = input()
+    unit = Enum.find(base.elements, &(&1.key == "com.x.A"))
+    event = Element.new("channel", "s", "spring-events Sent", name: "Sent", parent: unit.parent)
+
+    op =
+      Element.new("operation", "s", "http - POST /send", name: "POST /send", parent: unit.parent)
+
+    method = fn name, keys, access ->
+      nodes = for key <- keys, do: %{"kind" => "call", "method" => key, "line" => 1}
+      last = length(nodes) + 1
+
+      flow = %{
+        "nodes" => [%{"kind" => "initial"}] ++ nodes ++ [%{"kind" => "return"}],
+        "edges" => for(i <- 1..last, do: %{"from" => i - 1, "to" => i}),
+        "regions" => [],
+        "truncated" => false
+      }
+
+      Element.new("function", "s", "com.x.A##{name}()V",
+        name: name <> "()",
+        parent: unit.id,
+        layers: ["java"],
+        attributes: %{"access" => access, "control_flow" => flow}
+      )
+    end
+
+    send = method.("send", ["com.x.Events#publish()V"], ["public"])
+    lambda = method.("lambda$0", [send.key], ["synthetic"])
+    outer = method.("outer", [lambda.key, send.key], ["public"])
+    on = method.("on", [], ["public"])
+
+    links = [
+      Link.new("exposes", outer.id, op.id),
+      Link.new("calls", outer.id, lambda.id, %{"order" => 0, "transaction" => %{}}),
+      Link.new("calls", outer.id, send.id, %{"order" => 1}),
+      Link.new("calls", lambda.id, send.id, %{"order" => 0}),
+      Link.new("publishes", send.id, event.id, %{"nodes" => [1]}),
+      Link.new("listens", on.id, event.id, %{"phase" => "after_commit", "fallback" => false})
+    ]
+
+    elements = base.elements ++ [event, op, send, lambda, outer, on]
+    files = files(%{base | elements: elements, links: base.links ++ links})
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> number_of(search, &(Enum.at(&1, 2) == e.key)) end
+
+    [calls] =
+      for {"uml/" <> name, content} <- files,
+          name != "across.json",
+          {"diagram", args} <- [call(content)],
+          %{"calls" => calls} <- [List.last(args)["elements"]["#{number.(outer)}"]],
+          uniq: true,
+          do: calls
+
+    # Within the lambda the listener runs at its end; behind it, there is no transaction.
+    sender = number.(send)
+    heard = number.(on)
+
+    assert [
+             ["transaction", "joins", [[^sender | _], ["ended", [["once", row]]]]],
+             [^sender | _],
+             ["outside"]
+           ] = calls
+
+    assert ["behind", _, [^heard | _], " (after commit)" | _] = row
   end
 
   test "a dispatched call of an extension point lists the methods it may reach" do

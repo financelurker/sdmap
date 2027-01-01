@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `transaction` on the `calls` link of a lambda: the code runs it in a transaction that it begins
+  for it, with these settings (`transactionTemplate.execute(…)`). It is optional.
+- `fallback` on `listens` with a `phase`: whether the listener runs at once or not at all where
+  the sender has no transaction. It is optional.
 - `lane` and `errors` of a `listens` link: the executor with one thread that runs the listener,
   and that its errors do not reach the sender.
 - `picks` of a `call` node: which method runs for which key, such as in

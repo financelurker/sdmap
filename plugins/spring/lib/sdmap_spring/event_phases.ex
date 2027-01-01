@@ -24,6 +24,8 @@ defmodule SdmapSpring.EventPhases do
   A `listens` link gets `runs: possible` unless the listener surely runs for each place that
   publishes the event. It is left out, with a warning, if the listener runs for none of them,
   which takes that the map knows all these places, and that no caller decides on the transaction.
+  If only the transaction decides, `fallback` says whether the listener runs without one, so
+  that the diagram of one flow can tell.
   A listener that runs in the thread of the publisher publishes in the same transaction, or, if
   it runs once that has ended, in none. A repository publishes in a transaction of its own.
 
@@ -83,14 +85,25 @@ defmodule SdmapSpring.EventPhases do
          anyway,
          all?
        ) do
-    case Enum.uniq(for one <- ends[link.to] || [], do: runs(phase, one, link.from in anyway)) do
-      all when all in [[], [:always]] -> link
+    ends = ends[link.to] || []
+    anyway? = link.from in anyway
+    a = if told?(phase, ends, anyway?), do: Map.put(a, "fallback", anyway?), else: a
+
+    case Enum.uniq(for one <- ends, do: runs(phase, one, anyway?)) do
+      all when all in [[], [:always]] -> %{link | attributes: a}
       [:never] when all? -> {:never, link}
       _ -> %{link | attributes: Map.put(a, "runs", "possible")}
     end
   end
 
   defp with_runs(link, _ends, _anyway, _all?), do: link
+
+  # Whether only the transaction decides if the listener runs: in each that an event is
+  # published in, it surely does.
+  defp told?(phase, ends, anyway?) do
+    ends != [] and
+      Enum.all?(ends -- [:none, :outside], &(runs(phase, &1, anyway?) == :always))
+  end
 
   defp unheard(method, link) do
     Diagnostic.warning(

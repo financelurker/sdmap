@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `diagram sequence` shows a listener that waits for the transaction at the end of the one that
+  a `TransactionTemplate` begins, too. Without a transaction it says that the listener does not
+  run, or shows it at once with `fallbackExecution`. `query chain` and `query impact` say
+  `after commit or at once without a transaction` of such a listener.
 - `query chain --view code` says under which conditions, and whether again and again, the code makes each
   step (`condition` and `repeated` in JSON). `diagram sequence --view code` shows data accesses, routines of
   a database, and where the depth ends a call.

@@ -9,20 +9,23 @@ defmodule SdmapUml.Commits do
   `propagation: requires_new` has a transaction of its own, and code in another thread or on
   the other side of a request has none of the caller's.
 
-  Without a transaction in the diagram, the listener stays where the event is sent.
+  So do the steps of a lambda with which the code begins one (`TransactionTemplate`).
+
+  Without a transaction, the listener runs at once, or a note says that it does not. Where the
+  diagram does not know of one, it stays where the event is sent.
   """
 
-  alias SdmapReach.{Blocks, Transaction}
+  alias SdmapReach.{Blocks, Transaction, Words}
   alias SdmapUml.Sequence
 
   @doc """
-  The calls of an entry with this `scope`, with each such listener at the end of its
+  The calls of an entry with this `scope` that comes in the transaction `within`, with each such listener at the end of its
   transaction: a use of the contract that is `delivered`, `often` as its code sends the
   event.
   """
-  @spec at_the_end([Sequence.call()], Transaction.scope()) :: [Sequence.call()]
-  def at_the_end(calls, scope) do
-    {calls, ended, _within} = inside(calls, scope, nil)
+  @spec at_the_end([Sequence.call()], Transaction.scope(), :none | nil) :: [Sequence.call()]
+  def at_the_end(calls, scope, within \\ nil) do
+    {calls, ended, _within} = inside(calls, scope, within)
     calls ++ ended
   end
 
@@ -41,8 +44,13 @@ defmodule SdmapUml.Commits do
   end
 
   defp one(%{contract: _} = use, within) do
-    {calls, within} = Enum.flat_map_reduce(use.calls, within, &handler(&1, use, &2))
+    {calls, {use, within}} = Enum.flat_map_reduce(use.calls, {use, within}, &handler/2)
     {[%{use | calls: calls}], within}
+  end
+
+  defp one(%{begins: scope, calls: calls}, within) do
+    {calls, ended, within} = inside(calls, scope, within)
+    {calls ++ ended, within}
   end
 
   defp one(%{blocks: blocks, at: at} = node, within) do
@@ -60,7 +68,9 @@ defmodule SdmapUml.Commits do
     {at, here} =
       at
       |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.map_reduce(within && %{within | waiting: []}, fn {i, steps}, within ->
+      |> Enum.map_reduce(if(is_map(within), do: %{within | waiting: []}, else: within), fn {i,
+                                                                                            steps},
+                                                                                           within ->
         {steps, within} =
           Enum.map_reduce(steps, within, fn {n, calls}, within ->
             {calls, within} = walk(calls, within, often.(i))
@@ -70,7 +80,7 @@ defmodule SdmapUml.Commits do
         {{i, steps}, within}
       end)
 
-    {[%{node | at: Map.new(at)}], within && joined(here, within)}
+    {[%{node | at: Map.new(at)}], if(is_map(within), do: joined(here, within), else: within)}
   end
 
   defp one(%{unknown: calls} = node, within) do
@@ -104,7 +114,7 @@ defmodule SdmapUml.Commits do
           {{:rest, calls}, within}
 
         {kind, calls}, within ->
-          {calls, _none} = walk(calls, nil)
+          {calls, _none} = walk(calls, :none)
           {{kind, calls}, within}
       end)
 
@@ -125,7 +135,7 @@ defmodule SdmapUml.Commits do
 
   # A call, and behind it what its transaction ends with. Nothing of it runs in the
   # transaction of its caller in another thread.
-  defp called(%{async: true} = call, within), do: {call |> in_one(nil) |> elem(0), within}
+  defp called(%{async: true} = call, within), do: {call |> in_one(:none) |> elem(0), within}
   defp called(call, within), do: in_one(call, within)
 
   defp in_one(call, within) do
@@ -136,15 +146,41 @@ defmodule SdmapUml.Commits do
 
   # One that waits, or that runs as the message comes: in the transaction of the sender if
   # that waits for it.
-  defp handler(%{end_of: at} = call, use, %{} = within) do
-    {calls, left} = called(call, Transaction.waiting(within, at))
-    use = use |> Map.delete(:frames) |> Map.merge(%{calls: calls, delivered: true, often: :once})
-    {[], Transaction.wait(within, at, use, left)}
+  defp handler(%{waits: link} = call, {use, within}) do
+    {moment, link} = Transaction.settle(link, within)
+    call = call |> Map.delete(:waits) |> Map.put(:received, Words.received(link)) |> sure(link)
+
+    case moment do
+      :never ->
+        {[%{note: :unheard, for: [call]}], {use, within}}
+
+      :now ->
+        use = %{use | synchronous: MapSet.put(use.synchronous, call.method.id)}
+        handler(call, {use, within})
+
+      nil ->
+        {call |> called(nil) |> elem(0), {use, within}}
+
+      at ->
+        {calls, left} = called(call, Transaction.waiting(within, at))
+        ended = %{calls: calls, delivered: true, often: :once}
+
+        {[],
+         {use, Transaction.wait(within, at, use |> Map.delete(:frames) |> Map.merge(ended), left)}}
+    end
   end
 
-  defp handler(call, use, within) do
-    if use.event and call.method.id in use.synchronous,
-      do: called(call, within),
-      else: {call |> called(nil) |> elem(0), within}
+  defp handler(%{method: %{id: id}} = call, {use, within}) do
+    if use.event and id in use.synchronous do
+      {calls, within} = called(call, within)
+      {calls, {use, within}}
+    else
+      {call |> called(use.within[id]) |> elem(0), {use, within}}
+    end
   end
+
+  # What runs only possibly was so for all the transactions of the map.
+  defp sure(%{runs: :always} = call, link), do: %{call | runs: SdmapReach.runs(link)}
+  defp sure(%{runs: _} = call, _link), do: call
+  defp sure(call, link), do: Map.put(call, :runs, SdmapReach.runs(link))
 end

@@ -882,6 +882,25 @@ defmodule SdmapSpecTest do
       assert "precedence" in errors.(%{"precedence" => "first"})
       assert "phase" in errors.(%{"phase" => "After Commit"})
       assert "condition" in errors.(%{"condition" => ""})
+      assert "fallback" not in errors.(Map.put(valid, "fallback", false))
+      assert "fallback" in errors.(Map.put(valid, "fallback", "no"))
+    end
+
+    test "check the transaction that a call begins" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+
+      errors = fn transaction ->
+        link = %{calls | "type" => "calls", "attributes" => %{"transaction" => transaction}}
+
+        case SdmapSpec.validate(:map, %{map | "links" => [link | rest]}) do
+          :ok -> []
+          {:error, errors} -> for {"/links/0/attributes/" <> path, _} <- errors, do: path
+        end
+      end
+
+      assert "transaction" not in errors.(%{"propagation" => "requires_new"})
+      assert "transaction" in errors.("requires_new")
     end
 
     test "check after what of a method the framework sends" do

@@ -288,6 +288,7 @@ defmodule SdmapSpring.Analyzer do
       "artifact.spring",
       "binds",
       "calls.persists",
+      "calls.transaction",
       "carries",
       "channel",
       "unit.spring",

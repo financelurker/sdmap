@@ -244,22 +244,28 @@ defmodule SdmapUml.Requests do
   end
 
   @doc """
-  The listeners of what `links` send that wait for the end of the sender's transaction, by
-  their id (`SdmapReach.Transaction.end_of/1`).
+  The listeners of what `links` send, each with its link (`SdmapReach.Transaction.heard/2`),
+  in the order in which they run.
   """
-  @spec ends([Link.t()], t()) :: %{String.t() => :before | :behind}
-  def ends(links, index) do
-    for offers <- offers(links, index),
-        {offer, code, _possible} <- offers,
-        at = Transaction.end_of(offer),
-        into: %{},
-        do: {code.id, at}
+  @spec listens([Link.t()], t()) :: [{Link.t(), Element.t()}]
+  def listens(links, index) do
+    listens =
+      for to <- links |> Enum.map(& &1.to) |> Enum.uniq(),
+          {%{type: "listens"} = offer, code, _possible} <- offers(to, index),
+          do: {Transaction.heard(offer, to), code}
+
+    Enum.uniq_by(listens, fn {_link, code} -> code.id end)
   end
 
-  defp offers(links, index) do
+  defp offers(links, index) when is_list(links) do
     for to <- links |> Enum.map(& &1.to) |> Enum.uniq(),
-        contract = index.by_id[to],
-        do: SdmapReach.offerers(contract, index.reach)
+        is_map_key(index.by_id, to),
+        do: offers(to, index)
+  end
+
+  defp offers(id, index) do
+    contract = index.by_id[id]
+    if contract, do: SdmapReach.offerers(contract, index.reach), else: []
   end
 
   @doc """

@@ -549,7 +549,7 @@ defmodule SdmapCore.Query.Abstract do
     end
 
     async? = Enum.any?(before, &Concurrent.async?(elem(&1, 1)))
-    scope = Transaction.scope(for {link, code, _} <- before, do: {link, code})
+    scope = Transaction.scope(for({link, code, _} <- before, do: {link, code}) ++ [{place, nil}])
     state = running(place, target, {place.to, async?, may, scope}, state, walk)
     state = Enum.reduce(later, state, walk_running)
 

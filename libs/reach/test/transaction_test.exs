@@ -65,6 +65,41 @@ defmodule SdmapReach.TransactionTest do
     assert Transaction.groups([]) == nil
   end
 
+  test "a listener with a phase runs by the transaction that its event is sent in" do
+    listens = fn more ->
+      Link.new("listens", "a", "x", Map.merge(%{"phase" => "after_commit"}, more))
+    end
+
+    open = Transaction.enter(nil, :joins)
+    said = fn {moment, link} -> {moment, link.attributes} end
+    sure = %{"phase" => "after_commit"}
+
+    for {more, within, expected} <- [
+          {%{"fallback" => false, "runs" => "possible"}, open, {:behind, sure}},
+          {%{"fallback" => true}, open, {:behind, sure}},
+          {%{"fallback" => true}, :none, {:now, %{}}},
+          {%{"fallback" => false}, :none, {:never, Map.put(sure, "fallback", false)}},
+          {%{"fallback" => true}, nil, {nil, Map.put(sure, "fallback", true)}},
+          # The map does not say what decides.
+          {%{"runs" => "possible"}, open, {:behind, Map.put(sure, "runs", "possible")}},
+          {%{"runs" => "possible"}, :none, {nil, Map.put(sure, "runs", "possible")}}
+        ] do
+      assert said.(Transaction.settle(listens.(more), within)) == expected
+    end
+
+    now = Link.new("listens", "a", "x", %{"synchronous" => true})
+    assert Transaction.settle(now, :none) == {:now, now}
+  end
+
+  test "a request, a job and a thread of its own begin without a transaction" do
+    link = &Link.new(&1, "a", "x", &2)
+    assert Transaction.entered(link.("exposes", %{})) == :none
+    assert Transaction.entered(link.("handles", %{})) == :none
+    assert Transaction.entered(link.("listens", %{"synchronous" => false})) == :none
+    assert Transaction.entered(link.("listens", %{"synchronous" => true})) == nil
+    assert Transaction.entered(nil) == nil
+  end
+
   test "what waits runs where the transaction ends, as often as its event is sent" do
     outer = Transaction.enter(nil, :joins)
     each = Transaction.under(outer, :each)

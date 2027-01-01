@@ -2727,6 +2727,37 @@ defmodule SdmapWebmap.ActivityTest do
     end
   end
 
+  test "a listener that waits for the transaction stands behind the activity that begins it" do
+    m = method(straight([call("org.web.Client#reserve()V", 4)]))
+    e = with_requests(m)
+    [op, a] = for name <- ~w(shop.v1.Warehouse/Reserve com.a.Store), do: named(e, name)
+    sends = SdmapSdk.Link.new("publishes", m.id, op, %{"lines" => [4]})
+    heard = SdmapSdk.Link.new("listens", a, op, %{"phase" => "after_commit"})
+    e = %{e | requests: SdmapUml.Requests.index(Map.values(e.by_id), [sends, heard])}
+    steps = fn activity -> for [_, _, text | _] <- activity["nodes"], text != nil, do: text end
+
+    # Without a transaction that the map knows, it stands where the event is sent.
+    assert ["Warehouse/Reserve → Store.reserve()" <> _] = steps.(Activity.build(m, e, 10))
+
+    row = %{at: :behind, id: a, contract: "Sent", mark: " (after commit)", json: []}
+    ends = %{m.id => [{:once, row}, {:sometimes, row}, :more]}
+    activity = Activity.build(m, Map.put(e, :ends, ends), 10)
+
+    assert ["Warehouse/Reserve", "Sent → Store." <> said, "Sent → " <> _, "… more"] =
+             steps.(activity)
+
+    assert said =~ "(after commit)"
+    count = length(activity["nodes"])
+    assert activity["aspects"]["own"] == [nil, count - 3, count - 2, count - 1]
+    assert activity["nodes"] |> Enum.at(-2) |> List.last() == "if Sent was sent"
+
+    # One that no row names, as another thread sends its event, stays where that is.
+    ends = %{m.id => [{:once, %{row | id: m.id}}]}
+
+    assert ["Warehouse/Reserve → Store.reserve()" <> _, "Sent → " <> _] =
+             steps.(Activity.build(m, Map.put(e, :ends, ends), 10))
+  end
+
   # The id of a contract by its name, or of the method of a class.
   defp named(e, name) do
     Enum.find_value(e.by_id, fn {id, x} ->

@@ -55,6 +55,7 @@ defmodule SdmapUml.CommitsTest do
   # `go` calls `save` and `done`, and `save` sends the event Saved and calls `log`, with
   # the edges of `opts[:flow]`. Each of `listeners` hears it as its attributes say, and
   # `save` runs in a transaction with `opts[:setting]`, `go` in one with `opts[:outer]`.
+  # `opts[:begins]` are the settings of one that begins with `save` as a lambda.
   # The first listener sends to those of `opts[:again]`.
   # What the diagram shows, in order: messages, conditions and what is said of the order.
   defp shown(listeners, opts \\ []) do
@@ -63,6 +64,9 @@ defmodule SdmapUml.CommitsTest do
       method("save", [@send, "q.C#log()"])
     ]
 
+    # `go` may hand `save` to a template as a lambda.
+    save = if opts[:begins], do: put_in(save.attributes["access"], ["synthetic"]), else: save
+    begins = if setting = opts[:begins], do: %{"transaction" => setting}, else: %{}
     save = if flow = opts[:flow], do: put_in(save.attributes["control_flow"], flow), else: save
     [log, done] = for name <- ~w(log done), do: method(name, [])
     request = contract("operation", "call", "http", "GET /a")
@@ -78,7 +82,7 @@ defmodule SdmapUml.CommitsTest do
     links =
       [
         Link.new("exposes", go.id, request.id),
-        Link.new("calls", go.id, save.id, %{"order" => 0}),
+        Link.new("calls", go.id, save.id, Map.put(begins, "order", 0)),
         Link.new("calls", go.id, done.id, %{"order" => 1}),
         Link.new("calls", save.id, log.id, %{"order" => 0}),
         Link.new("publishes", save.id, event.id, %{"nodes" => [opts[:at] || 1]})
@@ -105,15 +109,26 @@ defmodule SdmapUml.CommitsTest do
     text = Enum.find(diagrams, &(&1.entry.name == "GET /a")).text
 
     for line <- String.split(text, "\n"),
-        [_, shown] <- [Regex.run(~r/(?:loop |(?:>>|-\)|opt |of )\w*(?:: )?)(.*)$/, line)],
+        [_, shown] <- [
+          Regex.run(~r/(?:loop |(?:>>|-\)|opt |of |over (?=\w+: no trans))\w*(?:: )?)(.*)$/, line)
+        ],
         not (shown =~ "aspect"),
         do: shown |> String.replace(~r/#4[01];/, "") |> String.trim()
   end
 
   test "the work for the listeners grows with the calls" do
     count = fn n ->
-      call = %{method: %{id: "on"}, calls: [], end_of: :behind}
-      use = %{contract: %{id: "e"}, calls: [call], event: true, synchronous: MapSet.new()}
+      link = Link.new("listens", "on", "e", %{"phase" => "after_commit"})
+      call = %{method: %{id: "on"}, calls: [], waits: link}
+
+      use = %{
+        contract: %{id: "e"},
+        calls: [call],
+        event: true,
+        synchronous: MapSet.new(),
+        within: %{}
+      }
+
       sends = for i <- 1..n, do: %{method: %{id: "m#{i}"}, calls: [use], scope: :joins}
       {CallCount.total(SdmapUml.Commits, fn -> Commits.at_the_end(sends, :joins) end), sends}
     end
@@ -141,6 +156,33 @@ defmodule SdmapUml.CommitsTest do
     assert shown(listeners, outer: %{}) == outer
     assert shown(listeners, setting: %{}, outer: %{}) == outer
     assert shown(listeners, setting: %{"propagation" => "not_supported"}, outer: %{}) == in_place
+  end
+
+  test "without a transaction it runs at once or not at all, and the diagram says so" do
+    only = &Map.merge(@late, %{"fallback" => &1, "runs" => "possible"})
+    at_once = Map.put(@late, "fallback", true)
+
+    # The request comes without one.
+    unheard = "no transaction, so it does not run: a"
+    assert shown(a: only.(false)) == ["go", "save", "Saved", unheard, "log", "done"]
+    assert shown(a: at_once) == ["go", "save", "Saved", "a", "log", "done"]
+
+    # With one, it surely runs at the end.
+    for how <- [only.(false), at_once] do
+      assert shown([a: how], setting: %{}) ==
+               ["go", "save", "Saved", "log", "a after commit", "done"]
+    end
+  end
+
+  test "a transaction that begins with a lambda ends with it" do
+    assert shown([a: @late], begins: %{}) ==
+             ["go", "Saved", "log", "a after commit", "done"]
+
+    assert shown([a: @late], begins: %{}, outer: %{}) ==
+             ["go", "Saved", "log", "done", "a after commit"]
+
+    assert shown([a: @late], begins: %{"propagation" => "requires_new"}, outer: %{}) ==
+             ["go", "Saved", "log", "a after commit", "done"]
   end
 
   test "a listener with a transaction of its own ends it before others go on" do
@@ -189,6 +231,7 @@ defmodule SdmapUml.CommitsTest do
     open = "listeners in any order"
     assert open in shown(a: @at_once, b: @at_once)
     refute open in shown(a: @at_once, b: @late)
+    assert open in shown([a: @late, b: @late], setting: %{})
     refute open in shown(a: @at_once, b: %{"synchronous" => false})
 
     first = &Map.put(@at_once, "precedence", &1)

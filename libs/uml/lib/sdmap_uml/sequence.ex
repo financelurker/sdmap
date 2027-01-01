@@ -152,20 +152,26 @@ defmodule SdmapUml.Sequence do
   # Up to this many messages, a call is drawn whole at each of its places.
   @repeated 2
   @max_names 3
-  @notes %{waits: "waits for ", starts: "starts "}
+  @notes %{
+    waits: "waits for ",
+    starts: "starts ",
+    unheard: "no transaction, so it does not run: "
+  }
   @parts %{task: "in parallel", several: "in parallel, several at once", rest: "meanwhile"}
 
   @typedoc """
   An entry point: the element reached from outside and the method that
-  serves it, with what its link names of what methods call and use for it, and when a
-  listener runs (`SdmapReach.Words.received/1`).
+  serves it, with what its link names of what methods call and use for it, when a
+  listener runs (`SdmapReach.Words.received/1`), and the transaction that it comes with
+  (`SdmapReach.Transaction.entered/1`).
   """
   @type entry :: %{
           required(:element) => SdmapSdk.Element.t(),
           required(:method) => SdmapSdk.Element.t(),
           optional(:calls) => SdmapReach.named() | nil,
           optional(:beans) => [String.t()] | nil,
-          optional(:received) => [String.t()]
+          optional(:received) => [String.t()],
+          optional(:within) => :none | nil
         }
 
   @typedoc """
@@ -218,6 +224,7 @@ defmodule SdmapUml.Sequence do
               of: SdmapSdk.Element.t()
             }
           | %{unknown: [call()]}
+          | %{begins: Transaction.scope(), calls: [call()]}
           | %{choice: Choices.of() | :some, of: [[call()]]}
 
   @typedoc """
@@ -294,7 +301,8 @@ defmodule SdmapUml.Sequence do
               optional(:at_steps) => at_steps(),
               optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.at()),
               optional(:access) => Interceptions.access(),
-              optional(:possible) => MapSet.t({String.t(), String.t()})
+              optional(:possible) => MapSet.t({String.t(), String.t()}),
+              optional(:begins) => %{{String.t(), String.t()} => Transaction.scope()}
             }
 
   @typedoc """
@@ -314,7 +322,8 @@ defmodule SdmapUml.Sequence do
   links names (`named`), and the ids of those that
   receive a message synchronously (all of them for a request) and of
   those that may not receive it (`possible`), when those run that do not
-  just as the message comes (`received`), whether the framework sends it
+  just as the message comes (`received`), the links of those that wait for the end of the
+  sender's transaction (`waits`), the transactions that the others come with (`within`), whether the framework sends it
   because the method failed (`fails`), the
   clients the calls go through (`clients` of the links, sorted), the
   applications in which the method uses another contract instead
@@ -334,6 +343,8 @@ defmodule SdmapUml.Sequence do
               synchronous: MapSet.t(String.t()),
               possible: MapSet.t(String.t()),
               received: %{String.t() => [String.t()]},
+              waits: %{String.t() => SdmapSdk.Link.t()},
+              within: %{String.t() => :none | nil},
               fails: boolean(),
               clients: [String.t()],
               others: [String.t()],
@@ -448,16 +459,23 @@ defmodule SdmapUml.Sequence do
         element = by_id[element_id],
         method = by_id[method_id],
         element != nil and method != nil and method.type == "function" do
-      %{
-        element: element,
-        method: method,
-        calls: SdmapReach.named(l),
-        beans: Map.get(l.attributes, "beans"),
-        received: Words.received(l)
-      }
+      entry(l, element, method)
     end
     |> Enum.uniq_by(&{&1.element.id, &1.method.id})
     |> Enum.sort_by(&{&1.element.name, &1.element.id, &1.method.id})
+  end
+
+  @doc "The entry of a link by which `method` serves `element`."
+  @spec entry(SdmapSdk.Link.t(), SdmapSdk.Element.t(), SdmapSdk.Element.t()) :: entry()
+  def entry(link, element, method) do
+    %{
+      element: element,
+      method: method,
+      calls: SdmapReach.named(link),
+      beans: Map.get(link.attributes, "beans"),
+      received: Words.received(link),
+      within: Transaction.entered(link)
+    }
   end
 
   defp entry_ends(%{type: type, from: method, to: element})
@@ -579,24 +597,20 @@ defmodule SdmapUml.Sequence do
       async: Concurrent.unanswered?(use, Enum.map(offerers, &elem(&1, 0))),
       beside: Concurrent.goes_on?(use),
       handlers: for({_, m, _} <- offerers, do: m),
-      named:
-        for({l, m, _} <- offerers, named = SdmapReach.named(l), into: %{}, do: {m.id, named}),
+      named: of_each(offerers, &SdmapReach.named/1),
       synchronous: MapSet.new(sync),
-      received:
-        for(
-          {l, m, _} <- offerers,
-          said = Words.received(l),
-          said != [],
-          into: %{},
-          do: {m.id, said}
-        ),
-      ends: for({l, m, _} <- offerers, at = Transaction.end_of(l), into: %{}, do: {m.id, at}),
+      received: of_each(offerers, &if(Words.received(&1) != [], do: Words.received(&1))),
+      waits: of_each(offerers, &(Transaction.end_of(&1) && Transaction.heard(&1, contract.id))),
+      within: for({l, m, _} <- offerers, into: %{}, do: {m.id, Transaction.entered(l)}),
       event: use.type == "publishes",
       any_order: Transaction.order(Enum.map(offerers, &elem(&1, 0))) == :any,
       fails: Order.after_method(use) == "after_throwing",
       possible: for({_, m, true} <- offerers, into: MapSet.new(), do: m.id)
     }
   end
+
+  defp of_each(offerers, value),
+    do: for({l, m, _} <- offerers, said = value.(l), into: %{}, do: {m.id, said})
 
   @doc """
   The cross-cutting behaviour of a map, for `mermaid/8`: what intercepts
@@ -609,7 +623,9 @@ defmodule SdmapUml.Sequence do
   @spec aspects([SdmapSdk.Element.t()], [SdmapSdk.Link.t()], CallTargets.t() | nil) ::
           aspects() | nil
   def aspects(elements, links, targets \\ nil) do
-    if Enum.any?(links, &(&1.type == "intercepts")) do
+    begins = begins(links)
+
+    if begins != %{} or Enum.any?(links, &(&1.type == "intercepts")) do
       by_id = Map.new(elements, &{&1.id, &1})
       index = Index.new(by_id, links)
       intercepts_to = links |> Enum.filter(&(&1.type == "intercepts")) |> Enum.group_by(& &1.to)
@@ -630,9 +646,21 @@ defmodule SdmapUml.Sequence do
         at_steps: at_steps(elements, links, callbacks),
         object: CallTargets.object(targets || CallTargets.find(elements, links), by_id),
         access: Map.put(access, :resolve, &Index.interceptors(index, &1)),
-        possible: SdmapReach.Returns.possible(links)
+        possible: SdmapReach.Returns.possible(links),
+        begins: begins
       }
     end
+  end
+
+  @doc """
+  What calls do with the transaction where code begins one with them, such as with the lambda
+  for a `TransactionTemplate`, by caller and called.
+  """
+  @spec begins([SdmapSdk.Link.t()]) :: %{{String.t(), String.t()} => Transaction.scope()}
+  def begins(links) do
+    for %{type: "calls", attributes: %{"transaction" => _}} = l <- links,
+        into: %{},
+        do: {{l.from, l.to}, Transaction.scope([{l, nil}])}
   end
 
   @doc """
@@ -1210,6 +1238,7 @@ defmodule SdmapUml.Sequence do
         event: use.event,
         any_order: use.any_order,
         fails: use.fails,
+        within: use.within,
         calls: for(h <- handlers, do: h |> likely(use) |> received(use))
       }
       |> with_frames(frames)
@@ -1218,11 +1247,14 @@ defmodule SdmapUml.Sequence do
     {[crossed | acc], count}
   end
 
-  # A handler that may not receive the request or message.
-  defp likely(%{method: %{id: id}} = call, %{possible: possible}) do
-    if MapSet.member?(possible, id) and Map.get(call, :runs, :always) == :always,
-      do: Map.put(call, :runs, :possible),
-      else: call
+  # A handler that may not receive the request or message. For one that waits, `SdmapUml.Commits`
+  # tells where it knows the transaction.
+  defp likely(%{method: %{id: id}} = call, %{possible: possible, waits: waits}) do
+    case waits do
+      %{^id => %{attributes: %{"fallback" => _}}} -> call
+      _ when is_map_key(call, :runs) and call.runs != :always -> call
+      _ -> if id in possible, do: Map.put(call, :runs, :possible), else: call
+    end
   end
 
   defp likely(call, _use), do: call
@@ -1230,7 +1262,7 @@ defmodule SdmapUml.Sequence do
   # When a handler runs, if not just as the message comes.
   defp received(%{method: %{id: id}} = call, %{received: said} = use) when is_map_key(said, id) do
     call = Map.put(call, :received, said[id])
-    if at = use.ends[id], do: Map.put(call, :end_of, at), else: call
+    if link = use.waits[id], do: Map.put(call, :waits, link), else: call
   end
 
   defp received(call, _use), do: call
@@ -1369,7 +1401,7 @@ defmodule SdmapUml.Sequence do
 
       synthetic?(target) and to not in path ->
         {inner, count} = expand(to, depth, [to | path], by_id, graph, count)
-        {Enum.reverse(inner, acc), count}
+        {inlined(inner, begun(elem(graph, 4), hd(path), to), acc), count}
 
       synthetic?(target) ->
         {acc, count}
@@ -1386,6 +1418,10 @@ defmodule SdmapUml.Sequence do
         {[node | acc], count2}
     end
   end
+
+  # What a lambda calls, in the transaction that begins with it, if one does.
+  defp inlined(calls, nil, acc), do: Enum.reverse(calls, acc)
+  defp inlined(calls, scope, acc), do: [%{begins: scope, calls: calls} | acc]
 
   # The frames of what intercepts a call of node.method from caller (nil
   # when not called from code), with the calls of the code that does.
@@ -1439,6 +1475,10 @@ defmodule SdmapUml.Sequence do
 
   defp object(%{object: object}, %Element{id: from}, %Element{id: to}), do: object.(from, to)
   defp object(_aspects, _caller, _method), do: nil
+
+  # What a call of a lambda does with the transaction, if the code begins one with it.
+  defp begun(%{begins: begins}, from, to), do: begins[{from, to}]
+  defp begun(_aspects, _from, _to), do: nil
 
   defp possible?(%{possible: possible}, %{id: from}, %{id: to}), do: {from, to} in possible
   defp possible?(_aspects, _caller, _called), do: false
@@ -1601,6 +1641,7 @@ defmodule SdmapUml.Sequence do
       %{parallel: parts}, acc -> acc + size(parts(parts))
       %{blocks: _} = blocks, acc -> acc + size(in_order(blocks))
       %{unknown: calls}, acc -> acc + size(calls)
+      %{begins: _, calls: calls}, acc -> acc + size(calls)
       %{choice: _, of: ways}, acc -> acc + size(Enum.concat(ways))
       call, acc -> acc + 1 + size(call.calls) + framed_size(call)
     end)
@@ -1665,7 +1706,9 @@ defmodule SdmapUml.Sequence do
     {entry_frames, runs, scope} = entry_frames(entry, depth, by_id, graph)
 
     {tree, cut?} =
-      if runs == :never, do: {[], false}, else: {Commits.at_the_end(tree, scope), cut?}
+      if runs == :never,
+        do: {[], false},
+        else: {Commits.at_the_end(tree, scope, entry[:within]), cut?}
 
     first = class_of(method, by_id)
 
@@ -1808,6 +1851,9 @@ defmodule SdmapUml.Sequence do
       %{unknown: calls} ->
         called(calls)
 
+      %{begins: _, calls: calls} ->
+        called(calls)
+
       %{choice: _, of: ways} ->
         ways |> Enum.concat() |> called()
 
@@ -1874,7 +1920,7 @@ defmodule SdmapUml.Sequence do
         ["  Note over #{ids[from]}: #{label(called_name(called, by_id) <> " as above")}"]
 
       %{note: note, for: calls} ->
-        ["  Note over #{ids[from]}: #{label(note(note, Enum.flat_map(calls, &called_names/1)))}"]
+        ["  Note over #{ids[from]}: #{label(note(note, note_names(note, calls)))}"]
 
       # Its open arrow says enough of one task with nothing beside it.
       %{parallel: [{:task, calls}]} ->
@@ -1993,13 +2039,19 @@ defmodule SdmapUml.Sequence do
   @spec part(:task | :several | :rest) :: String.t()
   def part(kind), do: @parts[kind]
 
-  @doc "The text of a note on what a method waits for or starts, by the first of its names."
-  @spec note(:waits | :starts, [String.t()]) :: String.t()
+  @doc "The text of a note on what a method waits for, starts or does not run, by the first of its names."
+  @spec note(:waits | :starts | :unheard, [String.t()]) :: String.t()
   def note(kind, names) do
     names = Enum.uniq(names)
     more = if length(names) > @max_names, do: ["…"], else: []
     @notes[kind] <> Enum.join(Enum.take(names, @max_names) ++ more, ", ")
   end
+
+  # A listener that does not run has no message with its signature.
+  defp note_names(:unheard, calls),
+    do: for(%{method: method} <- calls, do: Signature.label(method))
+
+  defp note_names(_note, calls), do: Enum.flat_map(calls, &called_names/1)
 
   defp called_names(%{called: called}), do: [called.name]
   defp called_names(%{method: method}), do: [method.name]
@@ -2009,6 +2061,7 @@ defmodule SdmapUml.Sequence do
     do: blocks |> in_order() |> Enum.flat_map(&called_names/1)
 
   defp called_names(%{unknown: calls}), do: Enum.flat_map(calls, &called_names/1)
+  defp called_names(%{begins: _, calls: calls}), do: Enum.flat_map(calls, &called_names/1)
 
   defp called_names(%{choice: _, of: ways}),
     do: ways |> Enum.concat() |> Enum.flat_map(&called_names/1)
@@ -2056,12 +2109,12 @@ defmodule SdmapUml.Sequence do
   # transaction of its own to those that wait for its end.
   defp handled(use, contract, ids, by_id) do
     Enum.flat_map(use.calls, fn
-      %{delivered: true} = ended ->
-        messages([ended], contract.id, ids, by_id)
-
-      call ->
+      %{method: _} = call ->
         arrow = if MapSet.member?(use.synchronous, call.method.id), do: "->>", else: "-)"
         messages([call], contract.id, ids, by_id, arrow)
+
+      other ->
+        messages([other], contract.id, ids, by_id)
     end)
   end
 

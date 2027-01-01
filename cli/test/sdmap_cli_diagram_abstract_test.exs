@@ -327,6 +327,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
     shown = fn links, elements ->
       text = diagram(elements, links, owner)
       said = ["publish", "message before commit", "message after commit", "log: write"]
+      said = ["no transaction, so it does not run", "message" | said]
       names = Regex.scan(~r/participant (\w+) as (\S+)/, text, capture: :all_but_first)
 
       text =
@@ -338,7 +339,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
 
       for line <- String.split(text, "\n"),
           s <- ["opt if orders was sent", "loop for each orders sent" | said],
-          line =~ s,
+          line =~ if(s == "message", do: ~r/message$/, else: s),
           do: s
     end
 
@@ -348,6 +349,18 @@ defmodule SdmapCli.Diagram.AbstractTest do
              "message after commit",
              "log: write"
            ]
+
+    # The request comes without a transaction: the map may say what a listener does then.
+    for {fallback, heard} <- [
+          {false, ["publish", "message before commit", "no transaction, so it does not run"]},
+          {true, ["publish", "message", "message before commit"]}
+        ] do
+      links =
+        for l <- links,
+            do: if(l.attributes == late, do: put_in(l.attributes["fallback"], fallback), else: l)
+
+      assert Enum.sort(shown.(links, elements)) == Enum.sort(heard ++ ["log: write"])
+    end
 
     # The sender only sends the event under a condition.
     sent = "opt if orders was sent"
