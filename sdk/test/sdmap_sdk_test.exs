@@ -177,6 +177,26 @@ defmodule SdmapSdkTest do
     assert [%{"texts" => [0, 1]} = both] = Link.join_places(%{}, [made, first])["choices"]
     refute is_map_key(both, "made_at")
 
+    # So do the constants of a caller that tell the texts.
+    given = fn field, text ->
+      %{"tests" => %{"field" => field}, "in" => [%{"constant" => text}]}
+    end
+
+    told = &Link.put_places(%{}, [{3, 1, {"c0", [{&1, given.(&2, &3)}], 3}}])
+    [a, b] = [told.(0, "table", "a"), told.(1, "table", "b")]
+    assert [%{"given" => %{"in" => [%{"constant" => "a"}]}}] = a["choices"]
+    assert [%{"texts" => [0, 1]} = both] = Link.join_places(%{}, [a, b])["choices"]
+
+    assert both["given"] == %{
+             given.("table", "a")
+             | "in" => for(c <- ~w(a b), do: %{"constant" => c})
+           }
+
+    for other <- [first, made, told.(2, "other", "c")] do
+      [both] = Link.join_places(%{}, [a, other])["choices"]
+      refute is_map_key(both, "given") or is_map_key(both, "made_at")
+    end
+
     other = Link.put_places(%{}, [{7, 4}])
     assert %{"nodes" => [1, 4], "choices" => [_]} = both = Link.join_places(%{}, [first, other])
     refute is_map_key(both, "runs")

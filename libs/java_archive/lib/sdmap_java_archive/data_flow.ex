@@ -416,7 +416,10 @@ defmodule SdmapJavaArchive.DataFlow do
     {rest, Map.put(u, pc, %{tests: Enum.map(values, &given/1)})}
   end
 
-  defp step({:switch, _, _}, _pc, s, u), do: {elem(pop(s), 1), u}
+  defp step({:switch, _, _}, pc, s, u) do
+    {value, s} = pop(s)
+    {s, Map.put(u, pc, %{tests: [given(value)]})}
+  end
 
   defp step({:return, :value}, pc, s, u) do
     {value, s} = pop(s)

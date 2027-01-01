@@ -144,6 +144,59 @@ defmodule SdmapCore.QueryDispatchedTest do
     assert reaches == Dispatch.reached(index, elements)
   end
 
+  test "a chain follows what a method does for the constant of a call" do
+    # drop() { finish(true); }: finish(b) { if (b) remove(); else close(); }
+    app = class("a.App")
+    tables = for name <- ~w(removed closed), do: contract("dataset", "sql", name)
+
+    [remove, close] =
+      for name <- ~w(remove close), do: method(app, "#{name}()V", code())
+
+    given = &%{"tests" => %{"parameter" => 0}, &1 => [%{"constant" => "0"}]}
+    called = for m <- [remove, close], do: %{"kind" => "call", "method" => m.key}
+    ends = [%{"kind" => "initial"}, %{"kind" => "decision"}] ++ called ++ [%{"kind" => "final"}]
+
+    edges = [
+      %{"from" => 0, "to" => 1},
+      %{"from" => 1, "to" => 2, "guard" => "true", "given" => given.("not_in")},
+      %{"from" => 1, "to" => 3, "guard" => "false", "given" => given.("in")},
+      %{"from" => 2, "to" => 4},
+      %{"from" => 3, "to" => 4}
+    ]
+
+    finish =
+      method(app, "finish(Z)V", %{"control_flow" => %{"nodes" => ends, "edges" => edges}})
+
+    give = %{"kind" => "call", "method" => finish.key, "from" => [%{"constant" => "1"}]}
+    drop = method(app, "drop()V", code([give]))
+
+    links =
+      [Link.new("calls", drop.id, finish.id, %{"order" => 0})] ++
+        for(
+          {m, i} <- [{remove, 0}, {close, 1}],
+          do: Link.new("calls", finish.id, m.id, %{"order" => i})
+        ) ++
+        for({m, t} <- Enum.zip([remove, close], tables), do: Link.new("writes", m.id, t.id))
+
+    elements = Enum.sort_by([app, remove, close, finish, drop | tables], & &1.id)
+    links = links |> Enum.sort_by(&Link.sort_key/1) |> then(&mark(elements, &1))
+
+    assert effects(elements, links, drop.id) == [{"writes", "removed"}]
+    assert effects(elements, links, finish.id) == [{"writes", "closed"}, {"writes", "removed"}]
+    {:ok, up} = Query.impact(elements, links, List.last(tables).id, [])
+    refute drop.key in Enum.map(up.upstream.items, & &1.entry.key)
+
+    index = Index.new(elements, links)
+    assert Index.shown(index, drop.id) == drop
+    assert [%{to: variant}] = Index.followed(index, drop.id)
+    assert variant != finish.id
+    assert [%{to: only}] = Index.followed(index, variant)
+    assert only == remove.id
+    assert Index.followed(index, close.id) == Index.links(index, :out, close.id)
+    assert {:ok, %{element: ^drop}} = Query.show(index, [], drop.id)
+    Index.delete(index)
+  end
+
   test "no answer shows the mark" do
     {elements, links} = map()
     marked = mark(elements, links)

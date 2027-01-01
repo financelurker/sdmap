@@ -246,7 +246,7 @@ defmodule SdmapSpring.Daos do
 
   defp put_places(attrs, places, method, sure?) do
     attrs = Texts.put_places(attrs, places, method)
-    if sure?, do: attrs, else: Map.put(attrs, "runs", "possible")
+    if sure?, do: attrs, else: EveryWay.possible(attrs)
   end
 
   # The calls of a method, each at every node that makes it: `on` is the

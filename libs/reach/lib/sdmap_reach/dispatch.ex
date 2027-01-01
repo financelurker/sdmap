@@ -80,6 +80,8 @@ defmodule SdmapReach.Dispatch do
 
   alias SdmapSdk.{ControlFlow, Element}
 
+  # The fields of a class with more of them are looked up by their names.
+  @few_fields 16
   # A method or constructor with more callers is not followed.
   @max_callers 16
 
@@ -97,6 +99,7 @@ defmodule SdmapReach.Dispatch do
           functions: %{String.t() => Element.t()},
           implementations: %{String.t() => [Element.t()]},
           called: %{String.t() => called()},
+          fields: %{String.t() => %{String.t() => map()}},
           dispatching: %{String.t() => true},
           handing: [String.t()],
           places: %{{String.t(), String.t(), map()} => group()},
@@ -353,7 +356,7 @@ defmodule SdmapReach.Dispatch do
   @spec pack(t()) :: map()
   def pack(index) do
     index
-    |> Map.drop([:by_id, :classes, :functions, :called, :dispatching, :handing])
+    |> Map.drop([:by_id, :classes, :functions, :called, :fields, :dispatching, :handing])
     |> Map.update!(:implementations, fn all ->
       Map.new(all, fn {id, methods} -> {id, Enum.map(methods, & &1.id)} end)
     end)
@@ -388,7 +391,15 @@ defmodule SdmapReach.Dispatch do
     called =
       Map.new(index.implementations, fn {id, methods} -> {id, called_as(index, methods)} end)
 
-    Map.put(index, :called, called)
+    fields =
+      for {key, %{attributes: %{"fields" => fields}}} <- index.classes,
+          length(fields) > @few_fields,
+          into: %{},
+          do:
+            {key,
+             fields |> Enum.filter(&is_map/1) |> Enum.reverse() |> Map.new(&{&1["name"], &1})}
+
+    Map.merge(index, %{called: called, fields: fields})
   end
 
   defp called_as(index, implementations) do
@@ -1727,7 +1738,7 @@ defmodule SdmapReach.Dispatch do
   defp field(index, class, name, depth) do
     case index.classes[class] do
       %Element{attributes: a} ->
-        case Enum.find(Map.get(a, "fields", []), &(is_map(&1) and &1["name"] == name)) do
+        case own_field(index.fields[class], a, name) do
           nil -> field(index, a["super"], name, depth + 1)
           field -> Map.put(field, "in", class)
         end
@@ -1736,6 +1747,11 @@ defmodule SdmapReach.Dispatch do
         nil
     end
   end
+
+  defp own_field(%{} = by_name, _attributes, name), do: by_name[name]
+
+  defp own_field(nil, attributes, name),
+    do: Enum.find(Map.get(attributes, "fields", []), &(is_map(&1) and &1["name"] == name))
 
   # The field as %{class:, type:, generic:} if the call can be made on
   # it: it is of the receiver type or has it as a type argument.

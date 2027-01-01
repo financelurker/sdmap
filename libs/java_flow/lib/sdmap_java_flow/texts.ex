@@ -374,7 +374,7 @@ defmodule SdmapJavaFlow.Texts do
     attributes |> Link.join_places(found) |> EveryWay.put_runs(found, method)
   end
 
-  defp possible(attributes, true), do: Map.put(attributes, "runs", "possible")
+  defp possible(attributes, true), do: EveryWay.possible(attributes)
   defp possible(attributes, false), do: attributes
 
   defp at({line, node, :unsure}), do: possible(at({line, node}), true)
@@ -525,11 +525,7 @@ defmodule SdmapJavaFlow.Texts do
   defp targets(_ctx, _method, nil), do: []
 
   defp targets(ctx, method, node) do
-    nodes =
-      cached(ctx, {:nodes, method.id}, fn ->
-        List.to_tuple(method.attributes["control_flow"]["nodes"])
-      end)
-
+    nodes = nodes(ctx, method)
     call = elem(nodes, node)
     [owner, signature] = String.split(call["method"], "#", parts: 2)
     class = call["receiver"] || owner
@@ -542,6 +538,12 @@ defmodule SdmapJavaFlow.Texts do
     cached(ctx, {:targets, objects, signature}, fn ->
       methods = Enum.map(objects, &Classes.runs(ctx.java, &1, signature, :all))
       if nil in methods, do: [], else: Enum.uniq(methods)
+    end)
+  end
+
+  defp nodes(ctx, method) do
+    cached(ctx, {:nodes, method.id}, fn ->
+      List.to_tuple(method.attributes["control_flow"]["nodes"])
     end)
   end
 
@@ -596,7 +598,7 @@ defmodule SdmapJavaFlow.Texts do
           found = %{
             place: at.place,
             own: own,
-            made_at: Map.new(own, &{&1, made_at(elem(at.place, 0), &1)}),
+            told_by: told_by(ctx, at, own),
             above: Enum.map(above, &key/1),
             groups:
               above
@@ -1265,6 +1267,61 @@ defmodule SdmapJavaFlow.Texts do
     taken = for call <- executed, text <- trace.(call), into: MapSet.new(inner), do: text
     for {call, true} <- created, not Enum.any?(trace.(call), &(&1 in taken)), do: call
   end
+
+  # What tells for each text of a place that it is this one: the node of the call of the
+  # method that made its object, or what the object of the method holds in a field.
+  defp told_by(ctx, %{place: {method, _}} = at, own) do
+    given = if match?([_, _ | _], own), do: given_by(ctx, at), else: %{}
+    Map.new(own, &{&1, made_at(method, &1) || given[&1]})
+  end
+
+  # `"insert into " + table` has one text for each constant that callers give the field.
+  defp given_by(ctx, %{method: %{id: id} = method, value: value, place: {%{id: id}, {_, node}}}) do
+    with {before, [{:field, {_, name, _}} = field | rest]} <-
+           Enum.split_while(value, &match?({:text, _}, &1)),
+         true <- Enum.all?(rest, &match?({:text, _}, &1)),
+         true <- of_this?(ctx, method, node, name) do
+      tests = %{"field" => name, "of" => %{"this" => true}}
+
+      for [{:text, constant}] = held <- options(ctx, field, %{method: method, arguments: []}),
+          into: %{} do
+        text = before |> Addresses.join(held) |> Addresses.join(rest)
+        in_code = %{"constant" => ClassFile.string_literal(constant)}
+        {text, %{"tests" => tests, "in" => [in_code]}}
+      end
+    else
+      _ -> %{}
+    end
+  end
+
+  defp given_by(_ctx, _at), do: %{}
+
+  # Whether the arguments of the call read a field of that name only from `this`.
+  defp of_this?(_ctx, _method, nil, _name), do: false
+
+  defp of_this?(ctx, method, node, name) do
+    nodes = nodes(ctx, method)
+    read = nodes |> elem(node) |> Map.get("from", []) |> reads(name, nodes)
+    read != [] and Enum.all?(read, &(&1 == %{"this" => true}))
+  end
+
+  # The objects of the fields with a name in a value.
+  defp reads(values, name, nodes) when is_list(values),
+    do: Enum.flat_map(values, &reads(&1, name, nodes))
+
+  defp reads(%{"field" => name} = value, name, _nodes), do: [value["of"]]
+
+  defp reads(%{"node" => i}, name, nodes) do
+    case elem(nodes, i) do
+      %{"kind" => "read", "field" => ^name} = read -> [read["of"]]
+      _ -> []
+    end
+  end
+
+  defp reads(value, name, nodes) when is_map(value),
+    do: value |> Map.values() |> reads(name, nodes)
+
+  defp reads(_value, _name, _nodes), do: []
 
   # The node of the call in a method that made what a text is of.
   defp made_at(%Element{key: key} = method, text) do

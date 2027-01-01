@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `given` on the edges of a `control_flow` and in `choices`: for which constants of a caller the
+  code goes that way or takes that text, and how a reader follows it
+  ("What a call gives" in the data model). It is optional.
 - `phase` on `requests` and `publishes`, `after_returning` or `after_throwing`: the
   framework sends once the method is over, such as an event that a listener returns, a
   reply by `@SendTo`, a `forward:` or a record for a dead letter topic. It is optional.

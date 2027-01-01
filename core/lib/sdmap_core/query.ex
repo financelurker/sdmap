@@ -194,7 +194,7 @@ defmodule SdmapCore.Query do
     with {:ok, element} <- resolve(index, ref) do
       {:ok,
        %{
-         element: element,
+         element: Index.shown(index, element.id),
          ancestors: ancestors(element, index, []),
          links_out: index |> Index.links(:out, element.id) |> Enum.frequencies_by(& &1.type),
          links_in: index |> Index.links(:in, element.id) |> Enum.frequencies_by(& &1.type)

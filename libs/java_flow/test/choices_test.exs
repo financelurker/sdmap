@@ -17,7 +17,7 @@ defmodule SdmapJavaFlow.ChoicesTest do
       own: texts,
       one?: match?([_, _ | _], texts),
       groups: groups,
-      made_at: Map.new(texts, &{&1, made_at(&1)})
+      told_by: Map.new(texts, &{&1, made_at(&1)})
     }
 
   defp put(choices, fact, node \\ 1), do: Choices.put({5, node}, choices, @method, fact)
@@ -77,6 +77,18 @@ defmodule SdmapJavaFlow.ChoicesTest do
     facts = %{"a" => [:invoice], "b" => [:reminder]}
     choices = Choices.read([[0]], %{0 => value(["a", "b"], [], nil)}, facts)
     assert put(choices, :invoice, nil) == {5, nil}
+  end
+
+  test "a text that a constant of the caller decides says so, not one of several values" do
+    facts = %{"a" => [:invoice], "b" => [:reminder], "c" => [:letter]}
+    given = &%{"tests" => %{"field" => "kind"}, "in" => [%{"constant" => &1}]}
+    told = &%{value([&1, &2]) | told_by: %{&1 => given.(&1), &2 => given.(&2)}}
+    choices = Choices.read([[0]], %{0 => told.("a", "b")}, facts)
+    assert {5, 1, {_, [{0, by}], 2}} = put(choices, :invoice)
+    assert by == given.("a")
+
+    choices = Choices.read([[0, 1]], %{0 => told.("a", "b"), 1 => value(["b", "c"])}, facts)
+    assert {5, 1, {_, [0], _}} = put(choices, :invoice)
   end
 
   test "the work grows with the number of values" do

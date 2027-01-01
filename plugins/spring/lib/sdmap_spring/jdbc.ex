@@ -24,6 +24,7 @@ defmodule SdmapSpring.Jdbc do
 
   alias SdmapJavaArchive.ClassFile
   alias SdmapJavaFlow.Texts
+  alias SdmapReach.EveryWay
   alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.Contract
   alias SdmapSpring.{CodeValues, Data, Java, JdbcModel, Lifecycle}
@@ -226,7 +227,7 @@ defmodule SdmapSpring.Jdbc do
 
   # Any of the tables that match a part of the name.
   defp ids({:partial, name}, attrs, _named, matching),
-    do: for(id <- matching[name], do: {id, Map.put(attrs, "runs", "possible")})
+    do: for(id <- matching[name], do: {id, EveryWay.possible(attrs)})
 
   defp ids(id, attrs, _named, _matching), do: [{id, attrs}]
 

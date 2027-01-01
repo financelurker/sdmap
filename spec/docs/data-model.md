@@ -336,7 +336,8 @@ activity diagram. It holds:
   (`after 5000`, or `after …` where the code computes it); a message that
   no clause matches leads back to the `receive`.
   `when` tells what is known of a value on that way (see
-  [What a value is on a way](#what-a-value-is-on-a-way)).
+  [What a value is on a way](#what-a-value-is-on-a-way)), and `given` for which
+  values that a caller gives the code goes that way.
   A `throw` has an edge to each `handler` (see `regions`) that may catch
   its exception, the innermost first, up to the one that surely does, and
   none if nothing in the method catches it; without these edges, an
@@ -403,6 +404,20 @@ it is final, or it is one of the JDK's, but not a number, a date or the like
 about a value: the decision compares something else (numbers, texts, two
 values that are not constants, `equals`), is a `switch`, or its value is not
 known. The two edges of a decision both have it or both do not.
+
+`given` has the same members where a decision compares a parameter, or what it reads from a
+field of `this`, with any other constant: a number, a truth value (`0` for `false`), a text
+or a class, also by `equals` or in a `switch`, whose edge `default` then has `not_in` with
+all cases. It is there to follow a call that gives a constant (see
+[What a call gives](#what-a-call-gives)). It does not say what else the code knows of the
+value on that way. An edge has at most one of the two.
+
+After `if (full)` with the parameter `full`:
+
+```json
+{"from": 1, "to": 2, "guard": "true",
+ "given": {"tests": {"parameter": 0}, "not_in": [{"constant": "0"}]}}
+```
 
 A `call` that hands on what a container holds and throws if it holds nothing
 has two fields. Java's `Optional.orElseThrow` and `Optional.get` have them:
@@ -1702,6 +1717,7 @@ tables, never both. A `requests`, `publishes`, `reads`, `writes` or
 | `texts` | The numbers of the texts that lead to the link, from `0`, sorted. They only tell the texts of a choice apart: they do not say which one the code names first |
 | `of` | How many texts there are. A text that no link has leads to nothing that the map knows |
 | `made_at` | Optional: for each of the `texts` in their order, the number of the call of the method that makes an object of it, such as one of the two `createQuery` of `(all ? em.createQuery(a) : em.createQuery(b)).executeUpdate()`. The link happens only after that call ran, so it has its condition, too. Absent if one of the texts is not known to come from such a call of the same method |
+| `given` | Optional: which constant in a field of `this` leads to each of the `texts`, in their order: `tests` is the field, `in` has one constant for each text. In `"insert into " + table`, the field `table` tells the text. `made_at` and `given` are never both there |
 
 Two links of a choice either have the same `texts` or none in common, so they
 happen together or instead of each other. Where that is not so, as for the
@@ -2447,7 +2463,9 @@ A chain of interactions is followed like this:
    implements the called method, following `overrides` and `implements`
    links backwards, transitively: any of them may run instead. A reader
    may leave out the methods with code that the map shows the call cannot
-   reach (see [Narrowing a dispatched call](#narrowing-a-dispatched-call)).
+   reach (see [Narrowing a dispatched call](#narrowing-a-dispatched-call)),
+   and what a method does not do for the constants that the call gives it
+   (see [What a call gives](#what-a-call-gives)).
    If `objects` or `methods` lead to several methods without code, such as
    the `save` of each repository that a generic service may hold, each
    caller of that code has chosen one of them, and the access stands at
@@ -2566,6 +2584,32 @@ classes that it may be of where it runs the intercepted method, and for a
 method entered through a contract, the `beans` of that link do. If all are
 among the `objects`, the code runs; if none is, it does not; if some are,
 or the map does not tell the classes, it may run.
+
+### What a call gives
+
+A method often does one thing for one caller and something else for another:
+
+```java
+void close(int id)  { finish(id, false); }
+void delete(int id) { finish(id, true); }
+void finish(int id, boolean remove) { if (remove) archive.remove(id); else archive.close(id); }
+```
+
+A reader that goes from `delete` to `finish` leaves out what `finish` does not do for this
+call: the ways of its `control_flow` whose `given` or `when` tests a parameter that this call
+gives another constant, what runs only there, and the texts of `choices` whose `given` has
+another constant. A call gives a constant in its `from`, or hands on what its own caller
+gave. A field of `this` has the constant that the constructor got at the `create` node of the
+object that the call is made on, if only constructors write the field. A lambda gets what it
+captures. A constant that is cut (it ends in `…`) equals none for sure, and two static fields
+are different values only if they are constants of the same enum.
+
+A call node that gives something else than another one leads to the same method with other
+steps, at its own place in the order. A call that gives nothing known, or by which several
+methods may run, leads to all that the method does.
+
+SDMap tells at most eight sets of constants of a method apart. If one method calls it with more
+than there is room for, these calls lead to all that the method does.
 
 ### Narrowing a dispatched call
 

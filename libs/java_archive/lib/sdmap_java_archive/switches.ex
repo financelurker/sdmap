@@ -339,7 +339,7 @@ defmodule SdmapJavaArchive.Switches do
     names =
       for {%{"enum" => enum}, i} <- Enum.with_index(nodes),
           into: %{},
-          do: {i, constants(enum, classes)}
+          do: {i, {elem(enum, 0), constants(enum, classes)}}
 
     if names == %{} do
       method
@@ -357,12 +357,33 @@ defmodule SdmapJavaArchive.Switches do
 
   defp named(method, _classes), do: method
 
-  defp named_case(%{"guard" => "case " <> numbers} = edge, %{} = names) do
-    labels = numbers |> String.split(", ") |> Enum.map_join(", ", &Map.get(names, &1, &1))
-    %{edge | "guard" => "case " <> labels}
+  defp named_case(edge, nil), do: edge
+
+  defp named_case(edge, {enum, names}) do
+    edge = given(edge, enum, names)
+
+    case edge do
+      %{"guard" => "case " <> numbers} ->
+        labels = numbers |> String.split(", ") |> Enum.map_join(", ", &Map.get(names, &1, &1))
+        %{edge | "guard" => "case " <> labels}
+
+      _ ->
+        edge
+    end
   end
 
-  defp named_case(edge, _names), do: edge
+  # The constants of an enum that a caller gives, by their names, if all are known.
+  defp given(%{"given" => given} = edge, enum, names) do
+    how = if is_map_key(given, "in"), do: "in", else: "not_in"
+    constants = for %{"constant" => number} <- given[how], do: names[number]
+
+    if nil in constants,
+      do: Map.delete(edge, "given"),
+      else:
+        put_in(edge["given"][how], for(name <- constants, do: %{"static" => "#{enum}##{name}"}))
+  end
+
+  defp given(edge, _enum, _names), do: edge
 
   # The constants by their number: the order of the enum's fields, or that
   # in which the class of the map numbers them, from 1.

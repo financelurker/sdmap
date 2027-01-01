@@ -23,7 +23,7 @@ defmodule SdmapLifecycle do
   """
 
   alias SdmapLifecycle.{Code, Loose, Model, Plan, State, Table}
-  alias SdmapReach.{CalleesFirst, CallTargets, Origins}
+  alias SdmapReach.{CalleesFirst, CallTargets, Given, Origins}
   alias SdmapSdk.{Element, Link, Parallel}
 
   @entries ~w(exposes listens handles offers)
@@ -32,7 +32,10 @@ defmodule SdmapLifecycle do
   @few 16
 
   @typedoc "What functions do for any entry (`evaluated/5`)."
-  @opaque evaluated :: {entries :: MapSet.t(), results :: tuple(), Model.t()} | nil
+  @opaque evaluated ::
+            {entries :: MapSet.t(), results :: tuple(), Model.t(),
+             given :: %{String.t() => [String.t()]}}
+            | nil
 
   @doc """
   What each function does that entries lead to, for `usage/3`. `targets` is what
@@ -55,12 +58,17 @@ defmodule SdmapLifecycle do
     from = entries |> Enum.map(& &1.from) |> Enum.concat(saving(links, by_id)) |> Enum.uniq()
 
     if from != [] do
+      # What methods do for the constants of a call counts for that call alone.
+      {targets, elements, links, of} = CallTargets.apart(targets, elements, links)
+      by_id = if of == %{}, do: by_id, else: Map.new(elements, &{&1.id, &1})
+
       model =
         elements
         |> Model.new(links, targets, by_id, shared?)
         |> Model.answering(Enum.map(entries, & &1.from))
 
-      {MapSet.new(entries, &Link.sort_key/1), base(from, model, shared?), model}
+      given = of |> Enum.sort() |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
+      {MapSet.new(entries, &Link.sort_key/1), base(from, model, shared?), model, given}
     end
   end
 
@@ -69,15 +77,16 @@ defmodule SdmapLifecycle do
   def usage(elements, links, evaluated, shared? \\ false)
   def usage(elements, links, nil, _shared?), do: {elements, links}
 
-  def usage(elements, links, {entries, base, model}, shared?) do
+  def usage(elements, links, {entries, base, model, given}, shared?) do
     entries =
       for %{type: type} = l when type in @entries <- links, Link.sort_key(l) in entries, do: l
 
-    serving = serving(entries, base, model)
+    called = Map.new(entries, &{Link.sort_key(&1), &1 |> Given.naming(given) |> called()})
+    serving = called |> Map.values() |> serving(base, model)
 
     done =
       Map.new(entries, fn %{from: from} = link ->
-        {results, loose, _saves, _cut} = Map.get(serving, called(link), base)
+        {results, loose, _saves, _cut} = Map.get(serving, called[Link.sort_key(link)], base)
         {Link.sort_key(link), entry(link, results[from], loose[from], model)}
       end)
 
@@ -127,8 +136,8 @@ defmodule SdmapLifecycle do
   # The same for each entry whose link names what methods behind it do for it
   # (`SdmapReach.Entries`). Only functions that lead to such a method can
   # do something else there, the others are as in `base`.
-  defp serving(entries, base, model) do
-    called = for l <- entries, {_, %{}} = called <- [called(l)], uniq: true, do: called
+  defp serving(called, base, model) do
+    called = for {_, %{}} = one <- called, uniq: true, do: one
     named = for {_from, named} <- called, id <- Model.named(named), uniq: true, do: id
     callers = for {id, steps} <- model.steps, to <- steps, do: {to, id}
     leading = Origins.leading(named, Enum.group_by(callers, &elem(&1, 0), &elem(&1, 1)))

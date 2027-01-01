@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The edges of a decision or a `switch` on a parameter or a field of `this` say for which
+  constants the code goes that way (`given`).
 - `SdmapJavaArchive.TextFlow.substitute/2`: a value with what a call passes in place of the
   parameters, moved from `SdmapJavaFlow.Texts`.
 - `SdmapJavaArchive.Implied` knows that a sorted collection made of another one compares its

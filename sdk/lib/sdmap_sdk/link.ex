@@ -33,11 +33,14 @@ defmodule SdmapSdk.Link do
   time it runs, such as `db.update(paid ? a : b)`: `:possible`, or, where
   one text leads to this link and another one to others instead, the name of
   the choice, the numbers (from `0`) of the texts that lead to this link, each
-  with the node of the call that makes the text if that is known, and how many
-  texts there are.
+  with the node of the call that makes the text or the constant that a caller gives for it
+  if that is known (`given` of a choice, for one text), and how many texts there are.
   """
   @type choice :: :possible | {String.t(), [text()], pos_integer()}
-  @type text :: non_neg_integer() | {non_neg_integer(), node :: non_neg_integer()}
+  @type text ::
+          non_neg_integer()
+          | {non_neg_integer(), node :: non_neg_integer()}
+          | {non_neg_integer(), map()}
 
   @doc """
   The attributes with the source `lines` of all `places` a link was found
@@ -119,11 +122,8 @@ defmodule SdmapSdk.Link do
 
     for node <- nodes, choice <- Map.get(choices, node, [%{}]) do
       case choice do
-        %{"made_at" => made_at} ->
-          {node, {choice["choice"], Enum.zip(choice["texts"], made_at), choice["of"]}}
-
         %{"choice" => set, "texts" => texts, "of" => of} ->
-          {node, {set, texts, of}}
+          {node, {set, told(texts, choice), of}}
 
         %{"node" => _} ->
           {node, :possible}
@@ -133,6 +133,14 @@ defmodule SdmapSdk.Link do
       end
     end
   end
+
+  # The texts of a choice, each with what tells it.
+  defp told(texts, %{"made_at" => made_at}), do: Enum.zip(texts, made_at)
+
+  defp told(texts, %{"given" => %{"in" => constants} = given}),
+    do: Enum.zip(texts, Enum.map(constants, &%{given | "in" => [&1]}))
+
+  defp told(texts, _choice), do: texts
 
   # Without a choice at any node, the attributes stay as they are.
   defp put_choices(attributes, nodes) do
@@ -153,10 +161,23 @@ defmodule SdmapSdk.Link do
   defp listed(node, :possible), do: %{"node" => node}
 
   defp listed(node, {set, texts, of}) do
-    made_at = for {_, made_at} <- texts, do: made_at
     numbers = Enum.map(texts, &with({number, _} <- &1, do: number))
     choice = %{"node" => node, "choice" => set, "texts" => numbers, "of" => of}
-    if length(made_at) == length(texts), do: Map.put(choice, "made_at", made_at), else: choice
+    told_by = for {_, by} <- texts, do: by
+
+    cond do
+      length(told_by) != length(texts) ->
+        choice
+
+      Enum.all?(told_by, &is_integer/1) ->
+        Map.put(choice, "made_at", told_by)
+
+      match?([%{"tests" => _}], told_by |> Enum.uniq_by(&(is_map(&1) and &1["tests"]))) ->
+        Map.put(choice, "given", %{hd(told_by) | "in" => Enum.flat_map(told_by, & &1["in"])})
+
+      true ->
+        choice
+    end
   end
 
   # The choices at one node, none if a call there has the link each time:

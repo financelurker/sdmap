@@ -151,4 +151,79 @@ defmodule SdmapJavaArchive.SwitchesTest do
     assert %{"nodes" => nodes} = ControlFlow.build(code, 9, [], [], [])
     assert Enum.map(nodes, & &1["kind"]) == ~w(initial call decision merge return final)
   end
+
+  describe "what decides by a value that a caller may give" do
+    setup do
+      jar = File.read!(@jar)
+      {:ok, entries, _} = Zip.entries(jar)
+
+      classes =
+        for entry <- entries, String.starts_with?(entry.name, "io/sdmap/flow/Decides") do
+          {:ok, bytes} = Zip.read(jar, entry)
+          {:ok, class} = ClassFile.parse(bytes, control_flow: true)
+          class
+        end
+
+      class = classes |> Switches.name() |> Enum.find(&(&1.name == "io.sdmap.flow.Decides"))
+
+      ways =
+        for m <- class.methods, into: %{} do
+          ways =
+            for %{"given" => given} = e <- m.control_flow["edges"] do
+              refute is_map_key(e, "when")
+              {how, constants} = given |> Map.delete("tests") |> Enum.at(0)
+              {e["guard"], how, Enum.map(constants, &constant/1), given["tests"]}
+            end
+
+          {m.name, ways}
+        end
+
+      %{ways: ways}
+    end
+
+    defp constant(%{"static" => key}), do: key |> String.split("#") |> List.last()
+    defp constant(%{"class" => name}), do: name
+    defp constant(%{"constant" => text}), do: text
+
+    test "is on both ways out of a comparison", %{ways: ways} do
+      for {method, one, other, constant} <- [
+            {"truth", "not_in", "in", "0"},
+            {"number", "not_in", "in", "3"},
+            {"text", "in", "not_in", ~S("x")},
+            {"type", "in", "not_in", "java.lang.String"},
+            {"mode", "in", "not_in", "FAST"}
+          ] do
+        tests = %{"parameter" => 0}
+
+        assert ways[method] == [
+                 {"true", one, [constant], tests},
+                 {"false", other, [constant], tests}
+               ]
+      end
+
+      assert [{"true", "in", [~S("x")], tests}, {"false", "not_in", _, tests}] = ways["field"]
+      assert %{"field" => "kind", "of" => %{"this" => true}} = tests
+    end
+
+    test "is on the cases of a switch, its default is none of them", %{ways: ways} do
+      tests = %{"parameter" => 0}
+
+      assert ways["cases"] == [
+               {"case 1, 2", "in", ["1", "2"], tests},
+               {"case 7", "in", ["7"], tests},
+               {"default", "not_in", ["1", "2", "7"], tests}
+             ]
+
+      for {method, name, constant} <- [{"texts", ~S("x"), ~S("x")}, {"modes", "SAFE", "SAFE"}] do
+        assert ways[method] == [
+                 {"case #{name}", "in", [constant], tests},
+                 {"default", "not_in", [constant], tests}
+               ]
+      end
+    end
+
+    test "is not there where the value is another one, or has no constant", %{ways: ways} do
+      for method <- ~w(always less changed maybeChanged ofAnother), do: assert(ways[method] == [])
+    end
+  end
 end

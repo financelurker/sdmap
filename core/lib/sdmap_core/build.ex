@@ -584,6 +584,9 @@ defmodule SdmapCore.Build do
     {elements, links, targets, index} =
       SdmapReach.CallTargets.settled(elements, links, by_id)
 
+    targets =
+      SdmapReach.CallTargets.with_given(targets, SdmapReach.Given.find(index, links))
+
     find = fn -> SdmapReach.Surely.conditional_links(elements, links) end
     conditional = Parallel.async(find, shared?)
     calls = Parallel.async(fn -> SdmapReach.Entries.calls(links, targets, index) end, shared?)

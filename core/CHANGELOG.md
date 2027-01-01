@@ -50,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `chain/4`, `impact/4` and `path/5` leave out what a method does not do for the constants that a
+  call gives it, such as the `else` of `finish(id, true)` or the table of another
+  `new Writer("audit")`. What is left is no longer conditional or possible because of them.
 - A build checks the ids of the elements that an analyzer finds on several cores.
 - Queries do not follow a call that does nothing since nobody uses its result (`unused`).
 - Abstract diagrams mark a step that the analyzer is not sure of as possible.

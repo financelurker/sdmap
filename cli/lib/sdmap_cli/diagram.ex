@@ -360,11 +360,12 @@ defmodule SdmapCli.Diagram do
              )
            end,
            graph: fn _starts, _depth ->
+             {targets, elements, links, _of} =
+               SdmapReach.CallTargets.apart(built.call_targets, elements, links)
+
              {Map.new(elements, &{&1.id, &1}), Sequence.calls(links),
-              Sequence.crossings(elements, links),
-              Sequence.dispatches(elements, links, built.call_targets),
-              SdmapUml.Prepare.builders(elements),
-              Sequence.aspects(elements, links, built.call_targets)}
+              Sequence.crossings(elements, links), Sequence.dispatches(elements, links, targets),
+              SdmapUml.Prepare.builders(elements), Sequence.aspects(elements, links, targets)}
            end,
            abstract: &direct_abstract(config, built, &1),
            structures: fn -> direct_structures(elements, links) end
@@ -639,7 +640,7 @@ defmodule SdmapCli.Diagram do
       |> Enum.map(& &1.to)
       |> Enum.concat(Enum.map(starts, & &1.method.id))
       |> Enum.uniq()
-      |> Enum.flat_map(&Index.links(index, :out, &1))
+      |> Enum.flat_map(&Index.followed(index, &1))
       |> lifecycle(access)
 
     links = Enum.uniq(links ++ callbacks)
@@ -780,7 +781,7 @@ defmodule SdmapCli.Diagram do
 
     advice = advice(index, access, method.id)
 
-    out = Index.links(index, :out, method.id)
+    out = Index.followed(index, method.id)
     {_accesses, callbacks} = lifecycle(out, access)
     calls = Enum.filter(out, &(&1.type == "calls"))
     uses = Enum.filter(out, &(&1.type in @uses))
@@ -810,7 +811,7 @@ defmodule SdmapCli.Diagram do
     # The uses of the called methods tell a call of a declarative client
     # (such as a Feign method) from one of a method without code, also at
     # the last level.
-    called_uses = for l <- calls, u <- Index.links(index, :out, l.to), u.type in @uses, do: u
+    called_uses = for l <- calls, u <- Index.followed(index, l.to), u.type in @uses, do: u
 
     offers = Enum.map(offers, &elem(&1, 0)) ++ matches
     walk(queue, read, budgets, calls ++ overrides ++ uses ++ called_uses ++ offers ++ acc)

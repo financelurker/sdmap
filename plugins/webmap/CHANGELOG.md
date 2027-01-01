@@ -390,6 +390,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The effects of entries and calls, the uses of components and the origin of data leave out what
+  a method does not do for the constants that a call gives it. The diagrams of the method itself
+  still show all its ways.
 - The label of a line in a structure diagram lies at the middle of the whole straight part
   of the line, where that is clear, not close to one of its boxes.
 - The panel of a table puts more than 5 lines of `accesses` or `values of <field>` that

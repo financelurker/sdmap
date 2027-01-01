@@ -26,16 +26,20 @@ defmodule SdmapCore.Query.Dispatched do
 
   A fourth one, on a link of any type, says that the code follows it only under a
   condition (`SdmapReach.Surely.conditional_links/2`), which `conditional/1` reads.
+
+  A fifth one, on a `calls` link, has the variants of the called method that the calls lead to
+  by the constants they give (`SdmapReach.Given`), which `apart/2` puts in its place.
   """
 
-  alias SdmapReach.{CallTargets, Dispatch, Saves, Surely}
+  alias SdmapReach.{CallTargets, Dispatch, Given, Saves, Surely}
   alias SdmapSdk.{Element, Link}
 
   @mark "sdmap.reaches"
   @certain "sdmap.certain"
   @object "sdmap.object"
   @conditional "sdmap.conditional"
-  @marks [@mark, @certain, @object, @conditional]
+  @given "sdmap.given"
+  @marks [@mark, @certain, @object, @conditional, @given]
 
   @doc """
   The links of the whole map, those that code follows only under a condition marked so,
@@ -49,12 +53,13 @@ defmodule SdmapCore.Query.Dispatched do
     certain = CallTargets.certain(targets)
     passing = CallTargets.passing(targets)
     conditional = CallTargets.conditional(targets)
+    given = targets |> CallTargets.given() |> given()
 
     links
     |> Enum.map(fn
       %Link{type: "calls", attributes: a} = l when not is_map_key(a, @mark) ->
         at = {l.from, l.to}
-        a = marked(a, @object, passing[at])
+        a = a |> marked(@object, passing[at]) |> marked(@given, given[at])
         dispatched? = a["dispatch"] == true
         a = if dispatched?, do: marked(a, @mark, reached[at]), else: a
         %{l | attributes: if(dispatched?, do: marked(a, @certain, certain[at]), else: a)}
@@ -63,6 +68,18 @@ defmodule SdmapCore.Query.Dispatched do
         l
     end)
     |> Enum.map(&conditional(&1, Surely.conditional?(conditional, &1)))
+  end
+
+  # By the calling and the called method, the variants that each variant of the first calls.
+  defp given(%{variants: variants, calls: calls}) do
+    of = fn from -> with {id, _, _} <- Map.get(variants, from, from), do: id end
+
+    found =
+      for {from, called} <- calls,
+          {to, names} <- called,
+          do: {{of.(from), to}, {from, for({name, i} <- names, do: {name, i, variants[name]})}}
+
+    Enum.group_by(found, &elem(&1, 0), &elem(&1, 1))
   end
 
   defp marked(attributes, _mark, nil), do: attributes
@@ -110,7 +127,8 @@ defmodule SdmapCore.Query.Dispatched do
         {%{l | attributes: Map.drop(a, @marks)}, Map.put(acc, {l.from, l.to}, ids)}
 
       %Link{attributes: a} = l, acc
-      when is_map_key(a, @certain) or is_map_key(a, @object) or is_map_key(a, @conditional) ->
+      when is_map_key(a, @certain) or is_map_key(a, @object) or is_map_key(a, @conditional) or
+             is_map_key(a, @given) ->
         {%{l | attributes: Map.drop(a, @marks)}, acc}
 
       l, acc ->
@@ -119,12 +137,14 @@ defmodule SdmapCore.Query.Dispatched do
   end
 
   @doc """
-  The elements and marked links with what calls save apart (`SdmapReach.Saves.apart/2`),
-  also in the marks.
+  The elements and marked links with what methods do for the constants of a call
+  (`SdmapReach.Given.apart/3`), and with what calls save (`SdmapReach.Saves.apart/2`), apart,
+  also in the marks. The last map has by the id of each the one that it stands for.
   """
   @spec apart([Element.t()], [Link.t()]) ::
           {[Element.t()], [Link.t()], %{String.t() => String.t()}}
   def apart(elements, links) do
+    {elements, links, given} = given_apart(elements, links)
     {elements, links, of} = Saves.apart(elements, links)
 
     links =
@@ -133,8 +153,45 @@ defmodule SdmapCore.Query.Dispatched do
         else:
           Enum.map(links, &if(is_map_key(of, &1.to), do: marks_apart(&1, of[&1.to]), else: &1))
 
-    {elements, links, of}
+    {elements, links, Map.merge(given, of)}
   end
+
+  @doc "As `apart/2`, with what methods do for the constants of a call alone."
+  @spec given_apart([Element.t()], [Link.t()]) ::
+          {[Element.t()], [Link.t()], %{String.t() => String.t()}}
+  def given_apart(elements, links) do
+    marks =
+      for %Link{attributes: %{@given => found}, to: to} <- links,
+          {from, called} <- found,
+          do: {from, to, called}
+
+    given = %{
+      variants:
+        for({_, _, called} <- marks, {name, _, one} <- called, into: %{}, do: {name, one}),
+      calls:
+        Enum.group_by(marks, &elem(&1, 0), fn {_, to, called} ->
+          {to, Enum.map(called, fn {name, i, _} -> {name, i} end)}
+        end)
+        |> Map.new(fn {from, called} -> {from, Map.new(called)} end)
+    }
+
+    {elements, links, of, conditional} = Given.apart(given, elements, links)
+
+    own = fn
+      link when is_map_key(of, link.from) ->
+        link = %{link | attributes: Map.delete(link.attributes, @conditional)}
+        conditional(link, Surely.conditional?(conditional, link))
+
+      link ->
+        link
+    end
+
+    # A call that leads to a variant is not dispatched.
+    plain = &if(is_map_key(of, &1.to), do: undispatched(own.(&1)), else: own.(&1))
+    {elements, if(of == %{}, do: links, else: Enum.map(links, plain)), of}
+  end
+
+  defp undispatched(link), do: %{link | attributes: Map.drop(link.attributes, [@mark, @certain])}
 
   defp marks_apart(%{to: to, attributes: a} = link, id) do
     ids = fn ids -> Enum.map(ids, &if(&1 == id, do: to, else: &1)) end
@@ -181,12 +238,14 @@ defmodule SdmapCore.Query.Dispatched do
   @spec merged(map(), [Link.t()], String.t()) :: map()
   def merged(attributes, links, to) do
     attributes =
-      attributes |> Map.drop([@certain, @object, @conditional, "saves"]) |> reaching(links, to)
+      attributes
+      |> Map.drop([@certain, @object, @conditional, @given, "saves"])
+      |> reaching(links, to)
 
     unsure? = is_map_key(attributes, @mark) and Enum.any?(links, &(&1.attributes[@certain] == []))
     attributes = if unsure?, do: Map.put(attributes, @certain, []), else: attributes
 
-    Enum.reduce([@object, @conditional, "saves"], attributes, fn name, attributes ->
+    Enum.reduce([@object, @conditional, @given, "saves"], attributes, fn name, attributes ->
       case links |> Enum.map(& &1.attributes[name]) |> Enum.uniq() do
         [same] -> marked(attributes, name, same)
         _several -> attributes
