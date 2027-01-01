@@ -116,4 +116,42 @@ defmodule SdmapReach.EachElementTest do
 
     assert count.(200) / count.(100) < 2.5
   end
+
+  test "what runs without an element runs once, and what follows it is for another element" do
+    method =
+      method("optional", [
+        {"transform", "optional"},
+        {"if_none_instead", "optional"},
+        {"transform", "optional"},
+        {"if_none", nil}
+      ])
+
+    assert for(i <- [1, 3, 5, 7], do: words(method, i)) ==
+             [["if present"], ["if none"], ["if present"], ["if none"]]
+
+    assert [
+             {:each, :present, [{:node, 1}]},
+             {:each, :absent, [{:node, 3}]},
+             {:each, :present, [{:node, 5}]},
+             {:each, :absent, [{:node, 7}]}
+           ] = Blocks.of(method, [1, 3, 5, 7])
+
+    # Also of several elements, whatever they went through before.
+    method = method("many", [{"expand", "many"}, {"keep_if", "many"}, {"if_none", "many"}])
+    assert words(method, 5) == ["if none"]
+  end
+
+  test "a call that runs one lambda or the other gives each of them its own words" do
+    method = method("optional", [{"for_each", "none"}, {"if_none", "none"}])
+    [chain] = method.attributes["steps"]
+    [first, second] = chain["operators"]
+    chain = %{chain | "operators" => [%{first | "node" => 4}, second]}
+    read = EachElement.read(%{method.attributes | "steps" => [chain]})
+
+    assert for(i <- [1, 3, 4], do: EachElement.words(read, [i])) == [
+             ["if present"],
+             ["if none"],
+             []
+           ]
+  end
 end

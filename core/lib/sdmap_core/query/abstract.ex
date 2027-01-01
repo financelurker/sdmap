@@ -249,10 +249,10 @@ defmodule SdmapCore.Query.Abstract do
   # their conditions, the internal calls before them and the use they
   # follow; its calls that reach none; and `known` with what was read.
   defp collect(method, access, known) do
-    {%{flow: flow, parallel: parallel} = code, known} = read(method, access, known)
+    {%{parallel: parallel} = code, known} = read(method, access, known)
     {items, internal, known} = top(method, code, access, known)
     names = names_before(items, internal, parallel)
-    prior = %{done: Latest.new(Flow.size(flow)), open: []}
+    prior = %{done: Latest.new(Flow.size(code.flow)), each: %{}, open: []}
 
     {uses, _prior, _open} =
       items
@@ -278,7 +278,7 @@ defmodule SdmapCore.Query.Abstract do
         }
 
         open = if item.open, do: [item | open], else: open
-        {[use | uses], prior(prior, item, i, flow), open}
+        {[use | uses], prior(prior, item, i, code), open}
       end)
 
     calls = internal |> Enum.sort_by(& &1.pos) |> Enum.map(& &1.name) |> cut()
@@ -349,24 +349,34 @@ defmodule SdmapCore.Query.Abstract do
   end
 
   # The uses before others: those done when the method goes on, by the
-  # nodes that come only after them, and those that run in parallel.
-  defp prior(prior, %{open: true} = item, i, _flow),
+  # nodes that come only after them, or if only elements of a chain get
+  # there, by the rounds that they run in, and those that run in parallel.
+  defp prior(prior, %{open: true} = item, i, _code),
     do: %{prior | open: [{i, item} | prior.open]}
 
-  defp prior(prior, %{pos: pos} = item, i, flow) when is_integer(pos) do
-    case Flow.span(flow, pos) do
-      {at, last} -> %{prior | done: Latest.put(prior.done, at + 1, last, i, item.contract)}
-      nil -> prior
+  defp prior(prior, %{pos: pos} = item, i, code) when is_integer(pos) do
+    case {EachElement.rounds(code.each, [pos]), Flow.span(code.flow, pos)} do
+      {_rounds, nil} ->
+        prior
+
+      {[], {at, last}} ->
+        put_in(prior.done, Latest.put(prior.done, at + 1, last, i, item.contract))
+
+      {rounds, _span} ->
+        put_in(prior.each[rounds], {i, item.contract})
     end
   end
 
-  defp prior(prior, _item, _i, _flow), do: prior
+  defp prior(prior, _item, _i, _code), do: prior
 
   # The contract of the last use that `item` runs only after.
   defp followed(prior, %{pos: pos} = item, code) when is_integer(pos) do
     done = with {at, _last} <- Flow.span(code.flow, pos), do: Latest.at(prior.done, at)
 
-    [done | List.wrap(waited(prior.open, item, code))]
+    rounds = EachElement.rounds(code.each, [pos])
+    each = for n <- 1..length(rounds)//1, do: prior.each[Enum.take(rounds, n)]
+
+    [done | each ++ List.wrap(waited(prior.open, item, code))]
     |> Enum.reject(&is_nil/1)
     |> Enum.max_by(&elem(&1, 0), fn -> {nil, nil} end)
     |> elem(1)

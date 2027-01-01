@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An activity shows what `or`, `orElseGet`, `orElseThrow` and `ifPresentOrElse` of an `Optional` run as steps
+  of its pipeline (`if none, use`), and a sequence has it under `if none`.
 - A message to a listener in the class that sends it is an arrow back to its own lifeline,
   with its text. The arrow had no length and no text.
 - The data flow of a table no longer lists entries that use a generic service with the

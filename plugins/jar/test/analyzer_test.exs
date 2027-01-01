@@ -1551,6 +1551,28 @@ defmodule SdmapJar.AnalyzerTest do
       assert later("neverEnded") == [:never, :never]
     end
 
+    test "what an Optional runs only if it has no value is said to be for that" do
+      {:ok, %{elements: elements}} = Analyzer.analyze(input(File.read!(@handed)))
+      later = &Enum.find(elements, fn e -> e.key == @later <> &1 <> "(Ljava/util/Optional;)V" end)
+      method = later.("oneOrTheOther")
+      [chain] = method.attributes["steps"]
+
+      assert [
+               %{"does" => "for_each", "node" => 3, "nodes" => [1]},
+               %{"does" => "if_none", "node" => 3, "nodes" => [2]}
+             ] = chain["operators"]
+
+      # Each of them has a place of its own.
+      assert [1, 2] = for(%{"runs" => at} <- method.attributes["control_flow"]["nodes"], do: at)
+
+      [chain] = later.("instead").attributes["steps"]
+
+      assert [%{"does" => "if_none_instead"} = other, %{"does" => "if_none_instead"} = thrown] =
+               chain["operators"]
+
+      assert {other["fails"], thrown["fails"]} == {nil, true}
+    end
+
     test "an object of the source that only counts what it keeps runs nothing" do
       assert later("onlyCounted") == [true]
       assert later("countedAndRun") == [false]

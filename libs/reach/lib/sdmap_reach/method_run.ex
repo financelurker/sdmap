@@ -109,7 +109,7 @@ defmodule SdmapReach.MethodRun do
   chain that it runs in, as `{:each, id, what}` (`t:SdmapReach.EachElement.round/0`).
   """
   @spec dependence(t(), [non_neg_integer()]) ::
-          [tuple() | {:each, term(), map() | :present | :kept}] | nil
+          [tuple() | {:each, term(), map() | :present | :kept | :absent}] | nil
   def dependence(read, nodes) do
     on = Flow.dependence(read.flow, nodes)
     on && on ++ for {id, what} <- EachElement.rounds(read.each, nodes), do: {:each, id, what}

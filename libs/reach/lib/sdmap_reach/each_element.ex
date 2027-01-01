@@ -27,18 +27,22 @@ defmodule SdmapReach.EachElement do
   @selects ~w(drop_duplicates keep_if skip_first)
   @stops ~w(check_all check_any check_none take_any take_first)
   @gathers ~w(sort sort_by)
+  # These run what they get once, and only if no element gets there.
+  @if_none ~w(if_none if_none_instead)
 
   @typedoc """
   What surrounds a lambda, with a number that is its own within the method: a round for
   each `element` (its type, if known) of several, which `stops?` if the chain may leave
   the rest alone, and runs the lambdas for several elements `beside?` each other; or what
-  only runs if there is an element (`:present`), or if the element gets there (`:kept`).
+  only runs if there is an element (`:present`), if the element gets there (`:kept`), or
+  if none does (`:absent`).
   """
   @type round ::
           {id :: term(),
            %{element: String.t() | nil, stops?: boolean(), beside?: boolean()}
            | :present
-           | :kept}
+           | :kept
+           | :absent}
 
   @typedoc """
   The chains of a method: by each of their nodes the number of its chain, the rounds of
@@ -127,7 +131,18 @@ defmodule SdmapReach.EachElement do
         {found, from}
       end)
 
-    found
+    # A call that does two things runs each of its lambdas at another time.
+    calls = Enum.map(operators, & &1["node"])
+    twice = calls -- Enum.uniq(calls)
+    Enum.reject(found, fn {i, _rounds} -> i in twice end)
+  end
+
+  defp operator(%{"does" => does} = operator, {rounds, from, depth}, round, nodes)
+       when does in @if_none do
+    {id, _what} = round.(depth, %{"elements" => "many"})
+
+    {found(operator, [{{id, :none}, :absent}], nodes),
+     after_it(operator, rounds, from, depth, round)}
   end
 
   defp operator(%{"does" => does} = operator, {rounds, from, depth}, round, nodes),
@@ -154,7 +169,8 @@ defmodule SdmapReach.EachElement do
       operator["does"] == "expand" and to["elements"] == "many" ->
         {[round.(depth, to) | rounds], to, depth + 1}
 
-      to["elements"] != from["elements"] ->
+      # What goes on may be something else from then on.
+      to["elements"] != from["elements"] or operator["does"] in @if_none ->
         {List.wrap(round.(depth, to)), to, depth + 1}
 
       operator["does"] in @selects or operator["does"] == nil ->
@@ -204,8 +220,9 @@ defmodule SdmapReach.EachElement do
   end
 
   @doc "A round in words, such as `for each Order`."
-  @spec text(map() | :present | :kept) :: String.t()
+  @spec text(map() | :present | :kept | :absent) :: String.t()
   def text(:present), do: "if present"
+  def text(:absent), do: "if none"
   def text(:kept), do: "if kept"
 
   def text(%{element: element, stops?: stops?, beside?: beside?}) do

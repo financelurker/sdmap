@@ -49,7 +49,7 @@ defmodule SdmapReach.Blocks do
           | :leave
           | {:end, :return | :throw | :fail}
           | {:try, [block()], [{[String.t()], [block()]}]}
-          | {:each, map() | :present | :kept, [block()]}
+          | {:each, map() | :present | :kept | :absent, [block()]}
 
   @doc """
   The blocks with the nodes `shown` of a method, as `read/2` gives them, and round what its

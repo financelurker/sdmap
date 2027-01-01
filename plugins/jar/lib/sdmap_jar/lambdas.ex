@@ -287,12 +287,26 @@ defmodule SdmapJar.Lambdas do
     cond do
       not shown_run?(i, ctx, @max_depth) -> Map.put(node, "kept", true)
       at = ends(i, ctx) -> Map.put(node, "runs", at)
+      instead?(i, ctx) -> Map.put(node, "runs", i)
       awaited?(i, ctx) -> Map.put(node, "awaited", true)
       true -> node
     end
   end
 
   defp placed(node, _i, _ctx), do: node
+
+  # Whether only a call gets the lambda that runs either this or another one, such as
+  # `ifPresentOrElse`. Each then has a place of its own if nothing else happens in between.
+  defp instead?(i, ctx) do
+    with [{%{"kind" => "call", "method" => key, "from" => [_, _] = from}, at}] <-
+           uses(%{"node" => i}, ctx),
+         [:present, :absent] <- for(n <- [0, 1], do: Later.only_on(key, n)),
+         %{"node" => first} <- hd(from) do
+      Enum.all?(first..(at - 1)//1, &(node(ctx, &1)["lambda"] == true))
+    else
+      _ -> false
+    end
+  end
 
   # Whether only a call gets the lambda that returns after it has run.
   defp awaited?(i, ctx) do

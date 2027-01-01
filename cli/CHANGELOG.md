@@ -160,6 +160,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query chain`, `query impact` and `diagram sequence` say `if none` for what runs only if an `Optional` has
+  no value.
 - Queries and `diagram sequence` leave out what a method does not do for the constants that a
   call gives it, such as the `else` of `finish(id, true)`.
 - `query impact` puts more than 5 lines of `accesses` or `values of <field>` that differ

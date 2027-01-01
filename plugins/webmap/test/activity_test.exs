@@ -498,6 +498,23 @@ defmodule SdmapWebmap.ActivityTest do
     assert ["if none, use", [] | _] = last
   end
 
+  test "a call with a function for an element and one for none is two steps, one for each" do
+    flow = straight([call("l#first", 1), call("l#orElse", 1)])
+
+    steps = [
+      chain([1, 2], [
+        %{"node" => 2, "does" => "for_each", "elements" => "optional"},
+        %{"node" => 2, "does" => "if_none", "elements" => "none"}
+      ])
+    ]
+
+    assert [_, ["pipeline", 1, _, _, _, _, [_, [one, none], _]], _] =
+             Activity.build(method(flow, %{"steps" => steps}), env(), 10)["nodes"]
+
+    assert ["for each, do" | _] = one
+    assert ["if none, do" | _] = none
+  end
+
   test "a call of the application among the arguments of an operator is named and opens" do
     {e, helper} = with_lambda(env(), "fallback", 2)
     flow = straight([call(helper.key, 1), call("l#other", 1)])
