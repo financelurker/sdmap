@@ -12,51 +12,67 @@ defmodule SdmapUml.CommitsTest do
 
   @send "lib.Events#publish()"
 
+  @unit Element.new("unit", "app", "q.C", name: "C")
+  @transaction Element.new("function", "app", "aspect transaction",
+                 attributes: %{"aspect" => %{"concerns" => ["transaction"]}}
+               )
+
+  defp method(name, calls) do
+    nodes = for key <- calls, do: %{"kind" => "call", "method" => key, "line" => 1}
+    nodes = [%{"kind" => "initial"}] ++ nodes ++ [%{"kind" => "final"}]
+    edges = for i <- 1..(length(nodes) - 1), do: %{"from" => i - 1, "to" => i}
+
+    Element.new("function", "app", "q.C##{name}()",
+      name: name,
+      parent: @unit.id,
+      attributes: %{"control_flow" => %{"nodes" => nodes, "edges" => edges, "regions" => []}}
+    )
+  end
+
+  defp contract(type, concept, tech, address) do
+    Element.new(type, "app", SdmapSpec.Contract.key(tech, "ns", address),
+      name: address,
+      attributes: %{"contract" => SdmapSpec.Contract.attribute(concept, tech, "ns", address)}
+    )
+  end
+
+  # A listener with a transaction of its own, in which it sends Again to these.
+  defp again(_first, nil), do: {[], []}
+
+  defp again(first, listeners) do
+    event = contract("channel", "message", "event", "Again")
+    hears = for {name, how} <- listeners, do: {method(to_string(name), []), how}
+    own = %{"transaction" => %{"propagation" => "requires_new"}}
+
+    {[event | Enum.map(hears, &elem(&1, 0))],
+     [
+       Link.new("intercepts", @transaction.id, first.id, own),
+       Link.new("publishes", first.id, event.id)
+       | for({m, how} <- hears, do: Link.new("listens", m.id, event.id, how))
+     ]}
+  end
+
   # `go` calls `save` and `done`, and `save` sends the event Saved and calls `log`, with
   # the edges of `opts[:flow]`. Each of `listeners` hears it as its attributes say, and
   # `save` runs in a transaction with `opts[:setting]`, `go` in one with `opts[:outer]`.
+  # The first listener sends to those of `opts[:again]`.
   # What the diagram shows, in order: messages, conditions and what is said of the order.
   defp shown(listeners, opts \\ []) do
-    unit = Element.new("unit", "app", "q.C", name: "C")
-
-    method = fn name, calls ->
-      nodes = for key <- calls, do: %{"kind" => "call", "method" => key, "line" => 1}
-      nodes = [%{"kind" => "initial"}] ++ nodes ++ [%{"kind" => "final"}]
-      edges = for i <- 1..(length(nodes) - 1), do: %{"from" => i - 1, "to" => i}
-
-      Element.new("function", "app", "q.C##{name}()",
-        name: name,
-        parent: unit.id,
-        attributes: %{"control_flow" => %{"nodes" => nodes, "edges" => edges, "regions" => []}}
-      )
-    end
-
-    contract = fn type, concept, tech, address ->
-      Element.new(type, "app", SdmapSpec.Contract.key(tech, "ns", address),
-        name: address,
-        attributes: %{"contract" => SdmapSpec.Contract.attribute(concept, tech, "ns", address)}
-      )
-    end
-
     [go, save] = [
-      method.("go", ["q.C#save()", "q.C#done()"]),
-      method.("save", [@send, "q.C#log()"])
+      method("go", ["q.C#save()", "q.C#done()"]),
+      method("save", [@send, "q.C#log()"])
     ]
 
     save = if flow = opts[:flow], do: put_in(save.attributes["control_flow"], flow), else: save
-    [log, done] = for name <- ~w(log done), do: method.(name, [])
-    request = contract.("operation", "call", "http", "GET /a")
-    event = contract.("channel", "message", "event", "Saved")
-    hears = for {name, how} <- listeners, do: {method.(to_string(name), []), how}
-
-    transaction =
-      Element.new("function", "app", "aspect transaction",
-        attributes: %{"aspect" => %{"concerns" => ["transaction"]}}
-      )
+    [log, done] = for name <- ~w(log done), do: method(name, [])
+    request = contract("operation", "call", "http", "GET /a")
+    event = contract("channel", "message", "event", "Saved")
+    hears = for {name, how} <- listeners, do: {method(to_string(name), []), how}
+    {more, sent} = again(hears |> hd() |> elem(0), opts[:again])
 
     round =
       for {to, setting} <- [{save, opts[:setting]}, {go, opts[:outer]}], setting do
-        Link.new("intercepts", transaction.id, to.id, %{"transaction" => setting})
+        Link.new("intercepts", @transaction.id, to.id, %{"transaction" => setting})
       end
 
     links =
@@ -68,17 +84,18 @@ defmodule SdmapUml.CommitsTest do
         Link.new("publishes", save.id, event.id, %{"nodes" => [opts[:at] || 1]})
       ] ++
         round ++
+        sent ++
         for({m, attributes} <- hears, do: Link.new("listens", m.id, event.id, attributes))
 
     elements = [
-      unit,
+      @unit,
       go,
       save,
       log,
       done,
       request,
       event,
-      transaction | Enum.map(hears, &elem(&1, 0))
+      @transaction | more ++ Enum.map(hears, &elem(&1, 0))
     ]
 
     read(SdmapUml.sequences(elements, links, 5))
@@ -124,6 +141,15 @@ defmodule SdmapUml.CommitsTest do
     assert shown(listeners, outer: %{}) == outer
     assert shown(listeners, setting: %{}, outer: %{}) == outer
     assert shown(listeners, setting: %{"propagation" => "not_supported"}, outer: %{}) == in_place
+  end
+
+  test "a listener with a transaction of its own ends it before others go on" do
+    assert shown([a: @late], setting: %{}, again: [c: @late]) ==
+             ["go", "save", "Saved", "log", "a after commit", "Again", "c after commit", "done"]
+
+    # There it is the first thing after the message that a listener gets.
+    assert ["go", "save", "Saved", "a", "Again", "c after commit", "log", "done"] ==
+             shown([a: @at_once], again: [c: @late])
   end
 
   test "it runs only if the event was sent" do
