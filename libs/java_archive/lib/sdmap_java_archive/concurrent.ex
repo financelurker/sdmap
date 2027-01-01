@@ -81,6 +81,15 @@ defmodule SdmapJavaArchive.Concurrent do
           starting: :binary.cp()
         }
 
+  @typedoc "The same without `starting`, which cannot be kept from one build to the next."
+  @type kept :: %{
+          bases: %{String.t() => String.t() | nil},
+          in_place: MapSet.t(String.t()),
+          waiting: MapSet.t(String.t()),
+          beside: %{String.t() => [non_neg_integer()]},
+          giving: [String.t()]
+        }
+
   @doc """
   What `mark/2` needs to know of `classes`, with the parameters that their
   methods pass on (see `SdmapJavaArchive.Passed.passing/1`).
@@ -158,22 +167,26 @@ defmodule SdmapJavaArchive.Concurrent do
   defp by_method(parameters),
     do: parameters |> Enum.sort() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
+  @doc "What `merge/3` needs of what a source knows."
+  @spec kept(t()) :: kept()
+  def kept(known), do: Map.delete(known, :starting)
+
   @doc """
   What several sources know together, each read with its own classes only: over
   the hierarchy of all classes and the parameters that their methods pass on.
   """
-  @spec merge([t(), ...], Hierarchy.t(), [{Passed.parameter(), Passed.parameter()}]) :: t()
-  def merge([one | _] = all, hierarchy, passing) do
+  @spec merge([kept(), ...], Hierarchy.t(), [{Passed.parameter(), Passed.parameter()}]) :: t()
+  def merge(all, hierarchy, passing) do
     names = for known <- all, {class, _base} <- known.bases, uniq: true, do: class
     started = for known <- all, {key, at} <- known.beside, n <- at, uniq: true, do: {key, n}
 
     %{
-      one
-      | bases: Map.new(names, &{&1, Hierarchy.base(hierarchy, &1)}),
-        in_place: Enum.reduce(all, @none, &MapSet.union(&1.in_place, &2)),
-        waiting: Enum.reduce(all, @none, &MapSet.union(&1.waiting, &2)),
-        beside: by_method(Passed.on(started, passing)),
-        giving: Enum.flat_map(all, & &1.giving)
+      bases: Map.new(names, &{&1, Hierarchy.base(hierarchy, &1)}),
+      in_place: Enum.reduce(all, @none, &MapSet.union(&1.in_place, &2)),
+      waiting: Enum.reduce(all, @none, &MapSet.union(&1.waiting, &2)),
+      beside: by_method(Passed.on(started, passing)),
+      giving: Enum.flat_map(all, & &1.giving),
+      starting: :binary.compile_pattern(@starting)
     }
   end
 
@@ -181,7 +194,7 @@ defmodule SdmapJavaArchive.Concurrent do
   The classes and methods of which `all` sources know that a method that uses them
   may start something beside itself or get a future, and `one` of them does not.
   """
-  @spec more(t(), t()) :: MapSet.t(String.t())
+  @spec more(t(), kept()) :: MapSet.t(String.t())
   def more(all, one) do
     classes =
       for {class, base} <- all.bases,

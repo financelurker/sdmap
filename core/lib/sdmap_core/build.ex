@@ -78,6 +78,7 @@ defmodule SdmapCore.Build do
     Gaps,
     Infer,
     Isolated,
+    KeptParts,
     LeftOut,
     MapCache,
     Matches,
@@ -338,7 +339,8 @@ defmodule SdmapCore.Build do
         only_cached(config, plugins, manifest, opts)
 
       is_nil(config.cache_dir) ->
-        {:ok, analyze_snapshot(config, plugins, manifest, sources, progress(opts)), :analyzed, []}
+        {:ok, analyze_snapshot(config, plugins, manifest, sources, {progress(opts), nil}),
+         :analyzed, []}
 
       true ->
         cached_analysis(config, plugins, manifest, sources, opts)
@@ -366,11 +368,13 @@ defmodule SdmapCore.Build do
   end
 
   defp cached_analysis(config, plugins, manifest, sources, opts) do
-    key = cache_key(config, manifest, plugins, opts)
+    code = Keyword.get_lazy(opts, :code, fn -> MapCache.code(plugins) end)
+    key = cache_key(config, manifest, plugins, code: code)
     progress(opts).({:cache, :keyed})
+    read? = Keyword.get(opts, :cache, true)
 
     {fetched, warnings} =
-      if Keyword.get(opts, :cache, true),
+      if read?,
         do: fetch_cached(config.cache_dir, key),
         else: {:miss, []}
 
@@ -382,7 +386,9 @@ defmodule SdmapCore.Build do
 
       :miss ->
         progress(opts).({:cache, :miss})
-        analysis = analyze_snapshot(config, plugins, manifest, sources, progress(opts))
+        parts = KeptParts.open(config.cache_dir, code, read?)
+        analysis = analyze_snapshot(config, plugins, manifest, sources, {progress(opts), parts})
+        KeptParts.finish(parts)
         {:ok, analysis, {:analyzed, key}, warnings}
     end
   end
@@ -401,11 +407,12 @@ defmodule SdmapCore.Build do
     end
   end
 
-  defp analyze_snapshot(config, plugins, manifest, sources, progress) do
+  # With `parts`, what the analyzers keep between builds (see `KeptParts`).
+  defp analyze_snapshot(config, plugins, manifest, sources, {progress, parts}) do
     started = System.monotonic_time(:millisecond)
     read_cache = :ets.new(:sdmap_read_cache, [:set, :public, read_concurrency: true])
     read = reader(config.snapshot_dir, manifest, read_cache)
-    readers = {read, file_reader(plugins, sources, read)}
+    readers = {read, file_reader(plugins, sources, read), parts}
 
     {state, analyzers} =
       try do
@@ -746,7 +753,8 @@ defmodule SdmapCore.Build do
 
     running =
       for {analyzer, module, true} <- runs,
-          do: {analyzer, module, input(state, sources, readers, analyzer.options)}
+          input = input(state, sources, readers, analyzer.options),
+          do: {analyzer, module, keeping(input, elem(readers, 2), analyzer.type)}
 
     results =
       running
@@ -839,7 +847,7 @@ defmodule SdmapCore.Build do
   # The key of what an analyzer found (see `share/2`).
   defp shared(build, type), do: {__MODULE__, :found, build, type}
 
-  defp input(state, sources, {read, file_reader}, options) do
+  defp input(state, sources, {read, file_reader, _parts}, options) do
     %Input{
       sources: sources,
       read: read,
@@ -851,6 +859,11 @@ defmodule SdmapCore.Build do
       analyzers: state.analyzers
     }
   end
+
+  defp keeping(input, nil, _type), do: input
+
+  defp keeping(input, parts, type),
+    do: %{input | keep: fn key, make -> KeptParts.keep(parts, type, key, make) end}
 
   # Every dialect SDMap knows, except the excluded ones, sorted by type, with
   # the options of its configuration entry, if any.

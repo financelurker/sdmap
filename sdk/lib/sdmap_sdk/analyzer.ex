@@ -60,6 +60,13 @@ defmodule SdmapSdk.Analyzer do
   @spec in_place((-> result)) :: {result, (-> :ok)} when result: term()
   def in_place(fun), do: {fun.(), fn -> :ok end}
 
+  @typedoc "Keeps a result between builds (see `SdmapSdk.Analyzer.Input`)."
+  @type keep :: (key :: term(), (-> term()) -> term())
+
+  @doc "The `keep` function that keeps nothing, the default of an input."
+  @spec keep_nothing(term(), (-> result)) :: result when result: term()
+  def keep_nothing(_key, make), do: make.()
+
   @doc """
   Opens the files of the source `source_id`: returns a function that reads
   a file by its `path` in the source, the `path` of a file element such as
@@ -289,6 +296,15 @@ defmodule SdmapSdk.Analyzer do
       result, which other processes read without a copy, and a function that
       forgets the result. Call that as soon as nothing uses the result any
       more. By default the function is called where it is.
+    * `keep`: gives what a function returns, or what it returned for the same
+      key in an earlier build: `input.keep.(key, fn -> … end)`, for a step whose
+      result depends on a part of the input only, such as one application of
+      several. The key is any term without functions, processes and
+      references, and so is the result. It MUST hold all that the result
+      depends on, such as the ids and `sha256` of the sources and the options, but
+      not the code of SDMap, which counts anyway. With a result
+      from an earlier build the function is not called, so nothing may depend
+      on that it was. By default nothing is kept.
     """
     @enforce_keys [:sources, :read, :elements, :links, :options]
     defstruct [
@@ -302,7 +318,8 @@ defmodule SdmapSdk.Analyzer do
       analyzers: [],
       progress: &SdmapSdk.Analyzer.no_progress/3,
       nested: &SdmapSdk.Analyzer.no_nested/1,
-      apart: &SdmapSdk.Analyzer.in_place/1
+      apart: &SdmapSdk.Analyzer.in_place/1,
+      keep: &SdmapSdk.Analyzer.keep_nothing/2
     ]
 
     @type t :: %__MODULE__{
@@ -319,7 +336,8 @@ defmodule SdmapSdk.Analyzer do
             analyzers: [String.t()],
             progress: SdmapSdk.Analyzer.progress(),
             nested: (String.t() -> SdmapSdk.Analyzer.progress()),
-            apart: SdmapSdk.Analyzer.apart()
+            apart: SdmapSdk.Analyzer.apart(),
+            keep: SdmapSdk.Analyzer.keep()
           }
   end
 

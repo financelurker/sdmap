@@ -281,7 +281,9 @@ another folder with `"cache"`). As long as the snapshot, the configuration
 and SDMap stay the same, the next `sdmap build` or `sdmap run` skips the analysis
 of the JARs and only renders the outputs; the result is the same.
 After a change, the web map is made again only where the change affects it: the cache
-also holds the parts of the last one and what each was made from.
+also holds the parts of the last one and what each was made from. Of several
+applications in one map, only those whose JAR has changed (with the JARs that only
+they bundle) are analyzed again class by class; the cache holds what the others gave.
 `--no-cache` analyzes again in any case.
 
 The cache holds the whole map, unfiltered, so treat it like the snapshot: it
