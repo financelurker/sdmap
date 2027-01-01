@@ -428,6 +428,23 @@ defmodule SdmapSpring.AspectsTest do
              )
   end
 
+  test "Spring Modulith switches asynchronous execution on" do
+    elements = annotate(aspects_app_elements(), "FeaturesConfig", fn _ -> [] end)
+    library = Enum.find(elements, &(&1.type == "library"))
+
+    modulith =
+      put_in(library.attributes["artifact"], "spring-modulith-events-core")
+      |> Map.put(:id, "modulith")
+
+    async = fn elements ->
+      {c, n} = analyze(elements)
+      intercepts(c, n, "aspect spring async")
+    end
+
+    assert async.(elements) == %{}
+    assert async.([modulith | elements]) == async.(aspects_app_elements())
+  end
+
   test "without their switches, the annotations warn and link nothing" do
     elements =
       annotate(aspects_app_elements(), "FeaturesConfig", fn annotations ->

@@ -71,6 +71,11 @@ defmodule SdmapSpring.EventsTest do
                "Outside.Placed",
                "Outside.Special",
                "Outside.Unnamed",
+               "Steps.Checked",
+               "Steps.Dropped",
+               "Steps.Ordered",
+               "Steps.Paid",
+               "Steps.Sent",
                "Stops.Pulled",
                "Stops.Raised",
                "Stops.Returned",
@@ -313,6 +318,31 @@ defmodule SdmapSpring.EventsTest do
       @n <> "ShippingListener#onApplicationEvent(Lorg/springframework/context/ApplicationEvent;)V"
 
     refute Enum.any?(listens, fn {from, _, _} -> from == bridge end)
+  end
+
+  # `@ApplicationModuleListener` begins a transaction in its own thread, so the next one hears
+  # what it publishes. Of the others, only an event of an unknown class may be this one.
+  test "module listeners hear each other, one after another" do
+    {c, n} = analyze()
+    steps = "io.sdmap.events.module.Steps#"
+    own = &String.starts_with?(&1, steps)
+    name = &(&1 |> String.replace_prefix(steps, "") |> String.split("(") |> hd())
+
+    heard =
+      for {from, "Steps." <> event, a} <- links(c, n, "listens"), own.(from), into: %{} do
+        assert %{"phase" => "after_commit", "synchronous" => false} = a
+        {name.(from), {event, a["runs"]}}
+      end
+
+    assert heard == %{
+             "pay" => {"Ordered", nil},
+             "send" => {"Paid", nil},
+             "close" => {"Sent", nil},
+             "check" => {"Ordered", nil},
+             "report" => {"Checked", "possible"},
+             "drop" => {"Ordered", nil},
+             "miss" => {"Dropped", "possible"}
+           }
   end
 
   # Checked with Spring 6.2 and 7.1.

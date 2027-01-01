@@ -137,9 +137,7 @@ defmodule SdmapSpring.Events do
   @event_listener "org.springframework.context.event.EventListener"
   @transactional "org.springframework.transaction.event.TransactionalEventListener"
   @module_listener "org.springframework.modulith.events.ApplicationModuleListener"
-  @listener_annotations [@event_listener, @transactional, @module_listener]
   @application_listener "org.springframework.context.ApplicationListener"
-  @alias_for "org.springframework.core.annotation.AliasFor"
   @bean "org.springframework.context.annotation.Bean"
   @aggregate_root "org.springframework.data.domain.AbstractAggregateRoot"
   @domain_events "org.springframework.data.domain.DomainEvents"
@@ -343,8 +341,8 @@ defmodule SdmapSpring.Events do
     end
   end
 
-  defp annotated_listener(java, class, m, {a, phase}) do
-    async? = Aspects.async?(java, class, m) or Java.has?(java, [a], @module_listener)
+  defp annotated_listener(java, class, m, {a, phase, module?}) do
+    async? = module? or Aspects.async?(java, class, m)
     precedence = method_order(java, class, m)
 
     for {event, takes} <- annotation_events(java, class, a, m) do
@@ -422,42 +420,18 @@ defmodule SdmapSpring.Events do
   defp access(method), do: Map.get(method.attributes, "access", [])
 
   # The listener annotation of a method and the transaction phase it
-  # implies (nil for a plain event listener).
+  # implies (nil for a plain event listener), and whether it is that of Spring Modulith.
   defp listener_annotation(java, annotations) do
-    module = Java.find(java, annotations, @module_listener)
-    transactional = Java.find(java, annotations, @transactional)
-    plain = Java.find(java, annotations, @event_listener)
+    case Java.find(java, annotations, @event_listener) do
+      [] ->
+        nil
 
-    found =
-      cond do
-        module != [] -> {hd(module), "after_commit"}
-        transactional != [] -> {hd(transactional), phase(hd(transactional))}
-        plain != [] -> {hd(plain), nil}
-        true -> nil
-      end
+      [listener | _] ->
+        phase =
+          java |> Java.find(annotations, @transactional) |> Enum.map(&phase/1) |> List.first()
 
-    with {a, phase} <- found, [_ | _] = classes <- aliased(java, annotations) do
-      {Map.put(a, "values", Map.put(a["values"] || %{}, "classes", classes)), phase}
-    else
-      _ -> found
+        {listener, phase, Java.has?(java, annotations, @module_listener)}
     end
-  end
-
-  # The event classes that an annotation of the application's own hands to
-  # the listener annotation it is composed of: the values of its
-  # attributes with `@AliasFor` to `classes` or `value` of that one.
-  defp aliased(java, annotations) do
-    for a <- annotations,
-        type = java.types[a["type"]],
-        attribute <- Java.methods(java, type),
-        %{"type" => @alias_for} = to <- Java.annotations(attribute),
-        get_in(to, ["values", "annotation", "class"]) in @listener_annotations,
-        (Java.string(to, "attribute") || Java.string(to, "value") || Java.method_name(attribute)) in [
-          "classes",
-          "value"
-        ],
-        value <- Java.values(a, Java.method_name(attribute)),
-        do: value
   end
 
   defp phase(annotation) do

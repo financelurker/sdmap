@@ -25,8 +25,9 @@ defmodule SdmapSpring.Aspects do
     * **On**: a class of the artifact has the switch annotation (directly
       or through a composed annotation, with the attribute named in the
       table, if any, set or on by default). Only transactions and method
-      validation are switched on by Spring Boot alone, as its
-      auto-configuration does, unless `@SpringBootApplication` or
+      validation are switched on by Spring Boot alone, and asynchronous
+      execution by Spring Modulith (`spring-modulith-events-core`), as
+      their auto-configurations do, unless `@SpringBootApplication` or
       `@EnableAutoConfiguration` excludes the auto-configuration, or
       `spring.autoconfigure.exclude` names it in every profile. A link gets
       `heuristic: true` if the switch is on a class with `@Profile` or a
@@ -188,6 +189,7 @@ defmodule SdmapSpring.Aspects do
 
   @validated "org.springframework.validation.annotation.Validated"
   @method_validation "org.springframework.validation.beanvalidation.MethodValidationPostProcessor"
+  @modulith_auto_config "org.springframework.modulith.events.config.EventPublicationAutoConfiguration"
   @validation_auto_config "org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration"
   @configuration_properties "org.springframework.boot.context.properties.ConfigurationProperties"
   @constraint_prefixes ["jakarta.validation.constraints.", "javax.validation.constraints."]
@@ -480,7 +482,7 @@ defmodule SdmapSpring.Aspects do
       transaction:
         switch(shared_ctx, @enable_tx) ||
           boot_switch(ctx, library?(java, "spring-tx"), @tx_auto_config),
-      async: switch(own_ctx, @enable_async),
+      async: switch(own_ctx, @enable_async) || modulith_async(ctx, java),
       caching: switch(shared_ctx, @enable_caching),
       retry: switch(shared_ctx, @enable_retry),
       resilience: switch(own_ctx, @resilience <> "EnableResilientMethods"),
@@ -569,6 +571,13 @@ defmodule SdmapSpring.Aspects do
         version: ctx.version
       }
     end
+  end
+
+  # Spring Modulith switches it on with an `@EnableAsync` of its own.
+  defp modulith_async(ctx, java) do
+    with %{} = setup <-
+           boot_switch(ctx, library?(java, "spring-modulith-events-core"), @modulith_auto_config),
+         do: %{setup | proxy: :jdk}
   end
 
   # On through a `@Bean` method that returns `type`.

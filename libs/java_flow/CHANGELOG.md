@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Stereotypes.unresolved?/2` tells whether an annotation of a library that the map
+  does not know is among others, so that it may stand for more.
 - `SdmapJavaFlow.Classes.unread/1`: the types above the classes of the application that could not
   be read. Such a class may implement what a call names, so the result of the call is not
   certain. Where the class cannot be below the called type, it stays certain.
@@ -92,6 +94,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapJavaFlow.Stereotypes.find/3` knows what Spring Modulith's `@ApplicationModuleListener` is
+  composed of. An annotation composed of others hands on to them what is set on it
+  (`@AliasFor`), such as the propagation of a transaction.
 - Where a method has code that never runs, the steps behind that code were taken for others:
   the objects that it passes, and the queues that it uses. The analysis of a queue could end
   there.

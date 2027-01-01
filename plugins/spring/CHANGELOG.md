@@ -165,6 +165,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The next listener hears what an `@ApplicationModuleListener` publishes. As the transaction of
+  such a listener was not known, a chain of events ended after the first one, and the next had the
+  wrong warning `unheard_event`.
+- Behind an annotation of a library that the map does not know, a transaction is possible. An
+  event published there surely reached no listener that waits for the commit.
+- What an annotation of the application's own hands on with `@AliasFor` counts for every annotation
+  of Spring, such as the propagation of `@Transactional`, and not only for the event classes of a
+  listener.
+- `spring-modulith-events-core` switches `@Async` on, as its auto-configuration does.
 - The warning `unheard_event` is left out where a class could not be read: it may publish the event.
 - `System.getProperty("")` and `System.getenv("")` are no setting. Its element without a name
   was left out with an error.

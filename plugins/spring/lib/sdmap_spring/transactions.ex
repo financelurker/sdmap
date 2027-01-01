@@ -53,7 +53,7 @@ defmodule SdmapSpring.Transactions do
   """
 
   alias SdmapJavaArchive.{Callbacks, Concurrent, Exceptions}
-  alias SdmapJavaFlow.{Classes, Undoing}
+  alias SdmapJavaFlow.{Classes, Stereotypes, Undoing}
   alias SdmapReach.{CalleesFirst, Origins}
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapSdk.Aspect.Index
@@ -76,6 +76,8 @@ defmodule SdmapSpring.Transactions do
   @apart ~w(requires_new not_supported never)
   # A method that runs in a thread of its own, where no transaction goes on.
   @own_thread %{"thread" => "own"}
+  # One that only does that.
+  @only_own Map.put(@own_thread, "propagation", "never")
 
   # In the place of the method for a channel whose listeners keep their errors.
   @contained %{key: nil, attributes: %{}}
@@ -164,7 +166,7 @@ defmodule SdmapSpring.Transactions do
 
     for {id, _} <- round.("async"), reduce: settings do
       settings ->
-        all = Map.get(settings, id, [%{"propagation" => "never"}])
+        all = Map.get(settings, id, [@only_own])
         Map.put(settings, id, Enum.map(all, &Map.merge(&1, @own_thread)))
     end
   end
@@ -206,8 +208,10 @@ defmodule SdmapSpring.Transactions do
     ways = {calls, undone, own}
 
     start =
-      for {id, _method} <- methods,
-          state <- alone(settings[id], id in called, begins?(in_code, id), started[id] || :none),
+      for {id, method} <- methods,
+          state <-
+            alone(settings[id], id in called, begins?(in_code, id), started[id] || :none) ++
+              untold(java, method, settings[id]),
           do: {id, undo(state, is_map_key(undone, id))}
 
     states = spread(Enum.sort(start), ways, settings, %{})
@@ -606,6 +610,16 @@ defmodule SdmapSpring.Transactions do
       called? and outside == :none -> []
       true -> [outside]
     end
+  end
+
+  # An annotation that the map does not know may begin a transaction.
+  defp untold(java, method, settings) do
+    class = java.by_id[method.parent]
+    annotations = Java.annotations(method) ++ if class, do: Java.annotations(class), else: []
+
+    if settings in [nil, [@only_own]] and Stereotypes.unresolved?(java, annotations),
+      do: [:none],
+      else: []
   end
 
   @typedoc "What methods do with a transaction themselves, by their ids and nodes."
