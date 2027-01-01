@@ -189,7 +189,7 @@ defmodule SdmapUml.Sequence do
               required(:calls) => [call()],
               optional(:frames) => [frame()],
               optional(:delivered) => true,
-              optional(:maybe) => boolean() | :each
+              optional(:often) => Transaction.often()
             }
           | %{
               required(:alternatives) => [call()],
@@ -590,7 +590,7 @@ defmodule SdmapUml.Sequence do
         ),
       ends: for({l, m, _} <- offerers, at = Transaction.end_of(l), into: %{}, do: {m.id, at}),
       event: use.type == "publishes",
-      any_order: Transaction.any_order?(Enum.map(offerers, &elem(&1, 0))),
+      any_order: Transaction.order(Enum.map(offerers, &elem(&1, 0))) == :any,
       fails: Order.after_method(use) == "after_throwing",
       possible: for({_, m, true} <- offerers, into: MapSet.new(), do: m.id)
     }
@@ -1886,11 +1886,9 @@ defmodule SdmapUml.Sequence do
       %{delivered: true, contract: contract} = use ->
         lines = handled(use, contract, ids, by_id)
 
-        if use.maybe do
-          {block, text} = Words.sent(use.maybe, contract.name)
-          ["  #{block} #{label(text)}"] ++ Frames.indent(lines) ++ ["  end"]
-        else
-          lines
+        case Words.sent(use.often, contract.name) do
+          nil -> lines
+          {block, text} -> ["  #{block} #{label(text)}"] ++ Frames.indent(lines) ++ ["  end"]
         end
 
       %{contract: contract} = use ->

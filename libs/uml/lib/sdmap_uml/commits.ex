@@ -17,112 +17,134 @@ defmodule SdmapUml.Commits do
 
   @doc """
   The calls of an entry with this `scope`, with each such listener at the end of its
-  transaction: a use of the contract that is `delivered`, `maybe` if the code only sends
-  the event on some of its ways, `:each` if it may send it again and again.
+  transaction: a use of the contract that is `delivered`, `often` as its code sends the
+  event.
   """
   @spec at_the_end([Sequence.call()], Transaction.scope()) :: [Sequence.call()]
   def at_the_end(calls, scope) do
-    {calls, waiting} = walk(calls, scope in [:joins, :own])
-    calls ++ Transaction.in_order(waiting)
+    {calls, ended, _within} = inside(calls, scope, nil)
+    calls ++ ended
   end
 
-  # The calls, and what waits for the end of the transaction in which they run, if in one.
-  defp walk(calls, in_one?) do
-    {calls, waiting} = calls |> Enum.map(&one(&1, in_one?)) |> Enum.unzip()
-    {Enum.concat(calls), Enum.concat(waiting)}
+  # The calls in the transaction of a call with this scope, and what runs behind it.
+  defp inside(calls, scope, within) do
+    {calls, left} = walk(calls, Transaction.enter(within, scope))
+    {ended, within} = Transaction.leave(within, scope, left)
+    {calls, for({often, use} <- ended, do: %{use | often: often}), within}
   end
 
-  defp one(%{contract: _} = use, in_one?) do
-    {calls, waiting} =
-      use.calls |> Enum.map(&handler(&1, use, in_one?)) |> Enum.unzip()
+  defp walk(calls, within), do: Enum.flat_map_reduce(calls, within, &one/2)
 
-    {[%{use | calls: Enum.concat(calls)}], Enum.concat(waiting)}
+  defp walk(calls, within, often) do
+    {calls, left} = walk(calls, Transaction.under(within, often))
+    {calls, Transaction.back(within, left)}
   end
 
-  defp one(%{blocks: blocks, at: at} = node, in_one?) do
+  defp one(%{contract: _} = use, within) do
+    {calls, within} = Enum.flat_map_reduce(use.calls, within, &handler(&1, use, &2))
+    {[%{use | calls: calls}], within}
+  end
+
+  defp one(%{blocks: blocks, at: at} = node, within) do
     surely = for {:node, i} <- blocks, into: MapSet.new(), do: i
     repeated = blocks |> Blocks.repeated() |> MapSet.new()
 
-    {at, waiting} =
-      Enum.map_reduce(at, [], fn {i, steps}, waiting ->
-        {steps, found} =
-          Enum.map_reduce(steps, [], fn {n, calls}, found ->
-            {calls, new} = walk(calls, in_one?)
-            {{n, calls}, [{i, new} | found]}
+    often = fn i ->
+      cond do
+        i in surely -> :once
+        i in repeated -> :each
+        true -> :sometimes
+      end
+    end
+
+    {at, here} =
+      at
+      |> Enum.sort_by(&elem(&1, 0))
+      |> Enum.map_reduce(within && %{within | waiting: []}, fn {i, steps}, within ->
+        {steps, within} =
+          Enum.map_reduce(steps, within, fn {n, calls}, within ->
+            {calls, within} = walk(calls, within, often.(i))
+            {{n, calls}, within}
           end)
 
-        {{i, steps}, found ++ waiting}
+        {{i, steps}, within}
       end)
 
-    how = &if(&1 in repeated, do: :each, else: true)
-
-    waiting =
-      for {i, found} <- Enum.sort_by(waiting, &elem(&1, 0)),
-          do: if(i in surely, do: found, else: maybe(found, how.(i)))
-
-    {[%{node | at: Map.new(at)}], waiting |> Enum.concat() |> Enum.uniq()}
+    {[%{node | at: Map.new(at)}], within && joined(here, within)}
   end
 
-  defp one(%{unknown: calls} = node, in_one?) do
-    {calls, waiting} = walk(calls, in_one?)
-    {[%{node | unknown: calls}], maybe(waiting)}
+  defp one(%{unknown: calls} = node, within) do
+    {calls, within} = walk(calls, within, :sometimes)
+    {[%{node | unknown: calls}], within}
   end
 
-  defp one(%{choice: _, of: ways} = node, in_one?) do
-    {ways, waiting} = ways |> Enum.map(&walk(&1, in_one?)) |> Enum.unzip()
-    {[%{node | of: ways}], waiting |> Enum.concat() |> maybe()}
+  defp one(%{choice: _, of: ways} = node, within) do
+    {ways, within} = Enum.map_reduce(ways, within, &walk(&1, &2, :sometimes))
+    {[%{node | of: ways}], within}
   end
 
-  defp one(%{alternatives: calls} = node, in_one?) do
-    {calls, waiting} = calls |> Enum.map(&called(&1, in_one?)) |> Enum.unzip()
-    waiting = Enum.concat(waiting)
-    waiting = if match?([_], calls), do: waiting, else: maybe(waiting)
-    one? = match?([_], calls)
-    ended = for [_ | ended] <- calls, use <- ended, do: %{use | maybe: use.maybe || not one?}
-    {[%{node | alternatives: Enum.map(calls, &hd/1)} | ended], waiting}
+  defp one(%{alternatives: [call]} = node, within) do
+    {[call | ended], within} = called(call, within)
+    {[%{node | alternatives: [call]} | ended], within}
   end
 
-  defp one(%{parallel: parts} = node, in_one?) do
-    {parts, waiting} =
-      parts
-      |> Enum.map(fn {kind, calls} ->
-        {calls, waiting} = walk(calls, kind == :rest and in_one?)
-        {{kind, calls}, waiting}
+  defp one(%{alternatives: calls} = node, within) do
+    {calls, left} =
+      Enum.map_reduce(calls, Transaction.under(within, :sometimes), &called/2)
+
+    ended = for [_ | ended] <- calls, use <- ended, do: sometimes(use)
+    {[%{node | alternatives: Enum.map(calls, &hd/1)} | ended], Transaction.back(within, left)}
+  end
+
+  defp one(%{parallel: parts} = node, within) do
+    {parts, within} =
+      Enum.map_reduce(parts, within, fn
+        {:rest, calls}, within ->
+          {calls, within} = walk(calls, within)
+          {{:rest, calls}, within}
+
+        {kind, calls}, within ->
+          {calls, _none} = walk(calls, nil)
+          {{kind, calls}, within}
       end)
-      |> Enum.unzip()
 
-    {[%{node | parallel: parts}], Enum.concat(waiting)}
+    {[%{node | parallel: parts}], within}
   end
 
-  defp one(%{calls: _} = call, in_one?), do: called(call, in_one?)
-  defp one(node, _in_one?), do: {[node], []}
+  defp one(%{calls: _} = call, within), do: called(call, within)
+  defp one(node, within), do: {[node], within}
 
-  # A call, and behind it what its transaction ends with.
-  defp called(call, in_one?) do
-    scope = call[:scope]
-    in_one? = in_one? and call[:async] != true and scope != :none
-    begins? = Transaction.opens?(scope, in_one?)
-    {calls, waiting} = walk(call.calls, in_one? or begins?)
-    waiting = if Map.get(call, :runs, :always) == :always, do: waiting, else: maybe(waiting)
-    call = %{call | calls: calls}
-    if begins?, do: {[call | Transaction.in_order(waiting)], []}, else: {[call], waiting}
+  # What a step sends that stands at several nodes waits once.
+  defp joined(here, within) do
+    here = here.waiting |> Enum.reverse() |> Enum.uniq() |> Enum.reverse()
+    %{within | waiting: here ++ within.waiting}
+  end
+
+  defp sometimes(%{often: :once} = use), do: %{use | often: :sometimes}
+  defp sometimes(use), do: use
+
+  # A call, and behind it what its transaction ends with. Nothing of it runs in the
+  # transaction of its caller in another thread.
+  defp called(%{async: true} = call, within), do: {call |> in_one(nil) |> elem(0), within}
+  defp called(call, within), do: in_one(call, within)
+
+  defp in_one(call, within) do
+    often = if Map.get(call, :runs, :always) == :always, do: :once, else: :sometimes
+    {calls, ended, left} = inside(call.calls, call[:scope], Transaction.under(within, often))
+    {[%{call | calls: calls} | ended], Transaction.back(within, left)}
   end
 
   # One that waits, or that runs as the message comes: in the transaction of the sender if
   # that waits for it.
-  defp handler(%{end_of: at} = call, use, true) do
-    {calls, waiting} = called(call, at == :before)
-    use = use |> Map.delete(:frames) |> Map.merge(%{calls: calls, delivered: true, maybe: false})
-    {[], [{at, use} | waiting]}
+  defp handler(%{end_of: at} = call, use, %{} = within) do
+    {calls, left} = called(call, Transaction.waiting(within, at))
+    use = use |> Map.delete(:frames) |> Map.merge(%{calls: calls, delivered: true, often: :once})
+    {[], Transaction.wait(within, at, use, left)}
   end
 
-  defp handler(call, use, in_one?),
-    do: called(call, in_one? and use.event and call.method.id in use.synchronous)
-
-  defp maybe(waiting, how \\ true)
-
-  defp maybe(waiting, :each), do: for({at, use} <- waiting, do: {at, %{use | maybe: :each}})
-
-  defp maybe(waiting, true),
-    do: for({at, use} <- waiting, do: {at, %{use | maybe: use.maybe || true}})
+  defp handler(call, use, within) do
+    if use.event and call.method.id in use.synchronous,
+      do: called(call, within),
+      else: {call |> called(nil) |> elem(0), within}
+  end
 end

@@ -36,7 +36,7 @@ defmodule SdmapCore.Query.Abstract do
       call lets it run, or which method it runs, an entry without a `method`
       has that condition;
     * `any_order`: whether nothing says in which order the listeners of an event run
-      (`SdmapReach.Transaction.any_order?/1`);
+      (`SdmapReach.Transaction.order/1`);
     * `parallel`: whether it may still run when the method goes on from
       there.
 
@@ -212,7 +212,7 @@ defmodule SdmapCore.Query.Abstract do
   defp ending(_use, _seen, _data, _access), do: nil
 
   defp any_order?(%{link: %{type: "publishes"}, contract: contract}, access),
-    do: Transaction.any_order?(for {l, _, _} <- access.next.(contract, access.home), do: l)
+    do: Transaction.order(for {l, _, _} <- access.next.(contract, access.home), do: l) == :any
 
   defp any_order?(_use, _access), do: false
 

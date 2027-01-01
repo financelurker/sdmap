@@ -29,7 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapReach.Words.deeper/0`: what a step says behind which a bound leaves out what follows.
 - `SdmapReach.Transaction`: where the transaction of a sender ends, and whether the listeners
   of an event have an order. `SdmapReach.offerers/2` gives listeners in the order in which
-  they run, by phase and `precedence`.
+  they run, by phase and `precedence`. A reader that goes through the steps of an entry keeps
+  what waits for the end of the transaction in a `t:Transaction.within/1` (`enter/2`, `under/2`,
+  `wait/4`, `leave/3`).
 - `Flow` and `Order` know where a method makes an object, so the constructor has its place
   and its condition.
 - `SdmapReach.Concurrent` says when a step runs that nobody waits for: `waiting/3` marks the

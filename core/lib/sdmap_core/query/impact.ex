@@ -781,7 +781,7 @@ defmodule SdmapCore.Query.Impact do
   defp received?(_type, _contract, _access), do: true
 
   defp any_order?(contract, access),
-    do: Transaction.any_order?(for {link, _} <- access.receivers.(contract), do: link)
+    do: Transaction.order(for {link, _} <- access.receivers.(contract), do: link) == :any
 
   defp flat(steps),
     do: Enum.flat_map(steps, fn {link, method, p, inner} -> [{link, method, p} | flat(inner)] end)
