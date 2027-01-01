@@ -52,7 +52,7 @@ defmodule SdmapCli.Diagram.Abstract do
 
   alias SdmapCli.Query.Impact
   alias SdmapCore.Query.Aspects, as: Runs
-  alias SdmapReach.{Blocks, Concurrent, Flow, Transaction, Words}
+  alias SdmapReach.{Blocks, Concurrent, Flow, MethodRun, Transaction, Words}
   alias SdmapSdk.Element
   alias SdmapUml.{Aspects, Choices, Frames, Mermaid, Names, Sequence, Signature}
 
@@ -252,9 +252,12 @@ defmodule SdmapCli.Diagram.Abstract do
       uses
       |> Enum.map(fn {use, below} -> %{use: use, below: below, path: use.path, node: nil} end)
       |> places()
-      |> Enum.map(&{&1.node, &1.use.parallel, &1})
-      |> Concurrent.arrange(concurrent)
-      |> arranged(from, %{state | noted: MapSet.new()})
+      |> in_order(concurrent)
+      |> arranged(
+        {from, false},
+        %{state | noted: MapSet.new()},
+        &noted(calls_before(&1), from, &2)
+      )
 
     {rest, state} = noted(calls, from, state)
     {lines ++ rest, %{state | noted: outer}}
@@ -283,77 +286,85 @@ defmodule SdmapCli.Diagram.Abstract do
     places |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
   end
 
-  defp arranged(steps, from, state, parallel? \\ false) do
-    steps
-    |> Enum.chunk_by(&match?({:step, _}, &1))
-    |> Enum.flat_map_reduce(state, fn
-      [{:step, _} | _] = steps, state ->
-        steps
-        |> Enum.map(fn {_, place} -> put_in(place.use.parallel, parallel?) end)
-        |> in_blocks(from, state, &noted(calls_before(&1), from, &2))
+  # The uses at places of one method as it runs.
+  defp in_order(places, concurrent) do
+    method = with [%{path: [%{method: method} | _]} | _] <- places, do: method
+    steps = for p <- places, do: {p.node, p.use.parallel, {p.node, {p.use.link, p.path}, p}}
+    MethodRun.arrange(if(places != [], do: method), concurrent, steps)
+  end
 
-      blocks, state ->
-        Enum.flat_map_reduce(blocks, state, &parallel(&1, from, &2))
+  # `before` gives the lines before each outermost block of what runs one after another.
+  defp arranged(parts, {from, parallel?} = at, state, before) do
+    context = context(parts, from, parallel?)
+
+    Enum.flat_map_reduce(parts, state, fn
+      {:parallel, parts}, state ->
+        parallel(parts, from, state, before)
+
+      {note, places}, state when note in [:waits, :starts] ->
+        names = places |> Enum.map(& &1.use.element.name) |> Enum.uniq()
+        {[note(from, Sequence.note(note, names))], state}
+
+      part, state ->
+        part
+        |> blocks(at)
+        |> Enum.flat_map_reduce(state, fn block, state ->
+          {note, state} = before.(uses_in(block, context), state)
+          {lines, state} = block(block, context, state)
+          {note ++ lines, state}
+        end)
     end)
   end
 
   defp calls_before(places), do: Enum.flat_map(places, & &1.use.after)
 
-  defp parallel({:parallel, [{:task, steps}]}, from, state),
-    do: in_scope(:none, nil, state, &arranged(steps, from, &1, true))
+  defp parallel([{:task, parts}], from, state, before),
+    do: in_scope(:none, nil, state, &arranged(parts, {from, true}, &1, before))
 
-  defp parallel({:parallel, parts}, from, state) do
+  defp parallel(branches, from, state, before) do
     {lines, state} =
-      parts
+      branches
       |> Enum.with_index()
-      |> Enum.flat_map_reduce(state, fn {{kind, steps}, i}, state ->
+      |> Enum.flat_map_reduce(state, fn {{kind, parts}, i}, state ->
         scope = if kind != :rest, do: :none
-        {lines, state} = in_scope(scope, nil, state, &arranged(steps, from, &1, kind != :rest))
+        draw = &arranged(parts, {from, kind != :rest}, &1, before)
+        {lines, state} = in_scope(scope, nil, state, draw)
         {[Sequence.part(kind, i) | Frames.indent(lines)], state}
       end)
 
     {lines ++ ["  end"], state}
   end
 
-  defp parallel({note, steps}, from, state) do
-    names = steps |> Enum.map(& &1.use.element.name) |> Enum.uniq()
-    {[note(from, Sequence.note(note, names))], state}
-  end
-
   ## The blocks of a method
 
-  # The uses at places of one method in the blocks of its control flow.
-  # `before` gives the lines before each outermost block.
-  defp in_blocks([%{path: [%{method: method} | _]} | _] = places, from, state, before) do
-    nodes = for %{node: i} when i != nil <- places, uniq: true, do: i
-    blocks = if nodes != [], do: Blocks.of(method, nodes)
-    shown = MapSet.new(Blocks.nodes(blocks || []))
-    {placed, others} = Enum.split_with(places, &(&1.node in shown))
-    # One that has a place needs none where the code never runs.
-    known = MapSet.new(placed, &{&1.use.link, &1.path})
-    others = Enum.reject(others, &({&1.use.link, &1.path} in known))
-    start = Enum.min_by(placed, & &1.node, fn -> nil end)
-    {first, last} = Enum.split_while(others, &(start == nil or &1.node < start.node))
+  # What the blocks of `parts` read: the places at each node, and their method.
+  defp context(parts, from, parallel?) do
+    at =
+      for {:blocks, _, at} <- parts,
+          {i, places} <- at,
+          into: %{},
+          do: {i, beside(places, parallel?)}
 
-    context = %{
-      from: from,
-      method: method,
-      at: Enum.group_by(placed, & &1.node),
-      made: Choices.made(method, for(%{path: [_], use: use} <- places, do: use.link.attributes))
-    }
+    places =
+      Enum.flat_map(parts, fn
+        {:blocks, _blocks, at} -> at |> Map.values() |> Enum.concat()
+        {kind, places} when kind in [:row, :jumps, :apart] -> places
+        _beside -> []
+      end)
 
-    blocks = apart(first) ++ (blocks || []) ++ apart(last)
-
-    Enum.flat_map_reduce(blocks, state, fn block, state ->
-      {note, state} = before.(uses_in(block, context), state)
-      {lines, state} = block(block, context, state)
-      {note ++ lines, state}
-    end)
+    method = with [%{path: [%{method: method} | _]} | _] <- places, do: method
+    links = for %{path: [_], use: use} <- places, do: use.link.attributes
+    %{from: from, method: method, at: at, made: places != [] && Choices.made(method, links)}
   end
 
+  defp beside(places, parallel?), do: Enum.map(places, &put_in(&1.use.parallel, parallel?))
+
   # The uses that no block has, those under one condition together.
-  defp apart(places) do
-    for group <- Enum.chunk_by(places, &hd(&1.path).condition), do: {:apart, group}
+  defp blocks({:blocks, blocks, _at}, _place), do: blocks
+
+  defp blocks({_row, places}, {_from, parallel?}) do
+    for group <- places |> beside(parallel?) |> Enum.chunk_by(&hd(&1.path).condition),
+        do: {:apart, group}
   end
 
   defp uses_in({:apart, places}, _context), do: places
@@ -418,7 +429,14 @@ defmodule SdmapCli.Diagram.Abstract do
       _ ->
         [%{path: left, scope: scope} | _] = places
         no_note = fn _, state -> {[], state} end
-        draw = &(places |> places() |> in_blocks(context.from, &1, no_note))
+        # What runs in parallel in it is not told here.
+        parts =
+          places
+          |> places()
+          |> Enum.map(&put_in(&1.use.parallel, false))
+          |> in_order(Concurrent.read(nil))
+
+        draw = &arranged(parts, {context.from, hd(places).use.parallel}, &1, no_note)
         {lines, state} = in_scope(scope, length(left), state, draw)
 
         long = if length(lines) > @repeated, do: :long, else: :short
@@ -621,7 +639,7 @@ defmodule SdmapCli.Diagram.Abstract do
   end
 
   defp again?(%{method: %Element{} = method, nodes: [_ | _] = nodes}),
-    do: (Blocks.of(method, nodes) || []) |> Blocks.repeated() |> Enum.any?()
+    do: MethodRun.repeated?(method, nodes)
 
   defp again?(_at), do: false
 

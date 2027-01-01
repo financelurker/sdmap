@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.MethodRun`: how a method runs, asked in one place by every output and query: when
+  and for which elements a step does (`condition/3`, `dependence/2`, `use/4`), whether again and
+  again (`repeated?/2`), and its steps in the blocks of its code and beside each other
+  (`arrange/3`).
 - `SdmapReach.EachElement`: how often code runs that a pipeline of a method runs for what it
   goes through (`for each Order`, `if kept`, `if present`, `may stop early`, `several at
   once`). `CallTargets` no longer calls it only possible, and `Blocks.of/2` puts it in a loop.
@@ -39,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EveryWay.possible/1` marks what a link stands for as only possible, and `Surely.places/3`
   gives the nodes of the links of a method.
 - `SdmapReach.Flow`, from `sdmap_core`: when the steps of a method run, in words.
-  `Flow.use/3` says at which nodes a method uses a contract and when, also of what the
+  `MethodRun.use/4` says at which nodes a method uses a contract and when, also of what the
   framework does once the method is over (`Order.after_method/1`), which `Order` places
   behind its other steps. `Words.received/1` says when the listener of a link runs.
 - `SdmapReach.EveryWay.first/2`: those of the given nodes that no other one runs before.

@@ -65,7 +65,7 @@ defmodule SdmapCore.Query.Abstract do
   """
 
   alias SdmapCore.Query.{Aspects, Latest, Needs, Steps}
-  alias SdmapReach.{Concurrent, EachElement, Flow, Surely, Transaction}
+  alias SdmapReach.{Concurrent, EachElement, Flow, MethodRun, Surely, Transaction}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{Element, Link}
 
@@ -286,8 +286,8 @@ defmodule SdmapCore.Query.Abstract do
   end
 
   # What a chain needs of a method, read once for each application it
-  # runs in: its `steps`, its control flow, what runs for `each` element, what runs in `parallel` in it,
-  # and where it goes on to what it intercepts (`proceeds`).
+  # runs in: its `steps`, how it runs (`SdmapReach.MethodRun`), and where it goes on to what
+  # it intercepts (`proceeds`).
   defp read(method, access, known) do
     key = {access.home, method.id}
 
@@ -298,15 +298,12 @@ defmodule SdmapCore.Query.Abstract do
       _ ->
         steps = steps(method, access)
         # Only the steps ask for the rest.
-        flow = if steps != [], do: method.attributes["control_flow"]
+        read = if steps != [], do: method, else: %{method | attributes: %{}}
 
-        code = %{
-          steps: steps,
-          flow: Flow.read(flow),
-          each: if(steps != [], do: EachElement.read(method.attributes)),
-          parallel: Concurrent.read(flow),
-          proceeds: SdmapReach.Order.proceeds(method.attributes)
-        }
+        code =
+          read
+          |> MethodRun.read()
+          |> Map.merge(%{steps: steps, proceeds: SdmapReach.Order.proceeds(method.attributes)})
 
         {code, Map.put(known, key, code)}
     end
@@ -481,7 +478,7 @@ defmodule SdmapCore.Query.Abstract do
         do: {before, step, later, if(dispatch, do: dispatched[{link.to, target.id}])}
   end
 
-  # What the method runs for the elements of a chain is under that condition (`each/3`)
+  # What the method runs for the elements of a chain is under that condition (`condition/3`)
   # instead of only possible.
   defp settled(steps, method) do
     keys =
@@ -598,7 +595,7 @@ defmodule SdmapCore.Query.Abstract do
 
   defp may(%Link{attributes: %{"choices" => _}}), do: :texts
 
-  # The words of `Flow.use/3`, so that they are said once.
+  # The words of `MethodRun.use/4`, so that they are said once.
   defp may(%Link{type: "publishes", attributes: %{"phase" => "after_throwing"}}),
     do: ["if it fails"]
 
@@ -680,8 +677,7 @@ defmodule SdmapCore.Query.Abstract do
 
   defp direct_use(method, ats, %{flow: flow} = code, link, contract, prefix) do
     calls = Flow.uses(flow, link)
-    {nodes, condition} = Flow.use(flow, link, method)
-    condition = combine(condition, each(link, code, nodes))
+    {nodes, condition} = MethodRun.use(code, link, method, surely?(link))
 
     %{
       link: link,
@@ -813,18 +809,9 @@ defmodule SdmapCore.Query.Abstract do
   # What an interceptor of a framework runs has no nodes and runs with it.
   defp condition(%Link{attributes: %{"at" => []}}, _code, []), do: :always
 
-  defp condition(link, code, nodes),
-    do: code.flow |> Flow.condition(nodes) |> combine(each(link, code, nodes))
+  defp condition(link, code, nodes), do: MethodRun.condition(code, nodes, surely?(link))
 
-  # For which elements of a chain a step runs, if it does for these.
-  defp each(link, code, nodes) do
-    surely? = Aspects.runs(link) == :always and not Aspects.conditional?(link)
-
-    case EachElement.words(code.each, nodes, surely?) do
-      [] -> :always
-      words -> words
-    end
-  end
+  defp surely?(link), do: Aspects.runs(link) == :always and not Aspects.conditional?(link)
 
   # The nodes at which a step is, and the key of the method they call: for
   # code at a step of the method, its node.

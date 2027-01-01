@@ -1258,11 +1258,11 @@ defmodule SdmapWebmap.Activity do
 
   defp with_sent(activity, method, %{returned: returned, ended: ended}, env) do
     nodes = activity["nodes"]
-    flow = SdmapReach.Flow.read(method.attributes["control_flow"])
+    read = SdmapReach.MethodRun.read(method)
 
     steps =
       for link <- Enum.uniq(ended ++ Enum.concat(Map.values(returned))),
-          {_nodes, condition} = SdmapReach.Flow.use(flow, link, method),
+          {_nodes, condition} = SdmapReach.MethodRun.use(read, link, method),
           request <- requests(request(nil, [link], env)) do
         json = shape_json(request, [], [], env)
         if condition == :always, do: json, else: json ++ [SdmapReach.Flow.text(condition)]

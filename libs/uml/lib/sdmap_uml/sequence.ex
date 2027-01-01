@@ -138,7 +138,7 @@ defmodule SdmapUml.Sequence do
   map does not contain is not shown.
   """
 
-  alias SdmapReach.{Blocks, CallTargets, Concurrent, Interceptions, Order, Passing}
+  alias SdmapReach.{Blocks, CallTargets, Concurrent, Interceptions, MethodRun, Order, Passing}
   alias SdmapReach.{Transaction, Words}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
@@ -935,8 +935,8 @@ defmodule SdmapUml.Sequence do
 
     {steps, count} = Enum.reduce(rest, state, use)
 
-    {steps |> Enum.reverse() |> placed() |> Concurrent.arrange(concurrent) |> arranged(method),
-     count}
+    steps = steps |> Enum.reverse() |> placed()
+    {method |> MethodRun.arrange(concurrent, steps) |> arranged(method), count}
   end
 
   # The calls of a method, as `with_proceed/2` gives them, with
@@ -981,7 +981,7 @@ defmodule SdmapUml.Sequence do
 
   defp async?(calls), do: Enum.any?(calls, &match?(%{method: _, async: true}, &1))
 
-  # Each step at each of its nodes, as `Concurrent.arrange/2` takes them; one
+  # Each step at each of its nodes, as `SdmapReach.MethodRun.arrange/3` takes them; one
   # without stays behind the step before it. `n` is its place in the list.
   defp placed(steps) do
     {places, _last} =
@@ -989,45 +989,56 @@ defmodule SdmapUml.Sequence do
       |> Enum.with_index()
       |> Enum.flat_map_reduce(0, fn
         {{[], open?, calls}, n}, last ->
-          {[{{last, n}, {nil, open?, %{n: n, node: nil, calls: calls}}}], last}
+          {[{{last, n}, {nil, open?, place(nil, n, calls)}}], last}
 
         {{{:again, _nodes}, open?, calls}, n}, last ->
-          {[{{last, n}, {nil, open?, %{n: n, node: :again, calls: calls}}}], last}
+          {[{{last, n}, {nil, open?, place(:again, n, calls)}}], last}
 
         {{[first | _] = nodes, open?, calls}, n}, _last ->
-          {for(i <- nodes, do: {{i, n}, {i, open?, %{n: n, node: i, calls: calls}}}), first}
+          {for(i <- nodes, do: {{i, n}, {i, open?, place(i, n, calls)}}), first}
       end)
 
     places |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
   end
 
-  defp arranged(steps, method) do
-    steps
-    |> Enum.chunk_by(&match?({:step, _}, &1))
-    |> Enum.flat_map(fn
-      [{:step, _} | _] = steps -> steps |> Enum.map(&elem(&1, 1)) |> in_blocks(method)
-      others -> Enum.map(others, &beside(&1, method))
-    end)
+  defp place(node, n, calls), do: {node, n, %{n: n, node: node, calls: calls}}
+
+  # What runs, in the words of `t:call/0`.
+  defp arranged(parts, method) do
+    links = for part <- parts, place <- places(part), call <- place.calls, do: chooses(call)
+    made = method && Choices.made(method, links)
+    parts |> Enum.flat_map(&part(&1, made, method)) |> joined()
   end
 
-  defp beside({:parallel, parts}, method),
-    do: %{parallel: for({kind, steps} <- parts, do: {kind, arranged(steps, method)})}
+  defp places({kind, places}) when kind in [:row, :jumps, :apart], do: places
+  defp places({:blocks, _blocks, at}), do: at |> Map.values() |> Enum.concat()
+  defp places(_beside), do: []
 
-  defp beside({note, places}, _method),
-    do: %{note: note, for: places |> Enum.uniq_by(& &1.n) |> Enum.flat_map(& &1.calls)}
+  defp part({:row, places}, made, _method), do: places |> chosen(made) |> in_a_row()
 
-  # The calls at places of one method, in the blocks of its control flow.
-  defp in_blocks(places, method) do
-    links = for %{calls: calls} <- places, call <- calls, do: chooses(call)
-    places = chosen(places, method && Choices.made(method, links))
-    nodes = for %{node: i} when is_integer(i) <- places, uniq: true, do: i
+  defp part({:jumps, places}, made, _method),
+    do: [%{note: :jumps, for: []} | places |> chosen(made) |> in_a_row()]
 
-    case nodes != [] && Blocks.of(method, nodes) do
-      blocks when is_list(blocks) -> in_blocks(places, blocks, method)
-      nil -> [%{note: :jumps, for: []} | in_a_row(places)]
-      false -> in_a_row(places)
+  defp part({:apart, places}, made, _method), do: places |> chosen(made) |> apart()
+
+  defp part({:blocks, blocks, at}, made, method) do
+    at = Map.new(at, fn {i, places} -> {i, chosen(places, made)} end)
+    places = for i <- Blocks.nodes(blocks), place <- at[i], do: place
+
+    if Enum.all?(blocks, &match?({:node, _}, &1)) and places == Enum.uniq_by(places, & &1.n) do
+      Enum.flat_map(places, & &1.calls)
+    else
+      at = Map.new(at, fn {i, places} -> {i, Enum.map(places, &{&1.n, &1.calls})} end)
+      {blocks, at} = prepared(blocks, at)
+      [%{blocks: blocks, at: at, of: method}]
     end
   end
+
+  defp part({:parallel, parts}, _made, method),
+    do: [%{parallel: for({kind, parts} <- parts, do: {kind, arranged(parts, method)})}]
+
+  defp part({note, places}, _made, _method),
+    do: [%{note: note, for: Enum.flat_map(places, & &1.calls)}]
 
   # What a call does with some of its texts only, as one step
   # (`SdmapUml.Choices`).
@@ -1052,22 +1063,6 @@ defmodule SdmapUml.Sequence do
   defp choice({:always, calls}), do: calls
   defp choice({:some, calls}), do: for(call <- calls, do: %{choice: :some, of: [[call]]})
   defp choice({:one_of, n, ways}), do: [%{choice: n, of: ways}]
-
-  defp in_blocks(places, blocks, method) do
-    shown = MapSet.new(Blocks.nodes(blocks))
-    {here, others} = Enum.split_with(places, &(&1.node in shown))
-    drawn = MapSet.new(here, & &1.n)
-    others = Enum.reject(others, &(&1.node == :again or &1.n in drawn))
-    start = Enum.min_by(here, & &1.node, fn -> %{n: -1} end)
-    {first, last} = Enum.split_while(others, &(&1.n < start.n))
-
-    if Enum.all?(blocks, &match?({:node, _}, &1)) and length(here) == MapSet.size(drawn) do
-      joined(apart(first) ++ Enum.flat_map(here, & &1.calls) ++ apart(last))
-    else
-      {blocks, at} = prepared(blocks, Enum.group_by(here, & &1.node, &{&1.n, &1.calls}))
-      apart(first) ++ [%{blocks: blocks, at: at, of: method}] ++ apart(last)
-    end
-  end
 
   # Steps that no block has: the code never gets to the node of one, as far
   # as the map tells.
