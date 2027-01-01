@@ -79,6 +79,9 @@ defmodule SdmapJavaFlow.Injection do
   @primary "org.springframework.context.annotation.Primary"
   @lookup "org.springframework.beans.factory.annotation.Lookup"
   @bean "org.springframework.context.annotation.Bean"
+  @executor "java.util.concurrent.Executor"
+  @task_executor "org.springframework.core.task.TaskExecutor"
+  @async_executor "org.springframework.core.task.AsyncTaskExecutor"
   @object "java.lang.Object"
 
   @factories ~w(org.springframework.beans.factory.FactoryBean
@@ -617,6 +620,24 @@ defmodule SdmapJavaFlow.Injection do
     })
   end
 
+  # The types above an executor of Spring, which the map knows by its name alone.
+  defp executor("org.springframework." <> name) do
+    [name | _] = name |> String.split(".") |> Enum.reverse()
+
+    cond do
+      name in ["TaskExecutor", "SyncTaskExecutor"] ->
+        [@executor, @task_executor]
+
+      name =~ ~r/\w(TaskExecutor|PoolTaskScheduler)$/ ->
+        [@executor, @task_executor, @async_executor]
+
+      true ->
+        []
+    end
+  end
+
+  defp executor(_name), do: []
+
   # The candidate with its declared type and classes: all types it can be
   # injected as (those, their super types in the map and the types those
   # name; `Object` tells nothing), and the generic types among them.
@@ -638,6 +659,8 @@ defmodule SdmapJavaFlow.Injection do
 
     jdk = for name <- keys ++ named, %{supertypes: above} <- [Jdk.type(name)], up <- above, do: up
 
+    executor = Enum.flat_map(keys ++ named, &executor/1)
+
     generics =
       for key <- keys,
           class = java.types[key],
@@ -650,7 +673,7 @@ defmodule SdmapJavaFlow.Injection do
 
     Map.merge(candidate, %{
       type: type,
-      types: Enum.uniq(keys ++ named ++ jdk) -- [@object],
+      types: Enum.uniq(keys ++ named ++ jdk ++ executor) -- [@object],
       generics: List.wrap(generic) ++ generics,
       classes: classes
     })

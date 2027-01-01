@@ -10,7 +10,7 @@ defmodule SdmapJavaFlow.InjectionTest do
   alias SdmapJavaFlow.Injection
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
-  alias SdmapSpring.Analyzer
+  alias SdmapSpring.{Analyzer, Java}
 
   @golden Path.expand("golden/injection-app.jsonl", __DIR__)
   @package "io.sdmap.injection."
@@ -208,6 +208,43 @@ defmodule SdmapJavaFlow.InjectionTest do
 
     other = change("Client", &field(&1, "memory", fn f -> %{f | "name" => "other"} end))
     assert points(other)[{"Client", "Store"}]["other"] == ["FileStore", "MemoryStore"]
+  end
+
+  test "an executor of Spring is a bean for each type that it surely has" do
+    core = "org.springframework.core.task."
+
+    wanted = [
+      "java.util.concurrent.Executor",
+      core <> "TaskExecutor",
+      core <> "AsyncTaskExecutor"
+    ]
+
+    autowired = %{"type" => @annotations <> "Autowired", "values" => %{}}
+    bean = %{"type" => "org.springframework.context.annotation.Bean", "values" => %{}}
+
+    arrives = fn returns ->
+      config = Element.new("unit", "a", "a.Config", attributes: %{"kind" => "class"})
+
+      made =
+        Element.new("function", "a", "a.Config#pool()V",
+          parent: config.id,
+          attributes: %{"annotations" => [bean], "returns" => returns, "access" => []}
+        )
+
+      fields = for t <- wanted, do: %{"name" => t, "type" => t, "annotations" => [autowired]}
+      attributes = %{"kind" => "class", "fields" => fields}
+      user = Element.new("unit", "a", "a.User", attributes: attributes)
+      artifact = Element.new("artifact", "a", "a")
+      java = Java.of(Java.base([artifact, config, made, user]), artifact)
+      found = Injection.beyond(java, Java.classes(java), fn _class -> true end)
+      Enum.filter(wanted, &is_map_key(found.fields, {"a.User", &1}))
+    end
+
+    scheduling = "org.springframework.scheduling."
+    assert arrives.(scheduling <> "concurrent.ThreadPoolTaskExecutor") == wanted
+    assert arrives.(scheduling <> "concurrent.ThreadPoolTaskScheduler") == wanted
+    assert arrives.(core <> "SyncTaskExecutor") == Enum.take(wanted, 2)
+    assert arrives.(scheduling <> "TaskScheduler") == []
   end
 
   test "a qualifier that no bean has leaves the beans open" do

@@ -60,7 +60,7 @@ defmodule SdmapJar.Handed do
   """
 
   alias SdmapJar.Kept
-  alias SdmapJavaArchive.{Descriptor, Hierarchy, Hooks, Lasting}
+  alias SdmapJavaArchive.{Concurrent, Descriptor, Hierarchy, Hooks, Lasting}
 
   # Calls by whose names an object of a library runs none of its code.
   @still ~r/^(add|await|bind|cancel|clear|close|contains|equals|has|install|interrupt|is[A-Z]|join|listen|on[A-Z]|register|remove|set|shutdown|size|subscribe|toString|unregister|unsubscribe|with)/
@@ -176,14 +176,46 @@ defmodule SdmapJar.Handed do
       on = for {:on, class, :created} <- objects, do: class
 
       if Kept.outside?(ctx.hierarchy, ref),
-        do: called(node, ref, on, objects, {ctx.hierarchy, is_map_key(ctx.starts, at)}),
+        do:
+          node
+          |> called(ref, on, objects, {ctx.hierarchy, is_map_key(ctx.starts, at)})
+          |> around(on, declared(node, ref, ctx)),
         else: passed(node, objects, ctx)
+    else
+      _ -> declared(node, ref(key), ctx)
+    end
+  end
+
+  defp step(node, _at, _ctx), do: {node, []}
+
+  # What a task runs, and what its executor runs around it.
+  defp around(called, on, {_node, around}) when on != [] or around == [], do: called
+
+  defp around({node, ran}, [], {%{"handed" => _}, around}) do
+    {before, behind} =
+      Enum.split_with(around, fn {{_, name, _}, _} -> name == "beforeExecute" end)
+
+    all = before ++ ran ++ behind
+    {Map.put(node, "handed", for({target, _how} <- all, uniq: true, do: key(target))), all}
+  end
+
+  # What the JDK runs of an object that the method did not make, as the class of the
+  # source tells that the call names: `pool.execute(task)` runs the `afterExecute` of an
+  # own `ThreadPoolExecutor`.
+  defp declared(%{"kind" => "call"} = node, {class, name, _descriptor} = ref, ctx)
+       when name != "<init>" do
+    with base when base != nil <- Hierarchy.base(ctx.hierarchy, class),
+         {_sure, _possible} = runs <- Hooks.runs(base, name),
+         true <- Kept.outside?(ctx.hierarchy, ref),
+         [_ | _] = found <- ctx.hierarchy |> Hierarchy.handed(class, base) |> hooked(runs) do
+      gained = for {target, sure?} <- found, do: {target, if(sure?, do: :virtual, else: :handed)}
+      {Map.put(node, "handed", Enum.sort(for {target, _} <- found, do: key(target))), gained}
     else
       _ -> {node, []}
     end
   end
 
-  defp step(node, _at, _ctx), do: {node, []}
+  defp declared(node, _ref, _ctx), do: {node, []}
 
   # What Java runs at the node by itself (see `SdmapJavaArchive.Implied`).
   defp implied(%{"implied" => implied} = node, gained) do
@@ -279,23 +311,27 @@ defmodule SdmapJar.Handed do
 
   # The methods of an object that a call runs, each with whether it does so
   # in any case.
-  defp run({at, class, _origin}, as, {_, name, descriptor} = ref, types, {hierarchy, started?}) do
+  defp run({at, class, origin}, as, {_, name, descriptor} = ref, types, {hierarchy, started?}) do
     runs = hooks(at, class, ref, hierarchy, started?)
 
-    if at == :on and runs == nil and (name == "<init>" or accessor?(name, types, descriptor)),
-      do: [],
-      else: hierarchy |> Hierarchy.handed(class, as) |> hooked(runs)
+    # Of what is only declared, just what surely runs counts.
+    if (origin == :declared and runs == nil) or
+         (at == :on and runs == nil and (name == "<init>" or accessor?(name, types, descriptor))),
+       do: [],
+       else: hierarchy |> Hierarchy.handed(class, as) |> hooked(runs)
   end
 
   # What the JDK runs of the object that a call is made on, or gets.
   defp hooks(:on, class, {_class, name, _descriptor}, hierarchy, _started?),
     do: hierarchy |> Hierarchy.base(class) |> Hooks.runs(name)
 
-  defp hooks(_at, _class, {class, name, _descriptor}, _hierarchy, started?),
-    do:
-      if((started? and name == "<init>") or Hooks.runner?(class, name),
-        do: {:tasks, Hooks.tasks()}
-      )
+  defp hooks(at, _class, {_declared, name, _descriptor} = ref, hierarchy, started?) do
+    class = declarer(hierarchy, ref)
+
+    if (started? and name == "<init>") or Hooks.runner?(class, name) or
+         Concurrent.runs?(key(put_elem(ref, 0, class)), at),
+       do: {:tasks, Hooks.tasks()}
+  end
 
   # Whether the call gets one of several values there.
   defp one_of?(node, :on), do: is_map_key(node["on"], "one_of")
@@ -448,13 +484,14 @@ defmodule SdmapJar.Handed do
 
   # The objects of classes of the source that a node gets, each with
   # where (`:on` or the number of the argument): the ones its method
-  # creates, and `this` as an argument.
+  # creates, `this` as an argument, and the task that a field or parameter declared
+  # with its class holds.
   defp objects(node, ctx) do
     {self, _, _} = ctx.self
 
     for {value, at} <- [{node["on"], :on} | Enum.with_index(List.wrap(node["from"]))],
         value <- one_of(value),
-        object <- object(value, at, self, ctx.nodes),
+        object <- object(value, at, self, ctx.nodes) ++ task(value, at, ctx),
         do: object
   end
 
@@ -470,6 +507,18 @@ defmodule SdmapJar.Handed do
 
   defp object(%{"this" => true}, at, self, _nodes) when at != :on, do: [{at, self, :this}]
   defp object(_value, _at, _self, _nodes), do: []
+
+  defp task(%{"field" => field, "of" => %{"this" => true}} = value, at, ctx) when at != :on do
+    in_class = value["in"] || elem(ctx.self, 0)
+    for class <- Map.get(ctx.kept.tasks, {in_class, field}, []), do: {at, class, :declared}
+  end
+
+  defp task(%{"parameter" => n}, at, %{self: {_, _, descriptor}} = ctx) when at != :on do
+    type = descriptor |> types() |> Enum.at(n)
+    for class <- Map.get(ctx.kept.tasks, type, []), do: {at, class, :declared}
+  end
+
+  defp task(_value, _at, _ctx), do: []
 
   # The library type that declares a method whose code is not in the
   # source, as far as the hierarchy tells: the first, if several may.

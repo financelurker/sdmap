@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An executor of Spring, such as a `ThreadPoolTaskExecutor`, is a bean also for a point of the
+  type `Executor`, `TaskExecutor` or `AsyncTaskExecutor`.
 - Objects are followed over more stops: a method reference that the method itself or a method
   that gets it calls, or that is returned as an interface of the source; the elements of a
   collection that a method of the map returns to `forEach`, or that a constructor stores.

@@ -409,9 +409,12 @@ defmodule SdmapSpring.Aop do
     |> Enum.uniq_by(&Link.sort_key/1)
   end
 
-  # Where advice goes on to what it intercepts, as steps of its control
-  # flow; where AspectJ may weave it too, the `jar` analyzer has them.
-  defp steps(java, places) do
+  @doc """
+  Where advice goes on to what it intercepts, the nodes by the id of the method, as
+  steps of its control flow; where AspectJ may weave it too, the `jar` analyzer has them.
+  """
+  @spec steps(Java.t(), %{String.t() => [non_neg_integer()]}) :: [Enrichment.t()]
+  def steps(java, places) do
     for {id, nodes} <- Enum.sort(places), not proceeds?(java.by_id[id]) do
       steps = for i <- nodes, do: %{"layer" => "spring", "kind" => "proceed", "nodes" => [i]}
       Enrichment.new(id, attributes: %{"steps" => steps})

@@ -17,7 +17,7 @@ defmodule SdmapSpring.Transactions do
   counts.
 
   A transaction belongs to its thread: what runs in one of its own (`@Async`, a new thread,
-  an executor) starts without. What publishes an event calls its listeners in the same thread.
+  an executor) starts without. What publishes an event calls its `synchronous` listeners in its thread.
 
   JPA does not store what code saves in a transaction that only reads, and
   a database may refuse other writes there. `unstored/3` marks these writes with
@@ -199,14 +199,17 @@ defmodule SdmapSpring.Transactions do
 
     calls =
       for(l <- publishes, do: {l.from, {l.to, {[l.to], :inside}}}) ++
-        for l <- listens, l.to in published do
-          how = if l.attributes["phase"] in @ended, do: :after, else: :proxy
-          {l.to, {l.from, {[l.from], how}}}
-        end
+        for l <- listens, l.to in published, do: {l.to, {l.from, {[l.from], heard(l.attributes)}}}
 
     calls = calls |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) |> Map.new(&with_map/1)
     {calls, Map.new(publishes, &{{&1.from, &1.to}, &1.attributes["nodes"] || []})}
   end
+
+  # How a listener is called: in the transaction, once it has ended, or in another thread.
+  defp heard(%{"phase" => phase}) when phase in @ended, do: :after
+  defp heard(%{"phase" => _phase}), do: :proxy
+  defp heard(%{"synchronous" => false}), do: :apart
+  defp heard(_listens), do: :proxy
 
   defp with_map({from, called}), do: {from, Map.new(called)}
   defp both(_from, calls, events), do: Map.merge(calls, events)

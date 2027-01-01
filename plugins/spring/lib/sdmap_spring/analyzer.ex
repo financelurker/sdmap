@@ -1153,6 +1153,7 @@ defmodule SdmapSpring.Analyzer do
           http_links ++
           kafka_links ++
           failing(java, called, failures) ++
+          AnnotationCode.around_tasks(called, classes) ++
           amqp_links ++
           file_access.links ++
           aop.links ++ aspect_links,
@@ -1161,7 +1162,9 @@ defmodule SdmapSpring.Analyzer do
           summary_enrichments(java, classes) ++
           HandledErrors.enrichments(java, classes, web_aspects.links) ++
           subscribed(java, classes, handlers, event_links) ++
-          Enum.map(known_tables, &table_enrichment/1) ++ data.enrichments ++ aop.enrichments,
+          Enum.map(known_tables, &table_enrichment/1) ++
+          data.enrichments ++
+          aop.enrichments ++ Aop.steps(java, AnnotationCode.runs_task(called)),
       diagnostics:
         file_warnings ++
           table_warnings ++

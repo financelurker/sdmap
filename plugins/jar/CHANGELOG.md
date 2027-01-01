@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What an own `ThreadPoolExecutor` runs around each task (`beforeExecute`, `afterExecute`) is
+  called also where a field or parameter holds the pool, and a task that a field or parameter
+  declared with its class holds is called where an executor or a thread gets it.
 - Code that one class registers with another is called where the other one runs it:
   `bus.add(this::first)`, also through an interface, a super class, a record in the list, a
   lambda for an executor, or `Collections.addAll`. Such calls were missing where the type of

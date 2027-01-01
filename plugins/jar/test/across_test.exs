@@ -35,8 +35,11 @@ defmodule SdmapJar.AcrossTest do
 
       SdmapTest.CallCount.total([Across, Handed, Kept, Concurrent, Hierarchy, Passed], fn ->
         {:ok, c} = Analyzer.analyze(input)
-        handed = Enum.count(c.links, &(&1.type == "calls" and &1.attributes["handed"]))
-        assert handed >= 3 * n
+
+        tasks =
+          for e <- c.elements, e.key =~ ~r/core\.\w+#run\(\)V$/, into: MapSet.new(), do: e.id
+
+        assert Enum.count(c.links, &(&1.type == "calls" and &1.to in tasks)) >= 4 * n
       end)
     end
 

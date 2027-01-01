@@ -18,6 +18,7 @@ defmodule SdmapCli.Growth.Apps do
   @autowired "@org.springframework.beans.factory.annotation.Autowired"
   @configuration "@org.springframework.context.annotation.Configuration"
   @modulith "org.springframework.modulith.events"
+  @pool "org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor"
 
   @grpc Path.expand("../../plugins/jar/test/fixtures/grpc-app", __DIR__)
   @api "com.example.orders.api"
@@ -433,7 +434,8 @@ defmodule SdmapCli.Growth.Apps do
     ]
   end
 
-  # Asynchronous methods, beans that could be their executor, streams that one method
+  # Asynchronous methods, beans that could be their executor, some of them with code around
+  # each task, streams that one method
   # hands to the next, and events that wait for the end of a transaction.
   defp sources(:async, n) do
     [
@@ -480,6 +482,8 @@ defmodule SdmapCli.Growth.Apps do
                public record Done(int x) { }
                #{@spring}.context.ApplicationEventPublisher events;
                V#{other(i)} other;
+               #{@autowired} #{@pool} p#{i};
+               public void aside(int x) { p#{i}.execute(() -> tell(x)); }
                @#{@spring}.transaction.annotation.Transactional public void run(int x) {
                  java.util.List<Runnable> steps = new java.util.ArrayList<>();
                  steps.add(() -> tell(x));
@@ -495,7 +499,9 @@ defmodule SdmapCli.Growth.Apps do
              """},
             {"app.C#{i}",
              "#{@configuration} public class C#{i} { #{@bean} public java.util.Random r#{i}() " <>
-               "{ return new java.util.Random(); } }"}
+               "{ return new java.util.Random(); } #{@bean} public #{@pool} p#{i}() { " <>
+               "#{@pool} p = new #{@pool}(); " <>
+               "p.setTaskDecorator(r -> () -> { System.out.println(#{i}); r.run(); }); return p; } }"}
           ]
         end)
     ]
@@ -1052,6 +1058,12 @@ defmodule SdmapCli.Growth.Apps do
            "java.util.function.Predicate<Object> filter); }"},
         {"#{@spring}.context.ApplicationEventPublisher",
          "public interface ApplicationEventPublisher { void publishEvent(Object e); }"},
+        {"#{@spring}.core.task.TaskDecorator",
+         "public interface TaskDecorator { Runnable decorate(Runnable r); }"},
+        {@pool,
+         "public class ThreadPoolTaskExecutor implements java.util.concurrent.Executor { " <>
+           "public void setTaskDecorator(#{@spring}.core.task.TaskDecorator d) {} " <>
+           "public void execute(Runnable r) {} }"},
         {"#{@spring}.transaction.event.TransactionPhase",
          "public enum TransactionPhase { AFTER_COMMIT }"},
         annotation(
