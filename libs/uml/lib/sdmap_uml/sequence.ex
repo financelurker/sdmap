@@ -2043,11 +2043,16 @@ defmodule SdmapUml.Sequence do
     end)
   end
 
-  # The messages from a contract to the methods that handle it.
+  # The messages from a contract to the methods that handle it, and behind one with a
+  # transaction of its own to those that wait for its end.
   defp handled(use, contract, ids, by_id) do
-    Enum.flat_map(use.calls, fn call ->
-      arrow = if MapSet.member?(use.synchronous, call.method.id), do: "->>", else: "-)"
-      messages([call], contract.id, ids, by_id, arrow)
+    Enum.flat_map(use.calls, fn
+      %{delivered: true} = ended ->
+        messages([ended], contract.id, ids, by_id)
+
+      call ->
+        arrow = if MapSet.member?(use.synchronous, call.method.id), do: "->>", else: "-)"
+        messages([call], contract.id, ids, by_id, arrow)
     end)
   end
 

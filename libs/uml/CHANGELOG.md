@@ -197,6 +197,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapUml.Sequence` no longer fails where a listener with a transaction of its own sends an
+  event to one that waits for the end of it.
 - The labels of lines in structure diagrams lie beside their line and cover
   no box, other line or other label where there is room. Before, almost every
   label lay on its own line. The lines run vertically for a bit where they leave and
