@@ -157,6 +157,9 @@ defmodule SdmapJavaIo.Http do
         do: i
   end
 
+  # A method without code.
+  defp again(_method), do: []
+
   # Whether every way to a node passes one of `earlier`, which counts as asked for
   # also if it throws.
   defp before?(flow, earlier, i) do

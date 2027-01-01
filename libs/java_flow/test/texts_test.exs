@@ -227,6 +227,46 @@ defmodule SdmapJavaFlow.TextsTest do
     assert EnumConstants.constructed?(java, {text, "value", "Ljava/lang/String;"}, flow)
   end
 
+  test "an enum keeps an array of texts" do
+    enum = %Element{
+      id: "u",
+      type: "unit",
+      key: "a.Mode",
+      name: "Mode",
+      source: "s",
+      attributes: %{
+        "kind" => "enum",
+        "fields" => [
+          %{"name" => "ON", "access" => ["enum", "final", "static"]},
+          %{"name" => "names", "access" => ["final", "private"]}
+        ]
+      }
+    }
+
+    constructor = "a.Mode#<init>(Ljava/lang/String;I)V"
+
+    flow = fn key, nodes ->
+      %{enum | id: key, type: "function", key: key, parent: "u"}
+      |> Map.put(:attributes, %{"control_flow" => %{"nodes" => nodes}})
+    end
+
+    made = [
+      # `new String[] {"on", "yes"}`
+      %{"kind" => "create", "from" => [%{"constant" => "\"on\""}, %{"constant" => "\"yes\""}]}
+    ]
+
+    creates = %{
+      "kind" => "create",
+      "class" => "a.Mode",
+      "method" => constructor,
+      "from" => [%{"constant" => "\"ON\""}, %{"constant" => "0"}]
+    }
+
+    methods = [flow.(constructor, made), flow.("a.Mode#<clinit>()V", [creates])]
+    [%{attributes: %{"fields" => [on, _names]}} | _] = EnumConstants.with_held([enum | methods])
+    assert on["holds"] == %{"name()" => %{"constant" => "\"ON\""}}
+  end
+
   test "a constant that callers pass counts at each of them", %{classes: classes} do
     printed =
       for {name, text, _} <- printed(context(classes)),

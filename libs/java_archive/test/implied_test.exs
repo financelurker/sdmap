@@ -130,6 +130,14 @@ defmodule SdmapJavaArchive.ImpliedTest do
     assert [nil] = implied(convert.("a.Other"), reads)
   end
 
+  test "a class overrides toString of a type of a library" do
+    to_string = {"x.Login", "toString", "()Ljava/lang/String;"}
+    who = class("a.Who", "toString", "()Ljava/lang/String;", @deletes, %{interfaces: ["x.Login"]})
+    hierarchy = [who] |> Hierarchy.new(["x.Login"]) |> Hierarchy.inherit([to_string])
+
+    assert [^who] = Implied.mark([who], %{}, hierarchy)
+  end
+
   test "a method with an effect that only a library may call is told" do
     back = fn type, annotations ->
       job = class("a.Job", "execute", "()V", @deletes, %{interfaces: [type]})

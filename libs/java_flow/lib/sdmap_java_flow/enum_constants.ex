@@ -191,12 +191,17 @@ defmodule SdmapJavaFlow.EnumConstants do
   defp store(%{"kind" => "write", "of" => %{"this" => true}} = node, same, _given),
     do: {{node["class"], node["field"], nil}, part(node["value"], same)}
 
+  # An array, such as `new String[] {"a"}`, has no constructor.
   defp store(
-         %{"kind" => "create", "from" => [%{"constant" => <<?", text::binary>>} | _]} = node,
+         %{
+           "kind" => "create",
+           "method" => method,
+           "from" => [%{"constant" => <<?", text::binary>>} | _]
+         } = node,
          _same,
          given
        ) do
-    {class, _, _} = constructor = member(node["method"])
+    {class, _, _} = constructor = member(method)
     of = String.replace(class, ~r/\$\d+$/, "")
     {{of, String.trim_trailing(text, "\""), nil}, [{:new, constructor, given.(node)}]}
   end

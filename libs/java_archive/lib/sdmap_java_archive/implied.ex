@@ -624,10 +624,11 @@ defmodule SdmapJavaArchive.Implied do
     end
   end
 
-  # A library names its exceptions like that.
+  # A library names its exceptions like that. Of a type of a library whose method
+  # the source overrides, no super class is known.
   defp exception?(class, ctx) do
-    top = class |> chain(ctx) |> List.last()
-    ctx.supers[top] =~ ~r/(Exception|Error|Throwable)$/
+    above = ctx.supers[class |> chain(ctx) |> List.last()]
+    above != nil and above =~ ~r/(Exception|Error|Throwable)$/
   end
 
   defp creates?(node, class, ctx),
