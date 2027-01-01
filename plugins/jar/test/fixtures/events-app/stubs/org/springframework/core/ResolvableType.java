@@ -13,4 +13,12 @@ public class ResolvableType {
     public boolean hasGenerics() {
         return false;
     }
+
+    public static ResolvableType forInstance(Object instance) {
+        return null;
+    }
+
+    public static ResolvableType forClassWithGenerics(Class<?> type, ResolvableType... generics) {
+        return null;
+    }
 }

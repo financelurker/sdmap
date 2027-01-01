@@ -53,6 +53,15 @@ defmodule SdmapSpring.EventsTest do
 
     assert Enum.map(channels, & &1.name) |> Enum.sort() ==
              Enum.sort([
+               "Changes.Changed",
+               "Changes.Changed<Changes.Invoice>",
+               "Changes.Changed<Changes.Item>",
+               "Changes.Created",
+               "Changes.Created<Changes.Invoice>",
+               "Changes.Created<Changes.Item>",
+               "Changes.Item",
+               "Changes.ItemChanged",
+               "Changes.SpecialItem",
                "Invoices.Billed",
                "Invoices.Drafted",
                "Invoices.Refused",
@@ -306,6 +315,34 @@ defmodule SdmapSpring.EventsTest do
     refute Enum.any?(listens, fn {from, _, _} -> from == bridge end)
   end
 
+  # Checked with Spring 6.2 and 7.1.
+  test "a listener hears an event only if the type arguments fit" do
+    {c, n} = analyze()
+    changes = "io.sdmap.events.change.Changes#"
+    name = &(&1 |> String.replace_prefix(changes, "") |> String.split("(") |> hd())
+
+    published =
+      for {^changes <> _ = from, to, _} <- links(c, n, "publishes"),
+          into: %{},
+          do: {name.(from), to}
+
+    heard =
+      for {^changes <> _ = from, to, a} <- links(c, n, "listens"),
+          do: {to, {name.(from), a["heuristic"]}}
+
+    heard = Enum.group_by(heard, &elem(&1, 0), &elem(&1, 1))
+
+    assert Map.new(published, fn {method, event} -> {method, Enum.sort(heard[event])} end) == %{
+             "change" => [{"anyChanged", nil}],
+             "changeItem" => [{"anyChanged", nil}, {"itemChanged", nil}],
+             "createItem" => [{"itemCreated", nil}],
+             "createInvoice" => [{"invoiceCreated", nil}],
+             # The code does not show what it is created with.
+             "create" => [{"invoiceCreated", true}, {"itemCreated", true}],
+             "special" => [{"someItem", nil}]
+           }
+  end
+
   test "a listener with a phase surely runs only for events of a transaction that ends so" do
     {c, n} = analyze()
 
@@ -440,12 +477,12 @@ defmodule SdmapSpring.EventsTest do
     payloads = "org.springframework.context.PayloadApplicationEvent"
     taking = &%{event: &1, method: %{attributes: %{"generic_parameters" => &2}}}
 
-    assert Events.hearing(taking.(every, ["E"])) == {:only, every}
-    assert Events.hearing(taking.(payloads, [payloads <> "<E>"])) == {:only, payloads}
-    assert Events.hearing(taking.(payloads, [payloads <> "<?>"])) == payloads
-    assert Events.hearing(taking.(payloads, [nil])) == payloads
-    assert Events.hearing(taking.(every, nil)) == every
-    assert Events.hearing(taking.(@o <> "Placed", ["E"])) == @o <> "Placed"
+    assert Events.asking(taking.(every, ["E"])) == [{:only, every}]
+    assert Events.asking(taking.(payloads, [payloads <> "<E>"])) == [{:only, payloads}]
+    assert Events.asking(taking.(payloads, [payloads <> "<?>"])) == [payloads]
+    assert Events.asking(taking.(payloads, [nil])) == [payloads]
+    assert Events.asking(taking.(every, nil)) == [every]
+    assert Events.asking(taking.(@o <> "Placed", ["E"])) == [@o <> "Placed"]
   end
 
   test "listeners of every event and of every payload listen on the channels of payloads" do
