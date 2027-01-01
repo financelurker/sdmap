@@ -86,4 +86,6 @@ Elixir releases) provide all three.
 To check the result, build the map with only your analyzer and open the
 web map: the panel of a function with a control flow offers **Show
 activity**. The JSON output shows the `control_flow` attribute as the
-analyzer wrote it.
+analyzer wrote it. An attribute, element or link that breaks the
+specification is left out, and the build reports it as an error
+(`invalid_contribution`) with the rule that it breaks.
