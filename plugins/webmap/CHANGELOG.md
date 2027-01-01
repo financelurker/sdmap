@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A step to a listener says when it runs, such as `(after commit)` or `(if #order.paid)`.
   The list of what lies behind a contract names the condition too.
 
+### Changed
+
+- Writing the web map again after a change arranges only the diagrams in which a box, a label
+  or a line changed. The others lie as they did; they are kept beside the activities in the
+  map's cache. kafka-clients spends 1.9 instead of 10.5 seconds on its diagrams.
+
 ### Fixed
 
 - A message to a listener in the class that sends it is an arrow back to its own lifeline,

@@ -210,6 +210,30 @@ defmodule SdmapWebmap.Activity.KeptTest do
     assert twice / once < 2.2
   end
 
+  test "a diagram whose boxes and lines are the same is not arranged again" do
+    [{elements, links} | _] = @maps
+    {files, state} = rendered({elements, links}, nil)
+
+    {{same, state}, counts} =
+      CallCount.by_function([SdmapUml.Layout.Labels], fn -> rendered({elements, links}, state) end)
+
+    assert same == files
+    # Only the diagrams of components have lines that are placed each time.
+    {_, all} =
+      CallCount.by_function([SdmapUml.Layout.Labels], fn -> rendered({elements, links}, nil) end)
+
+    place = {SdmapUml.Layout.Labels, :place, 3}
+    assert counts[place] < all[place] / 2
+
+    # A state that cannot be read, in whole or in its texts, is as none.
+    unread = :erlang.term_to_binary([<<131>>, <<131>>])
+
+    for broken <- ["", "no state", unread],
+        do: assert({^files, _} = rendered({elements, links}, broken))
+
+    assert {^files, _} = rendered({elements, links}, state)
+  end
+
   test "a state from before the effects had other places is still used" do
     [map | _] = @maps
     {_, state} = rendered(map, nil)

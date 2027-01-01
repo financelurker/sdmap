@@ -56,7 +56,7 @@ defmodule SdmapWebmap.Uml do
   alias SdmapSdk.Parallel
   alias SdmapSpec.CanonicalJson
   alias SdmapUml.{Frames, Layout}
-  alias SdmapUml.Layout.{Box, Line, Path}
+  alias SdmapUml.Layout.{Arranged, Box, Line, Path}
   alias SdmapWebmap.{Activity, Numbers, Structures}
   alias SdmapWebmap.Activity.{EffectSets, Kept, Known, Shared}
 
@@ -71,7 +71,8 @@ defmodule SdmapWebmap.Uml do
   @doc "The files of the UML view, as `{path, iodata}` pairs."
   @spec files(SdmapSdk.Output.Input.t()) :: [{String.t(), iodata()}]
   def files(input),
-    do: input |> made(nil, fn _records, _last, _digests -> fn -> nil end end) |> elem(0)
+    do:
+      input |> made(nil, fn _records, _last, _digests, _arranged -> fn -> nil end end) |> elem(0)
 
   @doc """
   The files of the UML view, and what to keep for the next rendering of a map, which takes
@@ -86,9 +87,9 @@ defmodule SdmapWebmap.Uml do
     room = Process.flag(:min_bin_vheap_size, byte_size(last || ""))
 
     try do
-      made(input, last, fn records, last, digests ->
-        text = records |> Kept.state(last, digests) |> Kept.encode()
-        beside(input.shared, fn -> Kept.packed(text) end)
+      made(input, last, fn records, last, digests, arranged ->
+        texts = [records |> Kept.state(last, digests) |> Kept.encode(), Kept.encode(arranged)]
+        beside(input.shared, fn -> Kept.packed(texts) end)
       end)
     after
       Process.flag(:min_bin_vheap_size, room)
@@ -211,7 +212,11 @@ defmodule SdmapWebmap.Uml do
     uses = Map.put(code.uses, :interceptors, code.aspects)
     roots = SdmapUml.diagrams(input.elements, input.links, {context, uses})
 
-    layout = Layout.layout(roots)
+    [last, arranged] = last.()
+
+    {layout, arranged} =
+      Arranged.keeping(Kept.arranged(arranged), fn -> Layout.layout(roots) end)
+
     mermaid = roots |> SdmapUml.mermaid() |> Map.new(&{&1.node, &1.text})
     step.(1)
 
@@ -327,7 +332,7 @@ defmodule SdmapWebmap.Uml do
       Shared.keeping(&flows(boxes, ctx, beans, full_links, {input.shared, last}, &1))
 
     {records, last, digests} = kept
-    state = keep.(records, last, digests)
+    state = keep.(records, last, digests, arranged)
     with_activities = for {file, _} <- classes, into: MapSet.new(), do: file
 
     ctx = %{
@@ -822,7 +827,7 @@ defmodule SdmapWebmap.Uml do
       end
 
     tables = Known.tables(env)
-    last = last.() |> Kept.decode() |> Kept.ready(tables)
+    last = last |> Kept.decode() |> Kept.ready(tables)
     asking = %{tables: tables, kept: kept}
 
     with_data(asking, shared?, fn map ->
