@@ -903,7 +903,7 @@ defmodule SdmapJavaFlow do
   defp calls_in(caller, keys) do
     found =
       for {%{"kind" => kind, "method" => key} = call, at} <-
-            Enum.with_index(ControlFlow.nodes(caller.attributes["control_flow"])),
+            ControlFlow.numbered(caller.attributes["control_flow"]),
           kind in ["call", "create"] and is_map_key(keys, key),
           do: Map.put(call, "at", at)
 

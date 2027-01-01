@@ -129,6 +129,13 @@ defmodule SdmapReach.PassingTest do
     assert found("x.Service", nodes, %{"control_flow" => flow}) == :outside
   end
 
+  test "a step that never runs leaves the later ones their number" do
+    nodes = [%{"kind" => "initial"}, save(@this), create("x.Service"), save(%{"node" => 2})]
+    edges = for {from, to} <- [{0, 2}, {2, 3}], do: %{"from" => from, "to" => to}
+    flow = %{"nodes" => nodes, "edges" => edges, "regions" => []}
+    assert found("x.Other", nodes, %{"control_flow" => flow}) == :inside
+  end
+
   test "a field and a parameter hold what the code hands them" do
     assert found("x.Service", [save(held("made"))]) == :inside
 

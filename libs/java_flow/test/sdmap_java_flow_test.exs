@@ -313,6 +313,23 @@ defmodule SdmapJavaFlowTest do
     assert sites([bus, publish], publish) == [{"Bus#publish(Ljava/lang/Object;)V", 1, nil, false}]
   end
 
+  test "a step that never runs leaves the object that the caller passes its number" do
+    bus = class("Bus")
+    publish = publisher(bus)
+    a = class("A")
+    pays = [%{"kind" => "initial"}, create("Lost"), create("Paid")]
+    pay = method(a, "pay()V", pays ++ [call(publish.key, [at(2)], %{"line" => 11})])
+    edges = for {from, to} <- [{0, 2}, {2, 3}], do: %{"from" => from, "to" => to}
+    flow = Map.merge(pay.attributes["control_flow"], %{"edges" => edges, "regions" => []})
+    pay = put_in(pay.attributes["control_flow"], flow)
+
+    ctx = SdmapJavaFlow.context(index([bus, publish, a, pay]), %{publish.id => [pay.id]}, %{})
+    found = SdmapJavaFlow.sites(ctx, publish, published(publish), 0)
+
+    assert [{3, 11, @p <> "Paid"}] ==
+             for(%{method: ^pay} = s <- found, do: {s.node, s.line, s.class})
+  end
+
   test "a call that names the method of an interface is a place, not for sure" do
     port = class("Port", %{"kind" => "interface", "access" => ["abstract"]})
     declared = method(port, "publish(Ljava/lang/Object;)V", [])

@@ -150,10 +150,12 @@ defmodule SdmapReach.Passing do
     end
   end
 
-  defp flow(%Element{attributes: %{"control_flow" => %{"nodes" => _} = flow}}),
-    do: if(flow["truncated"] == true, do: [], else: ControlFlow.nodes(flow))
+  defp flow(method), do: method |> whole() |> ControlFlow.nodes()
 
-  defp flow(_method), do: []
+  defp whole(%Element{attributes: %{"control_flow" => %{"nodes" => _} = flow}}),
+    do: if(flow["truncated"] != true, do: flow)
+
+  defp whole(_method), do: nil
 
   # The classes whose method the call may run.
   defp classes(index, %Element{id: id} = target, state) do
@@ -280,7 +282,9 @@ defmodule SdmapReach.Passing do
 
   # The node `i` of the flow of `m`, nil where the flow is not whole.
   defp at(seen, m, i) do
-    seen = Map.put_new_lazy(seen, {:flow, m.key}, fn -> m |> flow() |> List.to_tuple() end)
+    seen =
+      Map.put_new_lazy(seen, {:flow, m.key}, fn -> List.to_tuple(whole(m)["nodes"] || []) end)
+
     nodes = seen[{:flow, m.key}]
     {if(i < tuple_size(nodes), do: elem(nodes, i)), seen}
   end

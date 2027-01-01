@@ -287,11 +287,19 @@ defmodule SdmapJavaFlow.Queues do
 
     code =
       for m <- methods,
-          [_ | _] = nodes <- [nodes(m)],
-          into: %{},
-          do:
-            {m.id,
-             %{method: m, class: class(m.key), nodes: List.to_tuple(nodes), fields: fields(nodes)}}
+          [_ | _] = numbered <- [ControlFlow.numbered(m.attributes["control_flow"])],
+          into: %{} do
+        nodes = m.attributes["control_flow"]["nodes"]
+
+        {m.id,
+         %{
+           method: m,
+           class: class(m.key),
+           nodes: List.to_tuple(nodes),
+           numbered: numbered,
+           fields: fields(nodes)
+         }}
+      end
 
     runs = runs(code, methods, links)
     keys = group(for {key, ids} <- runs, id <- ids, do: {id, key})
@@ -363,7 +371,7 @@ defmodule SdmapJavaFlow.Queues do
   defp uses(ctx, seen, does) do
     for {id, true} <- ctx.read,
         at = ctx.code[id],
-        {%{"kind" => "call", "method" => key} = node, i} when is_binary(key) <- numbered(at),
+        {%{"kind" => "call", "method" => key} = node, i} when is_binary(key) <- at.numbered,
         not is_map_key(node, "lambda") and is_map_key(node, "on"),
         key =~ ctx.kind.used,
         cell <- cells(node["on"], id, at),
@@ -403,8 +411,6 @@ defmodule SdmapJavaFlow.Queues do
     }
   end
 
-  defp numbered(%{nodes: nodes}), do: nodes |> Tuple.to_list() |> Enum.with_index()
-
   # One look at all the code: where queues are made, the calls of each key, and
   # the methods that read each field.
   defp places(ctx) do
@@ -412,7 +418,7 @@ defmodule SdmapJavaFlow.Queues do
       ctx.code
       |> Map.to_list()
       |> Parallel.map(Map.take(ctx, [:runs, :kind]), fn {id, at}, ctx ->
-        for {node, i} <- numbered(at),
+        for {node, i} <- at.numbered,
             place <- place(node, id, i, at, ctx) ++ reads(node, id, at),
             uniq: true,
             do: place
@@ -476,7 +482,7 @@ defmodule SdmapJavaFlow.Queues do
 
   defp read(id, ctx) do
     at = ctx.code[id]
-    steps = for {node, i} <- numbered(at), step <- handed_on({id, at, node, i}, ctx), do: step
+    steps = for {node, i} <- at.numbered, step <- handed_on({id, at, node, i}, ctx), do: step
 
     next =
       Enum.reduce(steps, ctx.next, fn {from, to}, next ->
@@ -698,7 +704,7 @@ defmodule SdmapJavaFlow.Queues do
   defp takers([{id, i, sure, taken} | rest], ctx, seen, found) do
     seen = Map.put(seen, {id, i}, true)
     at = ctx.code[id]
-    returned? = Enum.any?(numbered(at), fn {node, _} -> returns?(node, taken, id, at) end)
+    returned? = Enum.any?(at.numbered, fn {node, _} -> returns?(node, taken, id, at) end)
     given? = Enum.any?(taken, &match?({:parameter, ^id, _}, &1))
     keys = if returned? or given?, do: Map.get(ctx.keys, id, []), else: []
 
@@ -723,7 +729,7 @@ defmodule SdmapJavaFlow.Queues do
 
   # Whether a method that returns what it takes also does something else.
   defp works?(at, taken) do
-    Enum.any?(numbered(at), fn {node, i} ->
+    Enum.any?(at.numbered, fn {node, i} ->
       i != taken and node["kind"] == "call" and
         not ((node["method"] || "") =~ ~r/^java\.(util|lang|time)\./)
     end)

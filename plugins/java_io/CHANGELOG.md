@@ -110,6 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The lines of a hand-over through a queue, and what belongs to its message, are right also
+  behind code that never runs.
 - An abstract method in a class that asks a `URLConnection` no longer ends the analysis.
 - A write by JDBC says whether the code may roll it back, or an exception undoes it before
   the code commits (`persists`).

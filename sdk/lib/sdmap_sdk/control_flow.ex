@@ -105,16 +105,27 @@ defmodule SdmapSdk.ControlFlow do
 
   @doc """
   The nodes that may run (see `never/1`), in the order of the code: all in
-  a truncated flow, and none without a flow.
+  a truncated flow, and none without a flow. The place in this list is not
+  the number of the node where the flow has nodes that never run: see
+  `numbered/1`.
   """
   @spec nodes(map() | nil) :: [map()]
-  def nodes(%{"nodes" => nodes} = flow) when is_list(nodes) do
-    never = never(flow)
+  def nodes(flow), do: for({node, _number} <- numbered(flow), do: node)
 
-    if Enum.empty?(never),
-      do: nodes,
-      else: for({node, i} <- Enum.with_index(nodes), i not in never, do: node)
+  @doc """
+  The nodes that may run as `nodes/1` gives them, each with its number: the
+  one that edges, regions and values (`%{"node" => 2}`) name it by.
+
+      iex> nodes = [%{"kind" => "initial"}, %{"kind" => "call"}, %{"kind" => "final"}]
+      iex> flow = %{"nodes" => nodes, "edges" => [%{"from" => 0, "to" => 2}], "regions" => []}
+      iex> SdmapSdk.ControlFlow.numbered(flow)
+      [{%{"kind" => "initial"}, 0}, {%{"kind" => "final"}, 2}]
+  """
+  @spec numbered(map() | nil) :: [{map(), non_neg_integer()}]
+  def numbered(%{"nodes" => nodes} = flow) when is_list(nodes) do
+    never = never(flow)
+    for {_node, i} = numbered <- Enum.with_index(nodes), i not in never, do: numbered
   end
 
-  def nodes(_flow), do: []
+  def numbered(_flow), do: []
 end

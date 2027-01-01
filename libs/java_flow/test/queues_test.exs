@@ -60,6 +60,19 @@ defmodule SdmapJavaFlow.QueuesTest do
            ]
   end
 
+  test "a step that never runs leaves the later ones their number" do
+    nodes = [%{"kind" => "initial"}, return(nil), call("p.A#queue()L", []), take(%{"node" => 2})]
+    edges = for {from, to} <- [{0, 2}, {2, 3}], do: %{"from" => from, "to" => to}
+    flow = %{"nodes" => nodes, "edges" => edges, "regions" => []}
+    empty = put_in(method("p.A#empty()V", []).attributes["control_flow"], flow)
+    queue = method("p.A#queue()L", [return(%{"static" => "p.A#q"})])
+    fill = method("p.A#fill()V", [put(%{"static" => "p.A#q"})])
+
+    assert names([empty, queue, fill]) == [
+             {"p.A#q", [{fill.key, [0], true}], [{empty.key, [3], true}]}
+           ]
+  end
+
   test "a queue without a field is named after the method that makes it" do
     q = %{"node" => 0}
     start = method("p.A#start()V", [@make, call("p.A#fill(L)V", [q]), call("p.A#empty(L)V", [q])])

@@ -9,6 +9,8 @@ defmodule SdmapSpring.UnsavedTest do
   alias SdmapSdk.{Element, Link}
   alias SdmapSpring.{Analyzer, Data, Lifecycle}
 
+  Code.require_file("../../../spec/test/support/dead_step.ex", __DIR__)
+
   # The writes at the end of a transaction in the callbacks app, by the
   # method of a class: {table, lifecycle events, runs, lines}.
   defp deferred(input \\ callbacks_app()) do
@@ -59,6 +61,11 @@ defmodule SdmapSpring.UnsavedTest do
              "DeskService#close" => order.(20, nil),
              "DeskService#reopen" => order.(24, nil)
            }
+  end
+
+  test "a step that never runs changes nothing of what follows it" do
+    input = callbacks_app()
+    assert deferred(%{input | elements: SdmapTest.DeadStep.insert(input.elements)}) == deferred()
   end
 
   test "a request keeps no changed entities where the configuration says so" do

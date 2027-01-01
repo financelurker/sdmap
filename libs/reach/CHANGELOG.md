@@ -179,6 +179,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On which object a method calls another is right also behind code that never runs.
 - What a method does for a constant of its caller is no longer sure where it stands in a branch
   and gets a constant as well.
 - Behind a `listens` link with `persists`, what the listener writes may not be stored.
