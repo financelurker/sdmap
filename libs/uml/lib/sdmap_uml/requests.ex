@@ -225,6 +225,25 @@ defmodule SdmapUml.Requests do
   end
 
   @doc """
+  The handlers (`handlers/2`) of the one event that `links` send by when they run
+  (`SdmapReach.Transaction.groups/1`), all of which get it; `nil` if only one of several may.
+  """
+  @spec groups([Link.t()], t()) ::
+          [{:now | String.t() | :beside, :fixed | :any, [{Element.t(), boolean(), [String.t()]}]}]
+          | nil
+  def groups(links, index) do
+    with [offers] <- offers(links, index),
+         [_ | _] = groups <- Transaction.groups(for {offer, _, _} <- offers, do: offer) do
+      by_id = Map.new(handlers(links, index), fn {code, _, _} = handler -> {code.id, handler} end)
+
+      for {moment, order, listens} <- groups,
+          do: {moment, order, listens |> Enum.map(&by_id[&1.from]) |> Enum.uniq()}
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
   The listeners of what `links` send that wait for the end of the sender's transaction, by
   their id (`SdmapReach.Transaction.end_of/1`).
   """

@@ -41,6 +41,30 @@ defmodule SdmapReach.TransactionTest do
     assert open?.([Map.put(late, "precedence", 1), late])
   end
 
+  test "all listeners of an event run, by when they do" do
+    heard = fn from, attributes -> SdmapSdk.Link.new("listens", from, "event", attributes) end
+    now = &heard.(&1, %{"synchronous" => true, "precedence" => &2})
+    [a, b, free] = [now.("a", 1), now.("b", 2), heard.("c", %{"synchronous" => true})]
+    [t, u] = for from <- ~w(t u), do: heard.(from, %{"synchronous" => false})
+    before = heard.("x", %{"phase" => "before_commit"})
+    behind = heard.("y", %{"phase" => "after_commit"})
+
+    assert Transaction.groups([a, b]) == [{:now, :fixed, [a, b]}]
+    assert Transaction.groups([a, free]) == [{:now, :any, [a, free]}]
+
+    assert Transaction.groups([t, behind, a, u, before]) == [
+             {:now, :fixed, [a]},
+             {"before_commit", :fixed, [before]},
+             {"after_commit", :fixed, [behind]},
+             {:beside, :fixed, [t]},
+             {:beside, :fixed, [u]}
+           ]
+
+    # A queue gives a message to one of them, and no listener at all is no group.
+    assert Transaction.groups([a, heard.("q", %{})]) == nil
+    assert Transaction.groups([]) == nil
+  end
+
   test "what waits runs where the transaction ends, as often as its event is sent" do
     outer = Transaction.enter(nil, :joins)
     each = Transaction.under(outer, :each)

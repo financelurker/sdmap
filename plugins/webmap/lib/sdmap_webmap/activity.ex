@@ -1278,6 +1278,12 @@ defmodule SdmapWebmap.Activity do
   defp requests({:dispatch, _line, _label, branches}),
     do: Enum.map(branches, fn {_class, request, _object} -> request end)
 
+  # The first one says what sending the event does.
+  defp requests({:heard, _line, _label, effects, groups}) do
+    [first | rest] = for {_moment, _order, requests} <- groups, request <- requests, do: request
+    [put_elem(first, 4, effects) | rest]
+  end
+
   defp requests(request), do: [request]
 
   # What stands round the whole activity.
@@ -1337,6 +1343,9 @@ defmodule SdmapWebmap.Activity do
   end
 
   # The nodes that hold no text of their own.
+  # The nodes of a call that are steps of their own.
+  @steps [:action, :dispatch, :heard, :request]
+
   @bare ~w(initial final return merge decision fork join flow_final loop pipeline creation)
 
   # A text at such a node is a step before it.
@@ -1579,6 +1588,7 @@ defmodule SdmapWebmap.Activity do
     {nodes, edges} = own_ends(nodes, edges)
     {nodes, edges, flow} = behind(nodes, edges, flow, placement.behind, env)
     several = dispatched(nodes, accesses)
+    {nodes, edges, flow} = heard(nodes, edges, flow)
     {nodes, edges, flow, objects} = branch(nodes, edges, flow)
     accesses = at_branches(accesses, several, edges)
     graph = %{nodes: nodes, edges: edges, ins: ins, outs: %{}, attached: %{}}
@@ -1728,6 +1738,9 @@ defmodule SdmapWebmap.Activity do
 
   defp accessing(node, _n, effects, _env) when elem(node, 0) in [:action, :request],
     do: put_elem(node, 4, both(elem(node, 4), effects))
+
+  defp accessing({:heard, line, label, own, groups}, _n, effects, _env),
+    do: {:heard, line, label, both(own, effects), groups}
 
   # Whichever of several methods runs, it does that.
   defp accessing({:dispatch, line, label, branches}, n, effects, env) do
@@ -1909,11 +1922,32 @@ defmodule SdmapWebmap.Activity do
         request.(handler)
 
       handlers ->
-        order = if ask(env, {:order, links}) == :any, do: " (#{Words.any_order()})", else: ""
+        groups = ask(env, {:groups, links})
 
-        {:dispatch, line, contract <> mark <> order,
-         for({h, _, _} = handler <- handlers, do: {class_label(h, env), request.(handler), nil})}
+        several(
+          {line, contract <> mark <> any_order(links, env), effects},
+          handlers,
+          groups,
+          request,
+          env
+        )
     end
+  end
+
+  defp any_order(links, env),
+    do: if(ask(env, {:order, links}) == :any, do: " (#{Words.any_order()})", else: "")
+
+  # One of these handlers gets the message, or each.
+  defp several({line, label, _effects}, handlers, nil, request, env) do
+    {:dispatch, line, label,
+     for({h, _, _} = one <- handlers, do: {class_label(h, env), request.(one), nil})}
+  end
+
+  # All of them do. What sending the event does stands once, where it is sent.
+  defp several({line, label, effects}, _handlers, groups, request, _env) do
+    step = &put_elem(request.(&1), 4, @none)
+    groups = for {moment, order, all} <- groups, do: {moment, order, Enum.map(all, step)}
+    {:heard, line, label, effects, groups}
   end
 
   # When a handler gets the message, if not just as it is sent.
@@ -2181,6 +2215,7 @@ defmodule SdmapWebmap.Activity do
       case request(nil, links, env) do
         {:request, _, label, _, _} -> label
         {:dispatch, _, label, _} -> label
+        {:heard, _, label, _, _} -> label
       end
     else
       _ -> nil
@@ -2743,7 +2778,7 @@ defmodule SdmapWebmap.Activity do
     raw = List.to_tuple(raw_nodes)
 
     drawn? =
-      &(elem(raw, &1)["lambda"] != true and elem(nodes[&1], 0) in [:action, :dispatch, :request])
+      &(elem(raw, &1)["lambda"] != true and elem(nodes[&1], 0) in @steps)
 
     parts =
       for chain <-
@@ -3491,6 +3526,98 @@ defmodule SdmapWebmap.Activity do
 
   defp first_free(nodes), do: (nodes |> Map.keys() |> Enum.max()) + 1
 
+  # ---- Listeners ----
+
+  # Turns each event that several listeners get into what they do: one step after another
+  # where that is their order, else a fork with a way for each. The method goes on once
+  # those are done that run as it sends the event; the ways of the others end.
+  defp heard(nodes, edges, flow) do
+    case Enum.filter(nodes, fn {_i, n} -> elem(n, 0) == :heard end) do
+      [] -> {nodes, edges, flow}
+      events -> events |> Enum.sort() |> heard(nodes, edges, flow)
+    end
+  end
+
+  defp heard(events, nodes, edges, flow) do
+    {found, _free} =
+      Enum.map_reduce(events, first_free(nodes), fn {i, node}, free ->
+        {steps, ways, last} = at_listeners(node, i, free)
+        {{i, steps, ways, last}, free + map_size(steps) - 1}
+      end)
+
+    last = Map.new(found, fn {i, _steps, _ways, last} -> {i, last} end)
+    added = Map.new(found, fn {i, steps, _ways, _last} -> {i, Map.keys(steps) -- [i]} end)
+    edges = for {f, t, g} <- edges, do: {Map.get(last, f, f), t, g}
+
+    {Enum.reduce(found, nodes, fn {_i, steps, _ways, _last}, all -> Map.merge(all, steps) end),
+     Enum.concat([edges | Enum.map(found, &elem(&1, 2))]), with_added(flow, added)}
+  end
+
+  # The steps in every region that the step is in for which they stand.
+  defp with_added(%{"regions" => regions} = flow, added) when is_list(regions) do
+    regions =
+      for region <- regions do
+        case region do
+          %{"nodes" => nodes} when is_list(nodes) ->
+            %{region | "nodes" => nodes ++ Enum.flat_map(nodes, &Map.get(added, &1, []))}
+
+          _ ->
+            region
+        end
+      end
+
+    %{flow | "regions" => regions}
+  end
+
+  defp with_added(flow, _added), do: flow
+
+  # The steps of one by their numbers, the edges between them, and the last one.
+  defp at_listeners({:heard, _line, _label, effects, [{:now, :fixed, [first | rest]}]}, i, free) do
+    first = put_elem(first, 4, effects)
+    steps = Enum.with_index(rest, free)
+    last = if rest == [], do: i, else: free + length(rest) - 1
+    {Map.new([{first, i} | steps], &swap/1), in_a_row([i | Enum.map(steps, &elem(&1, 1))]), last}
+  end
+
+  defp at_listeners({:heard, line, label, effects, groups}, i, free) do
+    sent = %{i => {:request, line, label, nil, effects}, free => {:fork}}
+
+    {ways, next} =
+      Enum.flat_map_reduce(groups, free + 1, fn {moment, order, requests}, next ->
+        ways = if order == :fixed, do: [requests], else: Enum.map(requests, &[&1])
+
+        Enum.map_reduce(ways, next, fn way, next ->
+          {{moment == :now, Enum.with_index(way, next)}, next + length(way)}
+        end)
+      end)
+
+    steps = for {_now?, way} <- ways, step <- way, into: sent, do: swap(step)
+    numbers = for {now?, way} <- ways, do: {now?, [free | Enum.map(way, &elem(&1, 1))]}
+    {now, later} = Enum.split_with(numbers, &elem(&1, 0))
+
+    ends = for {{_, way}, k} <- Enum.with_index(later, next), do: {way ++ [k], k}
+    steps = for {_way, k} <- ends, into: steps, do: {k, {:flow_final}}
+    edges = [{i, free, nil} | Enum.flat_map(ends, &in_a_row(elem(&1, 0)))]
+    next = next + length(ends)
+
+    case now do
+      [] ->
+        {steps, edges, free}
+
+      [{_, way}] ->
+        {steps, edges ++ in_a_row(way), List.last(way)}
+
+      ways ->
+        joined = Enum.flat_map(ways, fn {_, way} -> in_a_row(way ++ [next]) end)
+        {Map.put(steps, next, {:join, nil, nil, nil}), edges ++ joined, next}
+    end
+  end
+
+  defp swap({step, i}), do: {i, step}
+
+  defp in_a_row(numbers),
+    do: for([a, b] <- Enum.chunk_every(numbers, 2, 1, :discard), do: {a, b, nil})
+
   # ---- Dispatch ----
 
   # Turns each dispatched call into a decision with one branch per method
@@ -3594,8 +3721,10 @@ defmodule SdmapWebmap.Activity do
   defp onward(j, node, _dir) when elem(node, 0) in [:object, :skip], do: {:next, j}
   defp onward(j, node, dir), do: {:end, if(takes_data?(node, dir), do: j)}
 
-  defp takes_data?(n, :succ), do: elem(n, 0) not in [:initial, :final, :merge]
-  defp takes_data?(n, :pred), do: elem(n, 0) not in [:initial, :final, :merge, :decision]
+  defp takes_data?(n, :succ), do: elem(n, 0) not in [:initial, :final, :merge, :fork, :join]
+
+  defp takes_data?(n, :pred),
+    do: elem(n, 0) not in [:initial, :final, :merge, :decision, :fork, :join]
 
   # Where the way from each of these nodes ends, and from each on that way:
   # `step` gives the next node (`{:next, j}`) or the end (`{:end, e}`). It is

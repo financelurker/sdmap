@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- All the listeners of an event run. An activity shows a fork with a way for each, or one
+  after another in a known order, and a sequence shows each of them. They were a choice of one
+  of them, and `one or each of`. What a broker delivers stays so.
 - What a pipeline runs for each element is no longer `(possible)` in an activity and a
   sequence; a listener that waits for the end of the transaction stands in `for each … sent`
   if the event is sent in a loop. A step of a pipeline names the code behind its contract.

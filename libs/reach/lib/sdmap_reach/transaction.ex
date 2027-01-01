@@ -157,6 +157,53 @@ defmodule SdmapReach.Transaction do
   def end_of(%Link{type: "listens", attributes: %{"phase" => _}}), do: :behind
   def end_of(_link), do: nil
 
+  @typedoc """
+  Listeners that run at the same moment: `:now` as the event is sent, in a `phase` of the
+  transaction, or `:beside` the sender in a thread of their own; one after another in this
+  order if it is `:fixed`, or in `:any`.
+  """
+  @type group :: {:now | String.t() | :beside, :fixed | :any, [Link.t(), ...]}
+
+  @doc """
+  The listeners of one event, all of which get it, by when they run; `nil` if the map does
+  not tell whether all of them do, as with a message broker, which may give a message to one
+  of several. Those with a thread of their own are each in a group of its own.
+
+      iex> listens = &SdmapSdk.Link.new("listens", &1, "event", &2)
+      iex> [a, b, c] = [listens.("a", %{"synchronous" => true}), listens.("b", %{"synchronous" => true}), listens.("c", %{"phase" => "after_commit"})]
+      iex> SdmapReach.Transaction.groups([a, b, c]) == [{:now, :any, [a, b]}, {"after_commit", :fixed, [c]}]
+      true
+      iex> SdmapReach.Transaction.groups([a, listens.("d", %{})])
+      nil
+  """
+  @spec groups([Link.t()]) :: [group()] | nil
+  def groups(listens) do
+    if listens != [] and Enum.all?(listens, &told?/1) do
+      listens
+      |> Enum.group_by(&moment/1)
+      |> Enum.sort_by(fn {{rank, _}, _} -> rank end)
+      |> Enum.map(&group/1)
+    end
+  end
+
+  defp group({{_, {:beside, _from}}, listens}), do: {:beside, :fixed, listens}
+
+  defp group({{_, moment}, listens}),
+    do: {moment, if(any_order?(listens), do: :any, else: :fixed), listens}
+
+  defp told?(%Link{type: type, attributes: a}),
+    do: type == "listens" and (is_boolean(a["synchronous"]) or is_binary(a["phase"]))
+
+  # When a listener runs, with its place in the order of all of these.
+  defp moment(%Link{from: from, attributes: a} = link) do
+    cond do
+      a["synchronous"] == false -> {{3, from}, {:beside, from}}
+      end_of(link) == :before -> {{1, ""}, a["phase"]}
+      end_of(link) == :behind -> {{2, a["phase"]}, a["phase"]}
+      true -> {{0, ""}, :now}
+    end
+  end
+
   @doc """
   In which order the listeners of one event run: `:fixed` one after another, or in `:any`
   order, as two run at the same moment and no `precedence` says which one first; `nil` if
@@ -180,18 +227,21 @@ defmodule SdmapReach.Transaction do
     in_turn = Enum.filter(listens, &in_turn?/1)
 
     cond do
-      any_order?(in_turn) -> :any
-      length(in_turn) == length(listens) -> :fixed
-      true -> nil
+      in_turn |> Enum.group_by(& &1.attributes["phase"]) |> Enum.any?(&any_order?(elem(&1, 1))) ->
+        :any
+
+      length(in_turn) == length(listens) ->
+        :fixed
+
+      true ->
+        nil
     end
   end
 
-  defp any_order?(in_turn) do
-    for(%Link{attributes: a} <- in_turn, do: {a["phase"], a["precedence"]})
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.any?(fn {_phase, given} ->
-      match?([_, _ | _], given) and (nil in given or given != Enum.uniq(given))
-    end)
+  # Whether several that run at the same moment in one thread have no order.
+  defp any_order?(listens) do
+    given = for %Link{attributes: a} <- listens, do: a["precedence"]
+    match?([_, _ | _], given) and (nil in given or given != Enum.uniq(given))
   end
 
   # Whether nothing else of the event runs beside this one.

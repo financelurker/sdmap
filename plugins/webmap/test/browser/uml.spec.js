@@ -3391,6 +3391,31 @@ test.describe("across-shop", () => {
     expect(errors).toEqual([]);
   });
 
+  // All the listeners of an event run: no choice of one of them. The one with a thread of its
+  // own gives nothing back.
+  for (const mode of ["sequence", "activity"]) {
+    test("shows that all listeners of an event run, in the " + mode, async ({ page }) => {
+      const errors = await open(page, "across-shop");
+      await page.selectOption("#uml-flow-mode", mode);
+      expect(await flyTo(page, await numberOf(page, "Counter", "component"))).toBe(true);
+      const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"onCounter()\"))";
+      const sequence = mode === "sequence";
+      await zoomUntil(page, box, box + (sequence ? " text.flow-request-text" : " text.act-text"), 6);
+      expect((await texts(page, box + " text")).join(" ")).toContain("listeners in any order");
+      if (sequence) {
+        await expect(page.locator(box + " > g.flow > line.flow-request")).toHaveCount(3);
+        await expect(page.locator(box + " > g.flow > line.flow-reply")).toHaveCount(2);
+        await expect(page.locator(box + " text.flow-alt-text")).toHaveCount(0);
+      } else {
+        await expect(page.locator(box + " .act-decision")).toHaveCount(0);
+        await expect(page.locator(box + " .act-bar")).toHaveCount(2);
+      }
+      await shot(page, "across-shop", "listeners-" + mode);
+      await expectClean(page, "all listeners of an event");
+      expect(errors).toEqual([]);
+    });
+  }
+
   // A listener that waits for the commit runs behind what the sender does after it sent.
   test("shows a listener that waits for the commit behind the sender's steps", async ({ page }) => {
     const errors = await open(page, "across-shop");

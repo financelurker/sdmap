@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Requests.groups/2`: the handlers of an event by when they run, all of which get it.
 - What a pipeline runs for its elements stands in `loop for each Order`, or in `opt if
   present`, no longer as `(possible)`. What waits for the end of the transaction stands in
   `loop for each … sent` if the event is sent again and again.

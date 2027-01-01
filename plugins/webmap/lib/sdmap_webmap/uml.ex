@@ -1669,6 +1669,12 @@ defmodule SdmapWebmap.Uml do
           uniq: true,
           do: {c, received_mark(possible and not unsure?, received), to_string(ends[h.id])}
 
+    order =
+      with [_, _ | _] <- handlers,
+           [_ | _] = all <- SdmapUml.Requests.groups(links, env.requests),
+           do: listeners(all, handlers, env, beans),
+           else: (_ -> SdmapUml.Requests.order(links, env.requests) == :fixed)
+
     marks = Enum.map(handlers, &elem(&1, 1))
     ends = if ends != %{}, do: Enum.map(handlers, &elem(&1, 2))
     handlers = Enum.map(handlers, &elem(&1, 0))
@@ -1686,7 +1692,7 @@ defmodule SdmapWebmap.Uml do
           if(Enum.any?(marks, &(&1 != "")), do: marks),
           contracts,
           Enum.all?(links, &one_way?(&1, env)),
-          {env.numbers, SdmapUml.Requests.order(links, env.requests), ends}
+          {env.numbers, order, ends}
         )
     ]
   end
@@ -1725,10 +1731,25 @@ defmodule SdmapWebmap.Uml do
         do: {to, from}
   end
 
+  # The listeners of an event that run at the same moment, by their places in `handlers`:
+  # [what to say of their order, the places], with `true` for one in a thread of its own.
+  defp listeners(groups, handlers, env, beans) do
+    places = handlers |> Enum.with_index() |> Map.new(fn {{c, _, _}, k} -> {c, k} end)
+
+    for {moment, order, all} <- groups do
+      at =
+        for {h, _, _} <- all, id = shown(h.id, env), c <- call_json(id, env, beans), do: places[c]
+
+      said = if order == :any, do: SdmapReach.Words.any_order(), else: ""
+      [said, Enum.uniq(at)] ++ if(moment == :beside, do: [true], else: [])
+    end
+  end
+
   # Where one of the handlers may not get the request; with none in the map,
   # the numbers of its contracts, by which the page finds where it goes on in other
   # maps (`uml/across.json`); whether it sends a message; and whether nothing comes
-  # back; whether several listeners run one after another in a known order; and which wait
+  # back; the listeners of an event by when they run (`listeners/4`), else whether several
+  # run one after another in a known order; and which wait
   # for the end of the transaction, "before" it or "behind" it, each or "". What is empty
   # at the end is left out if the map has a handler.
   defp request_tail([], _possible, contracts, unanswered?, {numbers, _order, _ends}) do
@@ -1744,8 +1765,8 @@ defmodule SdmapWebmap.Uml do
     several? = message? and match?([_, _ | _], handlers)
 
     cond do
-      ends != nil -> tail ++ [order == :fixed, ends]
-      several? or unanswered? -> if(order == :fixed, do: tail ++ [true], else: tail)
+      ends != nil -> tail ++ [order, ends]
+      several? or unanswered? -> if(order, do: tail ++ [order], else: tail)
       true -> List.wrap(possible && [possible])
     end
   end

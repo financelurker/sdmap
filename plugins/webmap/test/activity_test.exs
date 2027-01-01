@@ -2656,11 +2656,58 @@ defmodule SdmapWebmap.ActivityTest do
     assert labels.([b], %{}, "action") == [sure <> " (possible)"]
     assert labels.([a, b], %{}, "action") == [sure, sure <> " (possible)"]
 
-    # Beside each other, or one after another in an order that nothing fixes.
+    # One of them, or each.
     assert labels.([a, b], %{}, "decision") == ["Warehouse/Reserve"]
+  end
 
-    assert labels.([a, b], %{"synchronous" => true}, "decision") ==
-             ["Warehouse/Reserve (listeners in any order)"]
+  test "all listeners of an event run, each when it is its turn" do
+    m = method(straight([call("org.web.Client#reserve()V", 4), call("com.a.Store#after()V", 5)]))
+    e = with_requests(m)
+
+    [op, a, b] =
+      for name <- ~w(shop.v1.Warehouse/Reserve com.a.Store com.b.Store), do: named(e, name)
+
+    # The kinds of the steps, and the edges between them by their kinds.
+    drawn = fn listeners ->
+      sends = SdmapSdk.Link.new("publishes", m.id, op, %{"lines" => [4]})
+      heard = for {l, more} <- listeners, do: SdmapSdk.Link.new("listens", l, op, more)
+      e = %{e | requests: SdmapUml.Requests.index(Map.values(e.by_id), [sends | heard])}
+      activity = Activity.build(m, e, 10)
+
+      names =
+        for [kind | rest] <- activity["nodes"] do
+          case rest do
+            [_, "Warehouse/Reserve → Store.reserve()" <> _ | _] -> "heard"
+            [_, "Warehouse/Reserve" <> said | _] -> "sent" <> said
+            _ -> kind
+          end
+        end
+
+      refute "decision" in names
+
+      for([f, t | _] <- activity["edges"], do: {Enum.at(names, f), Enum.at(names, t)})
+      |> Enum.sort()
+    end
+
+    now = %{"synchronous" => true}
+    # In a known order, one after another.
+    fixed = drawn.([{a, Map.put(now, "precedence", 1)}, {b, Map.put(now, "precedence", 2)}])
+    assert {"heard", "heard"} in fixed
+    refute Enum.any?(fixed, fn {f, _} -> f == "fork" end)
+
+    # In an order that nothing fixes: a fork with a way for each, and the method waits.
+    open = drawn.([{a, now}, {b, now}])
+    assert {"sent (listeners in any order)", "fork"} in open
+    assert Enum.count(open, &(&1 == {"fork", "heard"})) == 2
+    assert Enum.count(open, &(&1 == {"heard", "join"})) == 2
+
+    # One in a thread of its own, or at the end of the transaction: the method goes on.
+    for later <- [%{"synchronous" => false}, %{"phase" => "after_commit"}] do
+      beside = drawn.([{a, now}, {b, later}])
+      assert {"sent", "fork"} in beside
+      assert Enum.count(beside, &(&1 == {"fork", "heard"})) == 2
+      assert [{"heard", "flow_final"}] == Enum.filter(beside, &(elem(&1, 1) == "flow_final"))
+    end
   end
 
   # The id of a contract by its name, or of the method of a class.
