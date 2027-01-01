@@ -105,6 +105,7 @@ defmodule SdmapJavaFlow.Texts do
           settled: (String.t() -> [String.t()]) | nil,
           in_fields: Classes.in_fields(),
           gives: gives(),
+          below: Classes.below(),
           cache: reference(),
           shared: :ets.table() | nil
         }
@@ -140,6 +141,7 @@ defmodule SdmapJavaFlow.Texts do
       settled: nil,
       in_fields: in_fields,
       gives: gives,
+      below: Classes.index_below(java),
       cache: make_ref(),
       shared: nil
     }
@@ -841,7 +843,7 @@ defmodule SdmapJavaFlow.Texts do
   end
 
   defp bodies(_ctx, method, {:constant, _}), do: [method]
-  defp bodies(ctx, method, _on), do: Classes.bodies(ctx.java, method)
+  defp bodies(ctx, method, _on), do: Classes.bodies(ctx.java, ctx.below, method)
 
   defp property(class, name, descriptor),
     do: {:property, {class, Addresses.property_name(name), descriptor}}
@@ -1020,15 +1022,10 @@ defmodule SdmapJavaFlow.Texts do
   # that they extend and implement.
   defp kin(ctx, class) do
     cached(ctx, {:kin, class}, fn ->
-      below = cached(ctx, :below, fn -> below(ctx.java) end)
-      kin = for type <- below[class], t <- Classes.hierarchy(ctx.java, type), do: t.key
+      types = [class | Classes.below(ctx.below, class)]
+      kin = for key <- types, t <- Classes.hierarchy(ctx.java, ctx.java.types[key]), do: t.key
       Enum.sort(Enum.uniq(kin))
     end)
-  end
-
-  defp below(java) do
-    pairs = for {_, type} <- java.types, t <- Classes.hierarchy(java, type), do: {t.key, type}
-    Enum.group_by(pairs, &elem(&1, 0), &elem(&1, 1))
   end
 
   # Whether a part says something: not what the code or the configuration
