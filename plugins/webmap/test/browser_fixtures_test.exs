@@ -1086,17 +1086,46 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         {unit, fixture_bean(shop, unit, "service"), code}
       end
 
+    # onTill() writes in a transaction after it told of a sale, whose listener waits for the commit.
+    sold = SdmapSpec.Contract.attribute("message", "spring_event", "shop", "Sold")
+    sale = contract.(shop, "channel", "spring_event shop Sold", "Sold", sold)
+    sells = flow([call_node("Events#publish()", 10), call_node("JdbcTemplate#update()", 11)])
+
+    [{_, _, till}, {_, _, receipt}] =
+      sales =
+      for {class, flow} <- [{"Till", sells}, {"Receipts", write}] do
+        unit = fixture_class(shop_package, class, [])
+        code = fixture_method(unit, "on#{class}()", "public", %{"control_flow" => flow})
+        {unit, fixture_bean(shop, unit, "service"), code}
+      end
+
+    transactions =
+      Element.new("function", "shop", "Transactions#around()",
+        name: "Transactions",
+        attributes: %{"aspect" => %{"concerns" => ["transaction"], "provided_by" => "spring"}}
+      )
+
+    late = %{"phase" => "after_commit", "synchronous" => true}
+    around = %{"phase" => "around", "mechanism" => "proxy", "stage" => "invocation"}
+
     archive = elem(hd(takers), 2)
     fails = %{"phase" => "after_throwing", "runs" => "possible"}
 
     shop_map =
-      {[table | shop_elements] ++
+      {[table, transactions, sale | shop_elements] ++
          [stock, events, item, told, ask, topic, log_topic] ++
-         Enum.flat_map([log | takers], &Tuple.to_list/1),
+         Enum.flat_map([log | takers] ++ sales, &Tuple.to_list/1),
        shop_links ++
-         for({unit, bean, _} <- [log | takers], do: Link.new("represents", bean.id, unit.id)) ++
+         for(
+           {unit, bean, _} <- [log | takers] ++ sales,
+           do: Link.new("represents", bean.id, unit.id)
+         ) ++
          for({_, _, code} <- takers, do: Link.new("listens", code.id, log_topic.id)) ++
          [
+           Link.new("intercepts", transactions.id, till.id, around),
+           Link.new("publishes", till.id, sale.id, %{"lines" => [10]}),
+           Link.new("writes", till.id, table.id, %{"lines" => [11]}),
+           Link.new("listens", receipt.id, sale.id, late),
            Link.new("publishes", elem(log, 2).id, log_topic.id, %{"lines" => [10]}),
            Link.new("writes", archive.id, table.id, %{"lines" => [20]}),
            Link.new("publishes", archive.id, topic.id, fails)

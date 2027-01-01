@@ -249,6 +249,7 @@ defmodule SdmapCli.Query.Impact do
         Words.later(e.later),
         SdmapReach.stored(e.link),
         if(not Map.get(e, :received, true), do: unreceived(e, st)),
+        if(e[:any_order], do: Words.any_order()),
         # Data shared between applications is not followed across maps.
         if(st.across && e.link.type == "writes", do: "other maps not checked"),
         if(Map.has_key?(e, :before), do: "repeated")
@@ -1006,6 +1007,7 @@ defmodule SdmapCli.Query.Impact do
         "through" => e.through && Query.summary(e.through),
         "possible" => e.possible,
         "conditional" => e.conditional,
+        "any_order" => Map.get(e, :any_order, false),
         "later" => later_json(e.later)
       }
       |> Map.merge(Map.take(e.link.attributes, ["deferred"]))

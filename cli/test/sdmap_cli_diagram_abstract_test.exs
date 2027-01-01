@@ -245,6 +245,80 @@ defmodule SdmapCli.Diagram.AbstractTest do
     assert text =~ "    p4->>p5: message\n"
   end
 
+  test "a listener that waits for the transaction stands where that ends" do
+    {elements, links, owner} = shop()
+    [place] = for %{key: "shop.OrderController#place()V"} = m <- elements, do: m
+    tables = for t <- ~w(before log), do: contract("dataset", "data", "sql", nil, t, "shop")
+
+    # The sender writes `log` behind the event, whatever it asked.
+    place =
+      put_in(
+        place.attributes["control_flow"]["nodes"],
+        List.replace_at(
+          place.attributes["control_flow"]["nodes"],
+          6,
+          call("jdbc", 17)
+        )
+      )
+
+    audit = method("inventory", "inv.Audit#on()V", "on()", straight([call("jdbc", 40)]))
+    [heard] = for %{type: "listens"} = l <- links, do: l
+    [before, log] = tables
+    late = %{"synchronous" => true, "phase" => "after_commit"}
+
+    links =
+      for(l <- links, do: if(l == heard, do: %{l | attributes: late}, else: l)) ++
+        [
+          Link.new("writes", place.id, log.id, %{"lines" => [17]}),
+          Link.new("writes", audit.id, before.id, %{"lines" => [40]}),
+          Link.new("listens", audit.id, heard.to, %{late | "phase" => "before_commit"})
+        ]
+
+    elements =
+      [audit | tables] ++ for(e <- elements, do: if(e.id == place.id, do: place, else: e))
+
+    round = Aspect.intercepts(audit.id, place.id, phase: "around", mechanism: "proxy")
+    round = %{round | attributes: Map.put(round.attributes, "transaction", %{})}
+
+    shown = fn links ->
+      text = diagram(elements, links, owner)
+      said = ["publish", "message before commit", "message after commit", "log: write"]
+      names = Regex.scan(~r/participant (\w+) as (\S+)/, text, capture: :all_but_first)
+
+      text =
+        for [id, name] <- names,
+            reduce: text,
+            do: (t -> String.replace(t, ">>#{id}:", ">>#{name}:"))
+
+      text = String.replace(text, ~r/#4[01];/, "")
+
+      for line <- String.split(text, "\n"),
+          s <- ["opt if orders was sent" | said],
+          line =~ s,
+          do: s
+    end
+
+    assert shown.(links) == [
+             "publish",
+             "message before commit",
+             "message after commit",
+             "log: write"
+           ]
+
+    # The sender only sends the event under a condition.
+    sent = "opt if orders was sent"
+
+    assert shown.([round | links]) ==
+             [
+               "publish",
+               "log: write",
+               sent,
+               "message before commit",
+               sent,
+               "message after commit"
+             ]
+  end
+
   test "what one of several classes does that a call may run is a block with a condition" do
     controller = Element.new("unit", "shop", "shop.Ports", name: "Ports")
     port = Element.new("function", "shop", "shop.Port#run()V", name: "run()")

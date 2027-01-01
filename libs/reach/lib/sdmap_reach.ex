@@ -23,6 +23,7 @@ defmodule SdmapReach do
   `own/3`, `uses/1`, `others/2`).
   """
 
+  alias SdmapReach.{Concurrent, Transaction}
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
 
@@ -92,7 +93,10 @@ defmodule SdmapReach do
   the elements other than contracts with an `exposes`, `listens`, `handles` or
   `offers` link to one of those contracts, each once, with that link and
   whether it is only possible (its contract has another contract id, joined
-  by a `matches` link, or the link is not sure (`unsure?/1`)). Sorted by possible, link type, key and id.
+  by a `matches` link, or the link is not sure (`unsure?/1`)). Sorted as they
+  run: what is only possible last, unless the map gives it a `precedence`, listeners that run
+  later (`SdmapReach.Concurrent.later/1`) behind those that the sender waits for, then by
+  `precedence`, those without one behind the others, link type, key and id.
   """
   @spec offerers(Element.t(), access()) :: [{Link.t(), Element.t(), boolean()}]
   def offerers(%Element{} = contract, access) do
@@ -105,7 +109,12 @@ defmodule SdmapReach do
         m != nil and Contract.concept(m.type) == nil do
       {l, m, contract_id(c) != own or unsure?(l)}
     end
-    |> Enum.sort_by(fn {l, m, possible} -> {possible, l.type, m.key, m.id} end)
+    |> Enum.sort_by(fn {l, m, possible} ->
+      # No number: an atom comes behind all of them.
+      given = l.attributes["precedence"] || :last
+      late? = {Concurrent.later(l) != [], Transaction.end_of(l) == :behind}
+      {possible and given == :last, late?, given, possible, l.type, m.key, m.id}
+    end)
     |> Enum.uniq_by(fn {_, m, _} -> m.id end)
   end
 

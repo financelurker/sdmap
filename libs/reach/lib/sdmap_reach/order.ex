@@ -270,22 +270,22 @@ defmodule SdmapReach.Order do
     numbered =
       for {node, i} <- calls, do: {at(node, i, used), i, {node["line"], node["method"]}}
 
-    calls =
-      numbered
-      |> Enum.map(fn {at, _i, {line, method}} -> {at, method, line} end)
-      |> Enum.sort_by(&elem(&1, 0))
+    created = created(nodes)
+    placed = fn {at, _i, {line, method}} -> {at, method, line} end
+    calls = numbered |> Enum.map(placed) |> Enum.sort_by(&elem(&1, 0))
 
     # What a node hands over runs behind what the node does itself.
     handed = for {at, method, line} <- handed(nodes), do: {at + 0.5, method, line}
 
     by_method =
-      Enum.reduce(calls ++ handed, %{}, fn {at, method, line}, places ->
+      Enum.reduce(calls ++ handed ++ Enum.map(created, placed), %{}, fn {at, method, line},
+                                                                        places ->
         placed(places, method, line, at)
       end)
 
     links = Enum.map(steps, &elem(&1, 0))
 
-    uses = uses(numbered ++ created(nodes), calls, links, key)
+    uses = uses(numbered ++ created, calls, links, key)
 
     steps
     |> Enum.map_reduce(-1, fn

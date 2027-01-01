@@ -3391,6 +3391,25 @@ test.describe("across-shop", () => {
     expect(errors).toEqual([]);
   });
 
+  // A listener that waits for the commit runs behind what the sender does after it sent.
+  test("shows a listener that waits for the commit behind the sender's steps", async ({ page }) => {
+    const errors = await open(page, "across-shop");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    expect(await flyTo(page, await numberOf(page, "Till", "component"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"onTill()\"))";
+    await zoomUntil(page, box, box + " text.flow-request-text", 6);
+    const at = (what) => page.locator(box + " > g.flow > " + what).evaluateAll((all) => all.map((e) => e.getBoundingClientRect().top));
+    const [does, heard] = [await at("rect.flow-prepare"), await at("line.flow-request")];
+    // It sends, then writes.
+    expect(does).toHaveLength(2);
+    expect(heard).toHaveLength(1);
+    expect(Math.max(...does)).toBeLessThan(heard[0]);
+    expect((await texts(page, box + " > g.flow > text")).join(" | ")).toMatch(/Sold.*data access|Sold.*update/);
+    await shot(page, "across-shop", "commit");
+    await expectClean(page, "a listener behind the commit");
+    expect(errors).toEqual([]);
+  });
+
   // What a method does itself and what the framework sends behind it are steps of its
   // sequence and of its activity.
   for (const mode of ["sequence", "activity"]) {

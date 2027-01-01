@@ -123,6 +123,11 @@ defmodule SdmapReach.FlowTest do
     flow = Flow.read(nested())
     assert Flow.calls_to(flow, "X#b()V") == [5]
 
+    # Making an object calls its constructor.
+    made = put_in(nested(), ["nodes", Access.at(5), "kind"], "create") |> Flow.read()
+    assert Flow.calls_to(made, "X#b()V") == [5]
+    assert Flow.condition(made, [5]) == Flow.condition(flow, [5])
+
     uses = fn flow, attributes -> Flow.uses(flow, Link.new("reads", "a", "b", attributes)) end
     assert uses.(flow, %{"lines" => [13, 99]}) == [[5], []]
     assert uses.(flow, %{"lines" => [13], "nodes" => [3, 5]}) == [[3], [5]]

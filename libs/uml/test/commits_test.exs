@@ -1,0 +1,163 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapUml.CommitsTest do
+  use ExUnit.Case, async: false
+
+  Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
+  alias SdmapSdk.{Element, Link}
+  alias SdmapTest.CallCount
+  alias SdmapUml.Commits
+
+  @send "lib.Events#publish()"
+
+  # `go` calls `save` and `done`, and `save` sends the event Saved and calls `log`, with
+  # the edges of `opts[:flow]`. Each of `listeners` hears it as its attributes say, and
+  # `save` runs in a transaction with `opts[:setting]`, `go` in one with `opts[:outer]`.
+  # What the diagram shows, in order: messages, conditions and what is said of the order.
+  defp shown(listeners, opts \\ []) do
+    unit = Element.new("unit", "app", "q.C", name: "C")
+
+    method = fn name, calls ->
+      nodes = for key <- calls, do: %{"kind" => "call", "method" => key, "line" => 1}
+      nodes = [%{"kind" => "initial"}] ++ nodes ++ [%{"kind" => "final"}]
+      edges = for i <- 1..(length(nodes) - 1), do: %{"from" => i - 1, "to" => i}
+
+      Element.new("function", "app", "q.C##{name}()",
+        name: name,
+        parent: unit.id,
+        attributes: %{"control_flow" => %{"nodes" => nodes, "edges" => edges, "regions" => []}}
+      )
+    end
+
+    contract = fn type, concept, tech, address ->
+      Element.new(type, "app", SdmapSpec.Contract.key(tech, "ns", address),
+        name: address,
+        attributes: %{"contract" => SdmapSpec.Contract.attribute(concept, tech, "ns", address)}
+      )
+    end
+
+    [go, save] = [
+      method.("go", ["q.C#save()", "q.C#done()"]),
+      method.("save", [@send, "q.C#log()"])
+    ]
+
+    save = if flow = opts[:flow], do: put_in(save.attributes["control_flow"], flow), else: save
+    [log, done] = for name <- ~w(log done), do: method.(name, [])
+    request = contract.("operation", "call", "http", "GET /a")
+    event = contract.("channel", "message", "event", "Saved")
+    hears = for {name, how} <- listeners, do: {method.(to_string(name), []), how}
+
+    transaction =
+      Element.new("function", "app", "aspect transaction",
+        attributes: %{"aspect" => %{"concerns" => ["transaction"]}}
+      )
+
+    round =
+      for {to, setting} <- [{save, opts[:setting]}, {go, opts[:outer]}], setting do
+        Link.new("intercepts", transaction.id, to.id, %{"transaction" => setting})
+      end
+
+    links =
+      [
+        Link.new("exposes", go.id, request.id),
+        Link.new("calls", go.id, save.id, %{"order" => 0}),
+        Link.new("calls", go.id, done.id, %{"order" => 1}),
+        Link.new("calls", save.id, log.id, %{"order" => 0}),
+        Link.new("publishes", save.id, event.id, %{"nodes" => [opts[:at] || 1]})
+      ] ++
+        round ++
+        for({m, attributes} <- hears, do: Link.new("listens", m.id, event.id, attributes))
+
+    elements = [
+      unit,
+      go,
+      save,
+      log,
+      done,
+      request,
+      event,
+      transaction | Enum.map(hears, &elem(&1, 0))
+    ]
+
+    read(SdmapUml.sequences(elements, links, 5))
+  end
+
+  defp read(diagrams) do
+    text = Enum.find(diagrams, &(&1.entry.name == "GET /a")).text
+
+    for line <- String.split(text, "\n"),
+        [_, shown] <- [Regex.run(~r/(?:>>|-\)|opt |of )\w*(?:: )?(.*)$/, line)],
+        not (shown =~ "aspect"),
+        do: shown |> String.replace(~r/#4[01];/, "") |> String.trim()
+  end
+
+  test "the work for the listeners grows with the calls" do
+    count = fn n ->
+      call = %{method: %{id: "on"}, calls: [], end_of: :behind}
+      use = %{contract: %{id: "e"}, calls: [call], event: true, synchronous: MapSet.new()}
+      sends = for i <- 1..n, do: %{method: %{id: "m#{i}"}, calls: [use], scope: :joins}
+      {CallCount.total(SdmapUml.Commits, fn -> Commits.at_the_end(sends, :joins) end), sends}
+    end
+
+    [{once, _}, {twice, sends}] = Enum.map([200, 400], count)
+    assert length(Commits.at_the_end(sends, :joins)) == 800
+    assert twice <= 2 * once
+  end
+
+  @at_once %{"synchronous" => true}
+  @late %{"phase" => "after_commit", "synchronous" => true}
+  @before %{"phase" => "before_commit", "synchronous" => true}
+
+  test "a listener that waits for the transaction stands where that ends" do
+    listeners = [a: @late, b: @before, c: @at_once]
+    in_place = ["go", "save", "Saved", "c", "b before commit", "a after commit", "log", "done"]
+
+    assert shown(listeners) == in_place
+
+    joined = ["go", "save", "Saved", "c", "log", "b before commit", "a after commit", "done"]
+    assert shown(listeners, setting: %{}) == joined
+    assert shown(listeners, setting: %{"propagation" => "requires_new"}, outer: %{}) == joined
+
+    outer = ["go", "save", "Saved", "c", "log", "done", "b before commit", "a after commit"]
+    assert shown(listeners, outer: %{}) == outer
+    assert shown(listeners, setting: %{}, outer: %{}) == outer
+    assert shown(listeners, setting: %{"propagation" => "not_supported"}, outer: %{}) == in_place
+  end
+
+  test "it runs only if the event was sent" do
+    nodes = [
+      %{"kind" => "initial"},
+      %{"kind" => "decision", "condition" => "paid"},
+      %{"kind" => "call", "method" => @send},
+      %{"kind" => "merge"},
+      %{"kind" => "call", "method" => "q.C#log()"},
+      %{"kind" => "final"}
+    ]
+
+    edges = [{0, 1}, {1, 2, "true"}, {1, 3, "false"}, {2, 3}, {3, 4}, {4, 5}]
+
+    edges =
+      for edge <- edges do
+        ends = %{"from" => elem(edge, 0), "to" => elem(edge, 1)}
+        if tuple_size(edge) == 3, do: Map.put(ends, "guard", elem(edge, 2)), else: ends
+      end
+
+    flow = %{"nodes" => nodes, "edges" => edges, "regions" => []}
+
+    assert shown([a: @late], setting: %{}, flow: flow, at: 2) ==
+             ["go", "save", "paid", "Saved", "log", "Saved was sent", "a after commit", "done"]
+  end
+
+  test "several listeners at one moment say that their order is open, unless the map has it" do
+    open = "listeners in any order"
+    assert open in shown(a: @at_once, b: @at_once)
+    refute open in shown(a: @at_once, b: @late)
+    refute open in shown(a: @at_once, b: %{"synchronous" => false})
+
+    first = &Map.put(@at_once, "precedence", &1)
+    assert ["go", "save", "Saved", "b", "a" | _] = shown(a: first.(2), b: first.(1))
+    assert open in shown(a: first.(1), b: first.(1))
+  end
+end

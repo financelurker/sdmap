@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The cache keeps parts of what the analyzers find (`keep` of the input of an analyzer), in
   `part-<key>.bin`: after a change to one of several applications, an analyzer takes what
   the others gave from there. A build removes the parts that it did not use.
+- `chain/4` and `impact/4` say of an event whether its listeners have an order (`any_order`),
+  and give them in the order in which they run. What a constructor does stands where the
+  object is made, with its condition.
 - The cache keeps what an output with `render_after/3` gives for its next rendering, in
   `output-<id>.state`. An output that fails with it is rendered without.
 - `impact/4`, `path/5` and `chain/4` say of each effect when it happens (`later`): in another

@@ -295,13 +295,11 @@ defmodule SdmapCore.Query.Steps do
   end
 
   # The methods that receive a contract, each with the code that
-  # intercepts it there (rule 7). Those that
-  # run while the sender waits come before the listeners that run later
-  # (`SdmapReach.Concurrent.later/1`), as they run: what both do is found at the first.
+  # intercepts it there (rule 7), in the order in which they run: what two of them do is
+  # found at the first.
   defp receivers(contract, reach, aspects) do
     contract
     |> Reach.offerers(reach)
-    |> Enum.sort_by(fn {link, _method, possible} -> {possible, Concurrent.later(link) != []} end)
     |> Enum.map(fn {link, _method, possible} = receiver ->
       {link,
        [receiver]

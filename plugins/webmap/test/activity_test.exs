@@ -2640,20 +2640,27 @@ defmodule SdmapWebmap.ActivityTest do
     [op, a, b] =
       for name <- ~w(shop.v1.Warehouse/Reserve com.a.Store com.b.Store), do: named(e, name)
 
-    labels = fn listeners ->
+    labels = fn listeners, more, kind ->
       sends = SdmapSdk.Link.new("publishes", m.id, op, %{"lines" => [4]})
 
       heard =
-        for l <- listeners, do: SdmapSdk.Link.new("listens", l, op, %{"heuristic" => l == b})
+        for l <- listeners,
+            do: SdmapSdk.Link.new("listens", l, op, Map.put(more, "heuristic", l == b))
 
       e = %{e | requests: SdmapUml.Requests.index(Map.values(e.by_id), [sends | heard])}
-      for ["action", 4, label | _] <- Activity.build(m, e, 10)["nodes"], do: label
+      for [^kind, 4, label | _] <- Activity.build(m, e, 10)["nodes"], do: label
     end
 
     sure = "Warehouse/Reserve → Store.reserve()"
-    assert labels.([a]) == [sure]
-    assert labels.([b]) == [sure <> " (possible)"]
-    assert labels.([a, b]) == [sure, sure <> " (possible)"]
+    assert labels.([a], %{}, "action") == [sure]
+    assert labels.([b], %{}, "action") == [sure <> " (possible)"]
+    assert labels.([a, b], %{}, "action") == [sure, sure <> " (possible)"]
+
+    # Beside each other, or one after another in an order that nothing fixes.
+    assert labels.([a, b], %{}, "decision") == ["Warehouse/Reserve"]
+
+    assert labels.([a, b], %{"synchronous" => true}, "decision") ==
+             ["Warehouse/Reserve (listeners in any order)"]
   end
 
   # The id of a contract by its name, or of the method of a class.

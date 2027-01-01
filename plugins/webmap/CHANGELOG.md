@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A sequence shows a listener that waits for the end of a transaction that begins with the method
+  behind its other steps, and with `if … was sent` if it is only sent sometimes.
+- An activity says `listeners in any order` where nothing fixes the order of several, and a
+  sequence no longer says so where the map gives the order. Listeners stand in the order in
+  which they run. Several that run at once were a choice of one of them in a sequence.
 - An effect that happens in another thread, for which nothing waits, says `asynchronous` in the
   panel and beside a step, and what lies behind its contract says it too.
 - A sequence diagram shows what a method itself reads and writes, as a step of its own at

@@ -51,6 +51,18 @@ defmodule SdmapReachTest do
              SdmapReach.offerers(call, SdmapReach.access(elements, links))
   end
 
+  test "listeners stand in the order that the map gives them, those without one behind" do
+    event = Element.new("channel", "app", "event E", name: "E")
+    on = for name <- ~w(a b c), do: Element.new("function", "app", name)
+
+    links =
+      for {m, order} <- Enum.zip(on, [%{}, %{"precedence" => 2}, %{"precedence" => -1}]),
+          do: Link.new("listens", m.id, event.id, order)
+
+    found = SdmapReach.offerers(event, SdmapReach.access([event | on], links))
+    assert for({_, m, _} <- found, do: m.key) == ~w(c b a)
+  end
+
   test "a write is deferred only where its link says so" do
     write = &Link.new("writes", "a", "b", &1)
 

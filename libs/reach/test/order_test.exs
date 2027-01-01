@@ -46,6 +46,14 @@ defmodule SdmapReach.OrderTest do
              ]
     end
 
+    test "a constructor stands where the object is made" do
+      create = %{"kind" => "create", "method" => "new", "line" => 9}
+      links = [link("calls", "a"), link("calls", "new")]
+
+      assert ordered(links, flow([create, call("a", 10)])) == [{"calls", "new"}, {"calls", "a"}]
+      assert ordered(links, flow([call("a", 8), create])) == [{"calls", "a"}, {"calls", "new"}]
+    end
+
     test "each method that a flow names has its first place, and how it runs there" do
       call = &Map.merge(%{"kind" => "call", "method" => &1}, &2)
 

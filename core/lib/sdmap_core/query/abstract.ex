@@ -31,9 +31,12 @@ defmodule SdmapCore.Query.Abstract do
     * `path`: the methods on the way to it, from the one that uses it (or
       the code that starts the chain) on, each with the `nodes` where it goes
       on to the next, or uses the contract (`[]` if unknown), and the
-      `condition` of these. Where only the run decides whether code round a
+      `condition` of these, and the `scope` of the next in the transaction
+      (`t:SdmapReach.Transaction.scope/0`). Where only the run decides whether code round a
       call lets it run, or which method it runs, an entry without a `method`
       has that condition;
+    * `any_order`: whether nothing says in which order the listeners of an event run
+      (`SdmapReach.Transaction.any_order?/1`);
     * `parallel`: whether it may still run when the method goes on from
       there.
 
@@ -62,7 +65,7 @@ defmodule SdmapCore.Query.Abstract do
   """
 
   alias SdmapCore.Query.{Aspects, Latest, Needs, Steps}
-  alias SdmapReach.{Concurrent, Flow}
+  alias SdmapReach.{Concurrent, Flow, Transaction}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{Element, Link}
 
@@ -163,6 +166,7 @@ defmodule SdmapCore.Query.Abstract do
           while: use.while,
           path: use.path,
           parallel: use.parallel,
+          any_order: not seen and ends == nil and any_order?(use, access),
           later: Concurrent.behind(Map.get(access, :later, []), use.later)
         })
 
@@ -199,6 +203,11 @@ defmodule SdmapCore.Query.Abstract do
 
   defp ending(_use, _seen, _data, _access), do: nil
 
+  defp any_order?(%{link: %{type: "publishes"}, contract: contract}, access),
+    do: Transaction.any_order?(for {l, _, _} <- access.next.(contract, access.home), do: l)
+
+  defp any_order?(_use, _access), do: false
+
   defp step(depth, link, via, element, access, extra) do
     Map.merge(
       %{
@@ -216,6 +225,7 @@ defmodule SdmapCore.Query.Abstract do
         while: [],
         path: [],
         parallel: false,
+        any_order: false,
         later: later(access, link),
         end: nil,
         calls: []
@@ -488,7 +498,7 @@ defmodule SdmapCore.Query.Abstract do
       Enum.reduce(before, {state, []}, fn {link, code, _}, {state, tails} ->
         done = elem(state, 0)
 
-        state = running(link, code, {place.to, false, may}, put_elem(state, 0, []), walk)
+        state = running(link, code, {place.to, false, may, nil}, put_elem(state, 0, []), walk)
         {tail, first} = Enum.split_with(elem(state, 0), & &1.behind)
         tail = Enum.map(tail, &%{&1 | behind: false})
         # What ran round this code alone ends with it.
@@ -500,11 +510,12 @@ defmodule SdmapCore.Query.Abstract do
       end)
 
     walk_running = fn {link, code, _}, state ->
-      running(link, code, {place.to, false, may}, state, walk)
+      running(link, code, {place.to, false, may, nil}, state, walk)
     end
 
     async? = Enum.any?(before, &Concurrent.async?(elem(&1, 1)))
-    state = running(place, target, {place.to, async?, may}, state, walk)
+    scope = Transaction.scope(for {link, code, _} <- before, do: {link, code})
+    state = running(place, target, {place.to, async?, may, scope}, state, walk)
     state = Enum.reduce(later, state, walk_running)
 
     Enum.reduce(tails, state, fn {_of, tail}, state ->
@@ -569,7 +580,7 @@ defmodule SdmapCore.Query.Abstract do
 
   defp may(%Link{}), do: ["if intercepting or called code lets it run"]
 
-  defp top_step({link, target, {place, async?, only}}, state, {method, code}, access) do
+  defp top_step({link, target, {place, async?, only, scope}}, state, {method, code}, access) do
     {uses, internal, visited, known} = state
 
     if contract?(target) do
@@ -579,7 +590,7 @@ defmodule SdmapCore.Query.Abstract do
       {key, nodes} = nodes(link, place, target, code, access)
       pos = first(nodes)
       condition = condition(link, code.flow, nodes)
-      at = %{method: method, nodes: nodes, condition: condition}
+      at = %{method: method, nodes: nodes, condition: condition, scope: scope}
       inner = combine(condition, way(only))
       # What the method itself calls stands at each of its calls.
       to = {place, target.id}
@@ -628,6 +639,11 @@ defmodule SdmapCore.Query.Abstract do
   # code of its own to show.
   defp path(target, %{path: [_first | rest] = path}),
     do: if(SdmapSdk.Aspect.provided?(target), do: rest, else: path)
+
+  # Making an object that does nothing else is no step to name before another.
+  defp internal(%{attributes: %{"kind" => "constructor"}} = target, pos, open, access)
+       when pos != :none,
+       do: internal(target, :none, open, access)
 
   defp internal(target, pos, open, access) do
     accessor = is_map(target.attributes["property"])
@@ -722,7 +738,7 @@ defmodule SdmapCore.Query.Abstract do
   defp behind?(pos, proceeds), do: is_integer(pos) and proceeds != nil and pos > proceeds
 
   defp walk_step(
-         {link, target, {place, async?, only}},
+         {link, target, {place, async?, only, scope}},
          {acc, state},
          {method, ats, code, prefix},
          access
@@ -744,7 +760,7 @@ defmodule SdmapCore.Query.Abstract do
       true ->
         {key, nodes} = nodes(link, place, target, code, access)
         condition = condition(link, code.flow, nodes)
-        place = %{method: method, nodes: nodes, condition: condition}
+        at = %{method: method, nodes: nodes, condition: condition, scope: scope}
         inner = prefix |> combine(condition) |> combine(way(only))
         {below, state} = walk(target, [target.id], inner, access, state)
         pos = first(nodes)
@@ -754,7 +770,7 @@ defmodule SdmapCore.Query.Abstract do
         below =
           for use <- below do
             open = (use.open or open) and not waited
-            %{use | pos: pos, open: open, path: [place | step_way(only) ++ path(target, use)]}
+            %{use | pos: pos, open: open, path: [at | step_way(only) ++ path(target, use)]}
           end
 
         {Enum.reverse(below, acc), state}
