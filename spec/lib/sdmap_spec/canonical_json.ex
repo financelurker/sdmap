@@ -25,7 +25,12 @@ defmodule SdmapSpec.CanonicalJson do
   accepted as values.
   """
 
+  import Bitwise, only: [band: 2, bxor: 2]
+
   @max_int 9_007_199_254_740_991
+
+  # The highest bit of each of seven bytes.
+  @highest 0x80808080808080
 
   @typedoc "Why a value cannot be encoded, with the JSON Pointer of the value."
   @type reason ::
@@ -138,7 +143,18 @@ defmodule SdmapSpec.CanonicalJson do
     end
   end
 
-  # Most strings are ASCII without anything to escape, and are taken as they are.
+  # Most strings are ASCII without anything to escape, and are taken as they are. They are
+  # most of a map, so seven bytes are looked at in one step, as one number that the VM
+  # computes with in place. None may have its highest bit set; the three sums each set that
+  # bit of the bytes that are at least 0x20, no `"` and no `\\`, without a carry.
+  defp plain?(<<bytes::56, rest::binary>>)
+       when band(bytes, @highest) == 0 and
+              band(
+                band(bytes + 0x60606060606060, bxor(bytes, 0x22222222222222) + 0x7F7F7F7F7F7F7F),
+                band(bxor(bytes, 0x5C5C5C5C5C5C5C) + 0x7F7F7F7F7F7F7F, @highest)
+              ) == @highest,
+       do: plain?(rest)
+
   defp plain?(<<byte, rest::binary>>) when byte in 0x20..0x7F and byte not in [?", ?\\],
     do: plain?(rest)
 

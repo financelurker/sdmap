@@ -65,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A build works out the lifecycle of data and the errors of methods at the same time. The
+  query index of a view takes the elements that it shows as they are from that of the whole
+  map, without encoding them again.
 - A build finds the methods that each call reaches in less time: once instead of twice where
   the second time changes nothing, and on all cores.
 - An element, a link or an enrichment of an analyzer that breaks the specification is left out

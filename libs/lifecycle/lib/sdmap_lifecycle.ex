@@ -78,23 +78,15 @@ defmodule SdmapLifecycle do
   def usage(elements, links, nil, _shared?), do: {elements, links}
 
   def usage(elements, links, {entries, base, model, given}, shared?) do
-    entries =
-      for %{type: type} = l when type in @entries <- links, Link.sort_key(l) in entries, do: l
+    found =
+      for(%{type: type} = l when type in @entries <- links, Link.sort_key(l) in entries, do: l)
+      |> Enum.group_by(&(&1 |> Given.naming(given) |> called()))
+      |> served(base, model, shared?)
 
-    called = Map.new(entries, &{Link.sort_key(&1), &1 |> Given.naming(given) |> called()})
-    serving = called |> Map.values() |> serving(base, model)
-
-    done =
-      Map.new(entries, fn %{from: from} = link ->
-        {results, loose, _saves, _cut} = Map.get(serving, called[Link.sort_key(link)], base)
-        {Link.sort_key(link), entry(link, results[from], loose[from], model)}
-      end)
+    done = for {done, _cut} <- found, one <- done, into: %{}, do: {Link.sort_key(one.link), one}
 
     # The datasets and fields that the bounds of `Loose` left out somewhere.
-    cut =
-      for {_, _, _, cut} <- [base | Map.values(serving)], reduce: MapSet.new() do
-        all -> MapSet.union(all, cut)
-      end
+    cut = Enum.reduce(found, elem(base, 3), fn {_done, cut}, all -> MapSet.union(all, cut) end)
 
     {with_usage(elements, done, cut, model, shared?),
      links |> with_needs(done) |> with_saves(elem(base, 2))}
@@ -133,28 +125,41 @@ defmodule SdmapLifecycle do
     |> Enum.sort_by(&Link.sort_key/1)
   end
 
-  # The same for each entry whose link names what methods behind it do for it
-  # (`SdmapReach.Entries`). Only functions that lead to such a method can
-  # do something else there, the others are as in `base`.
-  defp serving(called, base, model) do
-    called = for {_, %{}} = one <- called, uniq: true, do: one
-    named = for {_from, named} <- called, id <- Model.named(named), uniq: true, do: id
+  # What the entries do, by the function of each and what its link names of the methods
+  # behind it (`SdmapReach.Entries`), each with what the bounds left out. Only functions
+  # that lead to such a method can do something else there, the others are as in `base`.
+  defp served(entries, base, model, shared?) do
+    named = for {{_from, %{} = named}, _} <- entries, id <- Model.named(named), uniq: true, do: id
     callers = for {id, steps} <- model.steps, to <- steps, do: {to, id}
     leading = Origins.leading(named, Enum.group_by(callers, &elem(&1, 0), &elem(&1, 1)))
-
-    dispatched = Model.dispatched(model, named)
     ways = for {id, steps} <- model.steps, is_map_key(leading, id), do: {id, steps}
-    ways = ways(ways, leading)
 
-    for {from, named} = key <- called,
-        narrowed = Model.narrowed(model, dispatched, named),
-        narrowed != %{},
-        into: %{} do
-      own = ways(narrowed, Map.merge(leading, narrowed))
+    data = %{
+      base: base,
+      model: model,
+      leading: leading,
+      dispatched: Model.dispatched(model, named),
+      ways: ways(ways, leading)
+    }
 
-      {key,
-       evaluate([from], Map.merge(ways, own), Model.for_entry(model, narrowed, named), base, nil)}
-    end
+    if shared?,
+      do: Parallel.map(Enum.to_list(entries), data, &serve/2),
+      else: Enum.map(entries, &serve(&1, data))
+  end
+
+  defp serve({{from, named}, links}, %{base: base, model: model} = data) do
+    narrowed = if named, do: Model.narrowed(model, data.dispatched, named), else: %{}
+
+    {results, loose, _saves, cut} =
+      if narrowed == %{} do
+        base
+      else
+        own = ways(narrowed, Map.merge(data.leading, narrowed))
+        ways = Map.merge(data.ways, own)
+        evaluate([from], ways, Model.for_entry(model, narrowed, named), base, nil)
+      end
+
+    {for(link <- links, do: entry(link, results[from], loose[from], model)), cut}
   end
 
   defp ways(steps, leading),

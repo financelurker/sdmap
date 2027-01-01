@@ -1304,7 +1304,7 @@ defmodule SdmapCore.QueryTest do
     sizes = fn dir -> Map.new(File.ls!(dir), &{&1, File.stat!(Path.join(dir, &1)).size}) end
 
     {:ok, written} = Index.write(whole, elements, links)
-    {:ok, _} = Index.write(view, in_view, links, [], fn -> written end)
+    {:ok, _} = Index.write(view, in_view, links, [], {elements, fn -> written end})
     assert sizes.(view)["values.bin"] * 3 < sizes.(whole)["values.bin"]
 
     {:ok, whole} = Index.open(whole, sizes.(whole))
@@ -1320,6 +1320,33 @@ defmodule SdmapCore.QueryTest do
     end
 
     Enum.each([files, whole, memory], &Index.delete/1)
+  end
+
+  @tag :tmp_dir
+  test "the index of a view has an element itself that that of the whole map has otherwise",
+       %{tmp_dir: tmp} do
+    [whole, view] = for name <- ["whole", "view"], do: Path.join(tmp, name)
+    Enum.each([whole, view], &File.mkdir_p!/1)
+
+    elements = for i <- 1..50, do: el("function", "p.C#{i}#m()V", name: "m#{i}()")
+    by_id = Map.new(elements, &{&1.id, &1})
+    [apart | rest] = elements
+
+    write = fn dir, elements, whole ->
+      rows = for e <- elements, do: {{:e, e.id}, e}
+      {:ok, written} = Index.Files.write(dir, rows, {}, {"", {}, {}}, by_id, whole)
+      written
+    end
+
+    written = write.(whole, [%{apart | name: "apart"} | rest], nil)
+    write.(view, elements, fn -> written end)
+
+    sizes = fn dir -> Map.new(File.ls!(dir), &{&1, File.stat!(Path.join(dir, &1)).size}) end
+    {:ok, whole} = Index.open(whole, sizes.(whole))
+    {:ok, view} = Index.open(view, sizes.(view), whole: whole)
+    assert Index.element(whole, apart.id).name == "apart"
+    for e <- elements, do: assert(Index.element(view, e.id) == e)
+    Enum.each([view, whole], &Index.delete/1)
   end
 
   defp written_once(tmp, elements, links) do

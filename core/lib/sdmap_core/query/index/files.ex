@@ -86,13 +86,16 @@ defmodule SdmapCore.Query.Index.Files do
 
   @typedoc """
   The rows of a written index, in the order of their hashes: of each its
-  hash, check, offset, size and SHA-256.
+  hash, check, offset, size and SHA-256. For an element as the map has it, that is the one
+  of its key alone: the index of a view need not encode such a row to know that that of the
+  whole map has the same.
   """
   @type written :: binary()
 
   @doc """
   Writes the rows, the ids and the search of an index (see
-  `SdmapCore.Query.Index.rows/2`) into the folder `dir`, which must exist.
+  `SdmapCore.Query.Index.rows/2`) into the folder `dir`, which must exist. `elements`
+  are those of the map, by their ids.
   For the index of a view, `whole` gives what writing that of the whole map
   returned: rows that are there are not written again.
   """
@@ -101,9 +104,10 @@ defmodule SdmapCore.Query.Index.Files do
           [{term(), term()}],
           tuple(),
           {binary(), tuple(), tuple()},
+          %{String.t() => Element.t()},
           (-> written()) | nil
         ) :: {:ok, written()} | {:error, File.posix()}
-  def write(dir, rows, ids, {blob, starts, infos}, whole \\ nil) do
+  def write(dir, rows, ids, {blob, starts, infos}, elements, whole \\ nil) do
     encoded_infos = infos |> Tuple.to_list() |> Enum.map(&encode/1)
 
     {infos_idx, _} =
@@ -121,7 +125,7 @@ defmodule SdmapCore.Query.Index.Files do
 
     # The rows last: they take long, and nothing else is needed then.
     failed = Enum.find_value(files, fn {name, data} -> failure(dir, name, data) end)
-    failed || write_rows(dir, rows, whole)
+    failed || write_rows(dir, rows, elements, whole)
   end
 
   defp failure(dir, name, data),
@@ -129,7 +133,7 @@ defmodule SdmapCore.Query.Index.Files do
 
   # The rows are encoded as they are written, a part at a time: all of them
   # encoded are several times as large as the map.
-  defp write_rows(dir, rows, whole) do
+  defp write_rows(dir, rows, elements, whole) do
     links =
       for {{kind, _id} = key, links} when kind in [:out, :in] <- rows, into: %{}, do: {key, links}
 
@@ -137,7 +141,7 @@ defmodule SdmapCore.Query.Index.Files do
       rows
       |> Enum.map(fn {key, value} ->
         k = encode(key)
-        {hash(k), check(k), {key, pack(key, value, links)}}
+        {hash(k), check(k), {key, pack(key, value, links)}, as_it_is?(key, value, elements)}
       end)
       |> Enum.sort()
 
@@ -154,17 +158,24 @@ defmodule SdmapCore.Query.Index.Files do
 
   # Writes the values: what `written/0` says of them, and the entries of those that
   # the index of the whole map has. A view first writes all of its rows beside
-  # them, so that it need not hold them while it waits for that index.
+  # them, so that it need not hold them while it waits for that index, except for
+  # the elements as the map has them, which it does not encode.
   defp write_values(path, rows, nil) do
-    with {:ok, written} <- to_file(path, &append(&1, rows)), do: {:ok, written, []}
+    with {:ok, written} <- to_file(path, &append(&1, rows, 0)), do: {:ok, written, []}
   end
 
   defp write_values(path, rows, whole) do
     all = path <> ".all"
+    {as_they_are, rows} = Enum.split_with(rows, &elem(&1, 3))
 
-    with {:ok, written} <- to_file(all, &append(&1, rows)),
+    with {:ok, written} <- to_file(all, &append(&1, rows, 0)),
          true = :erlang.garbage_collect(),
-         {own, shared} = shared(written, whole.(), [], []),
+         whole = whole.(),
+         {own, shared} = shared(written, whole, [], []),
+         {others, as_there} = as_they_are |> unwritten() |> shared(whole, [], []),
+         {:ok, others} <- add(all, as_they_are, others),
+         own = :lists.merge(own, others),
+         shared = :lists.merge(shared, as_there),
          {:ok, file} <- :file.open(all, [:read, :raw, :binary]) do
       copied = to_file(path, &copy(file, own, &1))
       :ok = :file.close(file)
@@ -172,8 +183,28 @@ defmodule SdmapCore.Query.Index.Files do
     end
   end
 
-  defp to_file(path, write) do
-    with {:ok, file} <- :file.open(path, [:write, :raw]) do
+  # As `written/0`, of elements as the map has them.
+  defp unwritten(rows) do
+    for {hash, check, {key, _value}, true} <- rows,
+        into: <<>>,
+        do: <<hash::32, check::32, 0::96, sha256(encode(key))::binary>>
+  end
+
+  # Writes those of the elements behind the rows that the index of the whole map has
+  # otherwise, such as one whose calls stand apart there.
+  defp add(_path, _rows, []), do: {:ok, []}
+
+  defp add(path, rows, others) do
+    others = MapSet.new(others, &binary_part(&1, 20, 32))
+    rows = Enum.filter(rows, fn {_, _, {key, _}, _} -> sha256(encode(key)) in others end)
+    offset = File.stat!(path).size
+
+    with {:ok, written} <- to_file(path, &append(&1, rows, offset), [:append]),
+         do: {:ok, for(<<row::binary-52 <- written>>, do: row)}
+  end
+
+  defp to_file(path, write, how \\ [:write]) do
+    with {:ok, file} <- :file.open(path, [:raw | how]) do
       result = write.(file)
       with :ok <- :file.close(file), do: result
     end
@@ -191,10 +222,10 @@ defmodule SdmapCore.Query.Index.Files do
        do: shared(all, whole, own, shared)
 
   defp shared(<<row::binary-52, all::binary>>, whole, own, shared) do
-    <<hash::32, check::32, _offset::64, size::32, sha256::binary>> = row
+    <<hash::32, check::32, _offset::64, _size::32, sha256::binary>> = row
 
     case whole do
-      <<^hash::32, ^check::32, offset::64, ^size::32, ^sha256::binary-32, _::binary>> ->
+      <<^hash::32, ^check::32, offset::64, size::32, ^sha256::binary-32, _::binary>> ->
         shared(all, whole, own, [{hash, check, @in_whole + offset, size} | shared])
 
       _ ->
@@ -206,17 +237,19 @@ defmodule SdmapCore.Query.Index.Files do
 
   # Copies these rows of the file `from`.
   defp copy(from, rows, to) do
-    in_parts(rows, to, &:file.pread(from, &1), fn row, offset ->
+    in_parts(rows, 0, to, &:file.pread(from, &1), fn row, offset ->
       <<found::binary-8, at::64, size::32, sha256::binary>> = row
       {{{at, size}, <<found::binary, offset::64, size::32, sha256::binary>>}, offset + size}
     end)
   end
 
-  defp append(file, rows) do
-    in_parts(rows, file, &{:ok, &1}, fn {hash, check, row}, offset ->
+  # Writes the rows at the end of the file, which is at `offset`.
+  defp append(file, rows, offset) do
+    in_parts(rows, offset, file, &{:ok, &1}, fn {hash, check, {key, _} = row, as_it_is?},
+                                                offset ->
       data = encode(row)
       size = byte_size(data)
-      sha256 = :crypto.hash(:sha256, data)
+      sha256 = sha256(if as_it_is?, do: encode(key), else: data)
       {{data, <<hash::32, check::32, offset::64, size::32, sha256::binary>>}, offset + size}
     end)
   end
@@ -224,10 +257,10 @@ defmodule SdmapCore.Query.Index.Files do
   # Writes the rows to a file and gives what `written/0` says of them, as one
   # binary: a list of it is as large as the rows. `entry` gives of a row what `data`
   # makes its bytes from, and its part of the result.
-  defp in_parts(rows, file, data, entry) do
+  defp in_parts(rows, offset, file, data, entry) do
     rows
     |> Stream.chunk_every(1000)
-    |> Enum.reduce_while({:ok, [], 0}, fn rows, {:ok, written, offset} ->
+    |> Enum.reduce_while({:ok, [], offset}, fn rows, {:ok, written, offset} ->
       {entries, offset} = Enum.map_reduce(rows, offset, entry)
       {found, entries} = Enum.unzip(entries)
       result = with {:ok, data} <- data.(found), do: :file.write(file, data)
@@ -240,6 +273,22 @@ defmodule SdmapCore.Query.Index.Files do
     end)
     |> then(&with {:ok, written, _size} <- &1, do: {:ok, IO.iodata_to_binary(written)})
   end
+
+  # Whether a row has an element of the map (`elements`, by their ids) as it is there. That
+  # takes no time where it is the same term, as in a view that changes nothing of it.
+  defp as_it_is?({:e, id}, element, elements), do: element === elements[id]
+
+  defp as_it_is?({:brief, id}, element, elements),
+    do: is_map_key(elements, id) and element === brief(elements[id])
+
+  defp as_it_is?(_key, _value, _elements), do: false
+
+  @doc "The element with an empty control flow, if it has one."
+  @spec brief(Element.t()) :: Element.t()
+  def brief(%Element{attributes: %{"control_flow" => %{}} = a} = element),
+    do: %{element | attributes: %{a | "control_flow" => %{}}}
+
+  def brief(element), do: element
 
   # What a row in the values is found by, of all written ones.
   defp entries(written) do
@@ -318,6 +367,7 @@ defmodule SdmapCore.Query.Index.Files do
   defp link_at(_links, _place), do: invalid("a place past the links of an element")
 
   defp encode(term), do: :erlang.term_to_binary(term, [:deterministic])
+  defp sha256(data), do: :crypto.hash(:sha256, data)
 
   # The hash table of the rows. They come in the order of their
   # hashes, so the next free slot is the one after the row before or a later

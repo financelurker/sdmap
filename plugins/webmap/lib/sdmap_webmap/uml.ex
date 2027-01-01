@@ -218,7 +218,7 @@ defmodule SdmapWebmap.Uml do
     [last, arranged] = last.()
 
     {layout, arranged} =
-      Arranged.keeping(Kept.arranged(arranged), fn -> Layout.layout(roots) end)
+      Arranged.keeping(Kept.arranged(arranged), fn -> Layout.layout(roots) end, input.shared)
 
     mermaid = roots |> SdmapUml.mermaid() |> Map.new(&{&1.node, &1.text})
     step.(1)

@@ -660,12 +660,21 @@ defmodule SdmapCore.Build do
     calls = Parallel.async(fn -> SdmapReach.Entries.calls(links, targets, index) end, shared?)
     evaluated = SdmapLifecycle.evaluated(elements, links, targets, index.by_id, shared?)
     {links, cut} = Parallel.await(calls)
-    elements = SdmapReach.Errors.settle(elements, links, targets, index.by_id)
+    errors = Parallel.async(fn -> with_errors(elements, links, targets, index.by_id) end, shared?)
     {elements, links} = SdmapLifecycle.usage(elements, links, evaluated, shared?)
+    with_errors = Parallel.await(errors)
+    elements = Enum.map(elements, &Map.get(with_errors, &1.id, &1))
     targets = SdmapReach.CallTargets.with_conditional(targets, Parallel.await(conditional))
     cut = Enum.map(cut, &cut(&1, by_id))
     elements = Gaps.put(elements, Enum.map(cut, &{&1, "core"}) ++ state.gaps)
     {elements, links, targets, shared?, state.diagnostics ++ cut}
+  end
+
+  # The elements that say which errors leave them otherwise than before, by their ids: code,
+  # of which the lifecycle of data changes nothing.
+  defp with_errors(elements, links, targets, by_id) do
+    settled = SdmapReach.Errors.settle(elements, links, targets, by_id)
+    for {e, settled} <- Enum.zip(elements, settled), e != settled, into: %{}, do: {e.id, settled}
   end
 
   defp cut(%Link{from: from, to: to}, by_id) do

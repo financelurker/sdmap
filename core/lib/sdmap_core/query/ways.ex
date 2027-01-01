@@ -67,13 +67,15 @@ defmodule SdmapCore.Query.Ways do
     elements = Index.elements(index, ids)
     access = Steps.access(index)
     {steps, effects} = steps(elements, access, numbers)
-    waits = waits(steps, length(ids))
-    others = others(links, numbers)
     count = length(ids)
+    read = for n <- 0..(count - 1)//1, do: steps |> cut(n) |> decode([])
+    waits = waits(read)
+    targets_of = read |> Enum.map(&targets/1) |> List.to_tuple()
+    others = others(links, numbers)
 
     [
-      {{:ways, :steps}, telling(steps, others, Index.gaps(index), count)},
-      {{:ways, :heights}, heights(steps, count)},
+      {{:ways, :steps}, telling(steps, targets_of, others, Index.gaps(index))},
+      {{:ways, :heights}, heights(targets_of)},
       {{:ways, :others}, others},
       for({link, n} <- effects, do: {{:effect, n}, link})
       | backwards(elements, links, targets, {index, access, numbers, waits})
@@ -131,9 +133,9 @@ defmodule SdmapCore.Query.Ways do
 
   # By the number of code and then of what it goes on to, the steps with something of
   # `Concurrent.waits/1`: false only where that is so of every way there.
-  defp waits(steps, count) do
-    for n <- 0..(count - 1)//1,
-        found = steps |> cut(n) |> decode([]) |> pairs(),
+  defp waits(read) do
+    for {steps, n} <- Enum.with_index(read),
+        found = pairs(steps),
         Enum.any?(found, &(elem(&1, 1) != nil)),
         into: %{} do
       {n,
@@ -158,8 +160,8 @@ defmodule SdmapCore.Query.Ways do
 
   # The steps without those to code that tells nothing: that uses no contract,
   # however far it leads, nor leads to an element with `diagnostics` (`gaps`).
-  defp telling(steps, {_none, others}, gaps, count) do
-    targets = for n <- 0..(count - 1)//1, do: {n, steps |> cut(n) |> decode([]) |> targets()}
+  defp telling(steps, targets_of, {_none, others}, gaps) do
+    targets = for {to, n} <- targets_of |> Tuple.to_list() |> Enum.with_index(), do: {n, to}
     using = for {n, to} <- targets, to == nil or :binary.at(others, n) == 1, do: n
 
     callers =
@@ -167,7 +169,7 @@ defmodule SdmapCore.Query.Ways do
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
     telling = Origins.leading(using ++ for({n, _id, _parent} <- gaps, do: n), callers)
-    packed(for n <- 0..(count - 1)//1, do: steps |> cut(n) |> kept(telling))
+    packed(for {n, _to} <- targets, do: steps |> cut(n) |> kept(telling))
   end
 
   defp kept(<<>>, _telling), do: []
@@ -269,30 +271,31 @@ defmodule SdmapCore.Query.Ways do
 
   # By the number of each code that uses no contract, however far: how many
   # links it leads on, below 255, else 255 (also where it calls itself).
-  defp heights(steps, count) do
-    heights = Enum.reduce(0..(count - 1)//1, %{}, &height([&1], steps, &2))
-    {<<>>, for(n <- 0..(count - 1)//1, into: <<>>, do: <<heights[n]>>)}
+  defp heights(targets_of) do
+    all = 0..(tuple_size(targets_of) - 1)//1
+    heights = Enum.reduce(all, %{}, &height([&1], targets_of, &2))
+    {<<>>, for(n <- all, into: <<>>, do: <<heights[n]>>)}
   end
 
   # A method is on the stack a second time (`{n, targets}`) behind its targets.
-  defp height([], _steps, heights), do: heights
+  defp height([], _targets_of, heights), do: heights
 
-  defp height([{n, targets} | rest], steps, heights) do
+  defp height([{n, targets} | rest], targets_of, heights) do
     most = targets |> Enum.map(&Map.get(heights, &1, 255)) |> Enum.max(fn -> -1 end)
-    height(rest, steps, Map.put(heights, n, min(most + 1, 255)))
+    height(rest, targets_of, Map.put(heights, n, min(most + 1, 255)))
   end
 
-  defp height([n | rest], steps, heights) when is_map_key(heights, n),
-    do: height(rest, steps, heights)
+  defp height([n | rest], targets_of, heights) when is_map_key(heights, n),
+    do: height(rest, targets_of, heights)
 
-  defp height([n | rest], steps, heights) do
-    case steps |> cut(n) |> decode([]) |> targets() do
+  defp height([n | rest], targets_of, heights) do
+    case elem(targets_of, n) do
       nil ->
-        height(rest, steps, Map.put(heights, n, 255))
+        height(rest, targets_of, Map.put(heights, n, 255))
 
       targets ->
         # Until its height is known, it is none to what it leads to.
-        height(targets ++ [{n, targets} | rest], steps, Map.put(heights, n, 255))
+        height(targets ++ [{n, targets} | rest], targets_of, Map.put(heights, n, 255))
     end
   end
 

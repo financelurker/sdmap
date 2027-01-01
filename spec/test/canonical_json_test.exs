@@ -168,6 +168,13 @@ defmodule SdmapSpec.CanonicalJsonTest do
     end
   end
 
+  test "finds each byte to escape or to refuse wherever it stands in a longer text" do
+    for byte <- 0..255, before <- 0..8 do
+      text = String.duplicate("a", before) <> <<byte>> <> String.duplicate("~", 15 - before)
+      assert CanonicalJson.encode(text) == __MODULE__.Reference.encode(text)
+    end
+  end
+
   # JSON values and values that cannot be encoded.
   defp any_value do
     leaf =

@@ -212,6 +212,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A call that does something else with each of its arguments stands among the `operators` of a `chain` once
   for each. The format has not changed.
+- `SdmapSpec.CanonicalJson` looks at seven bytes of a text in one step, so that a map is
+  encoded in less time. The bytes that it gives are the same.
 - "Following a chain" says what holds for several methods without code that a framework
   provides, such as the `save` of each repository that a generic service may hold: each
   caller has chosen one, and a reader does not go on from the others.

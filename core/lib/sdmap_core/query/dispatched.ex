@@ -143,15 +143,20 @@ defmodule SdmapCore.Query.Dispatched do
     end)
   end
 
+  @typedoc "Elements and links with methods apart, and by the id of each of these the one that it stands for."
+  @type apart :: {[Element.t()], [Link.t()], %{String.t() => String.t()}}
+
   @doc """
   The elements and marked links with what methods do for the constants of a call
   (`SdmapReach.Given.apart/3`), and with what calls save (`SdmapReach.Saves.apart/2`), apart,
   also in the marks. The last map has by the id of each the one that it stands for.
   """
-  @spec apart([Element.t()], [Link.t()]) ::
-          {[Element.t()], [Link.t()], %{String.t() => String.t()}}
-  def apart(elements, links) do
-    {elements, links, given} = given_apart(elements, links)
+  @spec apart([Element.t()], [Link.t()]) :: apart()
+  def apart(elements, links), do: elements |> given_apart(links) |> saves_apart()
+
+  @doc "What `given_apart/2` gave, as `apart/2` has it."
+  @spec saves_apart(apart()) :: apart()
+  def saves_apart({elements, links, given}) do
     {elements, links, of} = Saves.apart(elements, links)
 
     links =
@@ -164,8 +169,7 @@ defmodule SdmapCore.Query.Dispatched do
   end
 
   @doc "As `apart/2`, with what methods do for the constants of a call alone."
-  @spec given_apart([Element.t()], [Link.t()]) ::
-          {[Element.t()], [Link.t()], %{String.t() => String.t()}}
+  @spec given_apart([Element.t()], [Link.t()]) :: apart()
   def given_apart(elements, links) do
     marks =
       for %Link{attributes: %{@given => found}} <- links,
