@@ -151,6 +151,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An operator of `SdmapJavaArchive.Chains` may do something else with each of its arguments.
 - A class that overrides `toString` or `getMessage` of a type of a library, with an effect, no
   longer ends the analysis.
+- The content of a private collection is known also where a public method fills it, if only
+  code of the application calls that (`SdmapJavaArchive.InSight`).
+- `submitCompletable` of an executor of Spring surely runs its task, and a transaction the
+  methods of a `TransactionSynchronization` (`SdmapJavaArchive.Callbacks.methods/1`).
 - `future.get()` and `future.join()` on a task whose code always throws lead to their handler
   only, not to what comes after them.
 - A callback of `exceptionally` surely runs where the code of the future always throws, and one

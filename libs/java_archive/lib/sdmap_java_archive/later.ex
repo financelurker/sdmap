@@ -145,6 +145,13 @@ defmodule SdmapJavaArchive.Later do
     end
   end
 
+  @doc "Whether the callback of a call on a future gets its result or its error."
+  @spec either?(String.t()) :: boolean()
+  def either?(key) do
+    [class, name | _] = String.split(key, ["#", "("])
+    class in @future and String.replace_suffix(name, "Async", "") in ~w(handle whenComplete)
+  end
+
   defp rejected(@concurrent <> "RejectedExecutionHandler"), do: :rejected
   defp rejected(_type), do: nil
 

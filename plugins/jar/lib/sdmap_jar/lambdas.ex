@@ -55,7 +55,18 @@ defmodule SdmapJar.Lambdas do
   """
 
   alias SdmapJar.Unread
-  alias SdmapJavaArchive.{Callbacks, Conditional, Descriptor, Held, Hierarchy, Holders, Later}
+
+  alias SdmapJavaArchive.{
+    Callbacks,
+    Concurrent,
+    Conditional,
+    Descriptor,
+    Held,
+    Hierarchy,
+    Holders,
+    Later
+  }
+
   alias SdmapJavaFlow.Reaching
 
   @typedoc "The methods of the source, the methods that stand in for each, and the fields."
@@ -177,12 +188,16 @@ defmodule SdmapJar.Lambdas do
     runs =
       Conditional.read(
         %{flow | "nodes" => nodes},
-        &(target(&1, ctx) != nil),
+        &(target(&1, ctx) != nil or executes?(&1, ctx)),
         &ctx.returned[returning(&1, ctx)]
       )
 
     runs = %{runs | lambdas: Map.merge(runs.lambdas, unused)}
-    nodes = if flow["truncated"], do: nodes, else: without_never(nodes, runs.lambdas)
+
+    nodes =
+      if flow["truncated"],
+        do: nodes,
+        else: nodes |> without_never(runs.lambdas) |> with_errors(ctx.held)
 
     ranks = ranks(nodes, runs.lambdas, flow, ctx)
     [never, kept] = for r <- [0, 1], do: for({key, ^r} <- ranks, into: MapSet.new(), do: key)
@@ -217,6 +232,24 @@ defmodule SdmapJar.Lambdas do
     for {node, i} <- Enum.with_index(nodes),
         do: if(lambdas[i] == :never, do: Map.put(node, "kept", true), else: node)
   end
+
+  # A callback of a future that surely failed gets no result, but an error.
+  defp with_errors(nodes, held) do
+    failed =
+      for %{"kind" => "call", "method" => key, "on" => on, "from" => [%{"node" => i}]} <- nodes,
+          Later.either?(key) and Held.of(on, held) == :failed,
+          into: %{},
+          do: {i, [%{"constant" => "null"}, %{"constant" => "error"}]}
+
+    if failed == %{},
+      do: nodes,
+      else: for({node, i} <- Enum.with_index(nodes), do: put_given(node, failed[i]))
+  end
+
+  defp put_given(%{"lambda" => true} = node, [_ | _] = given),
+    do: Map.put(node, "receives", given)
+
+  defp put_given(node, _given), do: node
 
   # What the callers of methods do with the streams and publishers that these return
   # (`SdmapReach.Results`): by the number of the node, how far a call or a lambda of the
@@ -496,6 +529,13 @@ defmodule SdmapJar.Lambdas do
   defp target(%{"method" => key} = node, ctx) do
     [class, name, descriptor] = parts(key)
     own({made(node["on"], ctx) || class, name, descriptor}, ctx)
+  end
+
+  # Whether a call runs its task because an executor of the source inherits that.
+  defp executes?(%{"method" => key}, ctx) do
+    [class | signature] = parts(key)
+    base = Hierarchy.base(ctx.hierarchy, class)
+    base != nil and Concurrent.runs?(key(List.to_tuple([base | signature])), 0)
   end
 
   defp own(ref, ctx) do

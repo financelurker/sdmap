@@ -674,6 +674,10 @@ defmodule SdmapJar.Analyzer do
     end
   end
 
+  # Whether the JARs are an application with all that runs with it.
+  defp complete?([%{artifact: %{attributes: %{"layout" => layout}}} | _]),
+    do: layout in ~w(spring-boot war ear)
+
   defp ear_entry?(name),
     do:
       name == "META-INF/application.xml" or
@@ -1117,7 +1121,7 @@ defmodule SdmapJar.Analyzer do
     constants = enum_constants(classes)
 
     {classes, resolved, method_calls, hierarchy, failures} =
-      resolve_calls(parsed, hierarchy, services, apart)
+      resolve_calls(parsed, hierarchy, services, {complete?(jars), apart})
 
     class_elements =
       Map.new(
@@ -1574,7 +1578,7 @@ defmodule SdmapJar.Analyzer do
   # Only a virtual call can reach a method of a library type that the
   # artifact overrides; any other call of one stays unresolved. An
   # inherited method then resolves to itself.
-  defp resolve_calls({classes, _} = parsed, hierarchy, services, apart) do
+  defp resolve_calls({classes, _} = parsed, hierarchy, services, {complete?, apart}) do
     invocations =
       for class <- classes,
           method <- class.methods,
@@ -1607,7 +1611,7 @@ defmodule SdmapJar.Analyzer do
             |> Fields.mark()
             |> Endings.apply(resolved, hierarchy)
             |> Reflection.resolve(services)),
-          &(&1 |> Objects.mark() |> Implied.mark(resolved, hierarchy))
+          &(&1 |> Objects.mark(complete?) |> Implied.mark(resolved, hierarchy))
         ],
         Tuple.insert_at(parsed, 2, []),
         fn step, {classes, forget, before} ->

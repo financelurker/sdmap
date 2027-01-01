@@ -165,6 +165,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error `unreadable_code`. It ended the analyzer.
 - The topics of a Kafka container and the changes that a transaction stores are found also
   behind code that never runs.
+- A Kafka listener with a filter (`filter` of `@KafkaListener`, `setRecordFilterStrategy`), or
+  with an interceptor that may return null, may not get a record: it no longer counts as
+  certain, and the code of the filter runs before it.
+- What a Kafka listener that always throws sends to its dead letter topic is certain.
 - What one application sets up no longer counts for another one in the same map: listeners of
   one ran asynchronously because another gives its `applicationEventMulticaster` an executor.
 - A listener of a phase that surely comes is no longer only possible: `after_rollback` where the

@@ -4,8 +4,8 @@
 defmodule SdmapSpring.KafkaContainers do
   @moduledoc """
   What the code gives the containers that run Kafka listeners: a listener
-  that no annotation declares, and what happens to a record whose listener
-  throws.
+  that no annotation declares, which records a listener gets, and what happens to a
+  record whose listener throws.
 
   **Listeners.** The object given to `setMessageListener` or
   `setupMessageListener` listens on the topics of the `ContainerProperties`,
@@ -13,6 +13,12 @@ defmodule SdmapSpring.KafkaContainers do
 
       var p = new ContainerProperties("orders");
       p.setMessageListener((MessageListener<String, String>) r -> save(r));
+
+  **Filters.** A `RecordFilterStrategy` keeps records from a listener: the bean
+  that `filter` of its `@KafkaListener` names, else that of its factory
+  (`setRecordFilterStrategy`). Spring Boot's own factory, and one that Boot
+  configures, take the only one among the beans that is for any record: not a
+  `RecordFilterStrategy<String, Order>`.
 
   **Errors.** A listener that throws hands its record to
 
@@ -49,6 +55,8 @@ defmodule SdmapSpring.KafkaContainers do
 
   @factory ~r/^org\.springframework\.kafka\.config\.\w*ContainerFactory$/
   @handles ~r/^org\.springframework\.kafka\.config\.\w+#set(Common|Batch)?ErrorHandler\(/
+  @filters ~r/^org\.springframework\.kafka\.config\.\w+#setRecordFilterStrategy\(/
+  @filter ~r/^org\.springframework\.kafka\.listener\.adapter\.RecordFilterStrategy$/
   @configured ~r/^org\.springframework\.boot\.\S*KafkaListenerContainerFactoryConfigurer#configure\(/
   @listens ~r/^org\.springframework\.kafka\.listener\.\w+#set(up)?MessageListener\(/
   @creates ~r/^org\.springframework\.kafka\.config\.\w+#createContainer\(/
@@ -78,11 +86,12 @@ defmodule SdmapSpring.KafkaContainers do
   @same "\0"
 
   @typedoc """
-  What happens when a listener throws: `runs` as `SdmapSpring.AnnotationCode`
-  asks for methods, and the `topics` that the record is sent to, each as
-  written, or `:unresolved`.
+  What may keep a record from a listener (`filters`) and what happens when that
+  throws: `runs`, both as `SdmapSpring.AnnotationCode` asks for methods, and the
+  `topics` that the record is sent to, each as written, or `:unresolved`.
   """
-  @type errors :: %{
+  @type around :: %{
+          filters: [SdmapSpring.AnnotationCode.what()],
           runs: [SdmapSpring.AnnotationCode.what()],
           topics: [SdmapSpring.Messaging.channel() | :unresolved]
         }
@@ -159,62 +168,89 @@ defmodule SdmapSpring.KafkaContainers do
   end
 
   @doc """
-  What happens when each of the `listeners` throws, by the id of its method;
+  What the containers do around each of the `listeners`, by the id of its method;
   `version` is that of Spring for Apache Kafka (`version/1`).
   """
-  @spec errors(
+  @spec around(
           Java.t(),
           [SdmapSdk.Element.t()],
           [SdmapSpring.Messaging.listener()],
           CodeValues.context(),
           {non_neg_integer(), non_neg_integer()} | nil
-        ) :: %{String.t() => errors()}
-  def errors(java, classes, listeners, code, version) do
+        ) :: %{String.t() => around()}
+  def around(java, classes, listeners, code, version) do
     case Enum.filter(listeners, &(elem(&1, 0) == "kafka")) do
       [] -> %{}
-      listeners -> failing(context(java, classes), listeners, code, version)
+      listeners -> around_each(context(java, classes), listeners, code, version)
     end
   end
 
-  defp failing(%{java: java} = ctx, listeners, code, version) do
-    boot = ctx |> only_handler() |> found(ctx)
+  defp around_each(%{java: java} = ctx, listeners, code, version) do
+    boot = %{
+      failed: ctx |> only(@error_handler) |> found(ctx),
+      filters: ctx |> only(@filter, &any_records?(&1, java)) |> found(ctx)
+    }
 
     of_factory =
       for %{method: %{} = m, type: type} = bean <- ctx.beans, type =~ @factory, into: %{} do
         found = Enum.flat_map(nodes(m), &handlers(ctx, m, &1, boot))
-        {bean.bean, told(found, ctx, code, version)}
+        {bean.bean, %{failed: told(found, ctx, code, version), filters: filters(ctx, m, boot)}}
       end
 
-    boot = told(boot, ctx, code, version)
+    boot = %{boot | failed: told(boot.failed, ctx, code, version)}
 
     for {method, listened} <-
           Enum.group_by(listeners, &elem(&1, 2)),
-        factory = of_factory(java, method, of_factory, boot),
+        factory =
+          Map.get(of_factory, MessagingSetup.factory_of(java, "kafka", method), boot),
+        {runs, topics} = failed(java, method, factory),
         named =
-          for(what <- named(ctx, method), {name, n} <- @answers, do: {:class, what, name, n}),
-        factory != {[], []} or named != [],
+          for(
+            what <- named(ctx, method, "errorHandler"),
+            {name, n} <- @answers,
+            do: {:class, what, name, n}
+          ),
+        filters = given(named(ctx, method, "filter"), factory.filters),
+        [filters, runs, topics, named] != [[], [], [], []],
         into: %{} do
-      {runs, topics} = factory
       channels = for {_system, channel, _method} <- listened, do: channel
 
       {method.id,
-       %{runs: named ++ runs, topics: for(t <- topics, c <- channels, uniq: true, do: of(t, c))}}
+       %{
+         filters: for({:code, name} <- filters, do: {:class, name, "filter", 1}),
+         runs: named ++ runs,
+         topics: for(t <- topics, c <- channels, uniq: true, do: of(t, c))
+       }}
     end
   end
 
   # Spring retries a listener with `@RetryableTopic` without the handler of the factory.
-  defp of_factory(java, method, of_factory, boot) do
+  defp failed(java, method, factory) do
     annotations = Java.annotations(method) ++ Java.annotations(java.by_id[method.parent])
 
     if Enum.any?(@retried, &Java.has?(java, annotations, &1)),
       do: {[], []},
-      else: Map.get(of_factory, MessagingSetup.factory_of(java, "kafka", method), boot)
+      else: factory.failed
+  end
+
+  defp given([], filters), do: filters
+  defp given(named, _filters), do: for(name <- named, do: {:code, name})
+
+  # The filters that a method gives a factory: the last one counts.
+  defp filters(ctx, m, boot) do
+    Enum.reduce(nodes(m), [], fn node, found ->
+      cond do
+        calls?(node, @configured) -> boot.filters
+        calls?(node, @filters) -> objects(ctx, m, hd(node["from"]))
+        true -> found
+      end
+    end)
   end
 
   # The error handlers that a call gives a factory; `boot` is what Spring Boot takes.
   defp handlers(ctx, m, node, boot) do
     cond do
-      calls?(node, @configured) -> boot
+      calls?(node, @configured) -> boot.failed
       calls?(node, @handles) -> objects(ctx, m, hd(node["from"]))
       true -> []
     end
@@ -265,24 +301,38 @@ defmodule SdmapSpring.KafkaContainers do
   defp of(_topic, {:pattern, _regex}), do: :unresolved
   defp of(topic, channel), do: String.replace(topic, @same, channel)
 
-  # The error handler that `errorHandler` of the listener names.
-  defp named(ctx, method) do
+  # The bean that a member of the annotation of the listener names.
+  defp named(ctx, method, member) do
     for a <- Java.annotations(method),
         a["type"] == @listener,
-        name = Java.string(a, "errorHandler"),
+        name = Java.string(a, member),
         bean <- Map.get(ctx.by_name, name, []),
         {:code, found} <- found([bean], ctx),
         do: found
   end
 
-  # The error handler that Spring Boot takes: the only one among the beans.
-  defp only_handler(ctx) do
-    handler? = fn type -> type != nil and type =~ @error_handler end
+  # What Spring Boot takes: the only one of a type among the beans.
+  defp only(ctx, pattern, for? \\ fn _ -> true end) do
+    fits? = fn type -> type != nil and type =~ pattern end
 
-    case Enum.filter(ctx.beans, &Enum.any?(fits(&1.type, ctx.java), handler?)) do
+    beans = Enum.filter(ctx.beans, &(Enum.any?(fits(&1.type, ctx.java), fits?) and for?.(&1)))
+
+    case beans do
       [only] -> [only]
       _ -> []
     end
+  end
+
+  # Whether a filter names no type of its records but `Object`.
+  defp any_records?(%{method: m, type: type}, java) do
+    declared =
+      if m,
+        do: List.wrap(m.attributes["generic_returns"]),
+        else: Enum.flat_map(hierarchy(java, type), &(&1.attributes["generic_interfaces"] || []))
+
+    declared
+    |> Enum.filter(&(&1 =~ ~r/RecordFilterStrategy</))
+    |> Enum.all?(&(&1 =~ ~r/<(java\.lang\.Object|\?), (java\.lang\.Object|\?)>$/))
   end
 
   ## Texts

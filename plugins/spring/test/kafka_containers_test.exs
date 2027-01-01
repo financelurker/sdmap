@@ -40,11 +40,11 @@ defmodule SdmapSpring.KafkaContainersTest do
     |> Enum.sort()
   end
 
-  test "a record whose listener throws goes to a dead letter topic, only possibly" do
+  test "a record whose listener throws goes to a dead letter topic" do
     assert links(found(), "publishes", ~r/^(FailingListeners|RetriedListener)#/) == [
-             {"FailingListeners#onInvoice", "invoices-dlt", "possible"},
-             {"FailingListeners#onPayment", "payments.failed", "possible"},
-             {"RetriedListener#onParcel", "parcels-dlt", "possible"}
+             {"FailingListeners#onInvoice", "invoices-dlt", nil},
+             {"FailingListeners#onPayment", "payments.failed", nil},
+             {"RetriedListener#onParcel", "parcels-dlt", nil}
            ]
 
     c = found()
@@ -64,7 +64,7 @@ defmodule SdmapSpring.KafkaContainersTest do
 
   test "the suffix of the dead letter topic depends on the version of the library" do
     dead = fn c -> links(c, "publishes", ~r/#onInvoice$/) end
-    assert [{_, "invoices.DLT", "possible"}] = dead.(found("spring-kafka-3.2.4.jar"))
+    assert [{_, "invoices.DLT", nil}] = dead.(found("spring-kafka-3.2.4.jar"))
 
     unknown = found("spring-kafka.jar")
     assert dead.(unknown) == []
@@ -86,6 +86,44 @@ defmodule SdmapSpring.KafkaContainersTest do
              {"FailureConfig#lambda$recoveringFactory$" <> _, "FailingListeners#onRefund",
               "pipeline"}
            ] = Enum.sort(handlers)
+  end
+
+  test "a filter, or an interceptor that returns null, may keep a record from the listener" do
+    c = found()
+
+    around =
+      for l <- c.links,
+          l.type == "intercepts",
+          c.names[l.to] =~ ~r/^FilteredListeners#/,
+          c.names[l.from] =~ ~r/^FilterConfig/,
+          do: {c.names[l.to], c.names[l.from], l.attributes["phase"], l.attributes["proceeds"]}
+
+    assert [
+             {"FilteredListeners#onPulse", "FilterConfig$Dropping#intercept", "before",
+              "possible"},
+             {"FilteredListeners#onReading", "FilterConfig#lambda$filteringFactory$" <> _,
+              "before", "possible"},
+             {"FilteredListeners#onSample", "FilterConfig#lambda$drafts$" <> drafts, "before",
+              "possible"},
+             {"FilteredListeners#onSignal", "FilterConfig#lambda$drafts$" <> drafts, "before",
+              "possible"}
+           ] = Enum.sort(around)
+
+    # Spring Boot takes no filter that is for records of one type.
+    refute Enum.any?(
+             c.links,
+             &(&1.type == "intercepts" and c.names[&1.from] =~ "$drafts$" and
+                 c.names[&1.to] =~ "FailingListeners")
+           )
+
+    # An interceptor that always hands the record on.
+    assert for(
+             l <- c.links,
+             l.type == "intercepts",
+             c.names[l.from] == "AuditRecordInterceptor#intercept",
+             do: l.attributes["proceeds"]
+           )
+           |> Enum.uniq() == [nil]
   end
 
   test "a container of the code listens on the topics of its properties" do

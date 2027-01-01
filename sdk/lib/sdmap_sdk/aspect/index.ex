@@ -306,7 +306,8 @@ defmodule SdmapSdk.Aspect.Index do
         match?(%Element{}, code = element.(link.from)) and code.key == errors["handled_by"]
 
       true ->
-        handled(link) == [] or Enum.any?(handled(link), &(&1 in errors["possible"]))
+        handled(link) == [] or errors["possible"] == nil or
+          Enum.any?(handled(link), &(&1 in errors["possible"]))
     end
   end
 
@@ -315,6 +316,15 @@ defmodule SdmapSdk.Aspect.Index do
   defp surely_handled(links, %Element{attributes: %{"errors" => %{"handled_by" => _}}}) do
     Enum.map(links, fn link ->
       if error_handler?(link),
+        do: %{link | attributes: Map.put(link.attributes, "runs", "always")},
+        else: link
+    end)
+  end
+
+  # Code that runs for any error.
+  defp surely_handled(links, %Element{attributes: %{"errors" => %{"always" => true}}}) do
+    Enum.map(links, fn link ->
+      if on_failure?(link) and not error_handler?(link) and not Link.possible?(link),
         do: %{link | attributes: Map.put(link.attributes, "runs", "always")},
         else: link
     end)

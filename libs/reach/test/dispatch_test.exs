@@ -891,6 +891,52 @@ defmodule SdmapReach.DispatchTest do
     assert taken.(%{}) == ["x.A", "x.B"]
   end
 
+  test "what another method puts into a collection is a value of that one" do
+    taken = fn value, points, annotations ->
+      {port, run} = {class("x.Port", %{"kind" => "interface"}), "run"}
+      run = method(port, run, %{"access" => ["public", "abstract"]})
+      [a, b] = for n <- ["A", "B"], do: class("x." <> n, %{"interfaces" => ["x.Port"]})
+
+      port_field = %{
+        "name" => "port",
+        "type" => "x.Port",
+        "access" => [],
+        "annotations" => annotations
+      }
+
+      setup = class("x.Setup", %{"fields" => [port_field]})
+      go = method(setup, "go")
+      lambda = method(setup, "lambda", %{"access" => ["synthetic"]})
+      nodes = for m <- [lambda, go], do: %{"kind" => "call", "lambda" => true, "method" => m.key}
+      init = method(setup, "init", flow([%{"kind" => "initial"} | nodes]))
+      impls = [go, lambda | for(c <- [a, b], do: method(c, "run"))]
+      next = %{"kind" => "call", "method" => "java.util.Iterator#next()Ljava/lang/Object;"}
+      next = Map.put(next, "objects", [%{"at" => init.key, "value" => value}])
+      call = %{"kind" => "call", "method" => run.key, "dispatch" => true, "on" => %{"node" => 1}}
+      bus = class("x.Bus")
+      fire = method(bus, "fire", flow([%{"kind" => "initial"}, next, call]))
+      injects = Link.new("injects", setup.id, port.id, %{"points" => points})
+      elements = [port, a, b, setup, bus, run, init, fire | impls]
+      index = Dispatch.index(elements, [injects], %{run.id => impls})
+      for {_class, m} <- Dispatch.targets(index, run, call, fire), do: m.key
+    end
+
+    any = ["x.A#run()V", "x.B#run()V", "x.Setup#lambda()V"]
+    assert taken.(%{"node" => 1}, [], []) == ["x.Setup#lambda()V"]
+    # A reference to a method of the object.
+    assert taken.(%{"node" => 2}, [], []) == ["x.Setup#go()V"]
+
+    # A field holds the beans that are named there, else any.
+    port = on_field("port")
+
+    assert taken.(port, [%{"field" => "port", "beans" => ["x.B"]}], ["x.Inject"]) == [
+             "x.B#run()V"
+           ]
+
+    assert Enum.sort(taken.(port, [], ["x.Inject"])) == any
+    assert Enum.sort(taken.(%{"parameter" => 0}, [], [])) == any
+  end
+
   test "a call that the map knows no code for has no targets" do
     m = map()
     index = Dispatch.index(m.elements, [], %{})

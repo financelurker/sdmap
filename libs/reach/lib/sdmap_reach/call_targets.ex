@@ -117,7 +117,7 @@ defmodule SdmapReach.CallTargets do
   def settled(elements, links, by_id, shared? \\ false) do
     index = Dispatch.index_of(elements, links, by_id, shared?)
     targets = found(index, elements, links, shared?)
-    links = Results.settle(elements, links, targets, by_id)
+    links = elements |> Results.settle(links, targets, by_id) |> Returns.after_failures(by_id)
 
     case Returns.settle(elements, links, targets, by_id) do
       nil ->

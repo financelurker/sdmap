@@ -54,16 +54,44 @@ defmodule SdmapReach.Errors do
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapSdk.Aspect.Index
 
-  @doc "The elements, those that handlers of errors intercept with their `errors`."
+  @doc """
+  The elements, those that handlers of errors intercept with their `errors`, and those that
+  other code intercepts `after_throwing` with `always`, if they always end with an error.
+  """
   @spec settle([Element.t()], [Link.t()], CallTargets.t(), %{String.t() => Element.t()}) ::
           [Element.t()]
   def settle(elements, links, targets, by_id) do
     {handlers, others} = Enum.split_with(links, &handles?/1)
 
-    if handlers == [],
-      do: Enum.map(elements, &Escapes.without_helpers/1),
-      else: decide(elements, {handlers, others}, targets, by_id)
+    elements =
+      if handlers == [],
+        do: Enum.map(elements, &Escapes.without_helpers/1),
+        else: decide(elements, {handlers, others}, targets, by_id)
+
+    always(elements, others, by_id)
   end
+
+  # The methods that always end with an error, where code runs only because of that.
+  defp always(elements, links, by_id) do
+    runs = Enum.filter(links, &(&1.type == "intercepts" and Index.on_failure?(&1)))
+    index = Index.new(by_id, for(%{type: "represents"} = l <- links, runs != [], do: l))
+
+    # What is inside of that code, and what goes on without an answer.
+    inside = fn links ->
+      links
+      |> Enum.drop_while(&(not Index.on_failure?(&1)))
+      |> Enum.reject(&(Index.on_failure?(&1) or Concurrent.async?(by_id[&1.from])))
+    end
+
+    sure =
+      for(l <- runs, id <- Index.places(index, l), do: id)
+      |> Returns.always_failing(links, by_id, inside)
+
+    Enum.map(elements, &if(&1.id in sure, do: always(&1), else: &1))
+  end
+
+  defp always(%{attributes: attributes} = element),
+    do: put(element, attributes |> Map.get("errors", %{}) |> Map.put("always", true))
 
   defp decide(elements, {handlers, others}, targets, by_id) do
     said = said(elements, "errors")

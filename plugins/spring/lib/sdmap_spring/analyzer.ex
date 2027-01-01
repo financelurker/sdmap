@@ -1055,8 +1055,8 @@ defmodule SdmapSpring.Analyzer do
     annotated = Messaging.listeners(java, classes)
     listeners = annotated ++ KafkaContainers.listeners(java, classes, code)
 
-    failures =
-      KafkaContainers.errors(
+    around =
+      KafkaContainers.around(
         java,
         classes,
         annotated,
@@ -1067,7 +1067,7 @@ defmodule SdmapSpring.Analyzer do
     {events, event_links, event_warnings, event_facts, leaving} = Parallel.await(events_task)
 
     {unresolved_sends, senders} =
-      senders(java, classes, annotated, code, kafka_templates, failures)
+      senders(java, classes, annotated, code, kafka_templates, around)
 
     senders =
       senders ++
@@ -1283,7 +1283,7 @@ defmodule SdmapSpring.Analyzer do
           grpc_links ++
           http_links ++
           kafka_links ++
-          failing(java, called, failures) ++
+          around(java, called, around) ++
           around_tasks ++
           amqp_links ++
           file_access.links ++
@@ -1967,7 +1967,7 @@ defmodule SdmapSpring.Analyzer do
   defp possibly({{:possible, type}, m, _, _}), do: {type, m.id}
 
   # The sends whose channel the code does not say, and the others.
-  defp senders(java, classes, listeners, code, templates, failures) do
+  defp senders(java, classes, listeners, code, templates, around) do
     default = fn class, receiver ->
       with [bean] <- MessagingSetup.templates_of(java, templates, class, receiver),
            %{topic: [_ | _] = topic} <- Enum.find(templates, &(&1.bean == bean)),
@@ -1976,7 +1976,7 @@ defmodule SdmapSpring.Analyzer do
     end
 
     failed =
-      for {id, %{topics: topics}} <- failures,
+      for {id, %{topics: topics}} <- around,
           topic <- topics,
           do: Messaging.failed(java.by_id[id], topic)
 
@@ -1984,16 +1984,21 @@ defmodule SdmapSpring.Analyzer do
     |> Enum.split_with(&(&1.channel == :unresolved))
   end
 
-  # What runs when a Kafka listener throws.
-  defp failing(java, called, failures) do
+  # What decides which records a Kafka listener gets, behind the interceptors for records and for
+  # batches of its factory, and what runs when it throws.
+  defp around(java, called, around) do
     opts = [mechanism: "pipeline", binding: "registration", stage: "transport"]
 
-    for {id, %{runs: runs}} <- Enum.sort(failures),
+    for {id, %{filters: filters, runs: runs}} <- Enum.sort(around),
         requests =
           for(
-            {what, order} <- Enum.with_index(runs),
-            do: %{what: what, phase: "after_throwing", order: order, possible: true}
-          ),
+            what <- filters,
+            do: %{what: what, phase: "before", order: 2, possible: false, proceeds: "possible"}
+          ) ++
+            for(
+              {what, order} <- Enum.with_index(runs),
+              do: %{what: what, phase: "after_throwing", order: order, possible: true}
+            ),
         {links, _missing} = AnnotationCode.links(called, java.by_id[id], requests, opts),
         link <- links,
         do: link
@@ -3110,7 +3115,7 @@ defmodule SdmapSpring.Analyzer do
           f != nil,
           {i, order} <- Enum.with_index(f.interceptors),
           uniq: true,
-          do: messaging_intercepts(java, {key, i}, m.id, order)
+          do: java |> messaging_intercepts({key, i}, m.id, order) |> dropping(by_id)
 
     {elements, links ++ producer ++ consumer}
   end
@@ -3156,6 +3161,20 @@ defmodule SdmapSpring.Analyzer do
       stage: "transport",
       order: order
     )
+  end
+
+  # A listener does not get a record or message for which its interceptor returns null.
+  defp dropping(link, by_id) do
+    flow = by_id[link.from] && by_id[link.from].attributes["control_flow"]
+
+    null? =
+      for %{"kind" => "return", "value" => value} <- SdmapSdk.ControlFlow.nodes(flow),
+          one <- value["one_of"] || [value],
+          do: one == %{"constant" => "null"}
+
+    if Enum.any?(null?),
+      do: %{link | attributes: Map.put(link.attributes, "proceeds", "possible")},
+      else: link
   end
 
   defp interceptor_warnings(java, unresolved) do

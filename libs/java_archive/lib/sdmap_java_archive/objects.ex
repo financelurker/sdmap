@@ -20,13 +20,14 @@ defmodule SdmapJavaArchive.Objects do
   is stored elsewhere or passed to other code, or gets something that is
   not known, nothing is said about it. What is taken out again before the code reads the
   container (`SdmapJavaArchive.Lasting`) is not there. An object from another method is
-  named by its class.
+  named by its class, and a lambda or an injected field of another one as a value of
+  that method (`at`).
 
   A lambda or method reference that a method of the JDK gets has as
   `receives` what that method gives it (see `SdmapJavaArchive.Given`).
   """
 
-  alias SdmapJavaArchive.{Descriptor, Given, Holders, Lasting}
+  alias SdmapJavaArchive.{Descriptor, Given, Holders, InSight, Lasting}
   alias SdmapSdk.Parallel
 
   @max_rounds 8
@@ -34,6 +35,8 @@ defmodule SdmapJavaArchive.Objects do
   @runs ~w(call compute get)
   # Values are followed that far.
   @max_steps 20
+  # A public method with more callers is not followed to them.
+  @max_callers 256
 
   # What code of the JDK only reads.
   @reads ~r/^java\.(lang\.String\w*#|io\.|util\.(concurrent\.\w+#invoke(All|Any)\(|concurrent\.CompletableFuture#(then|accept|apply|run|allOf|anyOf)|(concurrent\.)?\w*(List|Set|Map|Queue|Deque|Stack|Vector)#(<init>|copyOf|containsAll|removeAll|retainAll|equals|addAll|putAll)|Collections#(unmodifiable|sort|reverse|shuffle|max|min|frequency)|Objects#(equals|hash|toString|isNull|nonNull|requireNonNull)))/
@@ -48,18 +51,21 @@ defmodule SdmapJavaArchive.Objects do
   Adds `"objects"` and `"receives"` to the `call` nodes of the methods,
   `"objects"` to the `create` nodes of containers, and `:objects`, the names
   of classes, to the fields that hold objects of a class that their type
-  does not tell.
+  does not tell. In a `complete?` application, all callers of its public methods are in sight,
+  too (see `SdmapJavaArchive.InSight`).
   """
-  @spec mark([class]) :: [class]
+  @spec mark([class], boolean()) :: [class]
         when class: %{
                :name => String.t(),
                :fields => [map()],
                :methods => [map()],
                optional(atom()) => term()
              }
-  def mark(classes) do
+  def mark(classes, complete? \\ false) do
     tells = tells(classes)
-    ordered = classes |> Parallel.map({tells, single(classes)}, &indexed/2) |> Enum.concat()
+    in_sight = if complete?, do: InSight.read(classes), else: InSight.none()
+    asked = {tells, single(classes), in_sight}
+    ordered = classes |> Parallel.map(asked, &indexed/2) |> Enum.concat()
     methods = Map.new(ordered, &{&1.key, &1})
     ordered = Enum.sort_by(ordered, & &1.key)
 
@@ -68,6 +74,7 @@ defmodule SdmapJavaArchive.Objects do
         methods: methods,
         tells: tells,
         own: MapSet.new(classes, & &1.name),
+        extended: MapSet.new(classes, &Map.get(&1, :super)),
         home: nil,
         known: %{},
         done: %{},
@@ -106,15 +113,18 @@ defmodule SdmapJavaArchive.Objects do
   # `makes` has the containers that a method makes and `gives` the calls of the
   # JDK whose results may be known, by node, `returns` what it returns, `writes`
   # what it writes to fields, and `calls` the nodes that call one of the methods `single`.
-  defp indexed(class, {tells, single}) do
+  defp indexed(class, {tells, single, in_sight}) do
     for m <- class.methods, code?(m) do
       flow = m.control_flow || %{"nodes" => []}
       static = for w <- flow["static_writes"] || [], do: Map.put(w, "kind", "write")
       all = Enum.with_index(flow["nodes"] ++ static)
 
+      key = "#{class.name}##{m.name}#{m.descriptor}"
+
       %{
-        key: "#{class.name}##{m.name}#{m.descriptor}",
+        key: key,
         class: class.name,
+        in_sight?: key in in_sight.methods,
         static?: "static" in m.access,
         bridge?: "bridge" in m.access,
         hidden?: "private" in m.access or m.access -- ~w(public protected) == m.access,
@@ -124,11 +134,11 @@ defmodule SdmapJavaArchive.Objects do
         lasting: Lasting.read(m.control_flow),
         whole?: flow["truncated"] == false
       }
-      |> Map.merge(asked(all, tells, single))
+      |> Map.merge(asked(all, tells, {single, in_sight}))
     end
   end
 
-  defp asked(nodes, tells, single) do
+  defp asked(nodes, tells, {single, in_sight}) do
     %{
       lost?: Enum.any?(nodes, fn {node, _i} -> lost?(node, tells) end),
       makes: for({node, i} <- nodes, makes?(node), do: i),
@@ -136,7 +146,14 @@ defmodule SdmapJavaArchive.Objects do
       lambdas?: Enum.any?(nodes, fn {node, _i} -> is_map_key(node, "lambda") end),
       returns: for({%{"kind" => "return"} = n, _i} <- nodes, do: n["value"]),
       writes: for({%{"kind" => "write"} = w, _i} <- nodes, do: {field_of(w), w["value"]}),
-      calls: for({%{"kind" => "call", "method" => key}, i} <- nodes, key in single, do: {key, i})
+      calls: for({%{"kind" => "call", "method" => key}, i} <- nodes, key in single, do: {key, i}),
+      may_run:
+        for(
+          {%{"kind" => "call", "method" => key}, i} <- nodes,
+          is_binary(key),
+          called <- InSight.run(in_sight, key),
+          do: {called, i}
+        )
     }
   end
 
@@ -174,9 +191,10 @@ defmodule SdmapJavaArchive.Objects do
 
   # `tasks`: the method that runs an object of a class as a function;
   # `callers`: the nodes that call a method or make a lambda of it, for the
-  # methods `single`.
+  # methods `single`; `in_sight`: those that may run a method that is `in_sight?`.
   defp calls(methods, ordered) do
     callers = for at <- ordered, {key, i} <- at.calls, do: {key, {at, i}}
+    in_sight = for at <- ordered, {key, i} <- at.may_run, do: {key, {at, i}}
 
     tasks =
       for {key, %{class: class, parameters: [], bridge?: false}} <- methods,
@@ -186,7 +204,8 @@ defmodule SdmapJavaArchive.Objects do
         acc -> Map.update(acc, class, [key], &[key | &1])
       end
 
-    %{callers: Enum.group_by(callers, &elem(&1, 0), &elem(&1, 1)), tasks: tasks}
+    by_key = &Enum.group_by(&1, fn {key, _at} -> key end, fn {_key, at} -> at end)
+    %{callers: by_key.(callers), in_sight: by_key.(in_sight), tasks: tasks}
   end
 
   defp parameters(descriptor) do
@@ -372,7 +391,7 @@ defmodule SdmapJavaArchive.Objects do
 
     nodes =
       for {node, i} <- Enum.with_index(nodes) do
-        with nil <- receives[i],
+        with nil <- node["receives"] || receives[i],
              false <- is_map_key(node, "objects"),
              [_ | _] = found <- holds(node, i, at, ctx),
              [_ | _] = objects <- named(found, at, ctx) do
@@ -476,6 +495,15 @@ defmodule SdmapJavaArchive.Objects do
          else: (_ -> value)
   end
 
+  # What a field holds is in the field, unless that does not tell.
+  defp content(%{"field" => _} = value, at, ctx) do
+    with found when is_list(found) <- held(value, at, ctx, @max_steps),
+         objects when is_list(objects) <- named(found, at, ctx),
+         true <- Enum.any?(objects, &is_map_key(&1, "at")),
+         do: any(objects),
+         else: (_ -> value)
+  end
+
   defp content(value, _at, _ctx), do: value
 
   # What the function that is argument `n` returns, other than what it got
@@ -542,6 +570,7 @@ defmodule SdmapJavaArchive.Objects do
 
     with [_ | _] <- found,
          [_ | _] = objects <- named(found, nil, ctx),
+         false <- Enum.any?(objects, &is_map_key(&1, "at")),
          names = objects |> Enum.map(& &1["class"]) |> Enum.uniq() |> Enum.sort(),
          true <- names != [type] do
       Map.put(field, :objects, names)
@@ -562,8 +591,14 @@ defmodule SdmapJavaArchive.Objects do
       {_other, %{"static" => _} = value} ->
         value |> resolved(ctx, @max_steps - 1) |> named(nil, ctx)
 
-      {other, %{"node" => i}} ->
-        created(elem(other.nodes, i), ctx)
+      {other, %{"node" => i} = value} ->
+        created(elem(other.nodes, i), other, value, ctx)
+
+      {%{class: class}, %{"this" => true}} ->
+        if class in ctx.extended, do: :unknown, else: [%{"class" => class}]
+
+      {%{key: key}, %{"field" => _, "of" => %{"this" => true}} = value} ->
+        [%{"at" => key, "value" => value}]
 
       {other, %{"parameter" => p}} ->
         other |> passed(p, ctx) |> named(nil, ctx)
@@ -573,28 +608,54 @@ defmodule SdmapJavaArchive.Objects do
     end)
   end
 
-  # What the callers pass, if other code cannot call the method. Where they
-  # pass a parameter of their own, it stays unknown, which ends a recursion.
-  defp passed(%{hidden?: true} = at, p, ctx) do
-    callers = for {caller, i} <- ctx.callers[at.key] || [], do: {caller, elem(caller.nodes, i)}
+  # What the callers pass, if other code cannot call the method, and what theirs pass
+  # where that is a parameter of their own, each method once.
+  defp passed(at, p, ctx, seen \\ %{}) do
+    callers = callers(at, ctx)
+    seen = Map.put_new(seen, {at.key, p}, map_size(seen))
 
     if callers == [] or Enum.any?(callers, fn {_caller, node} -> node["lambda"] == true end),
       do: :unknown,
-      else: all(callers, fn {caller, node} -> node |> argument(p) |> own(caller, ctx) end)
+      else: all(callers, fn {caller, node} -> node |> argument(p) |> own(caller, ctx, seen) end)
   end
 
-  defp passed(_at, _p, _ctx), do: :unknown
+  defp callers(at, ctx) do
+    callers =
+      cond do
+        at.in_sight? -> ctx.in_sight[at.key]
+        at.hidden? -> ctx.callers[at.key]
+        true -> nil
+      end
 
-  defp own(value, at, ctx) do
-    found = itself(value, at, ctx, @max_steps)
-    parameter? = &match?({_, %{"parameter" => _}}, &1)
-    if found != :unknown and Enum.any?(found, parameter?), do: :unknown, else: found
+    if at.hidden? or not match?([_ | _], Enum.drop(callers || [], @max_callers)),
+      do: for({caller, i} <- callers || [], do: {caller, elem(caller.nodes, i)}),
+      else: []
   end
 
-  defp created(%{"kind" => "create", "class" => class}, ctx),
+  defp own(value, at, ctx, seen) do
+    value
+    |> itself(at, ctx, @max_steps)
+    |> all(fn
+      {other, %{"parameter" => p}}
+      when map_size(seen) < @max_steps and not is_map_key(seen, {other.key, p}) ->
+        passed(other, p, ctx, seen)
+
+      {_other, %{"parameter" => _}} ->
+        :unknown
+
+      found ->
+        [found]
+    end)
+  end
+
+  defp created(%{"kind" => "create", "class" => class}, _at, _value, ctx),
     do: if(class in ctx.own, do: [%{"class" => class}], else: :unknown)
 
-  defp created(_node, _ctx), do: :unknown
+  defp created(%{"lambda" => true, "method" => key}, at, value, %{methods: methods})
+       when is_map_key(methods, key),
+       do: [%{"at" => at.key, "value" => value}]
+
+  defp created(_node, _at, _value, _ctx), do: :unknown
 
   defp all(:unknown, _fun), do: :unknown
 

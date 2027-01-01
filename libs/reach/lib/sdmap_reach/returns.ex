@@ -114,6 +114,63 @@ defmodule SdmapReach.Returns do
   def passes_on?(element), do: code(element) == nil
 
   @doc """
+  Whether a method always ends with an error, by its own code and by calls that always throw:
+  not one that never ends, or that ends the program.
+  """
+  @spec always_throws?(Element.t() | nil) :: boolean()
+  def always_throws?(%{attributes: %{"control_flow" => %{"truncated" => false} = flow}}) do
+    reached = reach([0], next(flow["edges"]))
+    kinds = for {node, i} <- Enum.with_index(flow["nodes"]), i in reached, do: node["kind"]
+    "throw" in kinds and "return" not in kinds and "final" not in kinds
+  end
+
+  def always_throws?(_method), do: false
+
+  @doc """
+  Of the methods with these ids, those that `always_throws?/1`, where no code that intercepts
+  them may keep the error from who is outside of it: `inside` takes the links of a method from
+  the outside in and gives those that count.
+  """
+  @spec always_failing([String.t()], [Link.t()], %{String.t() => Element.t()}, ([Link.t()] ->
+                                                                                  [Link.t()])) ::
+          MapSet.t(String.t())
+  def always_failing(ids, links, by_id, inside \\ & &1) do
+    case ids |> Enum.uniq() |> Enum.filter(&always_throws?(by_id[&1])) do
+      [] ->
+        MapSet.new()
+
+      ids ->
+        index =
+          Index.new(by_id, for(%{type: t} = l <- links, t in ["intercepts", "represents"], do: l))
+
+        for id <- ids,
+            index
+            |> Index.interceptors(id)
+            |> inside.()
+            |> Enum.all?(&passes_on?(by_id[&1.from])),
+            into: MapSet.new(),
+            do: id
+    end
+  end
+
+  @doc """
+  The links, those to a contract that a method uses because it failed (`phase:
+  after_throwing`) with `runs: possible` unless it always fails. One that has it already
+  may not use the contract then either.
+  """
+  @spec after_failures([Link.t()], %{String.t() => Element.t()}) :: [Link.t()]
+  def after_failures(links, by_id) do
+    failed? = &match?(%{type: "publishes", attributes: %{"phase" => "after_throwing"}}, &1)
+    sure = for(l <- links, failed?.(l), do: l.from) |> always_failing(links, by_id)
+
+    Enum.map(links, fn l ->
+      if failed?.(l) and l.from not in sure,
+        do: %{l | attributes: Map.put(l.attributes, "runs", "possible")},
+        else: l
+    end)
+  end
+
+  @doc """
   The class of the error that a method always ends with, if it does nothing
   else in which another one may occur; else nil.
   """

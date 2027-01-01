@@ -183,6 +183,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On which object a method calls another is right also behind code that never runs.
 - `SdmapReach.EachElement` says `if none` for what a chain runs only without an element, such as the
   function of `orElseGet`.
+- What runs because a method failed is certain where the method always does:
+  `SdmapReach.Returns.always_throws?/1`, `always_failing/4` and `after_failures/2`.
+- A call through an interface of the source runs only what the code puts into the collection,
+  also if another method hands it in, and a lambda decides by the constants that it gets.
 - What a method does for a constant of its caller is no longer sure where it stands in a branch
   and gets a constant as well.
 - Behind a `listens` link with `persists`, what the listener writes may not be stored.
