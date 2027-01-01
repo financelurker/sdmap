@@ -253,7 +253,8 @@ defmodule SdmapCore.Query do
           seen: boolean(),
           ends: boolean(),
           dispatch: boolean(),
-          resumed: boolean()
+          resumed: boolean(),
+          later: SdmapReach.Concurrent.later()
         }
 
   @doc """
@@ -459,7 +460,7 @@ defmodule SdmapCore.Query do
   `SdmapCore.Query.Impact` describes: `upstream`, the entries from which it
   can be reached (`SdmapCore.Query.Impact.triggers/2`); `downstream`, the
   contracts it reads, writes, requests and sends to, directly or further
-  on (`SdmapCore.Query.Impact.effects/2`), with `repeated`: where else on
+  on (`SdmapCore.Query.Impact.effects/3`), with `repeated`: where else on
   the way such an effect is made too, and `gaps`: the elements on the way
   that have `diagnostics`: what the map does not know there. Both cover the whole map, without
   a depth; `cut` is `true` if a search stopped at its bound. On a list of
@@ -471,7 +472,8 @@ defmodule SdmapCore.Query do
   a class for its methods, a component for the methods of the class it
   `represents`, a data type for the operations that carry it (`carries`
   links). Then both lists hold what any of them sets off or is set off
-  by.
+  by. With the option `sent`, the element is a contract that code of another map
+  sends to: what receives it may run later than that.
   """
   @spec impact(map_data(), [Link.t()], String.t(), keyword()) ::
           {:ok,
@@ -493,15 +495,18 @@ defmodule SdmapCore.Query do
   # The searches read the same rows again and again: from files, each is
   # read once (see `SdmapCore.Query.Index.cached/2`).
   def impact(%Index{} = index, _links, ref, opts),
-    do: Index.cached(index, &impact_in(&1, ref, Keyword.get(opts, :limit, 50)))
+    do: Index.cached(index, &impact_in(&1, ref, opts))
 
-  defp impact_in(index, ref, limit) do
+  defp impact_in(index, ref, opts) do
+    limit = Keyword.get(opts, :limit, 50)
+    sent? = Keyword.get(opts, :sent, false)
+
     with {:ok, element} <- resolve(index, ref),
          {:ok, starts} <- starts(index, element) do
       brief = Index.brief(index)
       targets = Index.elements(brief, Enum.map(starts, & &1.id))
       up = Impact.triggers(targets, brief, limit)
-      down = targets |> Enum.flat_map(&entered(&1, brief)) |> Impact.effects(brief)
+      down = targets |> Enum.flat_map(&entered(&1, brief)) |> Impact.effects(brief, sent?)
 
       information =
         Information.of(element, %{
@@ -649,13 +654,13 @@ defmodule SdmapCore.Query do
   end
 
   @doc """
-  The paths from one element to another, as `SdmapCore.Query.Impact.path/4`
+  The paths from one element to another, as `SdmapCore.Query.Impact.path/5`
   describes, each with the start it begins at (`from`, see `impact/4` for
   elements that stand for several); `reverse` says, where there is none,
   whether there is one the other way, and `least`, how many links one takes
   at least if that is more than `depth`; `gaps`, the elements on the paths
   that have `diagnostics`: what the map does not know there. Option `depth` (default 8): the
-  most links followed, calls included.
+  most links followed, calls included. Option `sent`: see `SdmapCore.Query.Impact.path/5`.
   """
   @spec path(map_data(), [Link.t()], String.t(), String.t(), keyword()) ::
           {:ok,
@@ -680,8 +685,8 @@ defmodule SdmapCore.Query do
          {:ok, to} <- resolve(index, to_ref),
          {:ok, tos} <- starts(index, to) do
       depth = Keyword.get(opts, :depth, 8)
-      paths = all_paths(froms, tos, index, depth)
-      reverse = paths == [] and all_paths(tos, froms, index, depth) != []
+      paths = all_paths(froms, tos, index, {depth, opts[:sent]})
+      reverse = paths == [] and all_paths(tos, froms, index, {depth, nil}) != []
       least = if paths == [], do: Impact.away(froms, tos, index)
       least = if least != nil and least > depth, do: least
       found = %{from: from, to: to, paths: paths, reverse: reverse, least: least}
@@ -699,8 +704,10 @@ defmodule SdmapCore.Query do
     end
   end
 
-  defp all_paths(froms, tos, index, depth) do
-    for from <- froms, p <- Impact.path(from, tos, index, depth), do: Map.put(p, :from, from)
+  defp all_paths(froms, tos, index, {depth, sent}) do
+    for from <- froms,
+        p <- Impact.path(from, tos, index, depth, sent),
+        do: Map.put(p, :from, from)
   end
 
   # The methods and contracts an element stands for, sorted by key and id.

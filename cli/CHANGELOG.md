@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `query impact`, `query chain` and `query path` say of each effect that it happens in another
+  thread (`asynchronous`) or in a phase of a transaction (`after commit`), also of what the
+  code starts itself, such as with `@Async`, an executor or a `CompletableFuture`, unless it waits
+  for that. What lies behind such an effect has it too, also in other maps, and so have
+  the entries under `triggered by`. In JSON, `later` stands at each of them.
 - `query chain` and `diagram sequence` say when a listener runs: after the commit, after the
   rollback, or under its condition. An event that a listener returns, a reply by `@SendTo`, a
   forward and a dead letter say when they are sent instead of `condition unknown`.

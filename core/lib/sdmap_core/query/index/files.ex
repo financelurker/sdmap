@@ -594,6 +594,9 @@ defmodule SdmapCore.Query.Index.Files do
   defp valid?(:containers, value), do: is_map(value)
   defp valid?(:homes, value), do: ids?(value)
 
+  defp valid?(:times, value),
+    do: is_list(value) and Enum.all?(value, &(&1 in [false, true, "started"] or ids?(&1)))
+
   defp valid?(:gaps, value),
     do:
       is_list(value) and

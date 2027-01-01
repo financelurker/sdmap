@@ -301,7 +301,12 @@ defmodule SdmapCore.Query.Scan do
     certain = Dispatched.certain(links)
     {links, reaches} = Dispatched.split(links)
     by_id = Map.new(elements, &{&1.id, &1})
-    present = Enum.filter(links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
+
+    present =
+      links
+      |> Enum.filter(&(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
+      |> Steps.waiting(elements, by_id)
+
     role = fn l -> @entry_links |> Map.get(l.type, {nil, nil}) |> elem(1) end
 
     contracts =

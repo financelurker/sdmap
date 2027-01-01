@@ -8,7 +8,7 @@ defmodule SdmapReach.EffectsTest do
   use ExUnit.Case, async: false
   use ExUnitProperties
 
-  alias SdmapReach.{CalleesFirst, Effects, Places}
+  alias SdmapReach.{CalleesFirst, Concurrent, Effects, Places}
   alias SdmapSdk.{Element, Link}
   alias SdmapTest.CallCount
 
@@ -93,9 +93,9 @@ defmodule SdmapReach.EffectsTest do
     ]
 
     assert reached(links, by_id(for t <- ~w(t1 t2 t3), do: dataset(t))) == %{
-             "a" => {["t1"], ["t1", "t2", "t3"], {[], []}},
-             "b" => {["t2"], ["t2", "t3"], {[], []}},
-             "c" => {["t3"], ["t2", "t3"], {[], []}}
+             "a" => {["t1"], ["t1", "t2", "t3"], {[], [], []}},
+             "b" => {["t2"], ["t2", "t3"], {[], [], []}},
+             "c" => {["t3"], ["t2", "t3"], {[], [], []}}
            }
 
     assert Effects.reached([], links, %{}) == %{
@@ -110,10 +110,10 @@ defmodule SdmapReach.EffectsTest do
     intercepted = fn "a", "b" -> [{"b", :always}, {"audit", :possible}] end
     found = reached(links, by_id([dataset("t"), dataset("log")]), %{intercepted: intercepted})
 
-    assert found["a"] == {[], ["log", "t"], {["log"], []}}
+    assert found["a"] == {[], ["log", "t"], {["log"], [], []}}
     key = {"b", intercepted.("a", "b")}
-    assert found[key] == {["t"], ["log", "t"], {["log"], []}}
-    assert found["b"] == {["t"], ["t"], {[], []}}
+    assert found[key] == {["t"], ["log", "t"], {["log"], [], []}}
+    assert found["b"] == {["t"], ["t"], {[], [], []}}
   end
 
   test "an effect is only possible unless a way of what surely runs leads to it" do
@@ -132,8 +132,8 @@ defmodule SdmapReach.EffectsTest do
     # The call by dispatch reaches one of two.
     found = reached(links, by_id, %{reached: %{{"a", "b"} => ["b", "e"]}})
 
-    assert found["a"] == {[], ["t1", "t2", "t3", "t4"], {["t1", "t3", "t4"], []}}
-    assert found["d"] == {["t2", "t3", "t4"], ["t2", "t3", "t4"], {["t4"], []}}
+    assert found["a"] == {[], ["t1", "t2", "t3", "t4"], {["t1", "t3", "t4"], [], []}}
+    assert found["d"] == {["t2", "t3", "t4"], ["t2", "t3", "t4"], {["t4"], [], []}}
   end
 
   test "what a method writes is only possible where a call in a transaction that only reads runs it" do
@@ -159,32 +159,36 @@ defmodule SdmapReach.EffectsTest do
 
     callback = {"callback", {"writes", "c"}, writes("callback", "c")}
     found = found([callback | own], links, by_id, %{callbacks: at_write}).by_method
-    assert {_, _, {[{"writes", "c"}, {"writes", "t"}], []}} = found["reader"]
-    assert {_, _, {[], []}} = found["writer"]
+    assert {_, _, {[{"writes", "c"}, {"writes", "t"}], [], []}} = found["reader"]
+    assert {_, _, {[], [], []}} = found["writer"]
 
     itself = &if({&1, &2} == {"reader", "save"}, do: [{{:own, "save"}, :always}])
     found = found(own, links, by_id, %{intercepted: itself}).by_method
-    assert {_, _, {[{"writes", "t"}], []}} = found["reader"]
+    assert {_, _, {[{"writes", "t"}], [], []}} = found["reader"]
 
     for follow <- [%{}, %{intercepted: intercepted}] do
       assert %{by_method: found, reading: reading} = found(own, links, by_id, follow)
       assert reading == MapSet.new([{"reader", "save"}])
-      assert {_, all, {[{"writes", "t"}], []}} = found["reader"]
+      assert {_, all, {[{"writes", "t"}], [], []}} = found["reader"]
       assert all == [{"reads", "t"}, {"writes", "f"}, {"writes", "l"}, {"writes", "t"}]
-      assert {_, ^all, {[], []}} = found["writer"]
-      assert {_, ^all, {[], []}} = found["save"]
+      assert {_, ^all, {[], [], []}} = found["writer"]
+      assert {_, ^all, {[], [], []}} = found["save"]
     end
   end
 
   property "what a method surely or always causes is what such calls lead to" do
     methods = Enum.map(0..5, &"m#{&1}")
     grade = member_of([:always, :conditional, :possible])
-    way = tuple({member_of(methods), member_of(methods), grade})
+    waits = member_of([nil, nil, true, false, "started"])
+    way = tuple({member_of(methods), member_of(methods), grade, waits})
     effect = tuple({member_of(methods), member_of(~w(t0 t1 t2)), grade})
 
     check all(calls <- list_of(way, max_length: 12), effects <- list_of(effect, max_length: 8)) do
       runs = &if(&1 == :possible, do: %{"runs" => "possible"}, else: %{})
-      [calls, effects] = for l <- [calls, effects], do: Enum.uniq_by(l, &Tuple.delete_at(&1, 2))
+      calls = Enum.uniq_by(calls, fn {from, to, _grade, _waits} -> {from, to} end)
+      effects = Enum.uniq_by(effects, fn {from, to, _grade} -> {from, to} end)
+      started = calls
+      calls = for {from, to, grade, _waits} <- calls, do: {from, to, grade}
 
       links =
         for({from, to, grade} <- calls, do: Link.new("calls", from, to, runs.(grade))) ++
@@ -196,7 +200,12 @@ defmodule SdmapReach.EffectsTest do
             into: %{},
             do: {{type, from, to}, true}
 
-      by_id = by_id(for t <- ~w(t0 t1 t2), do: dataset(t))
+      by_id =
+        by_id(
+          for(t <- ~w(t0 t1 t2), do: dataset(t)) ++
+            for(m <- methods, do: parallel(m, for({^m, to, _, w} <- started, do: {to, w})))
+        )
+
       found = reached(links, by_id, %{conditional: conditional})
 
       for m <- methods do
@@ -206,12 +215,60 @@ defmodule SdmapReach.EffectsTest do
           for {from, to} <- kept.(effects), from in there, uniq: true, do: to
         end
 
-        {_direct, all, {possible, conditional}} = Map.get(found, m, {[], [], {[], []}})
+        {_direct, all, {possible, conditional, later}} = Map.get(found, m, {[], [], {[], [], []}})
         assert all == Enum.sort(caused.([:always, :conditional, :possible]))
         assert all -- possible == Enum.sort(caused.([:always, :conditional]))
         assert (all -- possible) -- conditional == Enum.sort(caused.([:always]))
+
+        now = fn grades ->
+          ways = for {from, to, grade, waits} <- started, grade in grades, do: {from, to, waits}
+          there = at_once([{m, false}], ways, [])
+          for {from, to, grade} <- effects, grade in grades, from in there, do: to
+        end
+
+        assert later ==
+                 ((caused.([:always]) -- now.([:always])) ++
+                    (conditional -- now.([:always, :conditional])) ++
+                    (possible -- now.([:always, :conditional, :possible])))
+                 |> Enum.sort()
       end
     end
+  end
+
+  # A method that calls others, each as `t:SdmapReach.Concurrent.waits/0` says.
+  defp parallel(name, calls) do
+    {nodes, _next} =
+      Enum.flat_map_reduce(calls, 0, fn {to, waits}, i ->
+        call = %{"kind" => "call", "method" => to}
+        start = %{"kind" => "call", "method" => "run", "handed" => [to], "parallel" => true}
+        wait = %{"kind" => "call", "method" => "get", "waits_for" => [i]}
+
+        nodes =
+          case waits do
+            nil -> [call]
+            "started" -> [call, wait]
+            true -> [start, wait]
+            false -> [start]
+          end
+
+        {nodes, i + length(nodes)}
+      end)
+
+    attributes = %{"control_flow" => %{"nodes" => nodes, "edges" => []}}
+    %{Element.new("function", "s", name, attributes: attributes) | id: name}
+  end
+
+  # The methods that run while the first one waits, of the way with what it waits for.
+  defp at_once([], _ways, seen), do: Enum.map(seen, &elem(&1, 0))
+
+  defp at_once([{m, waited} = at | rest], ways, seen) do
+    next =
+      for {^m, to, waits} <- ways,
+          {[], waited} <- [Concurrent.along({[], waited}, waits)],
+          at not in seen,
+          do: {to, waited}
+
+    at_once(next ++ rest, ways, if(at in seen, do: seen, else: [at | seen]))
   end
 
   defp behind([], _calls, seen), do: seen
@@ -222,6 +279,20 @@ defmodule SdmapReach.EffectsTest do
       else: behind(for({^m, to} <- calls, do: to) ++ rest, calls, [m | seen])
   end
 
+  test "what a framework runs in another thread, and a request without waiting, happen later" do
+    links = [calls("a", "b"), calls("a", "c"), writes("b", "t"), writes("c", "u")]
+    ask = Link.new("requests", "a", "o", %{"synchronous" => false})
+    aspect = %{"aspect" => %{"concerns" => ["async"]}}
+    async = %{Element.new("component", "s", "aspect async", attributes: aspect) | id: "async"}
+    by_id = by_id([dataset("t"), dataset("u"), contract("o", "grpc"), async])
+    intercepted = fn _from, to -> if to == "b", do: [{"b", :always}, {"async", :always}] end
+
+    found = reached([ask | links], by_id, %{intercepted: intercepted})
+    assert found["a"] == {["o"], ["o", "t", "u"], {[], [], ["o", "t"]}}
+    # Nothing in the method itself happens later.
+    assert found["b"] == {["t"], ["t"], {[], [], []}}
+  end
+
   test "code that runs at a link counts for the method, by side where that goes on" do
     [before, later] = links = [writes("round", "t1"), writes("round", "t2")]
     links = links ++ [writes("stamp", "log")]
@@ -229,9 +300,9 @@ defmodule SdmapReach.EffectsTest do
     follow = %{steps: [{"round", later, {"stamp", :always}}], sides: %{"round" => side}}
     found = reached(links, by_id(for t <- ~w(t1 t2 log), do: dataset(t)), follow)
 
-    assert found["round"] == {["t1", "t2"], ["log", "t1", "t2"], {[], []}}
-    assert found[{:ahead, "round"}] == {["t1"], ["t1"], {[], []}}
-    assert found[{:behind, "round"}] == {["t2"], ["log", "t2"], {[], []}}
+    assert found["round"] == {["t1", "t2"], ["log", "t1", "t2"], {[], [], []}}
+    assert found[{:ahead, "round"}] == {["t1"], ["t1"], {[], [], []}}
+    assert found[{:behind, "round"}] == {["t2"], ["log", "t2"], {[], [], []}}
   end
 
   test "several lists of effects are found as each alone" do
@@ -253,8 +324,8 @@ defmodule SdmapReach.EffectsTest do
 
     assert rest.by_method == found(others, links, by_id).by_method
     assert none.by_method == %{}
-    assert found.entered["in"]["a"] == {["t"], {["t"], []}}
-    assert rest.entered["in"]["a"] == {[], {[], []}}
+    assert found.entered["in"]["a"] == {["t"], {["t"], [], []}}
+    assert rest.entered["in"]["a"] == {[], {[], [], []}}
     # What any of the lists writes, a transaction that only reads may lose.
     assert MapSet.to_list(rest.reading) == [{"a", "b"}]
   end
@@ -276,5 +347,35 @@ defmodule SdmapReach.EffectsTest do
     [{once, size}, {twice, size2}] = Enum.map([1_000, 2_000], count)
     assert twice < 2.2 * once
     assert size2 < 2.2 * size
+  end
+
+  test "the work for effects in threads of their own grows with the methods" do
+    count = fn n ->
+      # Each method starts the next one in a thread, and waits for every second one.
+      methods =
+        for i <- 1..n do
+          starts = %{"kind" => "call", "handed" => ["m#{i + 1}"], "parallel" => true}
+          waits = %{"kind" => "call", "waits_for" => if(rem(i, 2) == 0, do: [1], else: [])}
+          nodes = [%{"kind" => "initial"}, Map.put(starts, "from", [%{"node" => 1}]), waits]
+          edges = for j <- 1..2, do: %{"from" => j - 1, "to" => j}
+          flow = %{"nodes" => nodes, "edges" => edges}
+          m = Element.new("function", "s", "m#{i}", attributes: %{"control_flow" => flow})
+          %{m | id: "m#{i}"}
+        end
+
+      by_id = by_id(methods ++ for(i <- 1..n, do: dataset("t#{i}")))
+      writes = for i <- 1..n, do: writes("m#{i}", "t#{i}")
+      links = writes ++ for i <- 1..n, rem(i, 10) != 0, do: calls("m#{i}", "m#{i + 1}")
+      %{own: own} = links |> own(by_id) |> Effects.numbered()
+
+      CallCount.total([Effects, SdmapReach.Concurrent, CalleesFirst, Places], fn ->
+        %{by_method: by_method} = Effects.reached(own, links, by_id)
+        # Only behind `m1` nobody waits.
+        assert {_, _, {_, _, later}} = by_method["m1"]
+        assert Places.size(later) == 9
+      end)
+    end
+
+    assert count.(2_000) < 2.2 * count.(1_000)
   end
 end

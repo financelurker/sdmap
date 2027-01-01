@@ -131,7 +131,9 @@ its tables with their columns, types and primary keys.
   that these methods request or publish to in turn, each once. Each effect names
   the contract and the method, is `possible` or `conditional` where the way to it is,
   and says when it happens if the sender does not wait for it: `asynchronous`, or in
-  which phase of the transaction. Contracts that nothing in the map receives are named, too.
+  which phase of the transaction, also where something before it on the way does. An
+  effect that the code starts in another thread itself says `asynchronous` in every list.
+  Contracts that nothing in the map receives are named, too.
 - **What is not known:** where the analysis reports that something is missing (the
   attribute `diagnostics`), such as a file whose name only the running program
   knows, the box has a red `!` at its corner, and the panel lists it under

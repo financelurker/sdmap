@@ -2872,12 +2872,15 @@
   // only: null for one that always happens (n: e[4], c[10]).
   function certainty(n) { return n & 2 ? "possible" : n & 4 ? "conditional" : null; }
 
-  // Whether an effect always happens, its technology, how many tables it
+  // Whether an effect happens in another thread, for which the code does not wait.
+  function inThread(n) { return n & 16 ? "asynchronous" : null; }
+
+  // Whether an effect always happens and when, its technology, how many tables it
   // joins, whether it is deeper in the flow and whether a method of the map
   // receives it: "possible · sql · +16 joins · deeper", "kafka · goes on".
   function effectTech(e) {
     var joins = e[7] ? "+" + e[7] + (e[7] === 1 ? " join" : " joins") : null;
-    return [certainty(e[4]), e[1], joins, e[4] & 1 ? "deeper" : null, e[4] & 8 ? "goes on" : null].filter(function (t) { return t; }).join(" · ");
+    return [certainty(e[4]), inThread(e[4]), e[1], joins, e[4] & 1 ? "deeper" : null, e[4] & 8 ? "goes on" : null].filter(function (t) { return t; }).join(" · ");
   }
 
   // The size of what stands beside a node. A message, table or call whose
@@ -5926,7 +5929,7 @@
     if (!list || !list.length) return "";
     var items = list.filter(function (e) { return typeof e !== "number"; });
     var total = list.length > items.length ? list[list.length - 1] : items.length;
-    var first = items[0], how = [certainty(first[4]), first[1]].filter(has).join(" · ");
+    var first = items[0], how = [certainty(first[4]), inThread(first[4]), first[1]].filter(has).join(" · ");
     var text = (first[4] & 1 ? "⇣ " : "→ ") + first[0] + (how ? " (" + how + ")" : "");
     return total > 1 ? text + " +" + (total - 1) : text;
   }
@@ -7377,27 +7380,31 @@
 
   // What lies behind the contracts among `effects`: the effects of the methods
   // that receive them, and so on for the contracts that these request or publish
-  // to, each once. An effect is only as sure as the way to it, and later if any
-  // message on the way is. `own` is the name of the contract that is selected.
+  // to, each once, those that run at once first. An effect is only as sure as the
+  // way to it, and later if anything on the way is. `own` is the name of the contract that is selected.
   function behindList(effects, map, own) {
     var sent = effects.filter(function (e) { return (e[2] === "call" || e[2] === "channel") && has(e[6]); });
     if (!sent.length) return "";
     var file = effectsFile("Behind contracts", map);
     if (typeof file === "string") return file;
     var seen = {}, items = [], ends = [];
-    var ahead = sent.map(function (e) { return { of: e, happens: e[4] & 6, later: null }; });
-    for (var i = 0; i < ahead.length; i++) {
-      var c = ahead[i], n = c.of[6], methods = file.behind[n];
+    var ahead = [], late = [];
+    var go = function (e, later) { (later ? late : ahead).push({ of: e, happens: e[4] & 6, later: later }); };
+    // One word for each time, in the order of the way.
+    var join = function (first, then) { return !then || first && first.indexOf(then) >= 0 ? first : first ? first + ", " + then : then; };
+    sent.forEach(function (e) { go(e, inThread(e[4])); });
+    for (var i = 0, k = 0; i < ahead.length || k < late.length;) {
+      var c = i < ahead.length ? ahead[i++] : late[k++], n = c.of[6], methods = file.behind[n];
       if (seen[n] || !methods) continue;
       seen[n] = true;
       if (!methods.length) ends.push(c.of);
       methods.forEach(function (m) {
-        var later = m[2] || c.later, happens = c.happens | m[1];
+        var later = join(c.later, m[2]), happens = c.happens | m[1];
         if (has(m[3])) effectsOfSet(file, m[3]).forEach(function (e) {
-          var there = e.slice();
-          there[4] = e[4] | happens;
-          items.push({ e: there, of: c.of[0], by: m[0], later: later });
-          if (e[2] === "call" || e[2] === "channel") ahead.push({ of: there, happens: there[4] & 6, later: later });
+          var there = e.slice(), when = join(later, inThread(e[4]));
+          there[4] = e[4] & ~16 | happens;
+          items.push({ e: there, of: c.of[0], by: m[0], later: when });
+          if (e[2] === "call" || e[2] === "channel") go(there, when);
         });
       });
     }

@@ -90,8 +90,8 @@ defmodule SdmapCli.Query do
 
   alias SdmapCli.Query.Impact, as: ImpactOutput
   alias SdmapCore.Query
-  alias SdmapCore.Query.{Aspects, Dispatched, Index, Maps}
-  alias SdmapReach.Flow
+  alias SdmapCore.Query.{Aspects, Dispatched, Impact, Index, Maps}
+  alias SdmapReach.{Concurrent, Flow, Words}
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
   alias SdmapUml.Gaps
@@ -737,7 +737,9 @@ defmodule SdmapCli.Query do
   defp ask_map(q, name, id) do
     with {:ok, found} <- q.across.open.(name, q.across.paths[name]),
          {:ok, [result], _total} <-
-           respond(%{q | arg: id, across: nil, config: q.across.paths[name]}, found) do
+           %{q | arg: id, across: nil, config: q.across.paths[name]}
+           |> Map.put(:sent, true)
+           |> respond(found) do
       {:ok, result}
     else
       {:error, reason} -> {:error, reason}
@@ -778,25 +780,30 @@ defmodule SdmapCli.Query do
 
       name ->
         ways = %{pairs: across.pairs, leaves: &leaving/1, ask: ask}
-        name |> Maps.follow(start.id, items, ways) |> flatten(0)
+        name |> Maps.follow(start.id, items, ways) |> flatten(0, [])
     end
   end
 
   defp leaving(items), do: for(s <- items, leaves?(s), do: s.element.id)
 
   # The steps of a followed chain, each map's after the step it goes on at,
-  # `depth` deeper.
-  defp flatten(%{map: map, answer: items, onward: onward}, depth) do
+  # `depth` deeper and as `later` as that step.
+  defp flatten(%{map: map, answer: items, onward: onward}, depth, later) do
     Enum.flat_map(items, fn step ->
       steps = if leaves?(step), do: Map.get(onward, step.element.id, []), else: []
-      shifted = %{step | depth: step.depth + depth} |> Map.put(:map, map) |> among_maps(steps)
+      later = Concurrent.behind(later, step.later)
+
+      shifted =
+        %{step | depth: step.depth + depth, later: later}
+        |> Map.put(:map, map)
+        |> among_maps(steps)
 
       one_of =
         if length(steps) > 1 and step.link.type == "requests",
           do: [%{one_of: Enum.map(steps, & &1.map), depth: shifted.depth + 1}],
           else: []
 
-      [shifted | one_of] ++ Enum.flat_map(steps, &crossed_steps(&1, shifted.depth))
+      [shifted | one_of] ++ Enum.flat_map(steps, &crossed_steps(&1, shifted.depth, later))
     end)
   end
 
@@ -812,11 +819,11 @@ defmodule SdmapCli.Query do
   defp among_maps(%{end: _} = step, [_ | _]), do: %{step | end: nil}
   defp among_maps(step, _steps), do: step
 
-  defp crossed_steps(step, depth) do
+  defp crossed_steps(step, depth, later) do
     line = %{crossing: step, depth: depth + 1}
 
     case step.then do
-      %{answer: _} = followed -> [line | flatten(followed, depth + 1)]
+      %{answer: _} = followed -> [line | flatten(followed, depth + 1, later)]
       _ -> [line]
     end
   end
@@ -831,7 +838,8 @@ defmodule SdmapCli.Query do
 
       name ->
         ways = %{pairs: q.across.pairs, leaves: leaves, ask: &ask_map(q, &1, &2)}
-        Map.put(result, :across, Maps.follow(name, result.element.id, result, ways))
+        followed = name |> Maps.follow(result.element.id, result, ways) |> Impact.across()
+        Map.merge(result, %{across: followed})
     end
   end
 
@@ -1061,17 +1069,12 @@ defmodule SdmapCli.Query do
          },
          {:ok, route} <- Maps.route({from_map, from.id}, to_map, ways) do
       # The path within each map that the flow crosses, from where it
-      # enters to the contract it leaves through.
-      entries = [from.id | Enum.map(route.crossings, & &1.step.id)]
+      # enters to the contract it leaves through, as late as it left the one before.
+      {hops, {entry, sent}} =
+        Enum.map_reduce(route.crossings, {from.id, nil}, &hop(q, &1, &2))
 
-      hops =
-        for {c, entry} <- Enum.zip(route.crossings, entries) do
-          {:ok, found} = q.across.open.(c.map, paths[c.map])
-          segment = arrive(q, entry, c.id, paths[c.map], found)
-          {c, found, segment && Map.put(segment, :mark, "← leaves the map")}
-        end
-
-      {0, across_path_out(q, hops, {to_map, found, route.answer}), []}
+      answer = q |> Map.put(:sent, sent) |> arrive(entry, to.id, paths[to_map], found)
+      {0, across_path_out(q, hops, {to_map, found, answer || route.answer}), []}
     else
       {:error, :cut} ->
         {2, [],
@@ -1084,6 +1087,14 @@ defmodule SdmapCli.Query do
       {:error, reason} ->
         {2, [], error_text(q, reason)}
     end
+  end
+
+  defp hop(q, c, {entry, sent}) do
+    config = q.across.paths[c.map]
+    {:ok, found} = q.across.open.(c.map, config)
+    segment = q |> Map.put(:sent, sent) |> arrive(entry, c.id, config, found)
+    sent = if segment, do: Impact.left(segment.paths), else: sent || []
+    {{c, found, segment && Map.put(segment, :mark, "← leaves the map")}, {c.step.id, sent}}
   end
 
   defp across_path_out(%{format: "json"} = q, hops, {to_map, found, answer}) do
@@ -1309,7 +1320,9 @@ defmodule SdmapCli.Query do
   defp respond(%{command: "impact"} = q, found) do
     whole = found.whole
 
-    with {:ok, result} <- Query.impact(whole.elements, whole.links, q.arg, limit: q.limit) do
+    opts = [limit: q.limit, sent: Map.get(q, :sent, false)]
+
+    with {:ok, result} <- Query.impact(whole.elements, whole.links, q.arg, opts) do
       result =
         Map.merge(result, %{
           label: labeler(found),
@@ -1337,7 +1350,9 @@ defmodule SdmapCli.Query do
   defp respond(%{command: "path", arg: [from, to]} = q, found) do
     whole = found.whole
 
-    with {:ok, result} <- Query.path(whole.elements, whole.links, from, to, depth: q.depth) do
+    opts = [depth: q.depth, sent: Map.get(q, :sent)]
+
+    with {:ok, result} <- Query.path(whole.elements, whole.links, from, to, opts) do
       result =
         Map.merge(result, %{
           label: labeler(found),
@@ -1788,7 +1803,8 @@ defmodule SdmapCli.Query do
       "element" => Element.to_json(step.element),
       "seen" => step.seen,
       "ends" => step.ends,
-      "dispatch" => step.dispatch
+      "dispatch" => step.dispatch,
+      "later" => ImpactOutput.later_json(step.later)
     }
     |> Map.merge(if Map.get(step, :resumed, false), do: %{"resumed" => true}, else: %{})
     |> Map.merge(abstract_json(step))
@@ -1987,6 +2003,7 @@ defmodule SdmapCli.Query do
       if(step.dispatch, do: ["(by dispatch)"], else: []) ++
         intercept_note(step.link) ++
         runs_note(step.link) ++
+        later_notes(step) ++
         for(text <- List.wrap(SdmapReach.stored(step.link)), do: "(#{text})") ++
         if(step.resumed, do: ["(goes on)"], else: []) ++
         cond do
@@ -2093,13 +2110,24 @@ defmodule SdmapCli.Query do
 
   defp offer_notes(step) do
     method = if step.shown.id != step.element.id, do: ["(#{text(step.element.name)})"], else: []
-    received = for word <- SdmapReach.Words.received(step.link), do: "(#{text(word)})"
-    method ++ runs_note(step.link) ++ received ++ if(step.seen, do: ["(shown above)"], else: [])
+
+    method ++
+      runs_note(step.link) ++ later_notes(step) ++ if(step.seen, do: ["(shown above)"], else: [])
+  end
+
+  # When a step begins to run, if not with the one it is below.
+  defp later_notes(%{link: link, later: later}) do
+    only_if = Words.received(link)
+
+    for word <- Words.arrives(link),
+        word in only_if or word in Words.later(later),
+        do: "(#{text(word)})"
   end
 
   defp use_notes(step) do
     [
       condition_text(step.condition),
+      if(step.parallel and "asynchronous" in step.later, do: "(asynchronous)"),
       SdmapReach.stored(step.link),
       if(step.after != [], do: "after " <> Enum.map_join(step.after, ", ", &text/1)),
       if(step.then, do: "then, after " <> text(step.then.name)),

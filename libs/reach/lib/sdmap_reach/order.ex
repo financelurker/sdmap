@@ -116,7 +116,15 @@ defmodule SdmapReach.Order do
   it hands over.
   """
   @spec places(map() | nil) :: %{String.t() => {non_neg_integer(), :call | :code}}
-  def places(%{"nodes" => nodes}) when is_list(nodes) do
+  def places(flow) do
+    for {key, place} <- all_places(flow),
+        reduce: %{},
+        do: (places -> Map.update(places, key, place, &min(&1, place)))
+  end
+
+  @doc "Every place of each method, as `places/1` gives the first."
+  @spec all_places(map() | nil) :: [{String.t(), {non_neg_integer(), :call | :code}}]
+  def all_places(%{"nodes" => nodes}) when is_list(nodes) do
     calls =
       for {%{"kind" => "call", "method" => _} = node, i} <- Enum.with_index(nodes), do: {node, i}
 
@@ -126,12 +134,10 @@ defmodule SdmapReach.Order do
       for {node, i} <- calls,
           do: {node["method"], {at(node, i, used), if(node["lambda"], do: :code, else: :call)}}
 
-    for {key, place} <- called ++ for({at, key, _line} <- handed(nodes), do: {key, {at, :code}}),
-        reduce: %{},
-        do: (places -> Map.update(places, key, place, &min(&1, place)))
+    called ++ for({at, key, _line} <- handed(nodes), do: {key, {at, :code}})
   end
 
-  def places(_flow), do: %{}
+  def all_places(_flow), do: []
 
   @doc """
   Where in the code what node `i` of `control_flow` stands for runs: at

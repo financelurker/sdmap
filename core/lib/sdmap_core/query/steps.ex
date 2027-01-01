@@ -161,31 +161,32 @@ defmodule SdmapCore.Query.Steps do
     end)
   end
 
-  @doc "The methods that use a contract, or one that leads to it (`SdmapReach.to/2`), with that."
-  @spec users(Element.t(), Index.t()) :: [{Element.t(), Element.t()}]
+  @doc """
+  The methods that use a contract, or one that leads to it (`SdmapReach.to/2`), with
+  the link by which they do.
+  """
+  @spec users(Element.t(), Index.t()) :: [{Element.t(), Link.t()}]
   def users(contract, index) do
     for c <- Reach.to(contract, reach(index)),
         l <- Index.links(index, :in, c.id),
         l.type in @effect_links,
         m = Index.element(index, l.from),
         m != nil and m.type == "function",
-        do: {m, c}
+        do: {m, l}
   end
 
   @doc """
-  Whether a method ends without waiting for what a link starts; only this
-  needs its control flow, read once.
+  The links of a map, those of methods with what they do not wait for
+  (`SdmapReach.Concurrent.waiting/3`), read once from the control flow of `elements`.
   """
-  @spec open?(Link.t(), Index.t()) :: boolean()
-  def open?(link, index) do
-    Concurrent.goes_on?(link) and
-      Concurrent.open?(
-        link,
-        Index.memo(index, {:concurrent, link.from}, fn ->
-          code = Index.element(%{index | brief: false}, link.from)
-          Concurrent.read(code.attributes["control_flow"])
-        end)
-      )
+  @spec waiting([Link.t()], [Element.t()], %{String.t() => Element.t()}) :: [Link.t()]
+  def waiting(links, elements, by_id) do
+    beside = Concurrent.all(elements)
+
+    for l <- links do
+      concurrent = beside[l.from]
+      Concurrent.waiting(l, concurrent && by_id[l.to].key, concurrent)
+    end
   end
 
   @doc """
@@ -300,7 +301,7 @@ defmodule SdmapCore.Query.Steps do
   defp receivers(contract, reach, aspects) do
     contract
     |> Reach.offerers(reach)
-    |> Enum.sort_by(fn {link, _method, possible} -> {possible, Concurrent.later(link) != nil} end)
+    |> Enum.sort_by(fn {link, _method, possible} -> {possible, Concurrent.later(link) != []} end)
     |> Enum.map(fn {link, _method, possible} = receiver ->
       {link,
        [receiver]

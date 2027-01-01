@@ -7,7 +7,7 @@ defmodule SdmapReach.Words do
   blocks (`SdmapReach.Blocks`) and the ways of its decisions.
   """
 
-  alias SdmapReach.Condition
+  alias SdmapReach.{Concurrent, Condition}
   alias SdmapSdk.Link
 
   # How many decisions the text of a condition names.
@@ -118,15 +118,30 @@ defmodule SdmapReach.Words do
       ["after commit", "if #order.paid"]
   """
   @spec received(Link.t()) :: [String.t()]
-  def received(%Link{type: "listens", attributes: attributes}) do
-    phase = attributes["phase"]
-    condition = attributes["condition"]
-
-    if(phase, do: [String.replace(phase, "_", " ")], else: []) ++
-      if(condition, do: ["if #{condition}"], else: [])
-  end
+  def received(%Link{type: "listens", attributes: attributes}),
+    do: later(List.wrap(attributes["phase"])) ++ only_if(attributes)
 
   def received(_link), do: []
+
+  @doc """
+  As `received/1`, and whether the sender does not wait: for a reader that does not see
+  that in the kind of an arrow.
+
+      iex> SdmapReach.Words.arrives(SdmapSdk.Link.new("listens", "a", "b", %{}))
+      ["asynchronous"]
+  """
+  @spec arrives(Link.t()) :: [String.t()]
+  def arrives(%Link{attributes: attributes} = link),
+    do:
+      later(Concurrent.later(link)) ++
+        if(link.type == "listens", do: only_if(attributes), else: [])
+
+  defp only_if(attributes),
+    do: for(condition <- List.wrap(attributes["condition"]), do: "if #{condition}")
+
+  @doc "The words for when something happens, in the order of the way there."
+  @spec later(Concurrent.later()) :: [String.t()]
+  def later(later), do: Enum.map(later, &String.replace(&1, "_", " "))
 
   @doc "The exceptions that a `catch` names in words; `any` is any."
   @spec caught([String.t()]) :: String.t()

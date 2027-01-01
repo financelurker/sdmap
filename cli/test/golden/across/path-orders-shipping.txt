@@ -6,5 +6,5 @@ orders
 → map shipping: «kafka» orders.paid (possible)
 shipping
   path	kafka orders.paid → http GET /orders/{id}/state
-    requests http GET /orders/{id}/state	via Client.state	(condition unknown)	← target
+    requests http GET /orders/{id}/state	via Client.state	(asynchronous)	(condition unknown)	← target
   # 0 decisions must hold, 0 loops, 0 effects on the way

@@ -341,7 +341,9 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   provider in the map)` for a request or message that no source of the map
   serves. A listener that may not receive the message, such as one
   with a condition, has `(possible)`, and says when it runs if not just as the
-  message comes: `(after commit)`, `(after rollback)`, `(if #order.paid)`. What
+  message comes: `(after commit)`, `(after rollback)`, `(asynchronous)`,
+  `(if #order.paid)`. A step that the code starts in another thread and does not
+  wait for has `(asynchronous)` too. What
   the framework sends once the method is over stands behind its other steps, such
   as an event that a listener returns, or under `if it fails`, such as a dead
   letter. `--view code` keeps the chain of every call.
@@ -389,11 +391,14 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   the code hands to a library (`executor.execute(new Task())`), code
   that runs only where a place fails (such as the handler of an
   exception), an aspect that may not run or may not go on to the method it
-  intercepts, a listener with a condition, or a `matches` link leads to it, `(after commit)` or `(asynchronous)` if its listener runs after
-  the sender's transaction or outside the sender's thread (it may then
-  happen later than what follows it in the list; in JSON, `later`; not
-  if a listener that runs while the sender waits makes it too: those
-  come first), and
+  intercepts, a listener with a condition, or a `matches` link leads to it, `(after commit)` or
+  `(asynchronous)` if it happens in that phase of a transaction or in another
+  thread, for which nothing on the way waits: behind a listener, an `@Async` method, or a
+  task that the code starts itself (it may then happen later than what follows
+  it in the list; in JSON, `later`). What lies behind has this too, also in another
+  map, and an entry under `triggered by` if it sets the element off only so. An
+  effect that is reached at once as surely, on a way behind the same contract, has none.
+  An effect has
   `(no listener in the map)` or `(no provider in the map)` if no code of
   the map receives the message or the request. The search visits every
   method and contract it can reach, so the lists are complete; it stops

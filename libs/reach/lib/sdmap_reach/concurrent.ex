@@ -20,10 +20,12 @@ defmodule SdmapReach.Concurrent do
   that wait (`waits`, each with what for), the node where the method first
   waits for what a node started (`ends`), and for a node that runs in
   parallel itself the nodes it `follows`. `repeats` are the nodes that start
-  code again and again (see `repeats/3`).
+  code again and again (see `repeats/3`). `waited` has the `t:waits/0` of
+  the methods it calls, by their key.
   """
   @opaque t :: %{
             code: MapSet.t(String.t()),
+            waited: %{String.t() => waits()},
             waits: [{non_neg_integer(), [non_neg_integer()]}],
             repeats: %{non_neg_integer() => non_neg_integer()},
             ends: %{non_neg_integer() => non_neg_integer()},
@@ -48,7 +50,16 @@ defmodule SdmapReach.Concurrent do
           | {:waits | :starts, [item]}
           | {:parallel, [{:task | :several | :rest, [arranged(item)]}]}
 
-  @none %{code: MapSet.new(), waits: [], repeats: %{}, ends: %{}, follows: %{}}
+  @realization SdmapSpec.Contract.realization_links()
+
+  @none %{
+    code: MapSet.new(),
+    waited: %{},
+    waits: [],
+    repeats: %{},
+    ends: %{},
+    follows: %{}
+  }
 
   @doc "What runs in parallel in a method, by its `control_flow`."
   @spec read(map() | nil) :: t()
@@ -74,12 +85,26 @@ defmodule SdmapReach.Concurrent do
     %{
       code:
         for({key, {at, :code}} <- Order.places(flow), at in parallel, into: MapSet.new(), do: key),
+      waited: flow |> Order.all_places() |> waited(parallel, ends),
       waits: waiting,
       repeats: repeats(flow["edges"] || [], parallel, ends),
       ends: ends,
       follows: follows
     }
   end
+
+  defp waited(places, parallel, ends) do
+    for {key, ways} <- Enum.group_by(places, &elem(&1, 0), &way(elem(&1, 1), parallel, ends)),
+        waits <- [soonest(ways)],
+        waits != nil,
+        into: %{},
+        do: {key, waits}
+  end
+
+  defp way({at, :code}, _parallel, ends) when is_map_key(ends, at), do: true
+  defp way({at, :call}, _parallel, ends) when is_map_key(ends, at), do: "started"
+  defp way({at, :code}, parallel, _ends), do: if(at in parallel, do: false)
+  defp way(_place, _parallel, _ends), do: nil
 
   @doc """
   Those of the nodes `starts` that a loop runs again before the method has
@@ -163,16 +188,124 @@ defmodule SdmapReach.Concurrent do
   def at_once?(%Link{type: "listens", attributes: %{"synchronous" => true}}), do: true
   def at_once?(%Link{}), do: false
 
-  @doc """
-  When the listener of a `listens` link runs, if not while the sender waits: the
-  phase of the sender's transaction, or `"asynchronous"`; nil for any other link.
+  @typedoc """
+  Whether a method waits for what one of its steps starts beside it: false if nowhere,
+  true if it does for the code of the step, `"started"` if it does for what a method that
+  it calls starts and leaves to it.
   """
-  @spec later(Link.t()) :: String.t() | nil
-  def later(%Link{type: "listens", attributes: %{"phase" => phase}}) when is_binary(phase),
-    do: phase
+  @type waits :: boolean() | String.t()
 
-  def later(%Link{type: "listens"} = link), do: if(at_once?(link), do: nil, else: "asynchronous")
-  def later(_link), do: nil
+  @doc """
+  Of several steps to the same code, the one behind which most happens at once: a step that
+  says nothing also keeps what a caller waits for, and one that is waited for does not.
+  """
+  @spec soonest([waits() | nil]) :: waits() | nil
+  def soonest(steps), do: Enum.find(["started", nil, true, false], &(&1 in steps))
+
+  @doc """
+  The link of a step of a method with its `t:waits/0` in the attribute `waits`,
+  by what runs in parallel in the method (`read/1`);
+  `key` is that of the method a call names. Only the steps of a chain have the
+  attribute, not the map. The link itself where nothing runs beside the method, for
+  which `concurrent` may be nil.
+  """
+  @spec waiting(Link.t(), String.t() | nil, t() | nil) :: Link.t()
+  def waiting(link, key, nil), do: waiting(link, key, @none)
+
+  def waiting(%Link{type: "calls"} = link, key, %{waited: waited}) do
+    case waited do
+      %{^key => waits} -> put_waits(link, waits)
+      _ -> link
+    end
+  end
+
+  def waiting(link, _key, concurrent),
+    do: if(goes_on?(link), do: put_waits(link, not open?(link, concurrent)), else: link)
+
+  @doc "Those of `elements` in which something runs in parallel, by id, with what (`read/1`)."
+  @spec all(Enumerable.t(Element.t())) :: %{String.t() => t()}
+  def all(elements) do
+    for %Element{id: id, attributes: %{"control_flow" => %{} = flow}} <- elements,
+        concurrent = read(flow),
+        concurrent != @none,
+        into: %{},
+        do: {id, concurrent}
+  end
+
+  @doc "What the link of a step says of `waiting/3`, or nil."
+  @spec waits(Link.t()) :: waits() | nil
+  def waits(%Link{attributes: attributes}), do: attributes["waits"]
+
+  @doc """
+  The link of a step that a framework runs beside the method that makes it
+  (`async?/1`): what the method waits for there is that step.
+  """
+  @spec beside(Link.t()) :: Link.t()
+  def beside(link), do: put_waits(link, waits(link) in [true, "started"])
+
+  defp put_waits(link, waits), do: %{link | attributes: Map.put(link.attributes, "waits", waits)}
+
+  @typedoc """
+  When something happens, if not while what sets it off waits, in the order of the way
+  there: the phases of transactions (such as `after_commit`), and
+  `asynchronous` for another thread. Empty if it happens at once.
+  """
+  @type later :: [String.t()]
+
+  @typedoc """
+  A way through the code: when what is there happens, and whether a method on it waits for
+  what those behind it start beside themselves.
+  """
+  @type way :: {later(), waited :: boolean()}
+
+  @doc """
+  The way behind a step with this link (or, for a step from code to code, its `t:waits/0`).
+
+      iex> alias SdmapReach.Concurrent
+      iex> Concurrent.along({["after_commit"], false}, false)
+      {["after_commit", "asynchronous"], false}
+      iex> {[], false} |> Concurrent.along("started") |> Concurrent.along(false)
+      {[], false}
+  """
+  @spec along(way(), Link.t() | waits() | nil) :: way()
+  def along({later, _waited}, %Link{type: "listens"} = link),
+    do: {behind(later, later(link)), false}
+
+  # What receives a contract is not among what the code starts itself.
+  def along(way, %Link{type: type} = link) when is_map_key(@realization, type),
+    do: {way |> along(waits(link)) |> elem(0), false}
+
+  def along(way, %Link{} = link), do: along(way, waits(link))
+  def along({later, false}, false), do: {behind(later, ["asynchronous"]), false}
+  def along({later, _waited}, "started"), do: {later, true}
+  def along(way, nil), do: way
+  # What such code starts beside itself in turn, nobody waits for.
+  def along({later, _waited}, _waits), do: {later, false}
+
+  @doc """
+  When what the link of a step leads to runs: the listener of a `listens` link after a
+  phase of the sender's transaction (the map does not tell in which thread), or
+  `asynchronous` unless the sender waits; any other step `asynchronous` if the
+  method does not wait for it (`waits/1`).
+  """
+  @spec later(Link.t()) :: later()
+  def later(%Link{type: "listens", attributes: %{"phase" => phase}}) when is_binary(phase),
+    do: [phase]
+
+  def later(%Link{type: "listens"} = link),
+    do: if(at_once?(link) and waits(link) != false, do: [], else: ["asynchronous"])
+
+  def later(link), do: if(waits(link) == false, do: ["asynchronous"], else: [])
+
+  @doc """
+  When what runs `later` happens, behind something that itself runs `before`.
+
+      iex> SdmapReach.Concurrent.behind(["after_commit"], ["asynchronous", "after_commit"])
+      ["after_commit", "asynchronous"]
+  """
+  @spec behind(later(), later()) :: later()
+  def behind(before, []), do: before
+  def behind(before, later), do: before ++ (later -- before)
 
   @doc """
   Whether nothing comes back for the use `link` of a contract, given the links of the

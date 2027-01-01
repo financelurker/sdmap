@@ -17,7 +17,7 @@ defmodule SdmapCore.Query.Index do
   give the same answers, in whatever order they come.
   """
 
-  alias SdmapCore.Query.{Aspects, Dispatched, Ways}
+  alias SdmapCore.Query.{Aspects, Dispatched, Steps, Ways}
   alias SdmapCore.Query.Index.Files
   alias SdmapReach.Surely
   alias SdmapSdk.Aspect
@@ -86,8 +86,8 @@ defmodule SdmapCore.Query.Index do
         `gaps/1` gives,
       * the steps of all chains, only in the index of the whole map (see
         `SdmapCore.Query.Ways`): `{{:ways, kind}, {starts, data}}`,
-        `{{:effect, n}, link}`, `{{:nodes, id}, nodes}` and
-        `{{:trigger, n}, trigger}`;
+        `{{:effect, n}, link}`, `{{:nodes, id}, nodes}`,
+        `{{:trigger, n}, trigger}` and `{:times, times}`;
     * `ids`: all ids, sorted, for prefix lookups;
     * `search`: the lowercase keys and names of all elements in one binary,
       the offset where each element's part starts, and for each element
@@ -278,6 +278,7 @@ defmodule SdmapCore.Query.Index do
 
   defp chain(elements, known, by_id, conditional) do
     key = fn id -> by_id[id].key end
+    known = Steps.waiting(known, elements, by_id)
     calls = from(known, &(&1.type == "calls"), &call_rank(&1, key))
     if_so = &if(Surely.conditional?(conditional, &1), do: Aspects.conditional(&1), else: &1)
 
@@ -636,9 +637,13 @@ defmodule SdmapCore.Query.Index do
   def places(index, id), do: lookup(index, {:places, id}, [])
 
   @doc "The steps of a kind of all chains (see `SdmapCore.Query.Ways`)."
-  @spec ways(t(), :steps | :heights | :others | :callers | :entries | :keys) ::
-          {binary(), binary()}
+  @spec ways(t(), :steps | :heights | :others | :callers | :later | :entries | :beside | :keys) ::
+          {binary(), binary()} | nil
   def ways(index, kind), do: lookup(index, {:ways, kind}, nil)
+
+  @doc "When what the steps in `ways/2` of the kind `:later` lead to runs, by the numbers there."
+  @spec times(t()) :: tuple()
+  def times(index), do: index |> lookup(:times, []) |> List.to_tuple()
 
   @doc "The link of the effect with this number (see `SdmapCore.Query.Ways`)."
   @spec effect(t(), non_neg_integer()) :: Link.t()

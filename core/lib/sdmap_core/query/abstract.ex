@@ -113,21 +113,27 @@ defmodule SdmapCore.Query.Abstract do
     access.next.(contract, access.home)
     |> Aspects.running()
     |> Enum.reduce({[], state}, fn {link, method, _dispatch}, {acc, {expanded, known} = state} ->
+      above = access
       access = %{access | home: access.behind.(link, access.home)}
+      access = Map.put(access, :later, later(access, link))
       at = {access.home, method.id}
 
       if MapSet.member?(expanded, at) do
-        {[step(depth, link, contract, method, access, %{seen: true}) | acc], state}
+        {[step(depth, link, contract, method, above, %{seen: true}) | acc], state}
       else
         {below, state, calls} =
           uses(method, depth + 1, max, access, {MapSet.put(expanded, at), known})
 
-        step = step(depth, link, contract, method, access, %{calls: calls})
+        step = step(depth, link, contract, method, above, %{calls: calls})
         {Enum.reverse(below, [step | acc]), state}
       end
     end)
     |> then(fn {acc, state} -> {Enum.reverse(acc), state} end)
   end
+
+  # When a step happens, behind those that lead to it (`access.later`).
+  defp later(access, link),
+    do: Concurrent.behind(Map.get(access, :later, []), Concurrent.later(link))
 
   # The contracts a method's code uses, each followed by what offers it.
   # Also the method's calls that reach no contract.
@@ -156,13 +162,15 @@ defmodule SdmapCore.Query.Abstract do
           then: use.then,
           while: use.while,
           path: use.path,
-          parallel: use.parallel
+          parallel: use.parallel,
+          later: Concurrent.behind(Map.get(access, :later, []), use.later)
         })
 
       if seen or ends != nil do
         {[step | acc], state}
       else
         state = {MapSet.put(expanded, at), known}
+        access = Map.put(access, :later, step.later)
         {below, state} = offerers(contract, depth + 1, max, access, state)
         {Enum.reverse(below, [step | acc]), state}
       end
@@ -208,6 +216,7 @@ defmodule SdmapCore.Query.Abstract do
         while: [],
         path: [],
         parallel: false,
+        later: later(access, link),
         end: nil,
         calls: []
       },
@@ -241,7 +250,12 @@ defmodule SdmapCore.Query.Abstract do
           then: followed(prior, item, code),
           while: open |> beside(parallel, item) |> Enum.map(& &1.contract) |> cut(),
           path: item.path,
-          parallel: item.open
+          parallel: item.open,
+          later:
+            if(item.open and Concurrent.ends(parallel, item.pos) == nil,
+              do: ["asynchronous"],
+              else: []
+            )
         }
 
         open = if item.open, do: [item | open], else: open

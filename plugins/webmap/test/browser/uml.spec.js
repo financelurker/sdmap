@@ -2725,8 +2725,11 @@ test.describe("many effects", () => {
     await expect(effects.locator("li")).toHaveText("topic15 channel · kafka · goes on · out");
     // What the method that hears it does, each contract once: it tells itself on.
     const behind = page.locator("#uml-panel section.list", { has: page.locator("h3", { hasText: /^Behind contracts/ }) });
-    await expect(behind.locator("h3")).toHaveText("Behind contracts (3 of 3)");
+    await expect(behind.locator("h3")).toHaveText("Behind contracts (3 of 4)");
     await expect(behind.locator("li").first()).toHaveText(/^\w+ .*asynchronous, behind topic15, in heard\(\)$/);
+    // In a thread of its own, behind a method that runs while the sender waits.
+    await page.fill("#uml-panel input", "topic13");
+    await expect(behind.locator("li")).toHaveText(/^table2 table · sql · deeper · out\s*asynchronous, behind topic13, in told\(\)$/);
     const nobody = page.locator("#uml-panel section.list", { has: page.locator("h3", { hasText: /^Nothing in the map receives/ }) });
     await page.fill("#uml-panel input", "topic14");
     await expect(nobody.locator("li")).toHaveText("topic14 channel · kafka · out");

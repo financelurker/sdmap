@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `impact/4`, `path/5` and `chain/4` say of each effect when it happens (`later`): in another
+  thread that the code starts and does not wait for, in a phase of a transaction, or both.
+  What lies behind it has that too, across contracts, and so has each entry that sets
+  something off. An effect that is reached at once as surely counts as at once. `later` is
+  a list. The query index has a new format, so it is written again.
+- `SdmapCore.Query.Impact.across/1`: what follows in other maps is only as sure, and as late,
+  as the way there.
 - `chain/4` and `impact/4` place what the framework sends once a method is over (`phase`)
   behind its other steps, and tell when it does instead of an unknown condition.
 - `impact/4`, `path/5` and `chain/4` follow the attribute `uses` of the link of an entry.

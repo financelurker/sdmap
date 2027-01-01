@@ -38,7 +38,7 @@ defmodule SdmapCli.Query.Impact do
   alias SdmapCli.Query
   alias SdmapCore.Query.Aspects
   alias SdmapLifecycle.Report
-  alias SdmapReach.{Concurrent, Flow}
+  alias SdmapReach.{Flow, Words}
   alias SdmapSdk.Element
   alias SdmapUml.Gaps
 
@@ -178,6 +178,7 @@ defmodule SdmapCli.Query.Impact do
     lines =
       for t <- Enum.take(triggers, limit) do
         note = if not t.called and message?(t.entry), do: ["no publisher in the map"], else: []
+        note = Words.later(t.later) ++ note
 
         [
           "- «#{stereotype(t.entry)}» #{display(t.entry)}#{notes(note)}"
@@ -245,13 +246,14 @@ defmodule SdmapCli.Query.Impact do
       [
         if(e.possible, do: "possible"),
         if(e.conditional, do: "conditional"),
+        Words.later(e.later),
         SdmapReach.stored(e.link),
         if(not Map.get(e, :received, true), do: unreceived(e, st)),
         # Data shared between applications is not followed across maps.
         if(st.across && e.link.type == "writes", do: "other maps not checked"),
-        if(later = Map.get(e, :later), do: String.replace(later, "_", " ")),
         if(Map.has_key?(e, :before), do: "repeated")
       ]
+      |> List.flatten()
       |> Enum.reject(&is_nil/1)
 
     verb = paint(st, link_style(e.link.type), verb(e.link.type))
@@ -540,6 +542,7 @@ defmodule SdmapCli.Query.Impact do
     around: false,
     among: nil,
     beside: nil,
+    later: [],
     callee: false
   }
 
@@ -560,6 +563,7 @@ defmodule SdmapCli.Query.Impact do
           among: Aspects.among(c.link) || beside,
           beside: beside,
           unknown: flags.unknown or Map.get(c, :unknown, false),
+          later: flags.later,
           callee: true
         })
 
@@ -582,14 +586,16 @@ defmodule SdmapCli.Query.Impact do
 
   defp item_lines(%{kind: :effect} = e, flags, prefix, _more?, st) do
     line = prefix <> effect_line(e, flags, st)
-    {rest, st} = receivers_lines(e.receivers, prefix, st)
+    {rest, st} = receivers_lines(e.receivers, e.later, prefix, st)
     {[line | rest], st}
   end
 
-  defp item_lines(%{kind: :handler} = h, _flags, prefix, _more?, st) do
-    flat = flatten(h.items, %{@flags | possible: h.possible})
+  defp item_lines(%{kind: :handler} = h, flags, prefix, _more?, st) do
+    flat = flatten(h.items, %{@flags | possible: h.possible, later: h.later})
     {inner, st} = tree(flat, prefix <> "   ", false, st)
-    {["#{prefix}#{h.link.type} #{st.label.(h.element)}#{possible_note(h.possible)}" | inner], st}
+
+    {["#{prefix}#{h.link.type} #{st.label.(h.element)}#{handler_notes(h, flags.later)}" | inner],
+     st}
   end
 
   defp item_lines(%{kind: :decision} = d, flags, prefix, more?, st) do
@@ -624,9 +630,9 @@ defmodule SdmapCli.Query.Impact do
   defp cut_text(:size), do: "cut: the tree is too large"
   defp cut_text(:expansions), do: "cut: too many methods to follow"
 
-  defp receivers_lines([], _prefix, st), do: {[], st}
+  defp receivers_lines([], _later, _prefix, st), do: {[], st}
 
-  defp receivers_lines(handlers, prefix, st) do
+  defp receivers_lines(handlers, later, prefix, st) do
     last = length(handlers) - 1
 
     handlers
@@ -635,10 +641,10 @@ defmodule SdmapCli.Query.Impact do
       {head, below} = if i == last, do: {"└─ ", "   "}, else: {"├─ ", "│  "}
 
       flat =
-        flatten(h.items, %{@flags | possible: h.possible})
+        flatten(h.items, %{@flags | possible: h.possible, later: h.later})
 
       {inner, st} = tree(flat, prefix <> below, false, st)
-      line = "#{prefix}#{head}#{h.link.type} #{st.label.(h.element)}#{possible_note(h.possible)}"
+      line = "#{prefix}#{head}#{h.link.type} #{st.label.(h.element)}#{handler_notes(h, later)}"
       {[line | inner], st}
     end)
   end
@@ -678,7 +684,7 @@ defmodule SdmapCli.Query.Impact do
     notes =
       [
         "via #{st.label.(e.via)}",
-        if(open?(e), do: "(asynchronous)"),
+        later_note(e.later -- flags.later),
         if(flags.possible or e.possible, do: "(possible)"),
         if(flags.unknown or Map.get(e, :unknown, false), do: "(condition unknown)"),
         among_note(flags.among || Map.get(e, :among))
@@ -692,17 +698,17 @@ defmodule SdmapCli.Query.Impact do
   defp among_note(nil), do: nil
   defp among_note(among), do: "(#{Aspects.among_text(among)})"
 
-  # A request that the method does not wait for: what follows may run before.
-  defp open?(%{link: link, via: via}) do
-    Concurrent.goes_on?(link) and
-      Concurrent.open?(link, Concurrent.read(via.attributes["control_flow"]))
-  end
+  defp later_note([]), do: nil
+  defp later_note(later), do: "(#{later |> Words.later() |> Enum.join(", ")})"
 
   defp effect_text(e, st),
     do: "#{paint(st, link_style(e.link.type), e.link.type)} #{contract(e.element)}"
 
-  defp possible_note(true), do: "\t(possible)"
-  defp possible_note(false), do: ""
+  # Of a method that receives a contract, unless that is `known` from where it stands.
+  defp handler_notes(h, known) do
+    notes = [later_note(h.later -- known), if(h.possible, do: "(possible)")]
+    for note <- notes, note != nil, into: "", do: "\t" <> note
+  end
 
   ## Paths
 
@@ -737,7 +743,7 @@ defmodule SdmapCli.Query.Impact do
 
         {[
            "#{prefix}#{p.handler.link.type} #{st.label.(p.handler.element)}" <>
-             possible_note(p.handler.possible)
+             handler_notes(p.handler, c.effect.later)
            | inner
          ], st}
       end)
@@ -987,7 +993,8 @@ defmodule SdmapCli.Query.Impact do
           "entry" => Query.summary(t.entry),
           "self" => t.self,
           "called" => t.called,
-          "via" => Enum.map(t.via, &Query.summary/1)
+          "via" => Enum.map(t.via, &Query.summary/1),
+          "later" => later_json(t.later)
         }
       end
 
@@ -998,7 +1005,8 @@ defmodule SdmapCli.Query.Impact do
         "via" => Enum.map(e.via, &Query.summary/1),
         "through" => e.through && Query.summary(e.through),
         "possible" => e.possible,
-        "conditional" => e.conditional
+        "conditional" => e.conditional,
+        "later" => later_json(e.later)
       }
       |> Map.merge(Map.take(e.link.attributes, ["deferred"]))
     end
@@ -1007,9 +1015,7 @@ defmodule SdmapCli.Query.Impact do
 
     down =
       for e <- Enum.take(result.downstream, limit) do
-        effect.(e)
-        |> Map.put("later", Map.get(e, :later))
-        |> Map.merge(onward_json(across, e, limit))
+        Map.merge(effect.(e), onward_json(across, e, limit))
       end
 
     repeated = Map.get(result, :repeated, [])
@@ -1049,6 +1055,11 @@ defmodule SdmapCli.Query.Impact do
           |> Enum.any?(&(length(&1) > limit))
     })
   end
+
+  @doc "When something happens (`t:SdmapReach.Concurrent.later/0`) in JSON; nil: at once."
+  @spec later_json([String.t()]) :: String.t() | nil
+  def later_json([]), do: nil
+  def later_json(later), do: Enum.join(later, ", ")
 
   # Where the flow goes on in other maps from the contract of an effect.
   defp onward_json(nil, _e, _limit), do: %{}
@@ -1127,7 +1138,7 @@ defmodule SdmapCli.Query.Impact do
        "element" => Query.summary(e.element),
        "via" => Query.summary(e.via),
        "possible" => e.possible,
-       "later" => if(open?(e), do: "asynchronous"),
+       "later" => later_json(e.later),
        "receivers" => receivers,
        "unknown" => Map.get(e, :unknown, false)
      }
@@ -1143,6 +1154,7 @@ defmodule SdmapCli.Query.Impact do
        "element" => Query.summary(c.element),
        "possible" => c.possible,
        "unknown" => Map.get(c, :unknown, false),
+       "later" => later_json(c.later),
        "items" => items
      }
      |> among_json(Aspects.among(c.link)), st}
