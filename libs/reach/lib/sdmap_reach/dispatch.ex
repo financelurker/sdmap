@@ -78,7 +78,7 @@ defmodule SdmapReach.Dispatch do
   of their method.
   """
 
-  alias SdmapSdk.{ControlFlow, Element}
+  alias SdmapSdk.{ControlFlow, Element, Parallel}
 
   # The fields of a class with more of them are looked up by their names.
   @few_fields 16
@@ -146,16 +146,18 @@ defmodule SdmapReach.Dispatch do
 
   @doc """
   The same index with what `implementations/2` finds, for a caller that has
-  the elements by their ids.
+  the elements by their ids. With `shared?`, elements and links go to other
+  processes without a copy, and these find the targets.
   """
-  @spec index_of([Element.t()], [SdmapSdk.Link.t()], %{String.t() => Element.t()}) :: t()
-  def index_of(elements, links, by_id) do
+  @spec index_of([Element.t()], [SdmapSdk.Link.t()], %{String.t() => Element.t()}, boolean()) ::
+          t()
+  def index_of(elements, links, by_id, shared? \\ false) do
     read = read(elements)
     links = by_type(links)
-    index(read, links, by_id, implementations(read, links, by_id))
+    index(read, links, by_id, implementations(read, links, by_id), shared?)
   end
 
-  defp index(read, links, by_id, implementations) do
+  defp index(read, links, by_id, implementations, shared? \\ false) do
     %{classes: classes, functions: functions} = read
     # A key that several sources have counts for the last of them.
     last? = &(functions[&1.key].id == &1.id)
@@ -198,7 +200,7 @@ defmodule SdmapReach.Dispatch do
       growing: %{}
     }
 
-    index |> with_called() |> placed()
+    index |> with_called() |> placed(shared?)
   end
 
   # The classes of the beans, and the other classes that a bean of each
@@ -333,21 +335,39 @@ defmodule SdmapReach.Dispatch do
   end
 
   @doc false
-  # Whether the index, and what is found with it but `certain/2`, stays the
-  # same without these links and with the new flows of their callers.
-  @spec same?(t(), [SdmapSdk.Link.t()], [Element.t()]) :: boolean()
-  def same?(index, gone, changed) do
-    Enum.all?(changed, fn %{id: id, attributes: %{"control_flow" => new}} ->
-      old = index.by_id[id].attributes["control_flow"]
-      old["nodes"] == new["nodes"] and ControlFlow.nodes(old) == ControlFlow.nodes(new)
-    end) and
-      Enum.all?(gone, fn
-        %{type: "calls", from: from, to: to} ->
-          not bridge?(index.by_id[from]) and not own?(index.by_id[to])
-
-        %{type: type} ->
-          type not in ["implements", "overrides", "represents", "injects", "intercepts"]
+  # The index with these elements in place of those with the same ids, whose flows have
+  # other edges, and with the links that stay without these; nil if another
+  # index would come of that than `replace/2` makes.
+  @spec relinked(t(), %{String.t() => Element.t()}, [SdmapSdk.Link.t()], [SdmapSdk.Link.t()]) ::
+          t() | nil
+  def relinked(index, elements, links, gone) do
+    same_nodes? =
+      Enum.all?(elements, fn {id, %{attributes: %{"control_flow" => flow}}} ->
+        old = index.by_id[id].attributes["control_flow"]
+        flow["nodes"] == old["nodes"] and flow["truncated"] == old["truncated"]
       end)
+
+    if same_nodes? and Enum.all?(gone, &unread?(&1, index)) and same_passed?(index, links, gone),
+      do: replace(index, elements)
+  end
+
+  # Whether the index has nothing of a link but, for a call, where a method is called from.
+  defp unread?(%{type: "calls", from: from}, index), do: not bridge?(index.by_id[from])
+
+  defp unread?(%{type: type}, _index),
+    do: type not in ["implements", "overrides", "represents", "injects", "intercepts"]
+
+  defp same_passed?(index, links, gone) do
+    called =
+      for %{type: "calls", to: to} <- gone,
+          m = index.by_id[to],
+          own?(m) and index.functions[m.key].id == to,
+          uniq: true,
+          do: m
+
+    called == [] or
+      passed(called, Enum.filter(links, &(&1.type == "calls")), index.by_id, index.beans) ==
+        Map.take(index.passed, Enum.map(called, & &1.key))
   end
 
   @doc false
@@ -420,20 +440,58 @@ defmodule SdmapReach.Dispatch do
   # The index with the targets of every place that makes a dispatched call.
   # Places that ask the same (such as all calls of an interface on an object
   # that the map does not place) get one list, built once.
-  defp placed(index) do
-    {places, found} =
+  defp placed(index, shared?) do
+    # Questions are about one called method: those of two have no group in common.
+    calls =
       for {id, _} <- index.dispatching,
           caller = index.by_id[id],
           %{"kind" => "call", "dispatch" => true, "method" => key} = node <-
             flow_nodes(caller.attributes),
-          %Element{} = target <- [index.functions[key]],
-          reduce: {%{}, nothing_found()} do
-        {places, found} ->
-          {group, found} = settle(index, target, node, caller, nil, found)
-          {Map.put(places, {caller.id, target.id, node}, group), found}
+          is_map_key(index.functions, key),
+          do: {key, caller, node}
+
+    calls =
+      calls |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0)) |> Enum.sort_by(&elem(&1, 0))
+
+    found = groups(calls, index, shared?)
+
+    {places, groups, _} =
+      for {{key, calls}, {numbers, groups}} <- Enum.zip(calls, found),
+          reduce: {%{}, %{0 => []}, 0} do
+        {places, all, before} ->
+          %{id: id} = index.functions[key]
+          number = &if(&1 == 0, do: 0, else: &1 + before)
+
+          {for({{caller, node}, n} <- Enum.zip(calls, numbers), into: places) do
+             {{caller.id, id, node}, number.(n)}
+           end, for({n, targets} <- groups, n > 0, into: all, do: {number.(n), targets}),
+           before + map_size(groups) - 1}
       end
 
-    %{index | places: places, groups: found.groups}
+    %{index | places: places, groups: groups}
+  end
+
+  # For each called method the number of the group of each of its calls, and the groups.
+  defp groups(calls, index, true) do
+    Parallel.with_workers(index, fn map ->
+      calls
+      |> Parallel.chunks()
+      |> map.(fn chunk, index -> Enum.map(chunk, &groups_of(&1, index)) end)
+      |> Enum.concat()
+    end)
+  end
+
+  defp groups(calls, index, false), do: Enum.map(calls, &groups_of(&1, index))
+
+  defp groups_of({key, calls}, index) do
+    target = index.functions[key]
+
+    {numbers, found} =
+      Enum.map_reduce(calls, nothing_found(), fn {caller, node}, found ->
+        settle(index, target, node, caller, nil, found)
+      end)
+
+    {numbers, found.groups}
   end
 
   # The groups of targets found so far, by number and by what was asked.

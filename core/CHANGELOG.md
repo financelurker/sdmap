@@ -62,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A build finds the methods that each call reaches in less time: once instead of twice where
+  the second time changes nothing, and on all cores.
 - An element, a link or an enrichment of an analyzer that breaks the specification is left out
   alone, with the error `invalid_contribution` that names the analyzer, the place and the rule,
   also in the map at the element beside it. The rest of the map is built. Before, it stopped the

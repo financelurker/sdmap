@@ -96,7 +96,7 @@ defmodule SdmapCliDispatchTest do
     {_, counts} =
       SdmapTest.CallCount.by_function(Dispatch, fn -> capture_io(:stderr, run) end)
 
-    Enum.sum_by([:index, :index_of], &Map.get(counts, {Dispatch, &1, 3}, 0))
+    Enum.sum_by([index: 3, index_of: 4], fn {f, a} -> Map.get(counts, {Dispatch, f, a}, 0) end)
   end
 
   test "the diagram without the query index knows what the calls reach", %{config: config} do
