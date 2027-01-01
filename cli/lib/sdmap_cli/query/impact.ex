@@ -880,7 +880,7 @@ defmodule SdmapCli.Query.Impact do
 
   ## Conditions
 
-  defp decision_key(d), do: {d.method.id, d.node}
+  defp decision_key(d), do: {d.method.id, d.node, d[:round]}
 
   defp cid(d, st) do
     key = decision_key(d)
@@ -921,7 +921,13 @@ defmodule SdmapCli.Query.Impact do
 
   defp loop_text(%{condition: c, stay: stay}, full) when is_binary(c) do
     text = if full == :full, do: Query.text(c), else: cut(Query.text(c), @tree_condition)
-    if "false" in stay and "true" not in stay, do: "until #{text}", else: "while #{text}"
+
+    cond do
+      # For the elements of a chain.
+      stay == [] -> text
+      "false" in stay and "true" not in stay -> "until #{text}"
+      true -> "while #{text}"
+    end
   end
 
   defp loop_text(%{line: line}, _full) when is_integer(line), do: "loop (line #{line})"

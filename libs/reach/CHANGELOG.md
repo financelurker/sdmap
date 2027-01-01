@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.EachElement`: how often code runs that a pipeline of a method runs for what it
+  goes through (`for each Order`, `if kept`, `if present`, `may stop early`, `several at
+  once`). `CallTargets` no longer calls it only possible, and `Blocks.of/2` puts it in a loop.
+- `SdmapReach.Words.sent/2` and `Blocks.repeated/1`: an event that is sent in a loop is
+  received for each that was sent.
 - A call runs only what the key that it gives `picks`, and only the object that says that it is
   for what the call gives (`if (handler.supports(name)) handler.handle(…)`), also by the class
   of an object that the caller creates.

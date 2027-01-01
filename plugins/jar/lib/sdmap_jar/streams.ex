@@ -4,8 +4,9 @@
 defmodule SdmapJar.Streams do
   @moduledoc """
   The chains that belong to Java itself (see `SdmapJavaArchive.Chains`):
-  the operators of `java.util.stream`, and `forEach` and `removeIf` of the
-  JDK's collections, each a chain of one operator.
+  the operators of `java.util.stream`, `forEach` and `removeIf` of the
+  JDK's collections, each a chain of one operator, and what `java.util.Optional`
+  does with its element if it has one.
   """
 
   @behaviour SdmapJavaArchive.Chains
@@ -17,6 +18,9 @@ defmodule SdmapJar.Streams do
   @no_operators ~w(empty builder)
 
   @collections ~w(java.lang.Iterable java.util.Collection java.util.List java.util.ArrayList java.util.LinkedList java.util.Set java.util.HashSet java.util.TreeSet java.util.LinkedHashSet java.util.Map java.util.HashMap java.util.TreeMap java.util.LinkedHashMap)
+
+  @optional "java.util.Optional"
+  @optional_operators ~w(filter map flatMap ifPresent)
 
   @operators %{
     "filter" => {"keep_if", :keeps},
@@ -31,6 +35,7 @@ defmodule SdmapJar.Streams do
     "skip" => {"skip_first", :keeps},
     "peek" => {"also_each", :keeps},
     "forEach" => {"for_each", :ends},
+    "ifPresent" => {"for_each", :ends},
     "removeIf" => {"remove_if", {:gives, "boolean"}},
     "count" => {"count", {:gives, "long"}},
     "anyMatch" => {"check_any", {:gives, "boolean"}},
@@ -39,7 +44,7 @@ defmodule SdmapJar.Streams do
     "reduce" => {"combine", :unknown}
   }
 
-  @optional %{
+  @one_of_them %{
     "findFirst" => "take_first",
     "findAny" => "take_any",
     "min" => "take_smallest",
@@ -62,10 +67,13 @@ defmodule SdmapJar.Streams do
       when name in ["forEach", "removeIf"] and class in @collections,
       do: if(String.contains?(descriptor, "function/"), do: :operator)
 
+  def role(@optional, name, _descriptor) when name in @optional_operators, do: :operator
+  def role(@optional, name, _descriptor) when name in ["of", "ofNullable"], do: :start
   def role(_class, _name, _descriptor), do: nil
 
   @impl true
   def elements(class) when class in @streams or class in @collections, do: {"many", false}
+  def elements(@optional), do: {"optional", false}
   def elements(_class), do: nil
 
   @impl true
@@ -77,10 +85,8 @@ defmodule SdmapJar.Streams do
   def operator(_class, "sorted", %{parameters: count}),
     do: {%{"does" => if(count == 0, do: "sort", else: "sort_by")}, :keeps}
 
-  def operator(_class, name, _given) when is_map_key(@optional, name),
-    do:
-      {%{"does" => @optional[name]},
-       {:gives, fn element, _out -> "java.util.Optional<#{element}>" end}}
+  def operator(_class, name, _given) when is_map_key(@one_of_them, name),
+    do: {%{"does" => @one_of_them[name]}, :keeps}
 
   def operator(_class, name, %{number: number}) do
     case @operators[name] do

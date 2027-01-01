@@ -21,7 +21,7 @@ defmodule SdmapCliUsedTest do
     "elements" => :sure,
     "streamed" => :sure,
     "unfinished" => nil,
-    "filtered" => :possible,
+    "filtered" => :conditional,
     "blocked" => :sure,
     "unstarted" => nil,
     "failed" => :possible,
@@ -55,14 +55,22 @@ defmodule SdmapCliUsedTest do
       drawn = run(["diagram", "sequence", "GET /used/#{name}", "--config", config])
       assert {name, drawn =~ "write"} == {name, writes != nil}
 
-      assert {name, web[name]} == {name, writes}
+      web = if web[name] == :each and writes != :possible, do: writes, else: web[name]
+      assert {name, web} == {name, writes}
     end
   end
 
   defp writes(text, write) do
-    case for line <- String.split(text, "\n"), line =~ write, do: line =~ "possible" do
-      [] -> nil
-      [possible?] -> if possible?, do: :possible, else: :sure
+    case for line <- String.split(text, "\n"), line =~ write, do: line do
+      [] ->
+        nil
+
+      [line] ->
+        cond do
+          line =~ "(possible)" -> :possible
+          line =~ "(conditional)" -> :conditional
+          true -> :sure
+        end
     end
   end
 
@@ -110,14 +118,14 @@ defmodule SdmapCliUsedTest do
         for [_call, effects] <- e["effects"] || [], [_, _, _, _, mark | _] <- effects, do: mark
 
       marks = marks ++ for [_, _, _, _, mark | _] <- accesses(e["calls"]), do: mark
-
-      {name |> String.split("(") |> hd(),
-       case Enum.uniq(marks) do
-         [] -> nil
-         [mark] -> if Bitwise.band(mark, 2) == 2, do: :possible, else: :sure
-       end}
+      # What runs for each element says so by its frame.
+      each? = match?([["frame", "loop", _]], e["calls"])
+      {name |> String.split("(") |> hd(), if(each?, do: :each, else: said(Enum.uniq(marks)))}
     end
   end
+
+  defp said([]), do: nil
+  defp said([mark]), do: if(Bitwise.band(mark, 2) == 2, do: :possible, else: :sure)
 
   defp accesses(["access", _step, effects | _]), do: effects
   defp accesses(calls) when is_list(calls), do: Enum.flat_map(calls, &accesses/1)

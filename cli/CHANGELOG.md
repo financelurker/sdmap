@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `query chain`, `query impact`, `query path` and the diagrams show what a pipeline runs for
+  each element (`for each Order`, `if kept`, `may stop early`, `if present`), no longer as
+  `(possible)`. A listener that waits for the commit stands in `loop for each … sent` if the
+  event is sent in a loop.
 - No chain ends without a word. `diagram sequence` follows a chain over events and requests
   to its end in a view with abstractions (`--depth` still bounds it). It and
   `query chain` say `goes on, not shown` where `--depth` cuts one (`cut` in JSON).

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An `Optional` is a pipeline of at most one element: what `map`, `filter` and `ifPresent`
+  run has `if present`. What `findFirst`, `findAny`, `min` and `max` give has `elements:
+  optional`.
 - A key that is known picks the one method or object that a map or an enum keeps for it, in place
   of all that may run: `jobs.get("close").run()`, `Mode.CLOSE.run()`, a map that Spring fills
   with beans, one that a method such as `register("close", …)` fills, one by class, and one by

@@ -344,7 +344,9 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   with a condition, has `(possible)`, and says when it runs if not just as the
   message comes: `(after commit)`, `(after rollback)`, `(asynchronous)`,
   `(if #order.paid)`. A step that the code starts in another thread and does not
-  wait for has `(asynchronous)` too. What
+  wait for has `(asynchronous)` too. What a pipeline of the code runs for what
+  it goes through says so: `for each Order`, with `if kept` behind a filter, `may
+  stop early` and `several at once`, or `if present` for an `Optional`. What
   the framework sends once the method is over stands behind its other steps, such
   as an event that a listener returns, or under `if it fails`, such as a dead
   letter. `--view code` keeps the chain of every call.

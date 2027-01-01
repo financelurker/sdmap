@@ -105,7 +105,7 @@ defmodule SdmapUml.CommitsTest do
     text = Enum.find(diagrams, &(&1.entry.name == "GET /a")).text
 
     for line <- String.split(text, "\n"),
-        [_, shown] <- [Regex.run(~r/(?:>>|-\)|opt |of )\w*(?:: )?(.*)$/, line)],
+        [_, shown] <- [Regex.run(~r/(?:loop |(?:>>|-\)|opt |of )\w*(?:: )?)(.*)$/, line)],
         not (shown =~ "aspect"),
         do: shown |> String.replace(~r/#4[01];/, "") |> String.trim()
   end
@@ -152,17 +152,16 @@ defmodule SdmapUml.CommitsTest do
              shown([a: @at_once], again: [c: @late])
   end
 
-  test "it runs only if the event was sent" do
+  # `save` with the edges `edges`, where it asks a condition before it sends.
+  defp asks(condition, edges) do
     nodes = [
       %{"kind" => "initial"},
-      %{"kind" => "decision", "condition" => "paid"},
+      %{"kind" => "decision", "condition" => condition},
       %{"kind" => "call", "method" => @send},
       %{"kind" => "merge"},
       %{"kind" => "call", "method" => "q.C#log()"},
       %{"kind" => "final"}
     ]
-
-    edges = [{0, 1}, {1, 2, "true"}, {1, 3, "false"}, {2, 3}, {3, 4}, {4, 5}]
 
     edges =
       for edge <- edges do
@@ -170,10 +169,20 @@ defmodule SdmapUml.CommitsTest do
         if tuple_size(edge) == 3, do: Map.put(ends, "guard", elem(edge, 2)), else: ends
       end
 
-    flow = %{"nodes" => nodes, "edges" => edges, "regions" => []}
+    [flow: %{"nodes" => nodes, "edges" => edges, "regions" => []}, at: 2, setting: %{}]
+  end
 
-    assert shown([a: @late], setting: %{}, flow: flow, at: 2) ==
+  test "it runs only if the event was sent" do
+    edges = [{0, 1}, {1, 2, "true"}, {1, 3, "false"}, {2, 3}, {3, 4}, {4, 5}]
+
+    assert shown([a: @late], asks("paid", edges)) ==
              ["go", "save", "paid", "Saved", "log", "Saved was sent", "a after commit", "done"]
+  end
+
+  test "it runs for each event that was sent" do
+    edges = [{0, 1}, {1, 2, "true"}, {1, 3, "false"}, {2, 1}, {3, 4}, {4, 5}]
+    sent = ["while more", "Saved", "log", "for each Saved sent", "a after commit"]
+    assert shown([a: @late], asks("more", edges)) == ["go", "save"] ++ sent ++ ["done"]
   end
 
   test "several listeners at one moment say that their order is open, unless the map has it" do

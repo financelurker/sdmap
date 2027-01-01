@@ -52,7 +52,7 @@ defmodule SdmapWebmap.Uml do
   """
 
   alias SdmapLifecycle.Report
-  alias SdmapReach.{Blocks, CallTargets, Concurrent, Order}
+  alias SdmapReach.{Blocks, CallTargets, Concurrent, Order, Surely}
   alias SdmapSdk.Parallel
   alias SdmapSpec.CanonicalJson
   alias SdmapUml.{Frames, Layout}
@@ -97,10 +97,13 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp made(input, last, keep) do
+    targets = input.call_targets || CallTargets.find(input.elements, input.links)
+    # What runs for the elements of a chain is drawn within its loop.
+    settled = &Surely.settled(CallTargets.conditional(targets), &1)
+    input = %{input | links: Enum.map(input.links, settled)}
+
     {elements, links, shadows} =
       SdmapUml.View.project_with_shadows(input.elements, input.links, augmented(input))
-
-    targets = input.call_targets || CallTargets.find(input.elements, input.links)
 
     # Unpacked and packed while others work: neither needs anything of them.
     last = beside(input.shared, fn -> Kept.unpacked(last) end)
@@ -1484,7 +1487,7 @@ defmodule SdmapWebmap.Uml do
     at = Enum.group_by(places, &elem(&1, 0), &elem(&1, 1))
     nodes = at |> Map.keys() |> List.delete(nil)
 
-    case nodes != [] && Blocks.read(method.attributes["control_flow"], nodes) do
+    case nodes != [] && Blocks.of(method, nodes) do
       false -> all_calls(places)
       nil -> [{:text, Frames.no_blocks()} | all_calls(places)]
       blocks -> in_blocks(places, at, blocks, method)

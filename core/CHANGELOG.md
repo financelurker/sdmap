@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `chain/4`, `impact/4` and the way of `query path` say `for each Order` of what a pipeline
+  (`orders.stream().filter(…).forEach(…)`, an `Optional`) runs, with `if kept`, `may stop
+  early` or `if present`. It was `(possible)` or had no condition.
 - `chain/4` marks a step behind which `depth` leaves out others (`cut`), and shows them where a
   shorter way leads there. `depth` and `limit` take `:all`.
 - `impact/4` says of each entry when its receiver runs, seen from the sender (`received`), and

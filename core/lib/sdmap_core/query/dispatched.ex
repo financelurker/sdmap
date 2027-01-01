@@ -67,7 +67,7 @@ defmodule SdmapCore.Query.Dispatched do
       l ->
         l
     end)
-    |> Enum.map(&conditional(&1, Surely.conditional?(conditional, &1)))
+    |> Enum.map(&conditional(&1, Surely.mark(conditional, &1)))
   end
 
   # By the calling and the called method, the variants that each variant of the first calls.
@@ -106,22 +106,22 @@ defmodule SdmapCore.Query.Dispatched do
         do: {{l.from, l.to}, object}
   end
 
-  @doc "The marked links that code follows only under a condition."
+  @doc "The marked links that code follows only under a condition, as `SdmapReach.Surely` has them."
   @spec conditional([Link.t()]) :: Surely.links()
   def conditional(links) do
-    links |> Enum.filter(&conditional?/1) |> Surely.links()
+    Surely.links(for %Link{attributes: %{@conditional => mark}} = l <- links, do: {l, mark})
   end
 
   @doc "Whether a marked link is one that code follows only under a condition."
   @spec conditional?(Link.t()) :: boolean()
   def conditional?(link), do: is_map_key(link.attributes, @conditional)
 
-  @doc "The link marked so, if code follows it `only_if?` a condition holds."
-  @spec conditional(Link.t(), boolean()) :: Link.t()
-  def conditional(link, false), do: link
+  @doc "The link with what `SdmapReach.Surely.mark/2` says of it as its mark."
+  @spec conditional(Link.t(), boolean() | :each | nil) :: Link.t()
+  def conditional(link, mark) when mark in [nil, false], do: link
 
-  def conditional(link, true),
-    do: %{link | attributes: Map.put(link.attributes, @conditional, true)}
+  def conditional(link, mark),
+    do: %{link | attributes: Map.put(link.attributes, @conditional, mark)}
 
   @doc """
   The links without their marks, and the marks: the ids of the methods a
@@ -187,7 +187,7 @@ defmodule SdmapCore.Query.Dispatched do
     own = fn
       link when is_map_key(of, link.from) ->
         link = %{link | attributes: Map.delete(link.attributes, @conditional)}
-        conditional(link, Surely.conditional?(conditional, link))
+        conditional(link, Surely.mark(conditional, link))
 
       link ->
         link

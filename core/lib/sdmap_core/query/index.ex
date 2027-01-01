@@ -311,7 +311,12 @@ defmodule SdmapCore.Query.Index do
     key = fn id -> by_id[id].key end
     known = Steps.waiting(known, elements, by_id)
     calls = from(known, &(&1.type == "calls"), &call_rank(&1, key))
-    if_so = &if(Surely.conditional?(conditional, &1), do: Aspects.conditional(&1), else: &1)
+
+    if_so = fn link ->
+      if Surely.conditional?(conditional, link),
+        do: conditional |> Surely.settled(link) |> Aspects.conditional(),
+        else: link
+    end
 
     uses =
       known

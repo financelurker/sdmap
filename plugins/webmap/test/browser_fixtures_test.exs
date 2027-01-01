@@ -1091,9 +1091,25 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     sale = contract.(shop, "channel", "spring_event shop Sold", "Sold", sold)
     sells = flow([call_node("Events#publish()", 10), call_node("JdbcTemplate#update()", 11)])
 
-    [{_, _, till}, {_, _, receipt}] =
+    # onRefunds() tells of a sale again and again.
+    refunds = %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        %{"kind" => "decision", "condition" => "more()", "line" => 9},
+        call_node("Events#publish()", 10),
+        %{"kind" => "final"}
+      ],
+      "edges" => [
+        %{"from" => 0, "to" => 1},
+        %{"from" => 1, "to" => 2, "guard" => "true"},
+        %{"from" => 1, "to" => 3, "guard" => "false"},
+        %{"from" => 2, "to" => 1}
+      ]
+    }
+
+    [{_, _, till}, {_, _, receipt}, {_, _, refund}] =
       sales =
-      for {class, flow} <- [{"Till", sells}, {"Receipts", write}] do
+      for {class, flow} <- [{"Till", sells}, {"Receipts", write}, {"Refunds", refunds}] do
         unit = fixture_class(shop_package, class, [])
         code = fixture_method(unit, "on#{class}()", "public", %{"control_flow" => flow})
         {unit, fixture_bean(shop, unit, "service"), code}
@@ -1123,6 +1139,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
          for({_, _, code} <- takers, do: Link.new("listens", code.id, log_topic.id)) ++
          [
            Link.new("intercepts", transactions.id, till.id, around),
+           Link.new("intercepts", transactions.id, refund.id, around),
+           Link.new("publishes", refund.id, sale.id, %{"lines" => [10]}),
            Link.new("publishes", till.id, sale.id, %{"lines" => [10]}),
            Link.new("writes", till.id, table.id, %{"lines" => [11]}),
            Link.new("listens", receipt.id, sale.id, late),

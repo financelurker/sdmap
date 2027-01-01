@@ -1420,7 +1420,7 @@
     // the next helper with steps; `led` counts calls of what stands above.
     var silent = {}, quiet = [], led = 0;
     // What waits for the end of the transaction, if there is one: `run` says whether it
-    // is only sent on some ways (`maybe`), or in another thread (`apart`).
+    // is only sent on some ways (`maybe`), again and again (`each`), or in another thread (`apart`).
     var waiting = null;
     function again(run) {
       run.followed = {};
@@ -1491,6 +1491,7 @@
               var inner = Object.create(run);
               if (c[1] !== "par") inner.maybe = run.maybe || c[1] !== "critical" || part !== c[2][0];
               else if (part[0] !== "meanwhile") inner.apart = true;
+              if (c[1] === "loop") inner.each = true;
               again(run);
               walk(part[1], method, inner);
             }];
@@ -1535,7 +1536,7 @@
           var laneOf = function (h) { return lane(has(h[2]) ? h[2] : h[1]); };
           if (waiting && !run.apart && c[9]) {
             hs = hs.filter(function (h, k) {
-              if (c[9][k]) waiting.push({ at: c[9][k], text: c[1], maybe: run.maybe, add: sent.bind(null, c, h), lane: laneOf.bind(null, h) });
+              if (c[9][k]) waiting.push({ at: c[9][k], text: c[1], maybe: run.maybe, each: run.each, add: sent.bind(null, c, h), lane: laneOf.bind(null, h) });
               return !c[9][k];
             });
             if (!hs.length) { push({ kind: "prepare", to: own, text: c[1] }); continue; }
@@ -1719,7 +1720,7 @@
       ["before", "behind"].forEach(function (at) {
         (waiting || []).forEach(function (w) {
           if (w.at !== at) return;
-          if (w.maybe) fragment("opt", [["[if " + w.text + " was sent]", function () { w.add(w.lane()); }]]);
+          if (w.maybe) fragment(w.each ? "loop" : "opt", [[w.each ? "[for each " + w.text + " sent]" : "[if " + w.text + " was sent]", function () { w.add(w.lane()); }]]);
           else w.add(w.lane());
         });
       });

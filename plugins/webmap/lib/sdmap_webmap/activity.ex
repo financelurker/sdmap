@@ -3363,8 +3363,7 @@ defmodule SdmapWebmap.Activity do
 
         %{
           chip: {"lam", "λ" <> if(line, do: ":#{line}", else: "")},
-          note:
-            if(n["kept"], do: "#{body_calls(body, env)} (possible)", else: body_calls(body, env)),
+          note: body_note(n, helper, body, env),
           helper: helper,
           ends: ends,
           effects: effects
@@ -3382,6 +3381,12 @@ defmodule SdmapWebmap.Activity do
     do: %{chip: {if(error?, do: "err", else: "ref"), class_named(class, env)}}
 
   defp pipeline_arg(_node, _error?, _env, _own), do: %{}
+
+  # Where the request of a lambda goes says more than the call that makes it.
+  defp body_note(n, helper, body, env) do
+    calls = lambda_request(helper, env) || body_calls(body, env)
+    if n["kept"], do: "#{calls} (possible)", else: calls
+  end
 
   # What a reference to a method opens and causes. A dispatched one stands
   # for the methods that may run (see `targets/3`): a single one opens,

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What a pipeline runs for its elements stands in `loop for each Order`, or in `opt if
+  present`, no longer as `(possible)`. What waits for the end of the transaction stands in
+  `loop for each … sent` if the event is sent again and again.
 - In a sequence diagram, a method that receives a request or message says `goes on, not
   shown` where its own calls lie below the depth shown.
 - Sequence diagrams show a listener that waits for the transaction where that ends, behind

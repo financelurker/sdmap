@@ -127,6 +127,14 @@ defmodule SdmapReach.Words do
   @spec any_order() :: String.t()
   def any_order, do: "listeners in any order"
 
+  @doc """
+  When what waits for an event called `name` runs, if the event is only sent on some of the
+  ways (`true`), or again and again (`:each`): the kind of its block, and the words.
+  """
+  @spec sent(true | :each, String.t()) :: {String.t(), String.t()}
+  def sent(true, name), do: {"opt", "if #{name} was sent"}
+  def sent(:each, name), do: {"loop", "for each #{name} sent"}
+
   @doc "What a step says behind which a bound leaves out what follows."
   @spec deeper() :: String.t()
   def deeper, do: "goes on, not shown"

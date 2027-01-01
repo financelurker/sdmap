@@ -13,7 +13,7 @@ defmodule SdmapUml.Frames do
   `read/2` gives the frames for any notation, `lines/5` those of Mermaid.
   """
 
-  alias SdmapReach.{Blocks, Words}
+  alias SdmapReach.{Blocks, EachElement, Words}
   alias SdmapSdk.Element
   alias SdmapUml.Mermaid
 
@@ -33,7 +33,7 @@ defmodule SdmapUml.Frames do
     frames(blocks, context)
   end
 
-  @doc "What a diagram says where no blocks can be told (`SdmapReach.Blocks.read/2`)."
+  @doc "What a diagram says where no blocks can be told (`SdmapReach.Blocks.of/2`)."
   @spec no_blocks() :: String.t()
   def no_blocks, do: "in the order of the code, without its branches"
 
@@ -90,6 +90,11 @@ defmodule SdmapUml.Frames do
 
   defp frame({:loop, place, condition, on}, context),
     do: {:frame, "loop", [{repeated(place, condition, on, context), frames(on, context)}]}
+
+  defp frame({:each, what, on}, context) do
+    name = if is_map(what), do: "loop", else: "opt"
+    {:frame, name, [{EachElement.text(what), frames(on, context)}]}
+  end
 
   defp frame({:try, on, options}, context) do
     caught =
