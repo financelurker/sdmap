@@ -36,7 +36,7 @@ defmodule SdmapJavaIo.Jdbc do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{Addresses, ClassFile, Others}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Others, Unreadable}
   alias SdmapJavaFlow.{CallPlaces, Reaching, Texts, Undoing}
   alias SdmapJavaIo.Analyzer
   alias SdmapSdk.{Analyzer.Contribution, Link}
@@ -84,7 +84,9 @@ defmodule SdmapJavaIo.Jdbc do
   end
 
   @impl true
-  def analyze(input),
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input),
     do: Others.with_reader(input.elements, input.read, &analyze(input, &1))
 
   defp analyze(input, others) do

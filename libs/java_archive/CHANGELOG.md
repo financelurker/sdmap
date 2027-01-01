@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Unreadable` runs a step over all classes so that code it fails on costs only the control
+  flow of that method: it finds the method and cuts it. Timeouts and a lack of memory still end the step.
 - `SdmapJavaArchive.Hierarchy.objects/2`: the classes that may have objects of a type.
 - `SdmapJavaArchive.Asked` tells what `instanceof` asks of the object in a parameter.
 - A class that is the key of a map keeps its name among the values of the call.

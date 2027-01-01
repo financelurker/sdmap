@@ -182,6 +182,14 @@ defmodule SdmapSdkTest do
       %{"tests" => %{"field" => field}, "in" => [%{"constant" => text}]}
     end
 
+    # One text that two nodes make, at the same call, counts once.
+    again = Link.put_places(%{}, [{3, 1, {"c0", [{1, 9}], 3}}])
+    assert [%{"texts" => [1]} = once] = Link.join_places(%{}, [made, again])["choices"]
+    refute is_map_key(once, "made_at")
+    made_first = Link.put_places(%{}, [{3, 1, {"c0", [{0, 8}], 3}}])
+    plain = Link.put_places(%{}, [{3, 1, {"c0", [1], 3}}])
+    assert [%{"texts" => [0, 1]}] = Link.join_places(%{}, [made_first, plain])["choices"]
+
     told = &Link.put_places(%{}, [{3, 1, {"c0", [{&1, given.(&2, &3)}], 3}}])
     [a, b] = [told.(0, "table", "a"), told.(1, "table", "b")]
     assert [%{"given" => %{"in" => [%{"constant" => "a"}]}}] = a["choices"]

@@ -31,7 +31,7 @@ defmodule SdmapJavaIo.Kafka do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{Applications, ClassFile, Others}
+  alias SdmapJavaArchive.{Applications, ClassFile, Others, Unreadable}
   alias SdmapJavaFlow.{CallPlaces, Queues, Texts}
   alias SdmapJavaIo.Analyzer
   alias SdmapSdk.{Analyzer.Contribution, ControlFlow, Diagnostic, Element, Link}
@@ -96,7 +96,9 @@ defmodule SdmapJavaIo.Kafka do
   end
 
   @impl true
-  def analyze(input),
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input),
     do: Others.with_reader(input.elements, input.read, &analyze(input, &1))
 
   defp analyze(input, others) do

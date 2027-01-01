@@ -110,6 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Code that the analyzer fails on leaves out only the control flow of its method, with the
+  error `unreadable_code`. It ended the analyzer.
 - The lines of a hand-over through a queue, and what belongs to its message, are right also
   behind code that never runs.
 - An abstract method in a class that asks a `URLConnection` no longer ends the analysis.

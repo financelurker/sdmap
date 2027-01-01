@@ -357,6 +357,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Link.put_places/3` and `Link.join_places/2` count a text once that several calls make, or
+  that one of several links tells and another does not. The link was left out as not valid.
 - `SdmapSdk.Aspect.Index` leaves out a handler for a method that none of its
   errors come out of (`errors` of a function), and says `runs: always` of the
   handler that surely gets the error.

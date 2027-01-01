@@ -159,6 +159,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `System.getProperty("")` and `System.getenv("")` are no setting. Its element without a name
+  was left out with an error.
+- Code that the analyzer fails on leaves out only the control flow of its method, with the
+  error `unreadable_code`. It ended the analyzer.
 - The topics of a Kafka container and the changes that a transaction stores are found also
   behind code that never runs.
 - What one application sets up no longer counts for another one in the same map: listeners of

@@ -66,7 +66,7 @@ defmodule SdmapJavaIo.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{Addresses, Applications, ClassFile, Others, Zip}
+  alias SdmapJavaArchive.{Addresses, Applications, ClassFile, Others, Unreadable, Zip}
   alias SdmapJavaFlow.{CallPlaces, Classes, Texts}
   alias SdmapJavaIo.Apis
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
@@ -124,7 +124,9 @@ defmodule SdmapJavaIo.Analyzer do
   end
 
   @impl true
-  def analyze(input),
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input),
     do: Others.with_reader(input.elements, input.read, &analyze(input, &1))
 
   defp analyze(input, others) do

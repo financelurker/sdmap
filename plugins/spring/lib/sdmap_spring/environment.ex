@@ -384,6 +384,8 @@ defmodule SdmapSpring.Environment do
         element != nil,
         %{call: {_, name, descriptor}, statement: [{:string, var} | _]} <-
           ClassFile.call_sites(m, targets),
+        # No property or variable has an empty name: the call fails or gives nothing.
+        var != "",
         technology = if(name == "getenv", do: "env", else: "jvm_property"),
         String.starts_with?(descriptor, "(Ljava/lang/String;"),
         p <- profiles do

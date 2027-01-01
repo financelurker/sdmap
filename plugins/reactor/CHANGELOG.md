@@ -18,3 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `containers` of the artifact, also for code that only names these types.
 - Analyzer `reactor`: marks the chains of operators that Java code writes
   with Reactor's `Mono` and `Flux` as steps `chain` of a method.
+
+### Fixed
+
+- Code that the analyzer fails on leaves out only the control flow of its method, with the
+  error `unreadable_code`. It ended the analyzer.

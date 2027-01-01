@@ -196,6 +196,7 @@ defmodule SdmapSpring.Analyzer do
     Descriptor,
     Others,
     Properties,
+    Unreadable,
     Zip
   }
 
@@ -402,7 +403,9 @@ defmodule SdmapSpring.Analyzer do
   defp option_error(key, _value), do: [{"/" <> key, "is not an option of the spring analyzer"}]
 
   @impl true
-  def analyze(input) do
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input) do
     limits = Zip.limits(input.options)
     {parts, input} = apart(input)
 

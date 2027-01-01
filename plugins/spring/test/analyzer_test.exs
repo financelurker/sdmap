@@ -1143,6 +1143,22 @@ defmodule SdmapSpring.AnalyzerTest do
            )
   end
 
+  test "an empty name is no system property" do
+    {:ok, files} = :zip.unzip(shop(), [:memory])
+
+    files =
+      for {path, content} <- files,
+          do: {path, :binary.replace(content, <<1, 10::16, "shop.debug">>, <<1, 0::16>>)}
+
+    {:ok, {_, jar}} = :zip.create(~c"shop.jar", files, [:memory])
+
+    sources =
+      for %{type: "config_source"} = e <- analyze(input(jar, shop_elements())).elements, do: e
+
+    assert "SHOP_REGION" in Enum.map(sources, & &1.name)
+    assert Enum.filter(sources, &(&1.name in ["", "shop.debug"])) == []
+  end
+
   # The sample app with its configuration files replaced by `config`.
   defp with_config(config, jar \\ fixture()) do
     {:ok, files} = :zip.unzip(jar, [:memory])

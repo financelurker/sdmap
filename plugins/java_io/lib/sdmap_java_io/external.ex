@@ -22,7 +22,7 @@ defmodule SdmapJavaIo.External do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.Outside
+  alias SdmapJavaArchive.{Outside, Unreadable}
   alias SdmapSdk.{Analyzer.Contribution, Enrichment, Ui}
 
   @effects ~w(publishes reads reads_resource requests writes)
@@ -60,7 +60,9 @@ defmodule SdmapJavaIo.External do
   end
 
   @impl true
-  def analyze(input) do
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input) do
     classes = classes(input)
 
     known =

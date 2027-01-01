@@ -82,8 +82,11 @@ defmodule SdmapJar.AcrossTest do
 
     # Of each source the parsed classes, then those of the first step.
     assert [_, _, _, _] = forgotten = for({:forgotten, result} <- flushed(:forgotten), do: result)
-    assert [{[_ | _], _, _, _, _}, {[_ | _], _, _, _, _}] = Enum.filter(forgotten, &is_tuple/1)
-    assert [[_ | _], [_ | _]] = Enum.filter(forgotten, &is_list/1)
+
+    assert [{[_ | _], _, _, _, _}, {[_ | _], _, _, _, _}] =
+             Enum.filter(forgotten, &(tuple_size(&1) == 5))
+
+    assert [{[_ | _], []}, {[_ | _], []}] = Enum.filter(forgotten, &(tuple_size(&1) == 2))
   end
 
   # What the analysis finds, and which of `functions` the processes that

@@ -29,7 +29,7 @@ defmodule SdmapGrpcJava.Fallback do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.Applications
+  alias SdmapJavaArchive.{Applications, Unreadable}
   alias SdmapSdk.{Analyzer.Contribution, Element, Link}
   alias SdmapSpec.Contract
   alias SdmapSpringConfig.Values
@@ -72,7 +72,9 @@ defmodule SdmapGrpcJava.Fallback do
        )}
 
   @impl true
-  def analyze(input) do
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input) do
     linked = linked(input.links, Map.new(input.elements, &{&1.id, &1}))
     by_source = Enum.group_by(input.elements, & &1.source)
     artifacts = for e <- input.elements, e.type == "artifact", do: e

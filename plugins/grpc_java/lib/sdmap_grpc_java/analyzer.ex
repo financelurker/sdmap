@@ -142,7 +142,7 @@ defmodule SdmapGrpcJava.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapGrpcJava.{Code, Descriptors, Generated, Interceptions, Messages}
-  alias SdmapJavaArchive.{Applications, ClassFile, Others, Zip}
+  alias SdmapJavaArchive.{Applications, ClassFile, Others, Unreadable, Zip}
   alias SdmapJavaFlow.{Classes, Texts}
 
   alias SdmapSdk.{
@@ -227,7 +227,9 @@ defmodule SdmapGrpcJava.Analyzer do
   defp option_error(key, _value), do: [{"/" <> key, "is not an option of the grpc_java analyzer"}]
 
   @impl true
-  def analyze(input) do
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input) do
     limits = Zip.limits(input.options)
     Others.with_reader(input.elements, input.read, limits, &analyze(input, limits, &1))
   end

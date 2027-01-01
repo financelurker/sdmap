@@ -95,7 +95,7 @@ defmodule SdmapJpa.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{Applications, Zip}
+  alias SdmapJavaArchive.{Applications, Unreadable, Zip}
   alias SdmapJpa.{Access, Callbacks, Envers, HbmMapping, Naming, OrmMapping, OrmXml}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Options}
   alias SdmapSpec.Contract
@@ -181,7 +181,9 @@ defmodule SdmapJpa.Analyzer do
   defp option_error(key, _value), do: [{"/" <> key, "is not an option of the jpa analyzer"}]
 
   @impl true
-  def analyze(input) do
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input) do
     by_id = Map.new(input.elements, &{&1.id, &1})
     jars = for source <- input.sources, source.type == "jar", do: source.id
 

@@ -28,7 +28,7 @@ defmodule SdmapJavaIo.Http do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{Addresses, ClassFile, Others, Requests}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Others, Requests, Unreadable}
   alias SdmapJavaFlow.{CallPlaces, Texts}
   alias SdmapJavaIo.Analyzer
   alias SdmapReach.EveryWay
@@ -83,7 +83,9 @@ defmodule SdmapJavaIo.Http do
   end
 
   @impl true
-  def analyze(input),
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input),
     do: Others.with_reader(input.elements, input.read, &analyze(input, &1))
 
   defp analyze(input, others) do

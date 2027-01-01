@@ -49,6 +49,7 @@ defmodule SdmapJavaIo.Cli do
 
   @behaviour SdmapSdk.Analyzer
 
+  alias SdmapJavaArchive.Unreadable
   alias SdmapJavaIo.Analyzer
   alias SdmapSdk.{Cli, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
@@ -95,7 +96,9 @@ defmodule SdmapJavaIo.Cli do
   end
 
   @impl true
-  def analyze(input) do
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input) do
     by_id = Map.new(input.elements, &{&1.id, &1})
 
     callees =
