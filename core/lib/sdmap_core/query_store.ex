@@ -194,6 +194,7 @@ defmodule SdmapCore.QueryStore do
       end
 
     rows = for {id, shown} <- shadows, do: {{:shadow, id}, shown}
+    whole = whole && {built.elements, whole}
     with :ok <- File.mkdir_p(dir), do: Index.write(dir, elements, links, rows, whole)
   end
 

@@ -156,6 +156,9 @@ defmodule SdmapUml.Layout do
   # where a bus gathers their lines (`bus` in its ports).
   @bus_min 6
 
+  # With more nodes inside it than this, a node is laid out beside the others.
+  @large 100
+
   @enforce_keys [:width, :height, :boxes]
   defstruct [:width, :height, :boxes]
 
@@ -183,11 +186,11 @@ defmodule SdmapUml.Layout do
 
   @doc """
   Lays out the root nodes and everything inside them. Within
-  `SdmapUml.Layout.Arranged.keeping/2`, diagrams that are known are not arranged again.
+  `SdmapUml.Layout.Arranged.keeping/3`, diagrams that are known are not arranged again.
   """
   @spec layout([Node.t()]) :: t()
   def layout(roots) do
-    boxes = Enum.map(roots, &root_box/1)
+    boxes = Arranged.each(roots, &root_box/1, &large?/1)
     extents = Map.new(boxes, &{&1.id, extent(&1)})
 
     arranged =
@@ -244,6 +247,13 @@ defmodule SdmapUml.Layout do
   # Only a root «component» has ports (see `component_box/1`).
   defp root_box(%Node{kind: :component, children: [_ | _]} = node), do: component_box(node)
   defp root_box(%Node{} = node), do: box(node)
+
+  # Whether a node holds so much that laying it out takes longer than to hand it over.
+  defp large?(node), do: room(node.children, @large) < 0
+
+  defp room(_nodes, room) when room < 0, do: room
+  defp room([], room), do: room
+  defp room([node | rest], room), do: room(rest, room(node.children, room - 1))
 
   defp place(boxes, positions) do
     Enum.map(boxes, fn b ->
@@ -392,7 +402,7 @@ defmodule SdmapUml.Layout do
   # `SdmapUml.Node`) has smaller gaps and margin: no edge runs between its
   # boxes.
   defp inner_diagram(nodes, edges, packed) do
-    children = Enum.map(nodes, &box/1)
+    children = Arranged.each(nodes, &box/1, &large?/1)
 
     children =
       if packed,
@@ -837,7 +847,7 @@ defmodule SdmapUml.Layout do
         {i, Enum.sort_by(list, &(-elem(Map.get(shares, {i, &1}, {0, 0}), 0)))}
       end)
 
-    part_boxes = Map.new(parts, &{&1.id, box(&1)})
+    part_boxes = parts |> Arranged.each(&box/1, &large?/1) |> Map.new(&{&1.id, &1})
 
     delegations =
       for i <- interfaces,

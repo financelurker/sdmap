@@ -105,6 +105,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapUml.Layout.Arranged.keeping/3` has large packages laid out beside each other, on all
+  cores.
 - `SdmapUml.Layout` arranges diagrams whose boxes and labels have the same sizes and whose
   lines join the same boxes once. `SdmapUml.Layout.Arranged.keeping/2` takes what the last
   rendering arranged and gives what to keep for the next.

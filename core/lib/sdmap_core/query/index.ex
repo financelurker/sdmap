@@ -133,19 +133,20 @@ defmodule SdmapCore.Query.Index do
   @doc """
   Writes the index of `elements` and `links` into the folder `dir` (see
   `SdmapCore.Query.Index.Files`); `extra` are more rows, such as the
-  shadows of a view (`{{:shadow, id}, id}`), and `whole` gives what writing
-  the index of the whole map returned, for that of a view.
+  shadows of a view (`{{:shadow, id}, id}`). For a view, `whole` has the elements
+  of the whole map and a function that gives what writing its index returned.
   """
   @spec write(
           Path.t(),
           [Element.t()],
           [Link.t()],
           [{term(), term()}],
-          (-> Files.written()) | nil
+          {[Element.t()], (-> Files.written())} | nil
         ) :: {:ok, Files.written()} | {:error, File.posix()}
   def write(dir, elements, links, extra \\ [], whole \\ nil) do
     {rows, ids, search} = rows(elements, links, extra, whole == nil)
-    Files.write(dir, extra ++ rows, ids, search, whole)
+    {all, written} = whole || {elements, nil}
+    Files.write(dir, extra ++ rows, ids, search, Map.new(all, &{&1.id, &1}), written)
   end
 
   @doc """
@@ -173,7 +174,8 @@ defmodule SdmapCore.Query.Index do
   # asked for them.
   defp rows(elements, links, extra, whole?) do
     elements = sorted(elements, & &1.id)
-    {all, apart, saving} = Dispatched.apart(elements, links)
+    given = Dispatched.given_apart(elements, links)
+    {all, apart, saving} = Dispatched.saves_apart(given)
     # Most maps have none that stand apart: then both lists are one.
     each = if saving == %{}, do: [links], else: [links, apart]
     certain = each |> Enum.concat() |> Dispatched.certain()
@@ -192,8 +194,8 @@ defmodule SdmapCore.Query.Index do
       for({own, id} <- saving, do: {{:stands_for, own}, id}),
       {:saving, saving != %{}},
       groups(:saving, Enum.group_by(Enum.sort(saving), &elem(&1, 1), &elem(&1, 0))),
-      for(%Element{attributes: %{"control_flow" => %{}} = a} = e <- elements) do
-        {{:brief, e.id}, %{e | attributes: %{a | "control_flow" => %{}}}}
+      for(%Element{attributes: %{"control_flow" => %{}}} = e <- elements) do
+        {{:brief, e.id}, Files.brief(e)}
       end,
       groups(:out, Enum.group_by(known, & &1.from)),
       groups(:in, Enum.group_by(known, & &1.to)),
@@ -201,7 +203,7 @@ defmodule SdmapCore.Query.Index do
       chain(all, apart, by_id, conditional),
       reach_rows(reaches, certain, for({{:shadow, id}, s} <- extra, into: %{}, do: {id, s})),
       for({{from, to}, object} <- objects, do: {{:object, from, to}, object}),
-      given_rows(elements, links),
+      given_rows(elements, given),
       {:containers, SdmapSdk.Containers.all(elements)},
       {:homes, SdmapReach.homes(known, &by_id[&1])},
       {:entries, entries},
@@ -231,28 +233,24 @@ defmodule SdmapCore.Query.Index do
 
   # The methods whose calls lead to what another does for the constants that they give, as the
   # map has them, and the links that code follows from each such method.
-  defp given_rows(elements, links) do
-    case Dispatched.given_apart(elements, links) do
-      {_all, _links, given} when given == %{} ->
-        []
+  defp given_rows(_elements, {_all, _links, given}) when given == %{}, do: []
 
-      {all, links, given} ->
-        {links, _reaches} = Dispatched.split(links)
+  defp given_rows(elements, {all, links, given}) do
+    {links, _reaches} = Dispatched.split(links)
 
-        followed =
-          for %{type: "calls"} = l when is_map_key(given, l.to) <- links,
-              into: MapSet.new(Map.keys(given)),
-              do: l.from
+    followed =
+      for %{type: "calls"} = l when is_map_key(given, l.to) <- links,
+          into: MapSet.new(Map.keys(given)),
+          do: l.from
 
-        [
-          for({e, own} when e != own <- Enum.zip(elements, all), do: {{:shown, e.id}, e}),
-          links
-          |> Enum.filter(&(&1.from in followed))
-          |> known(Map.new(all, &{&1.id, &1}))
-          |> Enum.group_by(& &1.from)
-          |> then(&groups(:followed, &1))
-        ]
-    end
+    [
+      for({e, own} when e != own <- Enum.zip(elements, all), do: {{:shown, e.id}, e}),
+      links
+      |> Enum.filter(&(&1.from in followed))
+      |> known(Map.new(all, &{&1.id, &1}))
+      |> Enum.group_by(& &1.from)
+      |> then(&groups(:followed, &1))
+    ]
   end
 
   # What a run reports about a class concerns each of its methods.

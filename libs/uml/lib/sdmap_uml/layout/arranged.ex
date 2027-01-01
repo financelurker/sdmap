@@ -7,12 +7,13 @@ defmodule SdmapUml.Layout.Arranged do
 
   How a diagram is arranged depends only on the sizes of its boxes and labels and
   on which boxes its lines join, not on what the boxes say. `once/2` arranges what
-  is the same in these only once, also over several renderings: `keeping/2` takes
+  is the same in these only once, also over several renderings: `keeping/3` takes
   what the last one kept and gives what to keep for the next.
 
   To find a diagram takes a digest of it, which grows with its boxes and lines.
   """
 
+  alias SdmapSdk.Parallel
   alias SdmapUml.Layout.{Diagram, Labels}
 
   @typedoc """
@@ -46,33 +47,69 @@ defmodule SdmapUml.Layout.Arranged do
 
   @doc """
   What `fun` gives, and the diagrams that it arranged or took from `kept`, those of
-  the last rendering.
+  the last rendering. `beside?`: whether `each/3` may use processes of its own.
   """
-  @spec keeping(kept(), (-> result)) :: {result, kept()} when result: term()
-  def keeping(kept, fun) do
-    Process.put(__MODULE__, {kept, %{}})
+  @spec keeping(kept(), (-> result), boolean()) :: {result, kept()} when result: term()
+  def keeping(kept, fun, beside? \\ false) do
+    # Tables, which the processes of `each/3` read and write without a copy of all.
+    known = :ets.new(__MODULE__, [:public, read_concurrency: true])
+    used = :ets.new(__MODULE__, [:public, write_concurrency: true])
+    :ets.insert(known, Map.to_list(kept))
+    Process.put(__MODULE__, %{known: known, used: used, beside?: beside?})
 
     try do
       result = fun.()
-      {_kept, used} = Process.get(__MODULE__)
-      {result, used}
+      {result, used |> :ets.tab2list() |> Map.new()}
     after
       Process.delete(__MODULE__)
+      Enum.each([known, used], &:ets.delete/1)
     end
   end
 
-  @doc "A diagram as it is arranged; within `keeping/2`, one that is known as it was."
+  @doc """
+  What `fun` gives for each item, in their order. Within `keeping/3`, those that are
+  `large?` are worked on beside the others.
+  """
+  @spec each([item], (item -> result), (item -> boolean())) :: [result]
+        when item: term(), result: term()
+  def each(items, fun, large?) do
+    case Process.get(__MODULE__) do
+      %{beside?: true} = state ->
+        items
+        |> Enum.map(&Parallel.async(within(state, fun, &1), large?.(&1)))
+        |> Enum.map(&Parallel.await/1)
+
+      _ ->
+        Enum.map(items, fun)
+    end
+  end
+
+  defp within(state, fun, item) do
+    fn ->
+      Process.put(__MODULE__, state)
+      fun.(item)
+    end
+  end
+
+  @doc "A diagram as it is arranged; within `keeping/3`, one that is known as it was."
   @spec once(diagram()) :: arranged()
   def once(diagram) do
     case Process.get(__MODULE__) do
       nil ->
         arrange(diagram)
 
-      {kept, used} ->
+      %{known: known, used: used} ->
         key = :crypto.hash(:sha256, :erlang.term_to_binary(diagram, [:deterministic]))
-        arranged = used[key] || kept[key] || arrange(diagram)
-        Process.put(__MODULE__, {kept, Map.put(used, key, arranged)})
+        arranged = found(used, key) || found(known, key) || arrange(diagram)
+        :ets.insert(used, {key, arranged})
         arranged
+    end
+  end
+
+  defp found(table, key) do
+    case :ets.lookup(table, key) do
+      [{_key, arranged}] -> arranged
+      [] -> nil
     end
   end
 

@@ -91,6 +91,21 @@ defmodule SdmapUml.Layout.ArrangedTest do
     assert arranged(fn -> layout([other_label, b], kept) end) == 1
   end
 
+  test "large packages that are laid out beside each other lie as if one came after another" do
+    # Packages with 1 to 260 classes, and one of them within another one.
+    chain = fn n -> for i <- 1..(n - 1)//1, do: {i - 1, i, "next#{rem(i, 9)}"} end
+
+    [first | packages] =
+      for {n, i} <- Enum.with_index([1, 260, 101, 100, 30, 150]) do
+        package("p#{i}", for(c <- 1..n, do: String.duplicate("c", rem(c * i, 20))), chain.(n))
+      end
+
+    outer = %Node{id: "outer", name: "outer", kind: :package, children: packages}
+    alone = Arranged.keeping(%{}, fn -> Layout.layout([first, outer]) end)
+    assert Arranged.keeping(%{}, fn -> Layout.layout([first, outer]) end, true) == alone
+    assert elem(alone, 0) == Layout.layout([first, outer])
+  end
+
   test "diagrams of the same shape are arranged once" do
     same = for i <- 1..5, do: package("p#{i}", ~w(First Second), [{0, 1, "one"}])
     assert arranged(fn -> layout(same, %{}) end) == 1

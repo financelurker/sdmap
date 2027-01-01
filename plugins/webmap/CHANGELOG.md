@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The diagrams of large packages are laid out on all cores.
 - Writing the web map again after a change arranges only the diagrams in which a box, a label
   or a line changed. The others lie as they did; they are kept beside the activities in the
   map's cache. kafka-clients spends 1.9 instead of 10.5 seconds on its diagrams.
