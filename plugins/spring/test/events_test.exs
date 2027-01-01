@@ -252,9 +252,11 @@ defmodule SdmapSpring.EventsTest do
       {@n <> "Notifications#cancelled()V", channel(@o <> "OrderCancelled"),
        %{"synchronous" => true, "condition" => "#root.event.id > 0"}},
       {@n <> "Notifications#rolledBack(Lio/sdmap/events/order/OrderPlaced;)V",
-       channel(@o <> "OrderPlaced"), %{"phase" => "after_rollback", "runs" => "possible"}},
+       channel(@o <> "OrderPlaced"),
+       %{"phase" => "after_rollback", "runs" => "possible", "synchronous" => true}},
       {@n <> "Notifications#inModule(Lio/sdmap/events/order/OrderPlaced;)V",
-       channel(@o <> "OrderPlaced"), %{"phase" => "after_commit", "runs" => "possible"}},
+       channel(@o <> "OrderPlaced"),
+       %{"phase" => "after_commit", "runs" => "possible", "synchronous" => false}},
       {@n <>
          "Notifications#ready(Lorg/springframework/boot/context/event/ApplicationReadyEvent;)V",
        channel("org.springframework.boot.context.event.ApplicationReadyEvent"),
@@ -292,11 +294,13 @@ defmodule SdmapSpring.EventsTest do
   test "a listener of a super class listens on the channels of its published subclasses" do
     {c, n} = analyze()
     any = @n <> "Notifications#any(Lio/sdmap/events/order/OrderEvent;)V"
+    # It is `@Async`.
+    async = %{"synchronous" => false}
 
     assert Enum.sort(for {^any, to, attrs} <- links(c, n, "listens"), do: {to, attrs}) == [
-             {channel(@o <> "OrderCancelled"), %{}},
-             {channel(@o <> "OrderEvent"), %{}},
-             {channel(@o <> "OrderPlaced"), %{}}
+             {channel(@o <> "OrderCancelled"), async},
+             {channel(@o <> "OrderEvent"), async},
+             {channel(@o <> "OrderPlaced"), async}
            ]
   end
 

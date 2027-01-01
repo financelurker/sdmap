@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Concurrent` knows the threads of a chain of Reactor (`subscribeOn`,
+  `publishOn`, `delayElement` and others), what its schedulers, `completeAsync` and
+  `SubmissionPublisher` start, and an executor of the source that wraps its task before it
+  starts it. `runs?/2`: whether an executor or scheduler surely runs what it gets.
 - `SdmapJavaArchive.Concurrent.apart?/1`: whether a node of a `control_flow` runs what it gets in
   a thread of its own.
 - The edges of a decision on a parameter or a field of `this` say for which constants the code

@@ -182,10 +182,13 @@ defmodule SdmapReach.Concurrent do
 
   @doc """
   Whether code that takes a message, by its link, runs before the one that sends it
-  goes on: a `listens` link with `synchronous: true`, such as of an event of Spring.
+  goes on: a `listens` link with `synchronous: true` and without a `phase` to wait for,
+  such as of an event of Spring.
   """
   @spec at_once?(Link.t()) :: boolean()
-  def at_once?(%Link{type: "listens", attributes: %{"synchronous" => true}}), do: true
+  def at_once?(%Link{type: "listens", attributes: %{"synchronous" => true} = attributes}),
+    do: not is_map_key(attributes, "phase")
+
   def at_once?(%Link{}), do: false
 
   @typedoc """
@@ -284,13 +287,14 @@ defmodule SdmapReach.Concurrent do
 
   @doc """
   When what the link of a step leads to runs: the listener of a `listens` link after a
-  phase of the sender's transaction (the map does not tell in which thread), or
-  `asynchronous` unless the sender waits; any other step `asynchronous` if the
+  phase of the sender's transaction, then `asynchronous` if it says that this is in
+  another thread; without a phase `asynchronous` unless the sender waits; any other step `asynchronous` if the
   method does not wait for it (`waits/1`).
   """
   @spec later(Link.t()) :: later()
-  def later(%Link{type: "listens", attributes: %{"phase" => phase}}) when is_binary(phase),
-    do: [phase]
+  def later(%Link{type: "listens", attributes: %{"phase" => phase} = attributes})
+      when is_binary(phase),
+      do: if(attributes["synchronous"] == false, do: [phase, "asynchronous"], else: [phase])
 
   def later(%Link{type: "listens"} = link),
     do: if(at_once?(link) and waits(link) != false, do: [], else: ["asynchronous"])

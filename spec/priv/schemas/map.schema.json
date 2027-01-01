@@ -1013,7 +1013,8 @@
             "properties": {
               "attributes": {
                 "properties": {
-                  "synchronous": {"const": true},
+                  "synchronous": {"type": "boolean"},
+                  "precedence": {"type": "integer"},
                   "phase": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
                   "condition": {"$ref": "#/$defs/text"}
                 }

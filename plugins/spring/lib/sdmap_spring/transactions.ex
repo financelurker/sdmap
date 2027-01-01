@@ -589,11 +589,19 @@ defmodule SdmapSpring.Transactions do
     end)
   end
 
+  # The calls that get a value, and of a lambda that runs at another node, that one.
   defp users(nodes) do
-    for %{"kind" => "call", "from" => values} = n <- Enum.reverse(nodes),
-        %{"node" => at} <- values,
-        into: %{},
-        do: {at, n}
+    all = List.to_tuple(nodes)
+
+    users =
+      for %{"kind" => "call", "from" => values} = n <- Enum.reverse(nodes),
+          %{"node" => at} <- values,
+          into: %{},
+          do: {at, n}
+
+    for {%{"lambda" => true, "runs" => at}, i} when is_integer(at) <- Enum.with_index(nodes),
+        into: users,
+        do: {i, elem(all, at)}
   end
 
   # Which template the code sets to read only is not looked at.

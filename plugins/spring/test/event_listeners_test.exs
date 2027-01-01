@@ -70,6 +70,44 @@ defmodule SdmapSpring.EventListenersTest do
     assert synchronous.([], [async]) == [false]
   end
 
+  test "which of several listeners comes first is the number of its @Order" do
+    order =
+      &%{"type" => "org.springframework.core.annotation.Order", "values" => %{"value" => &1}}
+
+    precedence = fn elements ->
+      artifact = Element.new("artifact", "app", "app")
+      java = Java.of(Java.base([artifact | elements]), artifact)
+      for l <- Events.listeners(java, Java.classes(java)), do: l[:precedence]
+    end
+
+    # Of the method, or of the one above that it implements, not of the class.
+    port = class("Port", %{"kind" => "interface", "access" => ["abstract"]})
+    declared = %{"access" => ["abstract"], "annotations" => [@listener, order.(7)]}
+    bean = class("Bean", %{"interfaces" => [port.key], "annotations" => [order.(1)]})
+    by_method = [bean, method(bean, on("Paid"), %{"annotations" => [@listener, order.(-5)]})]
+    assert precedence.(by_method) == [-5]
+    above = [port, method(port, on("Placed"), declared), bean, method(bean, on("Placed"))]
+    assert precedence.(above) == [7]
+    assert precedence.([bean, method(bean, on("Sent"), %{"annotations" => [@listener]})]) == [nil]
+
+    # Of the class of an `ApplicationListener`, or what its `getOrder()` gives.
+    listener = &class("Listens", Map.put(&2, "interfaces", [@application_listener | &1]))
+    hears = &method(&1, "onApplicationEvent(L#{String.replace(@p, ".", "/")}Paid;)V")
+    plain = listener.([], %{"annotations" => [order.(3)]})
+    assert precedence.([plain, hears.(plain)]) == [3]
+
+    ordered = listener.(["org.springframework.core.Ordered"], %{})
+
+    gives = fn value ->
+      nodes = [%{"kind" => "return", "value" => value}]
+      code = method(ordered, "getOrder()I", %{"control_flow" => %{"nodes" => nodes}})
+      precedence.([ordered, hears.(ordered), code])
+    end
+
+    assert gives.(%{"constant" => "10"}) == [10]
+    assert gives.(%{"field" => "order", "of" => %{"this" => true}}) == [nil]
+  end
+
   test "an override listens by the annotation above; an abstract method never listens" do
     base = class("Base", %{"access" => ["abstract"]})
     sub = class("Sub", %{"super" => base.key})

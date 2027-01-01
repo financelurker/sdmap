@@ -1857,12 +1857,16 @@ A `listens` link may carry attributes that say when the listener runs:
 
 - `synchronous: true`: the listener runs in the thread of the sender,
   before sending returns, such as a Spring `@EventListener` without
-  `@Async`. Without it, the message is delivered later, as with a message
-  broker.
+  `@Async`, or, with a `phase`, once that comes. `false`: it runs in a thread of its
+  own, such as with `@Async`. Without the attribute, the map does not tell, and the
+  message counts as delivered later, as with a message broker.
 - `phase`: the step of the sender's transaction after which the listener
   runs, as the framework names it in lower case, such as `after_commit`
   (`@TransactionalEventListener`). With `runs: possible`, that step may not come for a
   message: the sender has no transaction, or one that ends in another way.
+- `precedence`: an integer, such as of Spring's `@Order`: of the listeners that one
+  message gets to in the same thread and phase, the one with the smaller number runs
+  first. Where it is missing or equal, the order is not fixed.
 - `condition`: the condition under which the listener runs, as written in
   the code (such as a SpEL expression); it is not evaluated.
 - `runs: possible`: the framework gives each message to one of several
@@ -2058,7 +2062,10 @@ after code in parallel before the flow has passed a node that waits for it.
 
 The `jar` analyzer sets both for the JDK: executors, `Thread`, `Timer`,
 `CompletableFuture`, fork/join tasks, parallel streams and `CountDownLatch`,
-and the futures of Guava (`ListenableFuture`). It follows futures through variables, collections and streams of one method.
+`SubmissionPublisher`, and the futures of Guava (`ListenableFuture`). It follows futures
+through variables, collections and streams of one method. A chain of Reactor runs what its
+operators get at the node that subscribes to it, `parallel: true` if one of them names a
+scheduler (`subscribeOn`, `publishOn`).
 An executor counts as one that uses other threads unless the code shows that
 it runs its tasks in the calling thread (`Runnable::run`) or its class
 is named so (`SyncTaskExecutor`).

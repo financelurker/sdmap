@@ -25,9 +25,13 @@ defmodule SdmapJavaArchive.Concurrent do
   (`void later(Runnable r) { pool.execute(r); }`), starts it for its caller:
   the node of `later(λ)` runs the lambda in parallel. So does the stub that
   gRPC generates with the observer of an asynchronous call.
+
+  A chain of Reactor runs in the thread that subscribes to it, unless an operator names
+  another one: `subscribeOn` for all of the chain, `publishOn` and what waits for a time for
+  what comes behind it. The node of `subscribe()` or `block()` then starts these lambdas.
   """
 
-  alias SdmapJavaArchive.{Descriptor, Hierarchy, Passed}
+  alias SdmapJavaArchive.{Descriptor, Hierarchy, Passed, Publishers}
 
   @concurrent "java.util.concurrent."
   @guava "com.google.common.util.concurrent."
@@ -39,6 +43,9 @@ defmodule SdmapJavaArchive.Concurrent do
   @grpc_calls "io.grpc.stub.ClientCalls"
   @fork_join ~w(ForkJoinTask RecursiveAction RecursiveTask CountedCompleter)
   @reacts ~r/^(then|handle|whenComplete|exceptionally|runAfterBoth|acceptEither|applyToEither|runAfterEither|addListener|addCallback|transform|catching)/
+  @reactor "reactor.core."
+  # Operators behind which a chain of Reactor goes on in another thread.
+  @moves ~w(delay delayElement delayElements delaySequence interval publishOn timer)
   @none MapSet.new()
   @adders ~w(add addAll addFirst addLast offer put putIfAbsent push set)
   @collected ~w(asList copyOf of singleton singletonList)
@@ -50,6 +57,7 @@ defmodule SdmapJavaArchive.Concurrent do
               @guava,
               ")Lcom/google/common/util/",
               @grpc_calls,
+              @reactor,
               "Executor",
               "TaskScheduler",
               "arallel"
@@ -239,6 +247,7 @@ defmodule SdmapJavaArchive.Concurrent do
       captured: %{},
       code: %{},
       streams: MapSet.new(),
+      chains: %{},
       waited: MapSet.new(),
       started: MapSet.new(),
       marks: %{}
@@ -250,14 +259,18 @@ defmodule SdmapJavaArchive.Concurrent do
   # `tasks` has the nodes that started what a value stands for, `given` those
   # that started what an executor got, `captured` those whose code captured
   # a value, `code` the lambdas that a collection, thread or task keeps,
-  # `streams` the parallel streams, `started` the parameters that run beside
-  # the method.
+  # `streams` the parallel streams, `chains` the lambdas of each publisher that run in the
+  # thread that subscribes and those that do not, with whether further ones do, `started`
+  # the parameters that run beside the method.
   defp step({%{"lambda" => true} = node, i}, state), do: other(node, i, state)
 
   defp step({%{"kind" => kind, "method" => key} = node, i}, state)
        when kind in ["call", "create"] and is_binary(key) do
-    role = if starts?(node, state), do: :starts, else: role(key, state.known)
-    does(role, node, i, keep(node, i, state))
+    cond do
+      Publishers.publisher?(key) -> published(node, i, state)
+      starts?(node, state) -> does(:starts, node, i, keep(node, i, state))
+      true -> key |> role(state.known) |> does(node, i, keep(node, i, state))
+    end
   end
 
   defp step(_node, state), do: state
@@ -301,7 +314,7 @@ defmodule SdmapJavaArchive.Concurrent do
   @doc """
   Whether a node of a `control_flow` runs the code that it gets in a thread of its own. A
   callback of a future may run in the calling thread, if the future is done, and what a
-  parallel stream gets does so in part.
+  parallel stream gets does so in part. For a lambda, the node is the one where it `runs`.
 
       iex> key = "java.util.concurrent.CompletableFuture#runAsync(Ljava/lang/Runnable;)V"
       iex> SdmapJavaArchive.Concurrent.apart?(%{"method" => key, "parallel" => true})
@@ -310,12 +323,36 @@ defmodule SdmapJavaArchive.Concurrent do
       false
   """
   @spec apart?(map()) :: boolean()
-  def apart?(%{"method" => "java.lang.Thread#<init>(" <> _}), do: true
-
   def apart?(%{"parallel" => true, "method" => key}) when is_binary(key),
-    do: role(key, %{bases: %{}}) in [:starts, :starts_and_waits]
+    do: role(key, %{bases: %{}}) in [:starts, :starts_and_waits] or Publishers.publisher?(key)
 
   def apart?(_node), do: false
+
+  @doc """
+  Whether a call of the method surely runs the task that it gets as argument `n`: an
+  executor or a scheduler does, also one of a library.
+
+      iex> key = "org.springframework.core.task.TaskExecutor#execute(Ljava/lang/Runnable;)V"
+      iex> SdmapJavaArchive.Concurrent.runs?(key, 0)
+      true
+      iex> SdmapJavaArchive.Concurrent.runs?("com.shop.Jobs#keep(Ljava/lang/Runnable;)V", 0)
+      false
+  """
+  @spec runs?(String.t(), non_neg_integer()) :: boolean()
+  def runs?(key, n) do
+    [class, name] = key |> String.split(["#", "("]) |> Enum.take(2)
+
+    (role_in(class, name) == :starts or (class =~ @executor and name in @task_starts)) and
+      key |> parameters() |> Enum.at(n) |> task?()
+  end
+
+  defp task?(type), do: type in ["java.lang.Runnable", @concurrent <> "Callable"]
+
+  defp parameters(key) do
+    [_, descriptor] = String.split(key, "(", parts: 2)
+    {:ok, {types, _returns}} = Descriptor.method("(" <> descriptor)
+    types
+  end
 
   # What a call does, by the class of the JDK that declares its method.
   defp role(key, known) do
@@ -328,6 +365,11 @@ defmodule SdmapJavaArchive.Concurrent do
   defp role_in("java.lang.Thread" <> _, name), do: thread(name)
   defp role_in("java.util.Timer", "schedule" <> _), do: :starts
   defp role_in(@grpc_calls, "async" <> _), do: :starts
+  defp role_in(@reactor <> "scheduler.Scheduler" <> _, "schedule" <> _), do: :starts
+
+  defp role_in(@concurrent <> "SubmissionPublisher", name) when name in ~w(consume subscribe),
+    do: :starts
+
   defp role_in(@guava <> "Futures", "get" <> _), do: :waits
   defp role_in(@guava <> "Futures", name), do: future(name)
   defp role_in("java.util.concurrent.CountDownLatch", "await"), do: :counts
@@ -341,7 +383,7 @@ defmodule SdmapJavaArchive.Concurrent do
   defp thread("join"), do: :waits
   defp thread(_name), do: nil
 
-  defp future(name) when name in ~w(runAsync supplyAsync), do: :starts
+  defp future(name) when name in ~w(completeAsync runAsync supplyAsync), do: :starts
   defp future(name) when name in ~w(get join), do: :waits
   # Done with the first of several, which one is not known.
   defp future("anyOf"), do: nil
@@ -381,10 +423,74 @@ defmodule SdmapJavaArchive.Concurrent do
       state = %{state | tasks: Map.put(state.tasks, value, one(i))}
 
       case value do
-        %{"node" => n} -> captured(elem(state.nodes, n), i, state)
-        %{"parameter" => _} -> %{state | started: MapSet.put(state.started, value)}
+        %{"node" => n} ->
+          state |> wrapped(elem(state.nodes, n)) |> then(&captured(elem(state.nodes, n), i, &1))
+
+        %{"parameter" => _} ->
+          %{state | started: MapSet.put(state.started, value)}
       end
     end)
+  end
+
+  # `new Thread(() -> { …; task.run(); })`: what is started runs the task that it captured.
+  defp wrapped(state, %{"lambda" => true, "method" => key} = node) do
+    tasks = for %{"parameter" => _} = value <- List.wrap(node["from"]), do: value
+
+    if key in state.known.in_place,
+      do: %{state | started: Enum.into(tasks, state.started)},
+      else: state
+  end
+
+  defp wrapped(state, _node), do: state
+
+  # What a call of a `Mono` or `Flux` does with the lambdas of the chain up to it.
+  defp published(%{"method" => key} = node, i, state) do
+    [_class, name] = key |> String.split(["#", "("]) |> Enum.take(2)
+    {lambdas, others} = node["from"] |> List.wrap() |> Enum.split_with(&lambda?(&1, state))
+    own = MapSet.new(lambdas, & &1["node"])
+    {here, apart, moved?} = chained([node["on"] | others], state)
+
+    chain =
+      cond do
+        name == "subscribeOn" and not in_place?(node, state) ->
+          {@none, MapSet.union(here, apart), true}
+
+        name in @moves ->
+          {MapSet.union(here, own), apart, moved? or not in_place?(node, state)}
+
+        moved? ->
+          {here, MapSet.union(apart, own), true}
+
+        true ->
+          {MapSet.union(here, own), apart, false}
+      end
+
+    fetched(name, chain, i, put_in(state.chains[%{"node" => i}], chain))
+  end
+
+  defp chained(values, state) do
+    chains = for value <- values, chain = state.chains[value], do: chain
+
+    Enum.reduce(chains, {@none, @none, false}, fn {here, apart, moved?}, {all, others, any?} ->
+      {MapSet.union(here, all), MapSet.union(apart, others), moved? or any?}
+    end)
+  end
+
+  defp fetched("subscribe", {_here, apart, true}, i, state),
+    do: apart |> placed(i, state) |> parallel(i) |> put(i, one(i))
+
+  defp fetched("block" <> _, {_here, apart, true}, i, state),
+    do: apart |> placed(i, state) |> parallel(i) |> waits(i, one(i))
+
+  defp fetched(_name, _chain, _i, state), do: state
+
+  # Lambdas run at the node `i`, if that is not the one which gets them.
+  defp placed(lambdas, i, state) do
+    own = elem(state.nodes, i)["from"] |> List.wrap()
+
+    for n <- lambdas, %{"node" => n} not in own, reduce: state do
+      state -> marked(state, n, "runs", i)
+    end
   end
 
   # The lambdas that node `i` starts run there, not where the method puts
@@ -523,11 +629,10 @@ defmodule SdmapJavaArchive.Concurrent do
 
   # Whether the executor of the call runs its tasks in the calling thread.
   defp in_place?(%{"method" => key} = node, state) do
-    {:ok, {types, _}} =
-      key |> String.split("(", parts: 2) |> Enum.at(1) |> then(&Descriptor.method("(" <> &1))
-
     given =
-      for {type, value} <- Enum.zip(types, List.wrap(node["from"])), type =~ @executor, do: value
+      for {type, value} <- Enum.zip(parameters(key), List.wrap(node["from"])),
+          is_binary(type) and (type =~ @executor or type == @reactor <> "scheduler.Scheduler"),
+          do: value
 
     Enum.any?([node["on"] | given], &runs_itself?(&1, state))
   end
@@ -536,6 +641,9 @@ defmodule SdmapJavaArchive.Concurrent do
     case elem(state.nodes, i) do
       %{"lambda" => true, "method" => key} ->
         key == "java.lang.Runnable#run()V" or key in state.known.in_place
+
+      %{"method" => @reactor <> "scheduler.Schedulers#immediate(" <> _} ->
+        true
 
       %{"kind" => "create", "class" => class} ->
         (class <> "#execute(Ljava/lang/Runnable;)V") in state.known.in_place

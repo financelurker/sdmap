@@ -2116,7 +2116,8 @@ defmodule SdmapSpring.Analyzer do
 
   defp listen_attributes(listener) do
     compact(%{
-      "synchronous" => if(listener.synchronous, do: true),
+      "synchronous" => listener.synchronous,
+      "precedence" => listener[:precedence],
       "phase" => listener.phase,
       "condition" => listener.condition,
       "heuristic" => if(listener.heuristic, do: true),
