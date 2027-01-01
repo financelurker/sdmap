@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `super` and `interfaces` of an unread `unit`, if known: what it may be an implementation of.
 - `transaction` on the `calls` link of a lambda: the code runs it in a transaction that it begins
   for it, with these settings (`transactionTemplate.execute(…)`). It is optional.
 - `fallback` on `listens` with a `phase`: whether the listener runs at once or not at all where

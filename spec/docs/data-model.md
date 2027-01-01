@@ -1597,11 +1597,13 @@ for an `artifact`, a `library` and a `unit`. An artifact that was read, but
 not each of its units, has `unread: incomplete`.
 
 More than that element is unknown then: the unit may listen to an event,
-implement an interface or call a method. So with an unread unit, nothing
-about the whole application holds for certain: not that nobody receives a
-message, and not that an interface has a single implementation. A reader
-that says so takes it as possible. It finds out at the artifact, without
-looking at each unit. A method whose code alone could not be read has
+implement an interface or call a method. So with an unread unit, that
+nobody receives a message is only possible. A reader finds out at the
+artifact, without looking at each unit. That a type has a single
+implementation is only possible if the unread unit may be another one: an
+unread unit has `super` and `interfaces` like any other if they could be
+read, and is then below these types and those above them only. Without
+`super`, it may be below any type. A method whose code alone could not be read has
 `truncated` in its `control_flow` instead. The problem is also reported for
 the run, apart from the map.
 
