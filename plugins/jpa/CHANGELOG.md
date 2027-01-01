@@ -159,6 +159,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Code that the analyzer fails on leaves out only the control flow of its method, with the
+  error `unreadable_code`. It ended the analyzer.
 - Super classes of an entity are followed at any depth.
 - An artifact without a JAR in the snapshot, such as a Maven module that
   was not built, no longer makes the analyzer report an unreadable JAR.

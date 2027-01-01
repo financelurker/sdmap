@@ -112,6 +112,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Code that the analyzer fails on leaves out only the control flow of its method, with the
+  error `unreadable_code`. It ended the analyzer.
 - A request through a method reference that runs only for a value or an
   element, as in `orders.forEach(stub::place)`, has `runs: possible`.
 - An interceptor given to `ServerInterceptors.intercept` applies only to the

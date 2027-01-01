@@ -20,7 +20,7 @@ defmodule SdmapReactor.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{Chains, Containers}
+  alias SdmapJavaArchive.{Chains, Containers, Unreadable}
   alias SdmapReactor.Operators
   alias SdmapSdk.{Analyzer.Contribution, Element, Enrichment}
 
@@ -61,7 +61,9 @@ defmodule SdmapReactor.Analyzer do
   end
 
   @impl true
-  def analyze(input) do
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input) do
     by_key =
       for %Element{type: "function"} = e <- input.elements,
           into: %{},

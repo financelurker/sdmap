@@ -60,4 +60,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Code that the analyzer fails on leaves out only the control flow of its method, with the
+  error `unreadable_code`. It ended the analyzer.
 - Services in a JAR that an application bundles have the application's name.

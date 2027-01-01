@@ -373,7 +373,8 @@ activity diagram. It holds:
   them with a `handler` where the range throws. A viewer may draw one of
   them, with a way in and a way out for each.
 - `truncated`: `true` if the graph was cut after its first nodes, because
-  the method has more than its analyzer takes (Java 5,000, BEAM 500). Then
+  the method has more than its analyzer takes (Java 5,000, BEAM 500), or
+  because the analyzer failed on its code: then only the first is left. Then
   edges and regions to the nodes left out are left out too, and there are
   no `cleanups`.
 - `plain_parameters`: the parameters (from `0`, sorted) that the method

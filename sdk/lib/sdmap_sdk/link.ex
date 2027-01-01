@@ -188,13 +188,23 @@ defmodule SdmapSdk.Link do
             choices
             |> Enum.filter(&is_tuple/1)
             |> Enum.group_by(fn {set, _, of} -> {set, of} end, &elem(&1, 1)),
-          do: {set, texts |> Enum.concat() |> Enum.uniq() |> Enum.sort(), of}
+          do: {set, texts |> Enum.concat() |> Enum.uniq() |> Enum.sort() |> each_once(), of}
 
     cond do
       nil in choices or Enum.any?(sets, fn {_, texts, of} -> length(texts) == of end) -> []
       sets == [] -> [:possible]
       true -> Enum.sort(sets)
     end
+  end
+
+  # A text that several things tell, or one that nothing tells, has none of them here: what
+  # told the others would then not decide the choice.
+  defp each_once(texts) do
+    numbers =
+      texts |> Enum.map(&with({number, _} <- &1, do: number)) |> Enum.uniq() |> Enum.sort()
+
+    told? = length(numbers) == length(texts) and Enum.all?(texts, &is_tuple/1)
+    if told?, do: texts, else: numbers
   end
 
   @doc """

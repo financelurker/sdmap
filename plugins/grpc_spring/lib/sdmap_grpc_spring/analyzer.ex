@@ -76,7 +76,7 @@ defmodule SdmapGrpcSpring.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapGrpcSpring.{Interceptors, Uses}
-  alias SdmapJavaArchive.{Applications, Zip}
+  alias SdmapJavaArchive.{Applications, Unreadable, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Link, Options}
   alias SdmapSpec.Contract
   alias SdmapSpringConfig.Values
@@ -160,7 +160,9 @@ defmodule SdmapGrpcSpring.Analyzer do
     do: [{"/" <> key, "is not an option of the grpc_spring analyzer"}]
 
   @impl true
-  def analyze(input) do
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input) do
     limits = Zip.limits(input.options)
 
     artifacts = for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}

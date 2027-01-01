@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Code that the analyzer fails on leaves out only the control flow of its method, with the
+  error `unreadable_code`. It ended the analyzer.
 - A method that hands Cypher on to code that may not run it
   (`if (on) session.run(cypher);`) has its links as `runs: possible`. Before,
   they looked sure.

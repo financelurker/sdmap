@@ -31,6 +31,7 @@ defmodule SdmapJavaIo.Queues do
 
   @behaviour SdmapSdk.Analyzer
 
+  alias SdmapJavaArchive.Unreadable
   alias SdmapJavaFlow.Queues
   alias SdmapReach.Origins
   alias SdmapSdk.{Analyzer.Contribution, ClassName, ControlFlow, Element, Enrichment, Link, Ui}
@@ -71,7 +72,9 @@ defmodule SdmapJavaIo.Queues do
   end
 
   @impl true
-  def analyze(input) do
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input) do
     {queues, sinks, open, methods} = found(input)
     publishes = publishes(queues ++ sinks, methods)
     links = publishes ++ input.links

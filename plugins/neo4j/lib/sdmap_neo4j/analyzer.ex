@@ -29,7 +29,7 @@ defmodule SdmapNeo4j.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapCypher.{Contracts, Model}
-  alias SdmapJavaArchive.{Addresses, ClassFile, Others, Zip}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Others, Unreadable, Zip}
   alias SdmapJavaFlow.{CallPlaces, Classes, Texts}
   alias SdmapNeo4j.{Driver, Ogm}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
@@ -87,7 +87,9 @@ defmodule SdmapNeo4j.Analyzer do
   end
 
   @impl true
-  def analyze(input),
+  def analyze(input), do: Unreadable.analyze(input, &analyzed/1)
+
+  defp analyzed(input),
     do: Others.with_reader(input.elements, input.read, &analyze(input, &1))
 
   defp analyze(input, others) do

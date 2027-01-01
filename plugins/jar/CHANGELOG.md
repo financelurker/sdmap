@@ -209,6 +209,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `or`, `orElseGet`, `orElseThrow` with a function and `ifPresentOrElse` of an `Optional` are operators of
   its `chain`. What they run is no longer only `possible`.
+- Code that SDMap fails on no longer empties the map. The method stays with its annotations and
+  calls, only its control flow is cut, and what depends on it is at most possible. The error
+  `unreadable_code` names the method and the step.
 - A method that many call is resolved once, not for each call, also over several sources, and
   what runs in other threads is read beside the callbacks. The result is the same.
 - After a change to one of several applications in a map, only the classes of that one are

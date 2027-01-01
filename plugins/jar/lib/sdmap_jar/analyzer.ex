@@ -132,7 +132,8 @@ defmodule SdmapJar.Analyzer do
   }
 
   alias SdmapJavaArchive.{Endings, Exceptions, Fields, Hierarchy, Implied, Objects, Outside}
-  alias SdmapJavaArchive.{Passed, Properties, Reflection, Switches, Transactions, Weaving, Zip}
+  alias SdmapJavaArchive.{Passed, Properties, Reflection, Switches, Transactions, Unreadable}
+  alias SdmapJavaArchive.{Weaving, Zip}
   alias SdmapJavaFlow.EnumConstants
   alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Link, Options, Parallel}
   alias SdmapSpec.Contract
@@ -208,13 +209,16 @@ defmodule SdmapJar.Analyzer do
     {{elements, functions, links, diagnostics}, _forget} =
       input.apart.(fn -> input |> analyze_sources(sources, limits, opts) |> joined() end)
 
-    elements =
+    {elements, failed} =
       0..(tuple_size(elements) - 1)//1
       |> Enum.to_list()
-      |> SdmapSdk.Parallel.map({elements, functions}, &with_steps/2,
+      |> Parallel.map({elements, functions}, &with_steps_or_cut/2,
         workers: opts[:max_concurrency]
       )
-      |> with_containers()
+      |> Enum.unzip()
+
+    elements = with_containers(elements)
+    diagnostics = Enum.concat(failed) ++ diagnostics
 
     {:ok, %Contribution{elements: elements, links: links, diagnostics: diagnostics}}
   end
@@ -312,14 +316,32 @@ defmodule SdmapJar.Analyzer do
         _ -> {elements, links}
       end
 
-    elements = elements |> Constants.only_final() |> EnumConstants.with_held()
+    {elements, failures} =
+      Unreadable.run(elements, &(&1 |> Constants.only_final() |> EnumConstants.with_held()))
 
     functions =
       for {%Element{type: "function"} = e, i} <- Enum.with_index(elements),
           into: %{},
           do: {e.key, i}
 
-    {List.to_tuple(elements), functions, links, Enum.flat_map(results, & &1.diagnostics)}
+    sources = if failures != [], do: Map.new(elements, &{&1.key, &1.source})
+    failed = for f <- failures, do: Unreadable.error(f, %{"source" => sources[f.code]})
+
+    {List.to_tuple(elements), functions, links,
+     failed ++ Enum.flat_map(results, & &1.diagnostics)}
+  end
+
+  defp with_steps_or_cut(i, {elements, _functions} = all) do
+    case Unreadable.attempt(i, &with_steps(&1, all)) do
+      {:ok, element} ->
+        {element, []}
+
+      {:failed, error, trace} ->
+        element = elem(elements, i)
+        failure = %{code: element.key, place: Unreadable.place(error, trace)}
+        [cut] = Unreadable.without([element], [failure])
+        {cut, [Unreadable.error(failure, %{"source" => element.source})]}
+    end
   end
 
   # Adds to `steps` the chains and where a method creates an object, which
@@ -1027,7 +1049,26 @@ defmodule SdmapJar.Analyzer do
       [control_flow: opts[:control_flow], copies: true] ++
         Keyword.take(opts, [:advice, :join_points])
 
-    with {:ok, content} <- Zip.read(bytes, entry), do: ClassFile.parse(content, options)
+    with {:ok, content} <- Zip.read(bytes, entry) do
+      case Unreadable.attempt(content, &ClassFile.parse(&1, options)) do
+        {:ok, parsed} -> parsed
+        {:failed, error, trace} -> without_code(content, options, Unreadable.place(error, trace))
+      end
+    end
+  end
+
+  # A class as it is declared, with the code of its methods not known.
+  defp without_code(content, options, place) do
+    with {:ok, class} <- ClassFile.parse(content, Keyword.put(options, :control_flow, false)) do
+      methods = Enum.map(class.methods, &without_code/1)
+      {:ok, class |> Map.put(:unreadable, place) |> Map.put(:methods, methods)}
+    end
+  end
+
+  defp without_code(%{access: access} = method) do
+    if "abstract" in access or "native" in access,
+      do: method,
+      else: %{method | control_flow: Unreadable.cut()}
   end
 
   defp package_of(class_name) do
@@ -1038,6 +1079,30 @@ defmodule SdmapJar.Analyzer do
   end
 
   ## Java elements and links
+
+  defp kept_and_concurrent(classes, hierarchy, overriding, injected) do
+    passing = Passed.passing(classes)
+    concurrent = Parallel.async(fn -> Concurrent.read(classes, hierarchy, passing) end)
+    kept = Kept.read(classes, hierarchy, passing, overriding, injected)
+    {kept, Parallel.await(concurrent)}
+  end
+
+  # What each of `reads` gives for the classes, all at the same time, and the methods whose
+  # code one of them could not take.
+  defp read_apart(reads, classes, apart) do
+    {results, failures} =
+      reads
+      |> Enum.map(fn read -> fn -> Unreadable.run(classes, read) end end)
+      |> Enum.map(fn read -> Parallel.async(fn -> apart.(read) end) end)
+      |> Enum.map(&elem(Parallel.await(&1), 0))
+      |> Enum.unzip()
+
+    {results, Enum.concat(failures)}
+  end
+
+  # The classes that were read again without their code.
+  defp parsed_again(classes),
+    do: for(%{unreadable: place} = c <- classes, do: %{code: c.name, place: place})
 
   # What `apart` gives (see `SdmapSdk.Analyzer.Input`) and nothing here forgets is
   # forgotten when the analysis ends: elements still use parts of it.
@@ -1051,7 +1116,7 @@ defmodule SdmapJar.Analyzer do
     packages = packages(classes, homes, package_infos, artifacts)
     constants = enum_constants(classes)
 
-    {classes, resolved, method_calls, hierarchy} =
+    {classes, resolved, method_calls, hierarchy, failures} =
       resolve_calls(parsed, hierarchy, services, apart)
 
     class_elements =
@@ -1070,25 +1135,23 @@ defmodule SdmapJar.Analyzer do
 
     overriding = Hierarchy.overrides(hierarchy)
 
-    [method_calls, chains, lambdas, {kept, concurrent}] =
+    {[method_calls, chains, lambdas, {kept, concurrent}], unread} =
       [
         method_calls,
-        fn -> chains(classes, hierarchy) end,
-        fn -> Lambdas.read(classes, hierarchy, overriding) end,
-        fn ->
-          passing = Passed.passing(classes)
-          concurrent = Parallel.async(fn -> Concurrent.read(classes, hierarchy, passing) end)
-          kept = Kept.read(classes, hierarchy, passing, overriding, injected)
-          {kept, Parallel.await(concurrent)}
-        end
+        &chains(&1, hierarchy),
+        &Lambdas.read(&1, hierarchy, overriding),
+        &kept_and_concurrent(&1, hierarchy, overriding, injected)
       ]
-      |> Enum.map(fn read -> SdmapSdk.Parallel.async(fn -> apart.(read) end) end)
-      |> Enum.map(&elem(SdmapSdk.Parallel.await(&1), 0))
+      |> read_apart(classes, apart)
 
+    failures = parsed_again(classes) ++ failures ++ unread
+    classes = Unreadable.without(classes, unread)
     code = {resolved, method_calls, hierarchy, lambdas}
 
-    {own_methods, gained, lambda_ranks, ranked} =
+    {own_methods, gained, lambda_ranks, ranked, in_methods} =
       own_methods(classes, code, {class_elements, kept, concurrent, injected}, chains, workers)
+
+    failures = failures ++ in_methods
 
     inherited_methods =
       for {_ref, {:ok, {class, name, descriptor} = target}} <- resolved,
@@ -1141,7 +1204,7 @@ defmodule SdmapJar.Analyzer do
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
 
     {elements, calls ++ Enum.uniq(overrides ++ lambdas ++ references ++ copies),
-     warnings ++ not_known(classes, &locs[homes[&1]]),
+     warnings ++ not_known(classes, failures, &locs[homes[&1]]),
      {classes, resolved, gained, kept, concurrent}}
   end
 
@@ -1169,7 +1232,7 @@ defmodule SdmapJar.Analyzer do
   defp own_methods(classes, code, context, chains, workers) do
     known = {code, context, chains, undoing(classes, code)}
 
-    own = fn class, known -> for m <- class.methods, do: own_method(class, m, known) end
+    own = fn class, known -> for m <- class.methods, do: own_or_cut(class, m, known) end
 
     classes
     |> SdmapSdk.Parallel.map(known, own, workers: workers)
@@ -1177,8 +1240,24 @@ defmodule SdmapJar.Analyzer do
     |> then(fn methods ->
       {Map.new(methods, &{&1.own, &1.element}),
        for(%{own: own, new: [_ | _] = new} <- methods, into: %{}, do: {own, new}),
-       Map.new(methods, &{&1.own, &1.lambdas}), Map.new(methods, &{&1.own, &1.calls})}
+       Map.new(methods, &{&1.own, &1.lambdas}), Map.new(methods, &{&1.own, &1.calls}),
+       for(%{failure: failure} <- methods, do: failure)}
     end)
+  end
+
+  defp own_or_cut(class, method, known) do
+    case Unreadable.attempt(method, &own_method(class, &1, known)) do
+      {:ok, own} ->
+        own
+
+      {:failed, error, trace} ->
+        key = method_key({class.name, method.name, method.descriptor})
+        failure = %{code: key, place: Unreadable.place(error, trace)}
+
+        class
+        |> own_method(%{method | control_flow: Unreadable.cut()}, known)
+        |> Map.put(:failure, failure)
+    end
   end
 
   defp own_method(class, method, {code, context, chains, undoing}) do
@@ -1520,7 +1599,7 @@ defmodule SdmapJar.Analyzer do
       apart.(fn -> {resolved, Hierarchy.inherit(hierarchy, inherited)} end)
 
     # Each step makes all classes anew, so the ones before go with it.
-    {classes, _} =
+    {classes, _, failures} =
       Enum.reduce(
         [
           &(&1
@@ -1530,15 +1609,15 @@ defmodule SdmapJar.Analyzer do
             |> Reflection.resolve(services)),
           &(&1 |> Objects.mark() |> Implied.mark(resolved, hierarchy))
         ],
-        parsed,
-        fn step, {classes, forget} ->
-          made = apart.(fn -> step.(classes) end)
+        Tuple.insert_at(parsed, 2, []),
+        fn step, {classes, forget, before} ->
+          {{made, failures}, forget_made} = apart.(fn -> Unreadable.run(classes, step) end)
           forget.()
-          made
+          {made, forget_made, [failures | before]}
         end
       )
 
-    method_calls = fn ->
+    method_calls = fn classes ->
       for class <- classes, method <- class.methods, into: %{} do
         {{class.name, method.name, method.descriptor},
          class.name
@@ -1547,7 +1626,7 @@ defmodule SdmapJar.Analyzer do
       end
     end
 
-    {classes, resolved, method_calls, hierarchy}
+    {classes, resolved, method_calls, hierarchy, failures |> Enum.reverse() |> Enum.concat()}
   end
 
   # The calls without those that a proxy takes (see
@@ -1681,18 +1760,25 @@ defmodule SdmapJar.Analyzer do
     )
   end
 
-  # Where a control flow was cut, and what a library may call that is not in the map.
-  defp not_known(classes, loc) do
+  # Where code could not be read or was cut, and what a library may call that is not in the map.
+  defp not_known(classes, failures, loc) do
+    failures = Enum.uniq_by(failures, & &1.code)
+    class_of = &(&1.code |> String.split("#") |> hd())
+    failed = for f <- failures, do: Unreadable.error(f, loc.(class_of.(f)))
+    known = MapSet.new(failures, & &1.code)
+
     cut =
       for class <- classes,
+          class.name not in known,
           %{control_flow: %{"truncated" => true} = flow} = method <- class.methods,
+          method_key({class.name, method.name, method.descriptor}) not in known,
           do: truncated_flow(class, method, length(flow["nodes"]), loc.(class.name))
 
     called_back =
       for %{called_back: back} = class <- classes,
           do: unknown_caller(class.name, back, loc.(class.name))
 
-    cut ++ called_back
+    failed ++ cut ++ called_back
   end
 
   defp truncated_flow(class, method, count, loc) do
