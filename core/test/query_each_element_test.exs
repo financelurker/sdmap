@@ -149,4 +149,38 @@ defmodule SdmapCore.QueryEachElementTest do
     assert [{:loop, "for each Order", [{:target, true}]}] =
              way(map("many", [{"transform", "many"}]))
   end
+
+  test "what runs only without an element says so" do
+    map = map("optional", [{"transform", "optional"}, {"if_none", nil}])
+    assert condition(map) == ["if none"]
+    assert way(map) == [{:must, "none", ["true"]}, {:target, false}]
+  end
+
+  # What the second of two lambdas of a chain, which write a table each, follows.
+  defp follows(operators) do
+    {[post, go, writes, table], links} = map("optional", operators)
+    [first, other] = [method("1", []), contract("dataset", "sql", "first")]
+    go = put_in(go.attributes["control_flow"]["nodes"], named(go, first))
+
+    links = [
+      Link.new("calls", go.id, first.id, %{"runs" => "possible"}),
+      Link.new("writes", first.id, other.id) | links
+    ]
+
+    elements = [post, go, writes, table, first, other]
+    marked = Query.Dispatched.mark(links, CallTargets.find(elements, links))
+    {:ok, _, page} = Query.chain(elements, marked, "POST /", abstract: fn _ -> nil end)
+    [nil, then] = for %{link: %{type: "writes"}} = s <- page.items, do: s.then
+    then && then.name
+  end
+
+  defp named(go, first) do
+    for node <- go.attributes["control_flow"]["nodes"],
+        do: if(node["method"] == "o.Shop#1", do: %{node | "method" => first.key}, else: node)
+  end
+
+  test "what runs without an element does not follow what runs for one" do
+    assert follows([{"also_each", "optional"}, {"if_none", nil}]) == nil
+    assert follows([{"also_each", "optional"}, {"for_each", "none"}]) == "first"
+  end
 end

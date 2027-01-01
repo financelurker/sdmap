@@ -33,4 +33,22 @@ defmodule SdmapJar.StreamsTest do
     assert does("findFirst") == %{"does" => "take_first"}
     assert does("mapMulti") == %{}
   end
+
+  test "an Optional runs what it gets for its element, or if it has none" do
+    optional = "java.util.Optional"
+    given = %{parameters: 1, calls: [], number: nil, class: nil}
+    does = &Streams.operator(optional, &1, given)
+
+    for name <- ~w(ifPresentOrElse or orElseGet),
+        do: assert(Streams.role(optional, name, "(Ljava/util/function/Supplier;)V") == :operator)
+
+    assert Streams.role(optional, "orElseThrow", "(Ljava/util/function/Supplier;)V") == :operator
+    assert Streams.role(optional, "orElseThrow", "()Ljava/lang/Object;") == nil
+    assert does.("orElseGet") == {%{"does" => "if_none"}, :keeps}
+    assert does.("or") == {%{"does" => "if_none_instead"}, :keeps}
+    assert does.("orElseThrow") == {%{"does" => "if_none_instead", "fails" => true}, :keeps}
+
+    assert [{%{"does" => "for_each"}, {:keeps, "optional"}}, {%{"does" => "if_none"}, :ends}] =
+             does.("ifPresentOrElse")
+  end
 end

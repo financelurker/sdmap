@@ -77,9 +77,11 @@ defmodule SdmapJavaArchive.Chains do
 
   @doc """
   What an operator does: its fields `does`, `limit`, `error` and `fails`
-  of the specification, and the type after it.
+  of the specification, and the type after it. One that does something else with each of its
+  arguments, such as `Optional.ifPresentOrElse`, gives that for each of them, in their order.
   """
-  @callback operator(class :: String.t(), name :: String.t(), given()) :: {map(), typing()}
+  @callback operator(class :: String.t(), name :: String.t(), given()) ::
+              {map(), typing()} | [{map(), typing()}]
 
   @doc """
   The steps `chain` of a control flow, of layer `layer`, sorted by their
@@ -253,7 +255,7 @@ defmodule SdmapJavaArchive.Chains do
   # ---- Steps ----
 
   defp step({start, reversed}, layer, ctx) do
-    operators = reversed |> Enum.reverse() |> Enum.map(&operator(&1, ctx))
+    operators = reversed |> Enum.reverse() |> Enum.flat_map(&operators(&1, ctx))
     first = hd(operators)
     {elements, later?} = ctx.technology.elements(first.class)
     type = start_type(operators)
@@ -264,7 +266,7 @@ defmodule SdmapJavaArchive.Chains do
     %{
       "layer" => layer,
       "kind" => "chain",
-      "nodes" => Enum.sort(if start, do: [start | nodes], else: nodes),
+      "nodes" => Enum.sort(if start, do: [start | nodes], else: nodes) |> Enum.dedup(),
       "elements" => elements,
       "operators" => fields
     }
@@ -272,7 +274,8 @@ defmodule SdmapJavaArchive.Chains do
     |> put("type", type)
   end
 
-  defp operator({i, arguments}, ctx) do
+  # What a call does: one thing, or something else with each of its arguments.
+  defp operators({i, arguments}, ctx) do
     {class, name, descriptor} = parts(elem(ctx.raw, i)["method"])
     nodes = Enum.map(arguments, &elem(ctx.raw, &1))
 
@@ -283,7 +286,27 @@ defmodule SdmapJavaArchive.Chains do
 
     {parameters, returns} = types(descriptor)
     given = Map.merge(constant(elem(ctx.raw, i)), %{parameters: length(parameters), calls: calls})
-    {does, typing} = ctx.technology.operator(class, name, given)
+    operator = &operator(i, class, returns, &1, &2, ctx)
+
+    case ctx.technology.operator(class, name, given) do
+      [_ | _] = each -> Enum.zip_with(each, apart(i, arguments, ctx), operator)
+      one -> [operator.(one, arguments)]
+    end
+  end
+
+  # The nodes for each argument of node `i`: they are made one after the other.
+  defp apart(i, arguments, ctx) do
+    {each, rest} =
+      Enum.map_reduce(elem(ctx.raw, i)["from"], arguments, fn value, nodes ->
+        last = Enum.max(refs(value), fn -> -1 end)
+        Enum.split_while(nodes, &(&1 <= last))
+      end)
+
+    List.update_at(each, -1, &(&1 ++ rest))
+  end
+
+  defp operator(i, class, returns, {does, typing}, arguments, ctx) do
+    nodes = Enum.map(arguments, &elem(ctx.raw, &1))
 
     %{
       node: i,

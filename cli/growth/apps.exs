@@ -199,6 +199,10 @@ defmodule SdmapCli.Growth.Apps do
            static #{@spring}.transaction.support.TransactionTemplate tx;
            public S#{i}(R#{i} r, #{q}.S#{o} o) { repo = r; other = o; }
            public E#{i} one(Long id) { return repo.findById(id).orElseThrow(); }
+           public E#{i} other(Long id) {
+             repo.findById(id).ifPresentOrElse(e -> check(e, 1), () -> touch(id, 1));
+             return repo.findById(id).or(() -> repo.findById(1L)).orElseGet(() -> one(id));
+           }
            public java.util.List<E#{i}> all(String n) {
              if (n == null) return repo.findAll();
              return repo.findByName(n);

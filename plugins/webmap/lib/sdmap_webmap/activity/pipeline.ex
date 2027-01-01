@@ -116,6 +116,8 @@ defmodule SdmapWebmap.Activity.Pipeline do
   @spec label(map()) :: String.t() | nil
   def label(%{"does" => "if_none_instead", "fails" => true}), do: "if none, fail with"
 
+  def label(%{"does" => "if_none", "elements" => "none"}), do: "if none, do"
+
   def label(%{"does" => "call_and_wait_at_once", "limit" => n}),
     do: "call and wait, up to #{n} at once"
 

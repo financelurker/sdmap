@@ -146,6 +146,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An operator of `SdmapJavaArchive.Chains` may do something else with each of its arguments.
 - A class that overrides `toString` or `getMessage` of a type of a library, with an effect, no
   longer ends the analysis.
 - `future.get()` and `future.join()` on a task whose code always throws lead to their handler

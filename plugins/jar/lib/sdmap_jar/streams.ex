@@ -6,7 +6,7 @@ defmodule SdmapJar.Streams do
   The chains that belong to Java itself (see `SdmapJavaArchive.Chains`):
   the operators of `java.util.stream`, `forEach` and `removeIf` of the
   JDK's collections, each a chain of one operator, and what `java.util.Optional`
-  does with its element if it has one.
+  does if it has an element, or none.
   """
 
   @behaviour SdmapJavaArchive.Chains
@@ -20,7 +20,7 @@ defmodule SdmapJar.Streams do
   @collections ~w(java.lang.Iterable java.util.Collection java.util.List java.util.ArrayList java.util.LinkedList java.util.Set java.util.HashSet java.util.TreeSet java.util.LinkedHashSet java.util.Map java.util.HashMap java.util.TreeMap java.util.LinkedHashMap)
 
   @optional "java.util.Optional"
-  @optional_operators ~w(filter map flatMap ifPresent)
+  @optional_operators ~w(filter map flatMap ifPresent ifPresentOrElse or orElseGet)
 
   @operators %{
     "filter" => {"keep_if", :keeps},
@@ -36,6 +36,8 @@ defmodule SdmapJar.Streams do
     "peek" => {"also_each", :keeps},
     "forEach" => {"for_each", :ends},
     "ifPresent" => {"for_each", :ends},
+    "or" => {"if_none_instead", :keeps},
+    "orElseGet" => {"if_none", :keeps},
     "removeIf" => {"remove_if", {:gives, "boolean"}},
     "count" => {"count", {:gives, "long"}},
     "anyMatch" => {"check_any", {:gives, "boolean"}},
@@ -68,6 +70,7 @@ defmodule SdmapJar.Streams do
       do: if(String.contains?(descriptor, "function/"), do: :operator)
 
   def role(@optional, name, _descriptor) when name in @optional_operators, do: :operator
+  def role(@optional, "orElseThrow", "(Ljava" <> _), do: :operator
   def role(@optional, name, _descriptor) when name in ["of", "ofNullable"], do: :start
   def role(_class, _name, _descriptor), do: nil
 
@@ -84,6 +87,12 @@ defmodule SdmapJar.Streams do
 
   def operator(_class, "sorted", %{parameters: count}),
     do: {%{"does" => if(count == 0, do: "sort", else: "sort_by")}, :keeps}
+
+  def operator(_class, "ifPresentOrElse", _given),
+    do: [{%{"does" => "for_each"}, {:keeps, "optional"}}, {%{"does" => "if_none"}, :ends}]
+
+  def operator(_class, "orElseThrow", _given),
+    do: {%{"does" => "if_none_instead", "fails" => true}, :keeps}
 
   def operator(_class, name, _given) when is_map_key(@one_of_them, name),
     do: {%{"does" => @one_of_them[name]}, :keeps}

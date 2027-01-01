@@ -207,6 +207,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `or`, `orElseGet`, `orElseThrow` with a function and `ifPresentOrElse` of an `Optional` are operators of
+  its `chain`. What they run is no longer only `possible`.
 - A method that many call is resolved once, not for each call, also over several sources, and
   what runs in other threads is read beside the callbacks. The result is the same.
 - After a change to one of several applications in a map, only the classes of that one are

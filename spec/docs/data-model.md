@@ -599,7 +599,10 @@ how many go in: `many`, `optional` (one or none) or `one`; `later: true`
 says that they come after the function has returned. `type` is their type
 as far as it is known. The flow goes straight through the nodes of a
 chain. Those that belong to no operator make its elements, such as
-`orders.stream()`. Each of the `operators`, in the order of the code, has:
+`orders.stream()`. A call that does something else with each of its arguments
+stands among the `operators` once for each, in their order and with the same `node`;
+what each does says when it runs, such as `for_each` and `if_none` for Java's
+`ifPresentOrElse`. Each of the `operators`, in the order of the code, has:
 
 - `node`: the call of the operator, and `nodes`: those that make its
   arguments, such as lambdas, sorted;

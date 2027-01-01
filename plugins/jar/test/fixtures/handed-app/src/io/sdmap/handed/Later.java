@@ -256,4 +256,12 @@ class Later {
   void both(boolean other) {
     ForkJoinTask.invokeAll(new Job(), other ? new Job() : new Job());
   }
+
+  void oneOrTheOther(Optional<String> given) {
+    given.ifPresentOrElse(text -> work(), () -> text());
+  }
+
+  void instead(Optional<String> given) {
+    given.or(() -> Optional.of(text())).orElseThrow(() -> new IllegalStateException(text()));
+  }
 }
