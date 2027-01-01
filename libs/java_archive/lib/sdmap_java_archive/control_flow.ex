@@ -120,7 +120,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   `SdmapJavaArchive.ClassFile.parse/2` turns into an error.
   """
 
-  alias SdmapJavaArchive.{Cleanups, Fetched, Overwritten, SourceLines, Switches}
+  alias SdmapJavaArchive.{Asked, Cleanups, Fetched, Overwritten, SourceLines, Switches}
   alias SdmapSpec.ConfigValue
 
   # The types whose values hold no other object.
@@ -132,7 +132,6 @@ defmodule SdmapJavaArchive.ControlFlow do
   @max_text 200
   @max_operand_depth 8
   @null {:constant, "null"}
-  @zero {:constant, "0"}
 
   # The calls that give what an `Optional` holds, or throw where it is empty.
   @unwrapping ["java.util.Optional#orElseThrow(", "java.util.Optional#get("]
@@ -168,7 +167,7 @@ defmodule SdmapJavaArchive.ControlFlow do
           | {:put_static, ref()}
           | :throw
           | :return
-          | {:if, :zero | :null | :compare, relation(), non_neg_integer()}
+          | {:if, :zero | :null | :compare | :same, relation(), non_neg_integer()}
           | {:goto, non_neg_integer()}
           | switch()
           | {:type_switch, [String.t() | nil]}
@@ -230,6 +229,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     pcs = MapSet.new(instructions, &elem(&1, 0))
     validate(instructions, code_size, handlers, pcs)
     unused = Overwritten.read(instructions, handlers)
+    code = if Enum.any?(instructions, &asks?/1), do: Map.new(instructions), else: %{}
     {cleanups, instructions} = Cleanups.read(instructions, handlers)
     {instructions, handlers} = Switches.read({instructions, handlers}, flow[:class], locals)
 
@@ -241,6 +241,8 @@ defmodule SdmapJavaArchive.ControlFlow do
     unnamed = for {pc, {:load, slot}} <- instructions, named_at(locals, slot, pc) == nil, do: pc
     uses = data_flow(flow, blocks, succs, handlers, block_at, unnamed)
     {values, uses} = Map.split(uses, unnamed)
+    method = %{code: code, uses: uses, descriptor: flow[:descriptor]}
+    returned = returned(blocks, succs, starts(handlers, block_at), method)
     locals = %{locals | held: held(values, blocks, locals, flow[:descriptor])}
     blocks = blocks |> Enum.map(&with_nodes(&1, locals, this?)) |> loops(instructions, locals)
 
@@ -261,12 +263,22 @@ defmodule SdmapJavaArchive.ControlFlow do
       lines: SourceLines.new(lines),
       unused: unused,
       uses: uses,
-      code: if(flow, do: flow.code, else: %{})
+      method: method,
+      returned: returned
     }
     |> graph(handlers, cleanups, flow || %{})
     |> truncate()
     |> plain_parameters(flow)
   end
+
+  # Whether the instruction may ask something of a value.
+  defp asks?({_pc, {:call, {_, name, _}, _}}), do: name == "equals"
+  defp asks?({_pc, instruction}), do: targets(instruction) != []
+
+  defp returned(blocks, succs, starts, %{code: code} = method) when code != %{},
+    do: Asked.returned(blocks, succs, starts, method)
+
+  defp returned(_blocks, _succs, _starts, _method), do: %{}
 
   # How many flows reach each real block: from the start and from the
   # ways out of real blocks. An exception is one more flow into a handler
@@ -743,13 +755,12 @@ defmodule SdmapJavaArchive.ControlFlow do
       |> elem(2)
       |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
       |> Enum.map(fn {t, labels} ->
-        {block_at[t], labels |> Enum.sort_by(&number/1) |> case_guard()}
+        {block_at[t],
+         "case " <> (labels |> Enum.sort_by(&number/1) |> Enum.map_join(", ", &label/1))}
       end)
 
     if default, do: [{block_at[default], "default"} | by_target], else: by_target
   end
-
-  defp case_guard(labels), do: "case " <> Enum.map_join(labels, ", ", &label/1)
 
   defp number({number, _label}), do: number
   defp number(number), do: number
@@ -931,7 +942,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       end)
 
     nodes = Enum.reverse([{nil, %{"kind" => "final"}} | nodes])
-    nodes = nodes |> with_uses(ctx.uses) |> plain_results()
+    nodes = nodes |> with_uses(ctx.uses) |> plain_results() |> with_returned(ctx.returned)
     final = length(nodes) - 1
 
     ctx =
@@ -1061,6 +1072,24 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp with_uses(nodes, uses) do
     index = node_index(nodes)
     Enum.map(nodes, fn {pc, n} -> {pc, with_use(n, Map.get(uses, pc), index)} end)
+  end
+
+  # What a return that several ways lead to returns, by what the code has asked before.
+  defp with_returned(nodes, returned) when returned == %{}, do: nodes
+
+  defp with_returned(nodes, returned) do
+    index = node_index(nodes)
+
+    for {pc, n} <- nodes do
+      ways = if n["kind"] == "return", do: returned[pc]
+      {pc, if(ways, do: Map.put(n, "by_way", Enum.map(ways, &way(&1, index))), else: n)}
+    end
+  end
+
+  defp way({value, asked}, index) do
+    told = Enum.flat_map(asked -- [:cut], &asked(&1, index))
+    way = %{"value" => value(value, index), "when" => told}
+    if :cut in asked, do: Map.put(way, "cut", true), else: way
   end
 
   # The number of the node that gives the result of the call or the read of a
@@ -1202,7 +1231,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     n = if on == nil, do: n, else: Map.put(n, "on", value(on, index))
     n = if from == [], do: n, else: Map.put(n, "from", Enum.map(from, &value(&1, index)))
     n = if use[:dropped] && Fetched.lazy?(n["method"]), do: Map.put(n, "dropped", true), else: n
-    unwrapping(n)
+    n |> unwrapping() |> named()
   end
 
   # A lambda's body gets the values it captures as its first arguments
@@ -1231,8 +1260,29 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   defp with_use(n, _use, _index), do: n
 
+  # The calls that hand a number on, in an object or taken out of one, by what is handed on.
+  @handing %{
+    "java.lang.Integer#valueOf(I)Ljava/lang/Integer;" => "from",
+    "java.lang.Integer#intValue()I" => "on",
+    "java.lang.Long#valueOf(J)Ljava/lang/Long;" => "from",
+    "java.lang.Long#longValue()J" => "on",
+    "java.lang.Short#valueOf(S)Ljava/lang/Short;" => "from",
+    "java.lang.Short#shortValue()S" => "on",
+    "java.lang.Byte#valueOf(B)Ljava/lang/Byte;" => "from",
+    "java.lang.Byte#byteValue()B" => "on",
+    "java.lang.Boolean#valueOf(Z)Ljava/lang/Boolean;" => "from",
+    "java.lang.Boolean#booleanValue()Z" => "on"
+  }
+
   # An `Optional` in a field may be another one than when it was read.
   defp unwrapping(%{"on" => %{"field" => _}} = n), do: n
+
+  defp unwrapping(%{"method" => key} = n) when is_map_key(@handing, key) do
+    case List.wrap(n[@handing[key]]) do
+      [%{} = value] -> Map.put(n, "same_as", value)
+      _ -> n
+    end
+  end
 
   defp unwrapping(%{"method" => key, "on" => %{} = on} = n) do
     if String.starts_with?(key, @unwrapping),
@@ -1245,6 +1295,20 @@ defmodule SdmapJavaArchive.ControlFlow do
   end
 
   defp unwrapping(n), do: n
+
+  # `Status.valueOf(text)` returns the constant with this name, if it is an enum.
+  defp named(%{"method" => key, "from" => [%{} = text]} = n) do
+    with [_, class, path] <- Regex.run(~r/^(.+)#valueOf\(Ljava\/lang\/String;\)L(.+);$/, key),
+         ^class <- String.replace(path, "/", ".") do
+      name = %{"field" => "name()", "of" => %{"each" => class}}
+      way = %{"value" => %{"each" => class}, "when" => [%{"tests" => text, "in" => [name]}]}
+      Map.put(n, "by_way", [way])
+    else
+      _ -> n
+    end
+  end
+
+  defp named(n), do: n
 
   defp value({:parameter, i}, _index), do: %{"parameter" => i}
   defp value(:this, _index), do: %{"this" => true}
@@ -1264,6 +1328,11 @@ defmodule SdmapJavaArchive.ControlFlow do
       :error -> nil
     end
   end
+
+  defp value({:each, class}, _index), do: %{"each" => class}
+  defp value({:each, class, held}, _index), do: %{"field" => held, "of" => %{"each" => class}}
+  # Until all classes are known (`SdmapJavaArchive.Constants`).
+  defp value({:equal, constant}, index), do: constant |> value(index) |> Map.put("equal", true)
 
   defp value(_unknown, _index), do: nil
 
@@ -1285,135 +1354,41 @@ defmodule SdmapJavaArchive.ControlFlow do
           []
 
         _ ->
-          asked = asked(List.last(elem(ctx.blocks, i).instrs), ctx)
-
-          for {t, guard} <- elem(ctx.succs, i) do
-            last
-            |> edge(entry_of(ctx, Map.get(ctx.resolved, t)), guard)
-            |> Map.merge(asked[guard] || %{})
-          end
+          ways_out(ctx, i, last)
       end
 
     inner ++ out
   end
 
-  # What holds on the ways out of a decision, by their guards.
-  defp asked({pc, last}, ctx) do
-    case constant(last, pc, ctx) do
-      nil -> decided({pc, last}, ctx)
-      asked -> asked
+  defp ways_out(ctx, i, last) do
+    ways = for {t, guard} <- elem(ctx.succs, i), do: {Map.get(ctx.resolved, t), guard}
+    guards = Enum.map(ways, &elem(&1, 1))
+    # Where all ways lead to one place, that anything holds says nothing.
+    one? = match?([_], Enum.uniq_by(ways, &elem(&1, 0)))
+    instructions = elem(ctx.blocks, i).instrs
+    asked = if one?, do: %{}, else: Asked.ways(instructions, guards, ctx.method)
+    given = if one?, do: %{}, else: Asked.given(instructions, ctx.method)
+
+    for {t, guard} <- ways do
+      told =
+        for {key, by} <- [{"when", asked}, {"given", given}],
+            question = by[guard],
+            holds <- asked(question, ctx.index),
+            do: {key, holds}
+
+      last |> edge(entry_of(ctx, t), guard) |> Map.merge(told |> Enum.take(1) |> Map.new())
     end
   end
 
-  # What holds on the ways out of a jump that asks whether a value is `null`
-  # or a constant in a static field, by their guards. The flow that falls
-  # through has the guard `"true"`.
-  defp constant({:if, kind, rel, _}, pc, ctx) when kind != :zero and rel in [:eq, :ne] do
-    with %{tests: tests} <- ctx.uses[pc],
-         {tested, constant} <- against(kind, tests),
-         %{} = tested <- value(tested, ctx.index) do
-      ways("when", tested, value(constant, ctx.index), rel)
-    else
-      _ -> nil
-    end
+  # A question of the code, if the graph has what it is about.
+  defp asked({value, how, answers}, index) do
+    answers = Enum.map(answers, &value(&1, index))
+    tested = value(value, index)
+
+    if tested == nil or nil in answers,
+      do: [],
+      else: [%{"tests" => tested, Atom.to_string(how) => answers}]
   end
-
-  defp constant(_last, _pc, _ctx), do: nil
-
-  # The flow that jumps has the guard `"false"`.
-  defp ways(key, tested, constant, rel) do
-    is = %{key => %{"tests" => tested, "in" => [constant]}}
-    is_not = %{key => %{"tests" => tested, "not_in" => [constant]}}
-
-    if rel == :eq,
-      do: %{"true" => is_not, "false" => is},
-      else: %{"true" => is, "false" => is_not}
-  end
-
-  # The same for a parameter, or a field of `this`, that is compared with a number, a truth
-  # value, a text, or, by `equals`, with a constant: which way a value goes that a caller gives.
-  defp decided({pc, {:if, kind, rel, _}}, ctx) when kind != :null and rel in [:eq, :ne] do
-    with %{tests: tests} <- ctx.uses[pc],
-         {tested, constant, rel} <- compared(kind, tests, rel, ctx),
-         true <- given?(tested, ctx.uses),
-         %{} = tested <- value(tested, ctx.index) do
-      ways("given", tested, value(constant, ctx.index), rel)
-    else
-      _ -> %{}
-    end
-  end
-
-  defp decided({pc, switch}, ctx) when elem(switch, 0) == :switch and elem(switch, 2) != [] do
-    with %{tests: [tested]} when tuple_size(switch) != 4 <- ctx.uses[pc],
-         true <- given?(tested, ctx.uses),
-         %{} = tested <- value(tested, ctx.index) do
-      constants = &for(label <- &1, do: %{"constant" => case_constant(label)})
-      cases = switch |> elem(2) |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
-
-      other = %{
-        "tests" => tested,
-        "not_in" => constants.(Enum.map(elem(switch, 2), &elem(&1, 0)))
-      }
-
-      for {_target, labels} <- cases, into: %{"default" => %{"given" => other}} do
-        labels = Enum.sort_by(labels, &number/1)
-        {case_guard(labels), %{"given" => %{"tests" => tested, "in" => constants.(labels)}}}
-      end
-    else
-      _ -> %{}
-    end
-  end
-
-  defp decided(_last, _ctx), do: %{}
-
-  # What is compared, with which constant, and how: a truth value with 0, or by `equals`.
-  defp compared(:zero, [{:result, at} = tested], rel, ctx) do
-    with {{:invoke, {_, "equals", "(Ljava/lang/Object;)Z"}, _kind}, _next} <- ctx.code[at],
-         %{on: on, from: [from]} <- ctx.uses[at],
-         {tested, constant} <- with_constant(on, from) do
-      # `equals` gives 0 where they are not the same.
-      {tested, constant, if(rel == :eq, do: :ne, else: :eq)}
-    else
-      _ -> {tested, @zero, rel}
-    end
-  end
-
-  defp compared(:zero, [tested], rel, _ctx), do: {tested, @zero, rel}
-
-  defp compared(:compare, [one, other], rel, _ctx) do
-    with {tested, constant} <- with_constant(one, other), do: {tested, constant, rel}
-  end
-
-  defp compared(_kind, _tests, _rel, _ctx), do: nil
-
-  defp with_constant(tested, {kind, _} = constant) when kind in [:constant, :class],
-    do: {tested, constant}
-
-  defp with_constant(tested, {:static, _, _} = constant), do: {tested, constant}
-  defp with_constant({:constant, _} = constant, tested), do: {tested, constant}
-  defp with_constant({:static, _, _} = constant, tested), do: {tested, constant}
-  defp with_constant(_one, _other), do: nil
-
-  # A parameter, or what the code reads from a field of `this`.
-  defp given?({:parameter, _}, _uses), do: true
-  defp given?({:field, _, :this}, _uses), do: true
-  defp given?({:result, at}, uses), do: match?(%{^at => %{object: :this}}, uses)
-  defp given?(_value, _uses), do: false
-
-  # A character is a number for the code.
-  defp case_constant({_number, "\"" <> _ = text}), do: text
-  defp case_constant({number, _label}), do: Integer.to_string(number)
-  defp case_constant(number), do: Integer.to_string(number)
-
-  defp against(:null, [tested]), do: named(tested, @null)
-  defp against(:compare, [tested, {:static, _, _} = constant]), do: named(tested, constant)
-  defp against(:compare, [{:static, _, _} = constant, tested]), do: named(tested, constant)
-  defp against(_kind, _tests), do: nil
-
-  # Only a value that the code gets from somewhere is asked for.
-  defp named({kind, _}, _constant) when kind in [:constant, :class, :computed], do: nil
-  defp named({:static, _, _}, {:static, _, _}), do: nil
-  defp named(tested, constant), do: {tested, constant}
 
   defp edge(from, to, nil), do: %{"from" => from, "to" => to}
   defp edge(from, to, guard), do: %{"from" => from, "to" => to, "guard" => guard}
@@ -1522,6 +1497,7 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   defp cut_refs(node, keep) do
     node
+    |> Map.delete("by_way")
     |> Map.new(fn
       {k, v} when k in ["on", "value", "of", "same_as"] -> {k, cut_value(v, keep)}
       {"from", vs} -> {"from", Enum.map(vs, &cut_value(&1, keep))}
@@ -1533,8 +1509,12 @@ defmodule SdmapJavaArchive.ControlFlow do
   # What is asked of a value that a cut node gives is left out.
   defp cut_asked(at, key, keep) do
     case at do
-      %{^key => %{"tests" => tested}} ->
-        if cut_value(tested, keep) == tested, do: at, else: Map.delete(at, key)
+      %{^key => asked} ->
+        named = [asked["tests"] | asked["in"] || asked["not_in"]]
+
+        if Enum.all?(named, &(cut_value(&1, keep) == &1)),
+          do: at,
+          else: Map.delete(at, key)
 
       _ ->
         at
@@ -1616,7 +1596,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     end
   end
 
-  defp condition({:if, :compare, rel, _}, before, locals) do
+  defp condition({:if, kind, rel, _}, before, locals) when kind in [:compare, :same] do
     with {:ok, b, type_b, rest} <- operand(before, locals, 0),
          {:ok, a, type_a, _} <- operand(rest, locals, 0),
          do: compare(as(stored(a, b, locals), type_b), rel, as(b, type_a)),

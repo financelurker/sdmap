@@ -156,8 +156,13 @@ defmodule SdmapCli.Growth.Apps do
            public String getName() { return name; }
            public void setName(String n) { name = n; }
            public void setCount(int c) { count = c; }
-           public enum State { NEW, PAID }
-           State state = State.NEW;
+           public enum State {
+             NEW(1), PAID(2);
+             private final int code; State(int c) { code = c; } public int getCode() { return code; }
+           }
+           State state = State.NEW; int code;
+           public boolean isPaid() { return state == State.PAID || code == State.PAID.getCode(); }
+           public void setCode(int c) { code = c; }
            public State getState() { return state; }
            public void setState(State s) { state = s; }
          }
@@ -201,7 +206,8 @@ defmodule SdmapCli.Growth.Apps do
            public void touch(Long id, int x) { E#{i} e = one(id); e.setCount(x); repo.save(e); }
            public void pay(Long id) {
              E#{i} e = one(id);
-             if (e.getState() != E#{i}.State.NEW) throw new IllegalStateException();
+             if (e.getState() != E#{i}.State.NEW || e.isPaid()) throw new IllegalStateException();
+             e.setCode(E#{i}.State.PAID.getCode());
              tx.executeWithoutResult(t -> { e.setState(E#{i}.State.PAID); repo.save(e); });
              try { repo.save(e); } catch (RuntimeException ex) { repo.save(e); throw ex; }
            }

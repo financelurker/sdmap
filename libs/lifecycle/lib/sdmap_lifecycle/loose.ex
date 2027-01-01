@@ -13,12 +13,12 @@ defmodule SdmapLifecycle.Loose do
   objects that it saves in a dataset. `nothing?` says whether its code may return `null`.
   """
 
-  alias SdmapLifecycle.{Model, Plan, Table, Value}
+  alias SdmapLifecycle.{Answer, Model, Plan, Table, Value}
 
   # A function that reaches more names the first ones, and `more?` says so. `cut`
   # names the datasets and fields left out; it is not handed on to what calls it.
   @max_accesses 1_024
-  @max_fields 32
+  @max_fields 64
   @this %{"this" => true}
   @null %{"constant" => "null"}
 
@@ -237,7 +237,8 @@ defmodule SdmapLifecycle.Loose do
 
   defp asked(test, values, plan, model) do
     with {:field, _, field, _} <- Value.read(test["tests"], values, plan.class, model),
-         [_ | _] = constants <- Value.constants(test["in"] || test["not_in"], field, model) do
+         {_, _} = asked <- Answer.asked(test, &Value.read(&1, values, plan.class, model)),
+         {_, constants} <- Value.asked(asked, field, model) do
       %__MODULE__{fields: %{field => {:ordsets.from_list(constants), []}}}
     else
       _ -> %__MODULE__{}

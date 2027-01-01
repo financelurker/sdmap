@@ -110,7 +110,9 @@ defmodule SdmapReach.Given do
 
   # The slots that decisions of the method, and the choices of its links, test.
   defp tested(%{attributes: %{"control_flow" => flow}} = m, chosen, index) do
-    case for(edge <- flow["edges"] || [], test = test(edge), do: test["tests"]) ++ chosen do
+    decide = for edge <- flow["edges"] || [], test = test(edge), decides?(test), do: test["tests"]
+
+    case decide ++ chosen do
       [] ->
         []
 
@@ -121,6 +123,13 @@ defmodule SdmapReach.Given do
   end
 
   defp test(edge), do: edge["given"] || edge["when"]
+
+  # What a constant holds, such as `PAID.code`, equals none for sure.
+  defp decides?(test) do
+    Enum.any?(test["in"] || test["not_in"], fn answer ->
+      Enum.any?(["constant", "static", "class"], &is_map_key(answer, &1))
+    end)
+  end
 
   defp slot(%{"parameter" => i}, _nodes, _m, _index), do: {:parameter, i}
 

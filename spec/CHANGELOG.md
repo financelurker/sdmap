@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `given` on the edges of a `control_flow` and in `choices`: for which constants of a caller the
   code goes that way or takes that text, and how a reader follows it
   ("What a call gives" in the data model). It is optional.
+- `by_way` on a `return` and a `call` of a `control_flow`: what it returns, and which
+  values the code asked for on the way there, such as `order.status == PAID` in a method
+  `isPaid`. `{"each": <class>}` stands for any constant of an enum. It is optional.
+- `holds` on the field of an enum constant: what the constant holds in its fields and
+  returns from its getters. It is optional.
+- `when` on edges also for questions by `equals` and `switch` and for numbers, texts and
+  values that the code reads. It has the same form as before.
 - `phase` on `requests` and `publishes`, `after_returning` or `after_throwing`: the
   framework sends once the method is over, such as an event that a listener returns, a
   reply by `@SendTo`, a `forward:` or a record for a dead letter topic. It is optional.

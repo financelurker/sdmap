@@ -137,10 +137,12 @@ defmodule SdmapJavaArchive.ControlFlowTest do
       assert holds.("pay") == ["true: #3 not in #{open}", "false: #3 in #{open}"]
       assert holds.("turned") == ["true: #4 in #{paid}", "false: #4 not in #{paid}"]
 
-      # `found == null || …` jumps where it holds; `count == 3` is not told.
+      # `found == null || …` jumps where it holds.
       assert holds.("chosen") == [
                "true: one_of(p0|p1) not in one_of(null)",
-               "false: one_of(p0|p1) in one_of(null)"
+               "false: one_of(p0|p1) in one_of(null)",
+               "true: #4 in one_of(3)",
+               "false: #4 not in one_of(3)"
              ]
     end
 
@@ -151,6 +153,8 @@ defmodule SdmapJavaArchive.ControlFlowTest do
                nodes.("earlier", "read")
 
       assert holds.("earlier") == [
+               "true: p1 in one_of(1)",
+               "false: p1 not in one_of(1)",
                "true: #1 in #{open}",
                "false: #1 not in #{open}",
                "true: one_of(#3|io.sdmap.flow.Asks$State#OPEN) in #{open}",
@@ -159,7 +163,8 @@ defmodule SdmapJavaArchive.ControlFlowTest do
     end
 
     test "nothing is said where the constant or the value is not known", %{holds: holds} do
-      assert holds.("unclear") == []
+      # But where it is the same as what another object holds.
+      assert holds.("unclear") == ["true: p1 in one_of(#1)"]
     end
 
     test "a read and a write name the object of the field", %{nodes: nodes} do

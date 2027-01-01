@@ -2249,7 +2249,7 @@ defmodule SdmapJavaArchive.ClassFile do
 
   defp instruction(<<op, off::16-signed, _::binary>>, pc, _pool, _bootstrap)
        when op in 0xA5..0xA6,
-       do: {:if, :compare, Enum.at(@relations, op - 0xA5), pc + off}
+       do: {:if, :same, Enum.at(@relations, op - 0xA5), pc + off}
 
   defp instruction(<<op, off::16-signed, _::binary>>, pc, _pool, _bootstrap)
        when op in 0xC6..0xC7,

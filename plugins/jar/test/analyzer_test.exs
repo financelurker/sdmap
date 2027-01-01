@@ -1231,6 +1231,33 @@ defmodule SdmapJar.AnalyzerTest do
     assert message =~ "only the first 5000"
   end
 
+  test "the constants of an enum tell what they hold for good" do
+    fixture = "../../../libs/java_archive/test/fixtures/control-flow/control-flow.jar"
+    {:ok, c} = Analyzer.analyze(input(File.read!(Path.expand(fixture, __DIR__))))
+
+    held = fn enum ->
+      unit = Enum.find(c.elements, &(&1.key == "io.sdmap.flow.Answers$" <> enum))
+
+      for %{"holds" => holds, "name" => name} <- unit.attributes["fields"],
+          into: %{},
+          do: {name, Map.new(holds, fn {of, %{"constant" => value}} -> {of, value} end)}
+    end
+
+    assert held.("State")["PAID"] == %{
+             "name()" => ~s("PAID"),
+             "code" => "2",
+             "getCode()" => "2",
+             "text" => ~s("p")
+           }
+
+    # Not `rank`, which can change, `name`, which is computed, or `getCode()`, which
+    # one of the constants answers in its own way.
+    assert held.("Kind") == %{
+             "PLAIN" => %{"name()" => ~s("PLAIN"), "code" => "1"},
+             "OWN" => %{"name()" => ~s("OWN")}
+           }
+  end
+
   test "reports an unreadable JAR as an error of its source only" do
     {:ok, c} = Analyzer.analyze(input("not a jar"))
     assert c.elements == []

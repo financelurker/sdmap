@@ -8,11 +8,13 @@ defmodule SdmapLifecycle.Model do
 
   A field is known by the class that declares it. Followed are the fields
   that hold one of a list of values: those whose stored `values` the map
-  has, those whose type is an enum in the map, and those of a type whose
-  constants some code asks for (`when`). Of a new object, the key and the
+  has, those whose type is an enum in the map, those of a type whose
+  constants some code asks for (`when`), and numbers and texts that stand for a status
+  (`SdmapLifecycle.Coded`). Of a new object, the key and the
   version count too, as they tell whether to save it creates a record.
   """
 
+  alias SdmapLifecycle.Coded
   alias SdmapReach.{CallTargets, Interceptions, Origins}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{Element, Link, Parallel}
@@ -26,6 +28,8 @@ defmodule SdmapLifecycle.Model do
     :followed,
     :followed_in,
     :stored,
+    :same,
+    :held,
     :written_on,
     :keys,
     :accesses,
@@ -68,6 +72,9 @@ defmodule SdmapLifecycle.Model do
           result?: boolean()
         }
 
+  @typedoc "What the constants of each enum hold, by class, constant and field or getter."
+  @type held :: %{String.t() => %{String.t() => %{String.t() => map()}}}
+
   @type t :: %__MODULE__{}
 
   @spec new(
@@ -87,11 +94,14 @@ defmodule SdmapLifecycle.Model do
     types = types(elements, mapped)
 
     # Whether a field holds one of a list of values.
+    {listed, others} = Enum.split_with(mapped, &listed?(&1, types, listed))
+    held = held(elements)
+    callees = callees(Map.get(of, "calls", []), by_id)
+    coded = Coded.names(elements, held, callees, uncertain(others))
+    coded_fields = Enum.filter(others, &is_map_key(coded, elem(&1, 0)))
+
     followed =
-      for {field, _class, _name, entry, dataset} <- mapped,
-          entry["values"] != nil or types[field] in listed,
-          uniq: true,
-          do: {dataset, field}
+      for {field, _, _, _, dataset} <- listed ++ coded_fields, uniq: true, do: {dataset, field}
 
     columns =
       for {field, _, _, e, dataset} <- mapped, into: %{}, do: {{dataset, field}, e["column"]}
@@ -117,20 +127,15 @@ defmodule SdmapLifecycle.Model do
         ),
       followed: Enum.group_by(Enum.sort(followed), &elem(&1, 0), &elem(&1, 1)),
       followed_in: Enum.group_by(Enum.sort(followed), &elem(&1, 1), &elem(&1, 0)),
-      stored: stored(mapped),
+      stored: Map.merge(stored(mapped), Map.new(coded, &coded/1)),
+      same: same(followed, coded, columns),
+      held: held,
       written_on: written_on(mapped),
       keys: marked(mapped),
       accesses: accesses,
       losing: losing,
       parts: parts(losing, mapped, elements),
-      callees:
-        for(
-          %{to: to} = l <- Map.get(of, "calls", []),
-          callee = by_id[to],
-          do: {l.from, {callee.key, to}}
-        )
-        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-        |> Map.new(fn {from, of} -> {from, Map.new(of)} end),
+      callees: callees,
       steps: steps |> Parallel.await() |> said_at_callers(by_id, accesses),
       index: Index.new(by_id, intercepting),
       certain: CallTargets.certain(targets),
@@ -149,6 +154,57 @@ defmodule SdmapLifecycle.Model do
 
     %{model | undoing: undoing(elements, model)}
   end
+
+  defp listed?({field, _class, _name, entry, _dataset}, types, listed),
+    do: entry["values"] != nil or types[field] in listed
+
+  # The fields that may hold a status or anything else, by their names.
+  defp uncertain(mapped) do
+    for {field, class, name, entry, _} <- mapped,
+        entry["key"] != true and entry["version"] != true,
+        key <- [{class, name}, field],
+        into: %{},
+        do: {key, field}
+  end
+
+  # By column, the other constants with the number or text of the first.
+  defp same(followed, coded, columns) do
+    for {dataset, field} <- followed,
+        others = for({_, [first | [_ | _] = more]} <- coded[field] || %{}, do: {first, more}),
+        others != [],
+        into: %{},
+        do: {{dataset, columns[{dataset, field}]}, Map.new(others)}
+  end
+
+  defp callees(calls, by_id) do
+    for(%{to: to} = l <- calls, callee = by_id[to], do: {l.from, {callee.key, to}})
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {from, of} -> {from, Map.new(of)} end)
+  end
+
+  defp held(elements) do
+    for %{type: "unit", key: class, attributes: %{"fields" => fields}} <- elements,
+        constants =
+          for(%{"holds" => holds, "name" => name} <- fields, do: {"#{class}##{name}", holds}),
+        constants != [],
+        into: %{},
+        do: {class, Map.new(constants)}
+  end
+
+  # A number or text of a constant counts as that. Such a field holds no other constants.
+  defp coded({field, names}) do
+    named =
+      for {text, [first | _]} <- names,
+          value <- [{:constant, text}, {:static, first}],
+          into: %{plain: true},
+          do: {value, first}
+
+    {field, named}
+  end
+
+  @doc "The class of a constant."
+  @spec class_of(String.t()) :: String.t()
+  def class_of(constant), do: constant |> String.split("#", parts: 2) |> hd()
 
   defp set(list, key), do: Map.new(list, &{key.(&1), true})
 
@@ -340,7 +396,7 @@ defmodule SdmapLifecycle.Model do
         %{"when" => test} <- edges,
         %{"static" => constant} <- test["in"] || test["not_in"],
         into: MapSet.new(enums),
-        do: constant |> String.split("#") |> hd()
+        do: class_of(constant)
   end
 
   # The fields that count, by each class that has them.
@@ -411,7 +467,8 @@ defmodule SdmapLifecycle.Model do
         {field, constant} <- same,
         constant != first,
         reduce: %{} do
-      stored -> Map.update(stored, field, %{constant => first}, &Map.put(&1, constant, first))
+      stored ->
+        put_in(stored, [Access.key(field, %{}), {:static, constant}], first)
     end
   end
 

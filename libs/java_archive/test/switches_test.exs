@@ -169,10 +169,10 @@ defmodule SdmapJavaArchive.SwitchesTest do
       ways =
         for m <- class.methods, into: %{} do
           ways =
-            for %{"given" => given} = e <- m.control_flow["edges"] do
-              refute is_map_key(e, "when")
-              {how, constants} = given |> Map.delete("tests") |> Enum.at(0)
-              {e["guard"], how, Enum.map(constants, &constant/1), given["tests"]}
+            for e <- m.control_flow["edges"],
+                [asked] <- [for(key <- ~w(when given), asked = e[key], do: asked)] do
+              {how, constants} = asked |> Map.delete("tests") |> Enum.at(0)
+              {e["guard"], how, Enum.map(constants, &constant/1), asked["tests"]}
             end
 
           {m.name, ways}
@@ -187,7 +187,7 @@ defmodule SdmapJavaArchive.SwitchesTest do
 
     test "is on both ways out of a comparison", %{ways: ways} do
       for {method, one, other, constant} <- [
-            {"truth", "not_in", "in", "0"},
+            {"truth", "in", "not_in", "1"},
             {"number", "not_in", "in", "3"},
             {"text", "in", "not_in", ~S("x")},
             {"type", "in", "not_in", "java.lang.String"},
@@ -202,7 +202,8 @@ defmodule SdmapJavaArchive.SwitchesTest do
       end
 
       assert [{"true", "in", [~S("x")], tests}, {"false", "not_in", _, tests}] = ways["field"]
-      assert %{"field" => "kind", "of" => %{"this" => true}} = tests
+      # The read of the field.
+      assert tests == %{"node" => 1}
     end
 
     test "is on the cases of a switch, its default is none of them", %{ways: ways} do
@@ -223,7 +224,12 @@ defmodule SdmapJavaArchive.SwitchesTest do
     end
 
     test "is not there where the value is another one, or has no constant", %{ways: ways} do
-      for method <- ~w(always less changed maybeChanged ofAnother), do: assert(ways[method] == [])
+      for method <- ~w(always less), do: assert(ways[method] == [])
+
+      for method <- ~w(changed maybeChanged ofAnother),
+          {_guard, _how, _constants, tests} <- ways[method] do
+        refute match?(%{"parameter" => _}, tests) or match?(%{"of" => %{"this" => _}}, tests)
+      end
     end
   end
 end

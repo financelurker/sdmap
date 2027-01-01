@@ -133,6 +133,7 @@ defmodule SdmapJar.Analyzer do
 
   alias SdmapJavaArchive.{Endings, Exceptions, Fields, Hierarchy, Implied, Objects, Outside}
   alias SdmapJavaArchive.{Passed, Properties, Reflection, Switches, Transactions, Weaving, Zip}
+  alias SdmapJavaFlow.EnumConstants
   alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Link, Options, Parallel}
   alias SdmapSpec.Contract
 
@@ -311,7 +312,7 @@ defmodule SdmapJar.Analyzer do
         _ -> {elements, links}
       end
 
-    elements = Constants.only_final(elements)
+    elements = elements |> Constants.only_final() |> EnumConstants.with_held()
 
     functions =
       for {%Element{type: "function"} = e, i} <- Enum.with_index(elements),

@@ -12,7 +12,7 @@ defmodule SdmapJavaArchive.Fields do
   alias SdmapSdk.Parallel
 
   # What has values in a node, an edge, or a store or `throw`.
-  @valued ~w(on of from value same_as throws_if when)
+  @valued ~w(on of from value same_as throws_if when by_way)
 
   @doc """
   The classes with the `"in"` of the field values in their control flows
@@ -69,6 +69,7 @@ defmodule SdmapJavaArchive.Fields do
   defp field?(%{"in" => _}), do: true
   defp field?(%{"one_of" => _}), do: true
   defp field?(%{"tests" => tested}), do: field?(tested)
+  defp field?(%{"when" => asked}), do: field?(asked)
   defp field?(%{"computed" => values}), do: field?(values)
   defp field?(values) when is_list(values), do: Enum.any?(values, &field?/1)
   defp field?(_value), do: false
@@ -102,6 +103,9 @@ defmodule SdmapJavaArchive.Fields do
 
   defp value(%{"tests" => tested} = asked, class, ctx),
     do: %{asked | "tests" => value(tested, class, ctx)}
+
+  defp value(%{"when" => asked, "value" => value} = way, class, ctx),
+    do: %{way | "when" => value(asked, class, ctx), "value" => value(value, class, ctx)}
 
   defp value(%{"computed" => values} = value, class, ctx),
     do: %{value | "computed" => value(values, class, ctx)}

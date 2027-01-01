@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What entries do to stored data follows a status through methods that check it, such as
+  `isPaid()` or `status.isOneOf(...)`, through numbers and texts that stand for the constants of
+  an enum, and back from these to the constant. A field of numbers or texts that the code gives
+  such values is a status, too, and names the constants. What a bound left out is named as such.
+- One function may ask for or set the values of 64 fields before some are left out, not 32.
+- The lists of a dataset name fields whose values no code names in one line.
 - More writes that always happen are sure and no longer possible: those in a lambda that a call
   surely runs (`awaited`), of an object that is saved before other accesses of its table, those
   before an exception that a handler answers with a write of its own and throws on, and those of a

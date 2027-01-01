@@ -567,7 +567,7 @@ defmodule SdmapJavaArchive.Endings do
   # The values of a node or an edge.
   defp renumbered(%{} = named, at) do
     Map.new(named, fn
-      {k, v} when k in ["on", "of", "value", "from", "same_as", "throws_if", "when"] ->
+      {k, v} when k in ["on", "of", "value", "from", "same_as", "throws_if", "when", "by_way"] ->
         {k, value(v, at)}
 
       kv ->

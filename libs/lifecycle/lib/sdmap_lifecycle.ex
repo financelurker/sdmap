@@ -459,7 +459,8 @@ defmodule SdmapLifecycle do
   defp needs(state, model) do
     fields =
       for {dataset, column, {:need, how, values}} <- fields(state, model),
-          do: %{"dataset" => dataset, "field" => column, how => values(values)}
+          values = same(values(values), model.same[{dataset, column}]),
+          do: %{"dataset" => dataset, "field" => column, how => values}
 
     of = MapSet.new(fields, & &1["dataset"])
 
@@ -525,7 +526,7 @@ defmodule SdmapLifecycle do
       |> Enum.concat(more)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
-    used = used(accesses, fields, cut, shared?)
+    used = used(accesses, fields, cut, model.same, shared?)
 
     Enum.map(elements, fn %Element{id: id} = element ->
       case used do
@@ -536,19 +537,36 @@ defmodule SdmapLifecycle do
   end
 
   # The usage of each dataset that has some, by its id.
-  defp used(accesses, fields, cut, shared?) do
+  defp used(accesses, fields, cut, same, shared?) do
     datasets =
       for id <- Enum.uniq(Map.keys(accesses) ++ Enum.to_list(cut)),
           do: {id, accesses[id] || [], fields[id] || [], id in cut}
 
-    used = if shared?, do: Parallel.stream(datasets, &used/1), else: Enum.map(datasets, &used/1)
+    # Each process gets a copy of `same`, which is small.
+    used = &used(&1, same)
+    used = if shared?, do: Parallel.stream(datasets, used), else: Enum.map(datasets, used)
     Map.new(used)
   end
 
-  defp used({id, accesses, fields, more?}) do
-    usage = %{"accesses" => accesses(accesses), "fields" => by_field(fields), "more" => more?}
+  defp used({id, accesses, fields, more?}, same) do
+    usage = %{
+      "accesses" => accesses(accesses),
+      "fields" => for(f <- by_field(fields), do: same(f, same[{id, f["field"]}])),
+      "more" => more?
+    }
+
     {id, Map.reject(usage, fn {_, value} -> value in [[], false] end)}
   end
+
+  # With the other constants that stand for the same number or text of a column.
+  defp same(found, nil), do: found
+  defp same(found, same) when is_list(found), do: Enum.map(found, &same(&1, same))
+
+  defp same(%{"static" => name} = value, same) when is_map_key(same, name),
+    do: Map.put(value, "same", same[name])
+
+  defp same(%{} = found, same), do: Map.new(found, fn {k, value} -> {k, same(value, same)} end)
+  defp same(found, _same), do: found
 
   defp accesses(found) do
     for {{contract, kinds}, sure} <-

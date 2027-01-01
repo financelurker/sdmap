@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapJavaFlow.Choices` tells which constant in a field of the object leads to each of several
   texts (`given`), such as the table of `new Writer("orders")`.
 - `SdmapJavaFlow.Undoing.returns?/2`: whether a method may still return after a node.
+- `SdmapJavaFlow.EnumConstants.with_held/1` adds to the fields of an enum what each constant
+  holds for good (`holds`), such as `PAID` the code 2.
 - `SdmapJavaFlow.Changes` tells which calls load what a field of an object from a source
   holds, by what the analyzer says of the calls that need it (`uses`) and of the fields
   (`loads`).
