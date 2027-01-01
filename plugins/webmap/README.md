@@ -560,6 +560,8 @@ npm ci --ignore-scripts && npx playwright install chromium firefox
 SDMAP_BROWSER_MAPS=/tmp/maps npx playwright test
 ```
 
+A test of `uml.spec.js` that waits in vain prints where it flew to last,
+the state of the page and whether the browser still draws pictures.
 `SDMAP_BROWSER_SCREENSHOTS` sets where screenshots go (default
 `test/browser/test-results/screenshots`), `SDMAP_CHROMIUM` a Chromium
 binary to use instead of Playwright's own, `SDMAP_BROWSER_ENGINES` the
