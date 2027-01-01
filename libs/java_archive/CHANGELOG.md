@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Passed.arriving/2`: which facts about parameters methods hand down to
+  others, over what a super class has and what implements an interface (`way/3`, `called/2`).
 - `SdmapJavaArchive.Concurrent` knows the threads of a chain of Reactor (`subscribeOn`,
   `publishOn`, `delayElement` and others), what its schedulers, `completeAsync` and
   `SubmissionPublisher` start, and an executor of the source that wraps its task before it

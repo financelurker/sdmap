@@ -1078,7 +1078,7 @@ defmodule SdmapJar.Analyzer do
         fn ->
           passing = Passed.passing(classes)
 
-          {Kept.read(classes, hierarchy, passing, injected),
+          {Kept.read(classes, hierarchy, passing, overriding, injected),
            Concurrent.read(classes, hierarchy, passing)}
         end
       ]
