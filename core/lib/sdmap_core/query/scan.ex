@@ -65,7 +65,7 @@ defmodule SdmapCore.Query.Scan do
     end)
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(&elem(&1, 1))
-    |> page(limit)
+    |> Walk.page(limit)
   end
 
   defp rank(e, needle) do
@@ -202,7 +202,7 @@ defmodule SdmapCore.Query.Scan do
       index = %{out: out, in: inc}
       hops = Walk.hops(start, opts, &Map.get(index[&1], &2, []), &by_id[&1])
 
-      {:ok, start, page(hops, Keyword.get(opts, :limit, 50))}
+      {:ok, start, Walk.page(hops, Keyword.get(opts, :limit, 50))}
     end
   end
 
@@ -213,7 +213,8 @@ defmodule SdmapCore.Query.Scan do
   then not expanded again), `ends` for a contract that ends the chain
   (stored `data` and `configuration`), `dispatch` for a method that a
   `calls` link with `dispatch: true` may reach instead of the method it
-  leads to (`link` is then that `calls` link).
+  leads to (`link` is then that `calls` link), `cut` where the chain goes
+  on deeper than asked for.
   """
   @type step :: %{
           depth: pos_integer(),
@@ -222,7 +223,8 @@ defmodule SdmapCore.Query.Scan do
           element: Element.t(),
           seen: boolean(),
           ends: boolean(),
-          dispatch: boolean()
+          dispatch: boolean(),
+          cut: boolean()
         }
 
   @doc """
@@ -238,7 +240,8 @@ defmodule SdmapCore.Query.Scan do
   map (by link type and key), and from an interaction then the classes
   and data types it `carries` (by key). A `data` or `configuration` contract ends
   the chain. Each element is expanded once; a later step to it is marked
-  `seen`. Steps deeper than `depth` (default 8) are left out.
+  `seen`. Steps deeper than `depth` (default 8, `:all` for no bound) are left
+  out, and the step they follow is marked `cut`.
   """
   @spec chain([Element.t()], [Link.t()], String.t(), keyword()) ::
           {:ok, Element.t(), page(step())} | {:error, ref_error()}
@@ -292,7 +295,7 @@ defmodule SdmapCore.Query.Scan do
         end
 
       {:ok, start,
-       page(steps, Keyword.get(opts, :limit, 50)) |> Index.plain(&Map.get(of, &1, &1))}
+       Walk.page(steps, Keyword.get(opts, :limit, 50)) |> Index.plain(&Map.get(of, &1, &1))}
     end
   end
 
@@ -512,6 +515,4 @@ defmodule SdmapCore.Query.Scan do
   defp of_types(elements, types), do: Enum.filter(elements, &(&1.type in types))
 
   defp sort(elements), do: Enum.sort_by(elements, &{&1.key, &1.id})
-
-  defp page(items, limit), do: %{items: Enum.take(items, limit), total: length(items)}
 end

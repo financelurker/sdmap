@@ -64,13 +64,29 @@ defmodule SdmapCli.Diagram.Abstract do
 
   @doc """
   The diagram from `start` (a contract or a method, shown in the view as
-  `shown`), for `steps`. `total` is the number of steps before the cut;
-  if some were cut, a note says so. `gaps` are more notes: what the map does not
-  know of the code that the diagram does not show.
+  `shown`), for `steps`: at most as many as a diagram has messages
+  (`SdmapUml.Sequence.max_messages/0`), and fewer if Mermaid does not draw
+  as much text; a note says if some are left out. `gaps` are more notes: what
+  the map does not know of the code that the diagram does not show.
   """
-  @spec mermaid(Element.t(), Element.t(), [step()], non_neg_integer(), [String.t()]) ::
-          String.t()
-  def mermaid(start, shown, steps, total, gaps) do
+  @spec mermaid(Element.t(), Element.t(), [step()], [String.t()]) :: String.t()
+  def mermaid(start, shown, steps, gaps),
+    do: fitting({start, shown, gaps}, steps, Sequence.max_messages())
+
+  defp fitting({start, shown, gaps} = view, steps, max) do
+    {shorter, left} = Enum.split(steps, max)
+    # A step into another map says something only with what follows there.
+    {cut, back} = shorter |> Enum.reverse() |> Enum.split_while(&(left != [] and heads?(&1)))
+    text = drawn(start, shown, Enum.reverse(back), cut != [] or left != [], gaps)
+    size = byte_size(text)
+    fewer = min(div(max * Mermaid.max_text(), size), div(length(shorter) * 9, 10))
+
+    if size > Mermaid.max_text() and fewer > 0, do: fitting(view, steps, fewer), else: text
+  end
+
+  defp heads?(step), do: is_map_key(step, :crossing) or is_map_key(step, :one_of)
+
+  defp drawn(start, shown, steps, cut?, gaps) do
     tree = steps |> tree(1) |> attach()
     home = Enum.find_value(steps, &Map.get(&1, :map))
 
@@ -91,7 +107,8 @@ defmodule SdmapCli.Diagram.Abstract do
         Enum.flat_map_reduce(tree, state, fn {offer, uses}, state ->
           {to, state} = shown_lifeline(state, offer)
           {inner, state} = in_scope(offer.scope, nil, state, &uses(uses, to, &1, offer))
-          framed(offer, caller, [message(caller, to, "->>", start.name) | inner], state)
+          sent = message(caller, to, "->>", start.name)
+          framed(offer, caller, [sent | end_note(offer, to)] ++ inner, state)
         end)
       else
         {to, state} = shown_lifeline(state, %{shown: shown, map: home})
@@ -99,7 +116,7 @@ defmodule SdmapCli.Diagram.Abstract do
         {[message(caller, to, "->>", Signature.label(start)) | inner], state}
       end
 
-    more = if total > length(steps), do: ["  Note over #{caller}: more steps not shown"], else: []
+    more = if cut?, do: ["  Note over #{caller}: more steps not shown"], else: []
 
     gaps = for gap <- gaps, do: note(caller, gap)
 
@@ -453,7 +470,7 @@ defmodule SdmapCli.Diagram.Abstract do
 
   defp request(use, [], from, state) do
     {to, state} = contract_lifeline(state, use)
-    {[message(from, to, arrow(use), use.element.name) | seen_note(use, to)], state}
+    {[message(from, to, arrow(use), use.element.name) | end_note(use, to)], state}
   end
 
   # Several maps serve the request: one of them answers it, each in a
@@ -521,7 +538,8 @@ defmodule SdmapCli.Diagram.Abstract do
     framed(
       offer,
       from,
-      [message(from, to, arrow(use), text)] ++ inner ++ [message(to, from, "-->>", "")],
+      [message(from, to, arrow(use), text) | end_note(offer, to)] ++
+        inner ++ [message(to, from, "-->>", "")],
       state
     )
   end
@@ -554,7 +572,7 @@ defmodule SdmapCli.Diagram.Abstract do
         do: ["  Note right of #{channel}: #{SdmapReach.Words.any_order()}"],
         else: []
 
-    sent = [message(from, channel, arrow, "publish") | seen_note(use, channel)]
+    sent = [message(from, channel, arrow, "publish") | end_note(use, channel)]
     {sent ++ none ++ order ++ rest, state}
   end
 
@@ -594,7 +612,8 @@ defmodule SdmapCli.Diagram.Abstract do
   defp listened({listener, uses}, channel, state) do
     {to, state} = shown_lifeline(state, listener)
     {inner, state} = in_scope(listener.scope, nil, state, &uses(uses, to, &1, listener))
-    lines = [message(channel, to, listen_arrow(listener), received(listener)) | inner]
+    sent = message(channel, to, listen_arrow(listener), received(listener))
+    lines = [sent | end_note(listener, to)] ++ inner
     framed(listener, channel, lines, state)
   end
 
@@ -653,8 +672,13 @@ defmodule SdmapCli.Diagram.Abstract do
   defp arrow(%{parallel: true}), do: "-)"
   defp arrow(_use), do: "->>"
 
-  defp seen_note(%{seen: true}, at), do: ["  Note right of #{at}: shown above"]
-  defp seen_note(_use, _at), do: []
+  # Where a step does not show what follows it.
+  defp end_note(%{seen: true}, at), do: ["  Note right of #{at}: shown above"]
+
+  defp end_note(%{cut: true}, at),
+    do: ["  Note right of #{at}: #{SdmapReach.Words.deeper()}"]
+
+  defp end_note(_step, _at), do: []
 
   defp message(from, to, arrow, text), do: "  #{from}#{arrow}#{to}: #{label(text)}"
 

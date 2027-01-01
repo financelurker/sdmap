@@ -419,8 +419,28 @@ defmodule SdmapCore.QueryLongMethodTest do
     assert count.(400) / count.(200) < 2.2
   end
 
-  defp calls(run) do
-    modules = [Abstract, Flow, Latest, Concurrent, Dominators, Order]
-    SdmapTest.CallCount.total(modules, run)
+  test "a chain over events to its end grows with their number" do
+    count = fn n ->
+      events = for i <- 1..n, do: contract("channel", "event", "e#{i}")
+      methods = for i <- 0..n, do: method("m#{i}")
+
+      sent = for {m, e} <- Enum.zip(methods, events), do: Link.new("publishes", m.id, e.id)
+      heard = for {m, e} <- Enum.zip(tl(methods), events), do: Link.new("listens", m.id, e.id)
+      index = Index.new(events ++ methods, sent ++ heard)
+      opts = [depth: :all, limit: :all, abstract: fn _ -> nil end]
+      modules = [Query, SdmapCore.Query.Steps, SdmapCore.Query.Ways, SdmapReach | modules()]
+
+      SdmapTest.CallCount.total(modules, fn ->
+        assert {:ok, _, %{total: total, items: steps}} =
+                 Query.chain(index, [], hd(methods).key, opts)
+
+        assert total == 2 * n and not Enum.any?(steps, & &1.cut)
+      end)
+    end
+
+    assert count.(400) / count.(200) < 2.2
   end
+
+  defp calls(run), do: SdmapTest.CallCount.total(modules(), run)
+  defp modules, do: [Abstract, Flow, Latest, Concurrent, Dominators, Order]
 end

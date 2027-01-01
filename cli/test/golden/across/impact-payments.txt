@@ -4,6 +4,11 @@
 - map: payments
 - source: app
 
+## triggered by
+
+- ← map orders: «http» POST /payments/{id}
+  - «http» POST /orders/{id}/pay
+
 ## effects
 
 - request «http» GET /items/{id}

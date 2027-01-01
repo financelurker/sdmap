@@ -750,7 +750,7 @@ defmodule SdmapCli.Query do
   defp followed_chain(q, start, items) do
     ask = fn map, id ->
       with {:ok, found} <- q.across.open.(map, q.across.paths[map]),
-           {:ok, items, _total} <-
+           {:ok, items, _all} <-
              respond(%{q | arg: id, across: nil, config: q.across.paths[map]}, found) do
         {:ok, items}
       else
@@ -828,18 +828,27 @@ defmodule SdmapCli.Query do
     end
   end
 
-  # The flow of `result` in the map of `q`, followed into the other maps.
-  defp followed(%{across: nil}, result, _leaves), do: result
+  # The flow of `result` in the map of `q`, followed into the other maps, and
+  # what leads to it there (`back`).
+  defp followed(%{across: nil}, result), do: result
 
-  defp followed(q, result, leaves) do
+  defp followed(q, result) do
     case q.across.names[Path.expand(q.config)] do
       nil ->
         result
 
       name ->
-        ways = %{pairs: q.across.pairs, leaves: leaves, ask: &ask_map(q, &1, &2)}
-        followed = name |> Maps.follow(result.element.id, result, ways) |> Impact.across()
-        Map.merge(result, %{across: followed})
+        follow = fn pairs, leaves ->
+          ways = %{pairs: pairs, leaves: leaves, ask: &ask_map(q, &1, &2)}
+          Maps.follow(name, result.element.id, result, ways)
+        end
+
+        back = q.across.back |> follow.(&impact_entries/1) |> Impact.back()
+
+        Map.merge(result, %{
+          across: q.across.pairs |> follow.(&impact_leaves/1) |> Impact.across(),
+          back: back
+        })
     end
   end
 
@@ -1289,10 +1298,14 @@ defmodule SdmapCli.Query do
   # A chain that ends at a contract goes on in the maps that meet it: the
   # steps there follow, one level deeper, under a line that names the map.
   defp respond(%{command: "chain", across: %{}} = q, found) do
-    with {:ok, items, total} <- respond(%{q | across: nil}, found),
+    all = %{q | across: nil, limit: :all}
+
+    with {:ok, items, _all} <- respond(all, found),
          {:ok, start} <- Query.resolve(found.whole.elements, q.arg) do
-      flat = followed_chain(q, start, items)
-      {:ok, flat, total + length(flat) - length(items)}
+      # What the analysis reports stands behind the steps, whatever the limit.
+      {gaps, items} = Enum.split_with(items, &match?(%{gap: _}, &1))
+      steps = followed_chain(%{q | limit: :all}, start, items)
+      {:ok, Enum.take(steps, q.limit) ++ gaps, length(steps) + length(gaps)}
     end
   end
 
@@ -1333,7 +1346,7 @@ defmodule SdmapCli.Query do
           lookup: lookup(found)
         })
 
-      {:ok, [followed(q, result, &impact_leaves/1)], 1}
+      {:ok, [followed(q, result)], 1}
     end
   end
 
@@ -1405,6 +1418,9 @@ defmodule SdmapCli.Query do
   # The contracts that the effects of an impact leave the map through.
   defp impact_leaves(result),
     do: for(e <- result.downstream, e.link.type in ["requests", "publishes"], do: e.element.id)
+
+  # The contracts through which what triggers an impact comes into the map.
+  defp impact_entries(result), do: for(t <- result.upstream.items, do: t.entry.id)
 
   defp answer(%{command: "find"} = q, elements, _links) do
     page = Query.find(elements, q.arg, q.types, q.limit)
@@ -1802,6 +1818,7 @@ defmodule SdmapCli.Query do
       "via" => step.via.id,
       "element" => Element.to_json(step.element),
       "seen" => step.seen,
+      "cut" => step.cut,
       "ends" => step.ends,
       "dispatch" => step.dispatch,
       "later" => ImpactOutput.later_json(step.later)
@@ -2010,6 +2027,7 @@ defmodule SdmapCli.Query do
         cond do
           step.seen -> ["(shown above)"]
           step.ends -> ["(ends the chain)"]
+          step.cut -> ["(#{Words.deeper()})"]
           true -> []
         end
 
@@ -2113,7 +2131,7 @@ defmodule SdmapCli.Query do
     method = if step.shown.id != step.element.id, do: ["(#{text(step.element.name)})"], else: []
 
     method ++
-      runs_note(step.link) ++ later_notes(step) ++ if(step.seen, do: ["(shown above)"], else: [])
+      runs_note(step.link) ++ later_notes(step) ++ List.wrap(end_text(step))
   end
 
   # When a step begins to run, if not with the one it is below.
@@ -2150,6 +2168,7 @@ defmodule SdmapCli.Query do
   defp end_text(%{end: "data"}), do: "(ends the chain)"
   defp end_text(%{end: "no_provider"}), do: "(no provider in the map)"
   defp end_text(%{end: "no_provider_maps"}), do: "(no provider among the maps)"
+  defp end_text(%{cut: true}), do: "(#{Words.deeper()})"
   defp end_text(_step), do: nil
 
   defp condition_text(nil), do: "(condition unknown)"

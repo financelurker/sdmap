@@ -160,14 +160,16 @@ defmodule SdmapCore.Query.Impact do
   it on the way to the target (`via`), `self: true` if it is a target
   itself, and `called`: whether code of the map requests, sends or writes
   to it. `later` as for an effect: when the target runs or is used, seen from the
-  code that receives the entry, if no way there is at once.
+  code that receives the entry, if no way there is at once; `received`: when that
+  code runs, seen from code that sends to the entry.
   """
   @type trigger :: %{
           entry: Element.t(),
           via: [Element.t()],
           self: boolean(),
           called: boolean(),
-          later: Concurrent.later()
+          later: Concurrent.later(),
+          received: Concurrent.later()
         }
 
   @doc """
@@ -393,6 +395,27 @@ defmodule SdmapCore.Query.Impact do
   end
 
   @doc """
+  An answer with its `upstream` and what leads to that in other maps
+  (`SdmapCore.Query.Maps.follow/5` against the direction of the flow), where each entry
+  says when the target runs, seen from there.
+  """
+  @spec back(map()) :: map()
+  def back(followed), do: back(followed, [])
+
+  defp back(%{answer: %{upstream: upstream} = answer, onward: onward} = followed, later) do
+    items = for t <- upstream.items, do: %{t | later: Concurrent.behind(t.later, later)}
+    sent = Map.new(items, &{&1.entry.id, Concurrent.behind(&1.received, &1.later)})
+
+    onward =
+      Map.new(onward, fn {id, steps} ->
+        back = &if(is_map(&1.then), do: %{&1 | then: back(&1.then, sent[id])}, else: &1)
+        {id, Enum.map(steps, back)}
+      end)
+
+    %{followed | answer: %{answer | upstream: %{upstream | items: items}}, onward: onward}
+  end
+
+  @doc """
   The entries from which any of `targets` (methods and contracts) can be
   reached, sorted by type, key and id; entries that are targets
   themselves come first. Of the others, `limit` are read, and `total`
@@ -406,7 +429,15 @@ defmodule SdmapCore.Query.Impact do
           contract?(t),
           n = Index.exposed(index, t.id),
           do:
-            {n, %{entry: t, via: [], self: true, called: Steps.users(t, index) != [], later: []}}
+            {n,
+             %{
+               entry: t,
+               via: [],
+               self: true,
+               called: Steps.users(t, index) != [],
+               later: [],
+               received: []
+             }}
 
     {found, came?} = Ways.entries(index, used(targets, index))
     others = Map.keys(found) -- Enum.map(self, &elem(&1, 0))
@@ -415,12 +446,31 @@ defmodule SdmapCore.Query.Impact do
       for n <- others |> Enum.sort() |> Enum.take(limit) do
         {id, called, sure, possible} = Index.trigger(index, n)
         via = with [] <- Enum.filter(sure, came?), do: Enum.filter(possible, came?)
+        received = received(id, via, index)
         via = Index.elements(index, via)
         entry = Index.element(index, id)
-        %{entry: entry, via: via, self: false, called: called, later: found[n]}
+
+        %{
+          entry: entry,
+          via: via,
+          self: false,
+          called: called,
+          later: found[n],
+          received: received
+        }
       end
 
     %{items: Enum.map(self, &elem(&1, 1)) ++ read, total: length(self) + length(others)}
+  end
+
+  # When the first of the listeners `via` of a contract runs, seen from code that sends to
+  # it. One that a `matches` link joins to it listens to another contract.
+  defp received(id, via, index) do
+    listens = for m <- via, l <- Index.links(index, :out, m), l.type == "listens", do: l
+    own = Enum.filter(listens, &(&1.to == id))
+
+    for(l <- if(own == [], do: listens, else: own), do: Concurrent.later(l))
+    |> Enum.min(fn -> [] end)
   end
 
   # The nodes that run the targets or use them, each with whether the code waits there.

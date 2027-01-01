@@ -209,6 +209,7 @@ defmodule SdmapCore.QueryConcurrentTest do
       elements = [event, async, table, listener]
       {:ok, %{downstream: [effect]}} = Query.impact(elements, links, event.key, [])
       {:ok, %{upstream: %{items: [entry]}}} = Query.impact(elements, links, table.key, [])
+      assert entry.received == []
       {effect.later, entry.later}
     end
 

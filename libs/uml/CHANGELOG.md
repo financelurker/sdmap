@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- In a sequence diagram, a method that receives a request or message says `goes on, not
+  shown` where its own calls lie below the depth shown.
 - Sequence diagrams show a listener that waits for the transaction where that ends, behind
   what the sender does after it sent the event, and in `opt if … was sent` if it only
   sends it sometimes. Where nothing fixes the order of several listeners, a note says so.

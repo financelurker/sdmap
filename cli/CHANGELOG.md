@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- No chain ends without a word. `diagram sequence` follows a chain over events and requests
+  to its end in a view with abstractions (`--depth` still bounds it). It and
+  `query chain` say `goes on, not shown` where `--depth` cuts one (`cut` in JSON).
+  A diagram that is longer than Mermaid draws leaves out its last steps and says so.
+- `query impact` follows what triggers an element into the other maps that send to it
+  (`← map orders`), in JSON as `across` of each entry of `upstream`. A message that no map
+  sends says `no publisher among the maps`.
 - `diagram sequence` shows a listener that waits for the transaction where that ends, behind
   what the sender does after it sent the event. It, `query chain` and `query impact` say
   `listeners in any order` where nothing fixes that (`any_order` in JSON), and show what a

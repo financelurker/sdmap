@@ -21,7 +21,6 @@ SdmapBeamIo.Apis.file_keys/0
 SdmapJar.Unread.adders/0
 SdmapJavaArchive.Outside.quiet_packages/0
 SdmapNeo4j.Driver.targets/0
-SdmapUml.Mermaid.max_text/0
 
 # Called from cli/mix.exs.
 SdmapCli.Release.dependencies/1

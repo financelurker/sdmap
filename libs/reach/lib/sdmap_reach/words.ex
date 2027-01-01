@@ -127,6 +127,10 @@ defmodule SdmapReach.Words do
   @spec any_order() :: String.t()
   def any_order, do: "listeners in any order"
 
+  @doc "What a step says behind which a bound leaves out what follows."
+  @spec deeper() :: String.t()
+  def deeper, do: "goes on, not shown"
+
   @doc """
   As `received/1`, and whether the sender does not wait: for a reader that does not see
   that in the kind of an arrow.

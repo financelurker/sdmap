@@ -518,6 +518,49 @@ defmodule SdmapCore.QueryTest do
     assert length(page.items) == 2
   end
 
+  test "a chain that depth cuts says where, and only there" do
+    {elements, links} = services()
+    owner = fn _ -> nil end
+    cut = fn page -> for s <- page.items, s.cut, do: s.element.key end
+    index = Index.new(elements, links)
+
+    for opts <- [[], [abstract: owner]] do
+      {:ok, _, whole} =
+        Query.chain(elements, links, "place()", [depth: :all, limit: :all] ++ opts)
+
+      assert cut.(whole) == []
+      last = whole.items |> Enum.map(& &1.depth) |> Enum.max()
+
+      for depth <- 1..last do
+        {:ok, _, page} = Query.chain(index, [], "place()", [depth: depth] ++ opts)
+        assert {:ok, _, ^page} = Query.chain(elements, links, "place()", [depth: depth] ++ opts)
+        assert cut.(page) == [] == (depth == last)
+        assert Enum.all?(page.items, &(not &1.cut or &1.depth == depth))
+      end
+    end
+  end
+
+  test "what a cut leaves out is shown where a shorter way leads to it" do
+    [start, far, near, last] = for n <- ~w(start far near last), do: el("function", "p.A##{n}()V")
+    calls = fn from, to, at -> Link.new("calls", from.id, to.id, %{"order" => at}) end
+
+    links = [
+      calls.(start, far, 0),
+      calls.(start, near, 1),
+      calls.(far, near, 0),
+      calls.(near, last, 0)
+    ]
+
+    {:ok, _, page} = Query.chain([start, far, near, last], links, start.key, depth: 2)
+
+    assert Enum.map(page.items, &{&1.depth, &1.element.key, &1.cut, &1.seen}) == [
+             {1, "p.A#far()V", false, false},
+             {2, "p.A#near()V", true, false},
+             {1, "p.A#near()V", false, false},
+             {2, "p.A#last()V", false, false}
+           ]
+  end
+
   property "chain does not depend on the order of elements and links" do
     {elements, links} = services()
     {:ok, _, expected} = Query.chain(elements, links, "place()", [])

@@ -131,8 +131,8 @@ writes     dataset   sql io.sdmap:effects-app shipments  shipments              
 calls      function  io.sdmap.effects.Shipped#<init>(Ljava/lang/String;)V  Shipped(String)        12a89837706d
 calls      function  io.sdmap.effects.Stock#count(Ljava/lang/String;)V  count(String)          f2c1f79f8589
 publishes  channel   spring_event io.sdmap:effects-app io.sdmap.effects.Shipped  Shipped                0d12755274c1
-  listens  function  io.sdmap.effects.Listeners#onShipped(Lio/sdmap/effects/Shipped;)V  onShipped(Shipped)     81c2aabd02af
-  listens  function  io.sdmap.effects.Listeners#afterShipped(Lio/sdmap/effects/Shipped;)V  afterShipped(Shipped)  034fd409f772  (possible)  (after commit)
+  listens  function  io.sdmap.effects.Listeners#onShipped(Lio/sdmap/effects/Shipped;)V  onShipped(Shipped)     81c2aabd02af  (goes on, not shown)
+  listens  function  io.sdmap.effects.Listeners#afterShipped(Lio/sdmap/effects/Shipped;)V  afterShipped(Shipped)  034fd409f772  (possible)  (after commit)  (goes on, not shown)
 writes     dataset   sql io.sdmap:effects-app outbox     outbox                 fc3112cf1e41  (ends the chain)
 writes     dataset   sql io.sdmap:effects-app labels     labels                 d6f48b015718  (ends the chain)
 
