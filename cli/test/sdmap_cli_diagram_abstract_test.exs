@@ -324,7 +324,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
     round = Aspect.intercepts(audit.id, place.id, phase: "around", mechanism: "proxy")
     round = %{round | attributes: Map.put(round.attributes, "transaction", %{})}
 
-    shown = fn links ->
+    shown = fn links, elements ->
       text = diagram(elements, links, owner)
       said = ["publish", "message before commit", "message after commit", "log: write"]
       names = Regex.scan(~r/participant (\w+) as (\S+)/, text, capture: :all_but_first)
@@ -337,12 +337,12 @@ defmodule SdmapCli.Diagram.AbstractTest do
       text = String.replace(text, ~r/#4[01];/, "")
 
       for line <- String.split(text, "\n"),
-          s <- ["opt if orders was sent" | said],
+          s <- ["opt if orders was sent", "loop for each orders sent" | said],
           line =~ s,
           do: s
     end
 
-    assert shown.(links) == [
+    assert shown.(links, elements) == [
              "publish",
              "message before commit",
              "message after commit",
@@ -352,15 +352,20 @@ defmodule SdmapCli.Diagram.AbstractTest do
     # The sender only sends the event under a condition.
     sent = "opt if orders was sent"
 
-    assert shown.([round | links]) ==
-             [
-               "publish",
-               "log: write",
-               sent,
-               "message before commit",
-               sent,
-               "message after commit"
-             ]
+    ends = fn sent ->
+      ["publish", "log: write", sent, "message before commit", sent, "message after commit"]
+    end
+
+    assert shown.([round | links], elements) == ends.(sent)
+
+    # It asks again behind each event.
+    again =
+      update_in(place.attributes["control_flow"]["edges"], fn edges ->
+        for e <- edges, do: if(e == edge(4, 6), do: edge(4, 2), else: e)
+      end)
+
+    elements = for e <- elements, do: if(e.id == place.id, do: again, else: e)
+    assert shown.([round | links], elements) == ends.("loop for each orders sent")
   end
 
   test "what one of several classes does that a call may run is a block with a condition" do

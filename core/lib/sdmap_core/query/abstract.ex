@@ -65,7 +65,7 @@ defmodule SdmapCore.Query.Abstract do
   """
 
   alias SdmapCore.Query.{Aspects, Latest, Needs, Steps}
-  alias SdmapReach.{Concurrent, Flow, Transaction}
+  alias SdmapReach.{Concurrent, EachElement, Flow, Surely, Transaction}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{Element, Link}
 
@@ -286,7 +286,7 @@ defmodule SdmapCore.Query.Abstract do
   end
 
   # What a chain needs of a method, read once for each application it
-  # runs in: its `steps`, its control flow, what runs in `parallel` in it,
+  # runs in: its `steps`, its control flow, what runs for `each` element, what runs in `parallel` in it,
   # and where it goes on to what it intercepts (`proceeds`).
   defp read(method, access, known) do
     key = {access.home, method.id}
@@ -303,6 +303,7 @@ defmodule SdmapCore.Query.Abstract do
         code = %{
           steps: steps,
           flow: Flow.read(flow),
+          each: if(steps != [], do: EachElement.read(method.attributes)),
           parallel: Concurrent.read(flow),
           proceeds: SdmapReach.Order.proceeds(method.attributes)
         }
@@ -467,7 +468,7 @@ defmodule SdmapCore.Query.Abstract do
   # before or round it, and after it, and for one of several methods what
   # its call depends on (`dispatched/3`), else nil.
   defp steps(method, access) do
-    places = method |> access.next.(access.home) |> Aspects.by_place()
+    places = method |> access.next.(access.home) |> settled(method) |> Aspects.by_place()
 
     dispatched =
       places
@@ -478,6 +479,24 @@ defmodule SdmapCore.Query.Abstract do
 
     for {before, {link, target, dispatch} = step, later} <- places,
         do: {before, step, later, if(dispatch, do: dispatched[{link.to, target.id}])}
+  end
+
+  # What the method runs for the elements of a chain is under that condition (`each/3`)
+  # instead of only possible.
+  defp settled(steps, method) do
+    keys =
+      for {link, target, _} <- steps, link.to == target.id, into: %{}, do: {link.to, target.key}
+
+    links = for {link, _, _} <- steps, do: link
+
+    case EachElement.settled(method.attributes, links, keys) do
+      [] ->
+        steps
+
+      each ->
+        marks = Surely.links(for l <- each, do: {l, :each})
+        for {link, target, dispatch} <- steps, do: {Surely.settled(marks, link), target, dispatch}
+    end
   end
 
   # Of a call in the method `by` that may run one of several: for each that it
@@ -598,7 +617,7 @@ defmodule SdmapCore.Query.Abstract do
     else
       {key, nodes} = nodes(link, place, target, code, access)
       pos = first(nodes)
-      condition = condition(link, code.flow, nodes)
+      condition = condition(link, code, nodes)
       at = %{method: method, nodes: nodes, condition: condition, scope: scope}
       inner = combine(condition, way(only))
       # What the method itself calls stands at each of its calls.
@@ -659,9 +678,10 @@ defmodule SdmapCore.Query.Abstract do
     %{pos: pos, name: name(target, access), open: open, accessor: accessor}
   end
 
-  defp direct_use(method, ats, %{flow: flow}, link, contract, prefix) do
+  defp direct_use(method, ats, %{flow: flow} = code, link, contract, prefix) do
     calls = Flow.uses(flow, link)
     {nodes, condition} = Flow.use(flow, link, method)
+    condition = combine(condition, each(link, code, nodes))
 
     %{
       link: link,
@@ -768,7 +788,7 @@ defmodule SdmapCore.Query.Abstract do
 
       true ->
         {key, nodes} = nodes(link, place, target, code, access)
-        condition = condition(link, code.flow, nodes)
+        condition = condition(link, code, nodes)
         at = %{method: method, nodes: nodes, condition: condition, scope: scope}
         inner = prefix |> combine(condition) |> combine(way(only))
         {below, state} = walk(target, [target.id], inner, access, state)
@@ -791,8 +811,20 @@ defmodule SdmapCore.Query.Abstract do
     do: %{use | open: use.open and Concurrent.ends(code.parallel, use.pos) == nil}
 
   # What an interceptor of a framework runs has no nodes and runs with it.
-  defp condition(%Link{attributes: %{"at" => []}}, _flow, []), do: :always
-  defp condition(_link, flow, nodes), do: Flow.condition(flow, nodes)
+  defp condition(%Link{attributes: %{"at" => []}}, _code, []), do: :always
+
+  defp condition(link, code, nodes),
+    do: code.flow |> Flow.condition(nodes) |> combine(each(link, code, nodes))
+
+  # For which elements of a chain a step runs, if it does for these.
+  defp each(link, code, nodes) do
+    surely? = Aspects.runs(link) == :always and not Aspects.conditional?(link)
+
+    case EachElement.words(code.each, nodes, surely?) do
+      [] -> :always
+      words -> words
+    end
+  end
 
   # The nodes at which a step is, and the key of the method they call: for
   # code at a step of the method, its node.

@@ -25,7 +25,7 @@ defmodule SdmapReach.Surely do
   straight pieces of code.
   """
 
-  alias SdmapReach.{Order, Origins, Skipped}
+  alias SdmapReach.{EachElement, Order, Origins, Skipped}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{Element, Link}
 
@@ -101,8 +101,11 @@ defmodule SdmapReach.Surely do
     conditional
   end
 
-  @typedoc "Links by their type and ends."
-  @type links :: %{{String.t(), String.t(), String.t()} => true}
+  @typedoc """
+  Links by their type and ends, with `:each` for a call of code that runs for the elements
+  of a chain only (`SdmapReach.EachElement`).
+  """
+  @type links :: %{{String.t(), String.t(), String.t()} => true | :each}
 
   @doc """
   The `links` that the code of a method follows only under a condition: calls, uses
@@ -117,15 +120,25 @@ defmodule SdmapReach.Surely do
 
     at = Enum.group_by(links, &if(at_step?(&1), do: &1.to, else: &1.from))
 
-    for %{type: "function", id: id, attributes: %{"control_flow" => flow}} <- elements,
+    for %{type: "function", id: id, attributes: %{"control_flow" => _} = attributes} <- elements,
         links = at[id],
         links != nil,
-        branches?(flow),
-        lists = for({l, [_ | _] = at} <- at_nodes(flow, links, keys), do: {key(l), at}),
-        lists != [],
-        key <- conditional(read(flow), lists),
+        found <- conditional_in(attributes, links, keys),
         into: %{},
-        do: {key, true}
+        do: found
+  end
+
+  defp conditional_in(%{"control_flow" => flow} = attributes, links, keys) do
+    only_if =
+      with true <- branches?(flow),
+           [_ | _] = lists <-
+             for({l, [_ | _] = at} <- at_nodes(flow, links, keys), do: {key(l), at}) do
+        for key <- conditional(read(flow), lists), do: {key, true}
+      else
+        _ -> []
+      end
+
+    only_if ++ for(l <- EachElement.settled(attributes, links, keys), do: {key(l), :each})
   end
 
   @doc """
@@ -153,12 +166,39 @@ defmodule SdmapReach.Surely do
   defp in_a_row?(edges, _last), do: edges == []
 
   @doc "`links` as `conditional?/2` takes them."
-  @spec links([Link.t()]) :: links()
-  def links(links), do: Map.new(links, &{key(&1), true})
+  @spec links([{Link.t(), true | :each}]) :: links()
+  def links(links), do: Map.new(links, fn {link, mark} -> {key(link), mark} end)
 
   @doc "Whether the code follows a link only under a condition (`conditional_links/2`)."
   @spec conditional?(links(), Link.t()) :: boolean()
-  def conditional?(conditional, link), do: is_map_key(conditional, key(link))
+  def conditional?(conditional, link), do: mark(conditional, link) != nil
+
+  @doc "What `t:links/0` says of a link; `nil` if it runs whenever its method does."
+  @spec mark(links(), Link.t()) :: true | :each | nil
+  def mark(conditional, link), do: conditional[key(link)]
+
+  @doc "What `conditional` says of the first of each two links, for the second."
+  @spec alike(links(), [{Link.t(), Link.t()}]) :: links()
+  def alike(conditional, links) do
+    for {link, other} <- links,
+        mark = mark(conditional, link),
+        into: %{},
+        do: {key(other), mark}
+  end
+
+  @doc """
+  The link as a reader takes it that says when a step runs: that code runs only for the
+  elements of a chain is a condition in the code, as for the body of a loop, and leaves
+  nothing else open.
+  """
+  @spec settled(links(), Link.t()) :: Link.t()
+  def settled(conditional, %Link{attributes: %{"runs" => "possible"}} = link) do
+    if mark(conditional, link) == :each,
+      do: %{link | attributes: Map.put(link.attributes, "runs", "conditional")},
+      else: link
+  end
+
+  def settled(_conditional, link), do: link
 
   defp key(link), do: {link.type, link.from, link.to}
 

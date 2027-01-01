@@ -52,7 +52,7 @@ defmodule SdmapCli.Diagram.Abstract do
 
   alias SdmapCli.Query.Impact
   alias SdmapCore.Query.Aspects, as: Runs
-  alias SdmapReach.{Blocks, Concurrent, Flow, Transaction}
+  alias SdmapReach.{Blocks, Concurrent, Flow, Transaction, Words}
   alias SdmapSdk.Element
   alias SdmapUml.{Aspects, Choices, Frames, Mermaid, Names, Sequence, Signature}
 
@@ -326,8 +326,7 @@ defmodule SdmapCli.Diagram.Abstract do
   # `before` gives the lines before each outermost block.
   defp in_blocks([%{path: [%{method: method} | _]} | _] = places, from, state, before) do
     nodes = for %{node: i} when i != nil <- places, uniq: true, do: i
-    flow = method.attributes["control_flow"]
-    blocks = if nodes != [], do: Blocks.read(flow, nodes)
+    blocks = if nodes != [], do: Blocks.of(method, nodes)
     shown = MapSet.new(Blocks.nodes(blocks || []))
     {placed, others} = Enum.split_with(places, &(&1.node in shown))
     # One that has a place needs none where the code never runs.
@@ -580,8 +579,8 @@ defmodule SdmapCli.Diagram.Abstract do
   # diagram has it.
   defp at_its_time({%{link: link}, _} = listener, use, channel, %{transaction: %{} = t} = state) do
     way = if t.left, do: Enum.take(use.path, -t.left), else: use.path
-    maybe? = t.maybe or Enum.any?(way, &(&1.condition != :always))
-    inside = %{state | transaction: %{t | left: nil, maybe: maybe?}}
+    maybe = sent(t.maybe, way)
+    inside = %{state | transaction: %{t | left: nil, maybe: maybe}}
 
     case Transaction.end_of(link) do
       nil ->
@@ -596,9 +595,12 @@ defmodule SdmapCli.Diagram.Abstract do
             else: in_scope(:none, nil, state, &listened(listener, channel, &1))
 
         lines =
-          if maybe?,
-            do: opt(Mermaid.escape_wrapped("if #{use.element.name} was sent"), lines),
-            else: lines
+          if maybe do
+            {block, text} = Words.sent(maybe, use.element.name)
+            ["  #{block} #{Mermaid.escape_wrapped(text)}"] ++ Frames.indent(lines) ++ ["  end"]
+          else
+            lines
+          end
 
         {[], update_in(state.transaction.waiting, &[{at, lines} | &1])}
     end
@@ -606,8 +608,25 @@ defmodule SdmapCli.Diagram.Abstract do
 
   defp at_its_time(listener, _use, channel, state), do: listened(listener, channel, state)
 
-  defp back_in({lines, state}, %{left: left, maybe: maybe?}),
-    do: {lines, %{state | transaction: %{state.transaction | left: left, maybe: maybe?}}}
+  # Whether the event is only sent on some ways, or again and again, for what stands at the
+  # end of `way` in code that is run so itself (`SdmapReach.Words.sent/2`).
+  defp sent(:each, _way), do: :each
+
+  defp sent(maybe, way) do
+    cond do
+      Enum.any?(way, &again?/1) -> :each
+      Enum.any?(way, &(&1.condition != :always)) -> true
+      true -> maybe
+    end
+  end
+
+  defp again?(%{method: %Element{} = method, nodes: [_ | _] = nodes}),
+    do: (Blocks.of(method, nodes) || []) |> Blocks.repeated() |> Enum.any?()
+
+  defp again?(_at), do: false
+
+  defp back_in({lines, state}, %{left: left, maybe: maybe}),
+    do: {lines, %{state | transaction: %{state.transaction | left: left, maybe: maybe}}}
 
   defp listened({listener, uses}, channel, state) do
     {to, state} = shown_lifeline(state, listener)

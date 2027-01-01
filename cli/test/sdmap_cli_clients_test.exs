@@ -51,6 +51,14 @@ defmodule SdmapCliClientsTest do
     {code, stdout, stderr}
   end
 
+  # The line and the name of a lambda, drawn as a node or as the step of a chain.
+  defp lambda(["lambda", line, label | _]), do: [[line, label]]
+
+  defp lambda(["pipeline", line, _name, _, _, _, [_from, steps | _]]),
+    do: for([_does, [["lam", _] | _], label | _] <- steps, do: [line, label])
+
+  defp lambda(_node), do: []
+
   defp build(dir, name) do
     sources =
       for {path, i} <- Enum.with_index(@maps[name]) do
@@ -257,13 +265,13 @@ defmodule SdmapCliClientsTest do
       for {n, %{"nodes" => nodes}} <- parts(dir, "{f,c}"),
           key = keys[n],
           is_binary(key) and String.starts_with?(key, indirect),
-          ["lambda", line, label | _] <- nodes,
+          [line, label] <- Enum.flat_map(nodes, &lambda/1),
           into: %{},
           do: {key |> String.trim_leading(indirect) |> String.split("(") |> hd(), {line, label}}
 
-    # Handed to a library call (Optional.map, CompletableFuture.supplyAsync)
-    # or to a method of the class: the lambda is a node of its own, named
-    # after its request.
+    # Handed to a library call (CompletableFuture.supplyAsync) or to a method of
+    # the class: the lambda is a node of its own, named after its request. In a
+    # chain (Optional.map), the step has that name.
     assert lambdas == %{
              "byLambda" => {30, "Pricing/GetQuote → PricingEndpoint.getQuote(…)"},
              "async" => {34, "Warehouse/Reserve → WarehouseEndpoint.reserve(…)"},
@@ -278,10 +286,11 @@ defmodule SdmapCliClientsTest do
           do: {rest |> String.split("(") |> hd(), requested(calls)}
 
     # The web sequence calls the handler from inside the lambda, as it does
-    # for a method reference; what runs in parallel is a part of its own.
+    # for a method reference; what runs in parallel, or only if there is an element, is a
+    # part of its own.
     assert %{
-             "byReference" => ["grpc Pricing/GetQuote (Basket)"],
-             "byLambda" => ["grpc Pricing/GetQuote (Basket)"],
+             "byReference" => [{"if present", ["grpc Pricing/GetQuote (Basket)"]}],
+             "byLambda" => [{"if present", ["grpc Pricing/GetQuote (Basket)"]}],
              "async" => [{"in parallel", ["grpc Warehouse/Reserve (Basket)"]}],
              "withRetry" => ["grpc Warehouse/Reserve (Basket)"]
            } = calls
@@ -290,7 +299,7 @@ defmodule SdmapCliClientsTest do
   defp requested(calls) do
     Enum.flat_map(calls, fn
       ["request", label | _] -> [label]
-      ["frame", "par", parts] -> for [part, calls] <- parts, do: {part, requested(calls)}
+      ["frame", _kind, parts] -> for [part, calls] <- parts, do: {part, requested(calls)}
       _call -> []
     end)
   end

@@ -685,14 +685,13 @@ defmodule SdmapReach.Given do
     first = first_calls(elements ++ more, several, links ++ own, keys)
     to_variants = &to_variants(&1, calls, named, first)
 
-    only_if =
-      for l <- own, Surely.conditional?(conditional, l), one <- to_variants.(l), do: one
+    only_if = for l <- own, one <- to_variants.(l), do: {l, one}
 
     round = around(links, of)
     links = Enum.flat_map(links, &(&1 |> naming(of) |> to_variants.()))
     links = links ++ Enum.flat_map(own, to_variants) ++ round
     elements = for e <- elements ++ more, do: e |> calling(calls, named, keys) |> with_key(named)
-    {elements, links, named, Surely.links(only_if)}
+    {elements, links, named, Surely.alike(conditional, only_if)}
   end
 
   # What intercepts a method intercepts its variants.

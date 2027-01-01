@@ -12,13 +12,13 @@ defmodule SdmapUml.Commits do
   Without a transaction in the diagram, the listener stays where the event is sent.
   """
 
-  alias SdmapReach.Transaction
+  alias SdmapReach.{Blocks, Transaction}
   alias SdmapUml.Sequence
 
   @doc """
   The calls of an entry with this `scope`, with each such listener at the end of its
   transaction: a use of the contract that is `delivered`, `maybe` if the code only sends
-  the event on some of its ways.
+  the event on some of its ways, `:each` if it may send it again and again.
   """
   @spec at_the_end([Sequence.call()], Transaction.scope()) :: [Sequence.call()]
   def at_the_end(calls, scope) do
@@ -41,6 +41,7 @@ defmodule SdmapUml.Commits do
 
   defp one(%{blocks: blocks, at: at} = node, in_one?) do
     surely = for {:node, i} <- blocks, into: MapSet.new(), do: i
+    repeated = blocks |> Blocks.repeated() |> MapSet.new()
 
     {at, waiting} =
       Enum.map_reduce(at, [], fn {i, steps}, waiting ->
@@ -53,9 +54,11 @@ defmodule SdmapUml.Commits do
         {{i, steps}, found ++ waiting}
       end)
 
+    how = &if(&1 in repeated, do: :each, else: true)
+
     waiting =
       for {i, found} <- Enum.sort_by(waiting, &elem(&1, 0)),
-          do: if(i in surely, do: found, else: maybe(found))
+          do: if(i in surely, do: found, else: maybe(found, how.(i)))
 
     {[%{node | at: Map.new(at)}], waiting |> Enum.concat() |> Enum.uniq()}
   end
@@ -75,7 +78,7 @@ defmodule SdmapUml.Commits do
     waiting = Enum.concat(waiting)
     waiting = if match?([_], calls), do: waiting, else: maybe(waiting)
     one? = match?([_], calls)
-    ended = for [_ | ended] <- calls, use <- ended, do: %{use | maybe: use.maybe or not one?}
+    ended = for [_ | ended] <- calls, use <- ended, do: %{use | maybe: use.maybe || not one?}
     {[%{node | alternatives: Enum.map(calls, &hd/1)} | ended], waiting}
   end
 
@@ -116,5 +119,10 @@ defmodule SdmapUml.Commits do
   defp handler(call, use, in_one?),
     do: called(call, in_one? and use.event and call.method.id in use.synchronous)
 
-  defp maybe(waiting), do: for({at, use} <- waiting, do: {at, %{use | maybe: true}})
+  defp maybe(waiting, how \\ true)
+
+  defp maybe(waiting, :each), do: for({at, use} <- waiting, do: {at, %{use | maybe: :each}})
+
+  defp maybe(waiting, true),
+    do: for({at, use} <- waiting, do: {at, %{use | maybe: use.maybe || true}})
 end

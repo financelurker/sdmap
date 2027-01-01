@@ -44,7 +44,7 @@ defmodule SdmapCore.Query.Impact do
   """
 
   alias SdmapCore.Query.{Aspects, Index, Steps, Ways}
-  alias SdmapReach.{Concurrent, Flow, Transaction}
+  alias SdmapReach.{Concurrent, EachElement, Flow, Transaction}
   alias SdmapSdk.{Element, Link}
 
   @max_expansions 100_000
@@ -101,7 +101,9 @@ defmodule SdmapCore.Query.Impact do
     * `:decision`: `method`, `node`, `condition`, `computed`, `line`,
       `branches` (each `guard`, `items`, `ends`);
     * `:loop`: as a decision, with `body` (the items that repeat) and
-      `stay` (the guards that stay in the loop) instead of branches;
+      `stay` (the guards that stay in the loop) instead of branches; what runs for the
+      elements of a chain (`SdmapReach.EachElement`) has the words for that as `condition`
+      and no guards, and its number in the method as `round`, as such a decision has;
     * `:catch`: `exception`, `items`;
     * `:unless`: `exceptions`, and the `items` that do not run if one is thrown;
     * `:cut`: `reason` (`:depth`, `:size` or `:expansions`).
@@ -1180,11 +1182,12 @@ defmodule SdmapCore.Query.Impact do
   # The items of one method: its effects and calls, placed under the
   # decisions they depend on.
   defp build(method, inner, home, access, left, stack, ctx) do
-    {{method, analysis}, ctx} = analysis(method, ctx)
+    {{method, analysis, each}, ctx} = analysis(method, ctx)
 
     here = %{
       method: method,
       analysis: analysis,
+      each: each,
       access: access,
       home: home,
       left: left,
@@ -1215,7 +1218,8 @@ defmodule SdmapCore.Query.Impact do
 
       analyses ->
         method = Index.element(ctx.index, id)
-        analysis = {method, Flow.analyze(method.attributes["control_flow"])}
+        flow = Flow.analyze(method.attributes["control_flow"])
+        analysis = {method, flow, EachElement.read(method.attributes)}
         {analysis, %{ctx | analyses: Map.put(analyses, id, analysis)}}
     end
   end
@@ -1245,13 +1249,24 @@ defmodule SdmapCore.Query.Impact do
     {dependence, pos} =
       case whole? do
         true -> {[], -1}
-        false -> {Flow.dependence(here.analysis, nodes), first(nodes)}
+        false -> {dependence(here, nodes), first(nodes)}
         "after_returning" -> {[], nil}
         "after_throwing" -> {[{:catch, "an exception"}], nil}
       end
 
     for {item, i} <- Enum.with_index(items),
         do: %{dependence: dependence, pos: pos, rank: {rank, i}, item: item}
+  end
+
+  # What runs for the elements of a chain stands within its rounds.
+  defp dependence(here, nodes) do
+    with [_ | _] = rounds <- EachElement.rounds(here.each, nodes),
+         on when on != nil <- Flow.dependence(here.analysis, nodes),
+         do: on ++ for({id, what} <- rounds, do: {:each, id, what}),
+         else: (
+           [] -> Flow.dependence(here.analysis, nodes)
+           nil -> nil
+         )
   end
 
   # The items of steps at one place; `inner`: those for `:proceed`.
@@ -1437,6 +1452,7 @@ defmodule SdmapCore.Query.Impact do
       Enum.group_by(nested, fn
         %{dependence: [{:catch, _} = caught | _]} -> caught
         %{dependence: [{:unless, _, _} = unless | _]} -> unless
+        %{dependence: [{:each, _, _} = each | _]} -> each
         %{dependence: [{d, _} | _]} -> d
       end)
 
@@ -1452,6 +1468,11 @@ defmodule SdmapCore.Query.Impact do
           item = %{kind: :unless, exceptions: exceptions, items: items, hit: any_hit?(items)}
           {{node, 2, exceptions}, item}
 
+        {{:each, id, what}, mine} ->
+          node = mine |> Enum.map(& &1.pos) |> Enum.min()
+          items = mine |> tail() |> arrange(method, analysis)
+          {{node, 1, id}, round(what, items, %{method: method, node: node, round: id})}
+
         {d, mine} ->
           {{d, 1, 0}, decision_items(d, mine, method, analysis)}
       end)
@@ -1462,6 +1483,25 @@ defmodule SdmapCore.Query.Impact do
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.flat_map(&List.wrap(elem(&1, 1)))
   end
+
+  # The steps that run for the elements of a chain, as a loop or a decision of the code.
+  defp round(what, items, fields) do
+    fields = Map.merge(fields, %{computed: false, line: line(fields), hit: any_hit?(items)})
+    text = EachElement.text(what)
+
+    case what do
+      %{} ->
+        Map.merge(fields, %{kind: :loop, condition: text, stay: [], body: items})
+
+      _ ->
+        branch = %{guard: "true", items: items, ends: nil}
+        condition = String.replace_prefix(text, "if ", "")
+        Map.merge(fields, %{kind: :decision, condition: condition, branches: [branch]})
+    end
+  end
+
+  defp line(%{method: method, node: node}),
+    do: Enum.at(method.attributes["control_flow"]["nodes"], node)["line"]
 
   defp any_hit?(items), do: Enum.any?(items, & &1.hit)
 

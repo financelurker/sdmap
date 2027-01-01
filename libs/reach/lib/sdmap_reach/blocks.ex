@@ -23,7 +23,8 @@ defmodule SdmapReach.Blocks do
   Everything is a pure function of the graph.
   """
 
-  alias SdmapReach.Condition
+  alias SdmapReach.{Condition, EachElement}
+  alias SdmapSdk.Element
 
   # How many decisions a condition may have before the returns ahead of it
   # are shown as breaks instead.
@@ -38,7 +39,8 @@ defmodule SdmapReach.Blocks do
   stop at any of them then. `:end` says that the method ends there, by a
   `:return` or a `:throw`, or that it goes on where a `:try` around it
   catches what it throws (`:fail`). The last two stand only behind steps:
-  that any step may fail goes without saying.
+  that any step may fail goes without saying. `:each` has what runs for the elements of a
+  chain (`SdmapReach.EachElement`).
   """
   @type block ::
           {:node, non_neg_integer()}
@@ -47,6 +49,60 @@ defmodule SdmapReach.Blocks do
           | :leave
           | {:end, :return | :throw | :fail}
           | {:try, [block()], [{[String.t()], [block()]}]}
+          | {:each, map() | :present | :kept, [block()]}
+
+  @doc """
+  The blocks with the nodes `shown` of a method, as `read/2` gives them, and round what its
+  chains run what says for which elements they do.
+  """
+  @spec of(Element.t(), Enumerable.t(non_neg_integer())) :: [block()] | nil
+  def of(method, shown) do
+    blocks = read(method.attributes["control_flow"], shown)
+    each = blocks && EachElement.read(method.attributes)
+    if each, do: for_each(blocks, each), else: blocks
+  end
+
+  defp for_each(blocks, each) do
+    blocks
+    |> Enum.map(&with_steps(&1, fn on -> for_each(on, each) end))
+    |> Enum.chunk_by(fn
+      {:node, i} -> each.chains[i]
+      _block -> nil
+    end)
+    |> Enum.flat_map(fn
+      [{:node, i} | _] = nodes when is_map_key(each.chains, i) -> in_rounds(nodes, each)
+      blocks -> blocks
+    end)
+  end
+
+  # What else the nodes of a chain do, such as the calls that make its arguments, happens
+  # before its first element comes.
+  defp in_rounds(nodes, each) do
+    {lambdas, first} = Enum.split_with(nodes, fn {:node, i} -> is_map_key(each.rounds, i) end)
+    first ++ nested(for {:node, i} = node <- lambdas, do: {each.rounds[i], node})
+  end
+
+  defp nested(nodes) do
+    nodes
+    |> Enum.chunk_by(fn {rounds, _node} -> List.first(rounds) end)
+    |> Enum.flat_map(fn
+      [{[], _node} | _] = nodes ->
+        for {[], node} <- nodes, do: node
+
+      [{[{_id, what} | _], _node} | _] = nodes ->
+        [{:each, what, nested(for {[_ | rounds], node} <- nodes, do: {rounds, node})}]
+    end)
+  end
+
+  defp with_steps({:choice, ways}, on),
+    do: {:choice, for({way, steps} <- ways, do: {way, on.(steps)})}
+
+  defp with_steps({:loop, place, condition, steps}, on), do: {:loop, place, condition, on.(steps)}
+
+  defp with_steps({:try, steps, options}, on),
+    do: {:try, on.(steps), for({names, steps} <- options, do: {names, on.(steps)})}
+
+  defp with_steps(block, _on), do: block
 
   @doc """
   The blocks with the nodes `shown` of a `control_flow`. `nil` if it cannot
@@ -85,8 +141,22 @@ defmodule SdmapReach.Blocks do
       {:node, i} -> [i]
       {:choice, ways} -> Enum.flat_map(ways, fn {_, on} -> nodes(on) end)
       {:loop, _, _, on} -> nodes(on)
+      {:each, _, on} -> nodes(on)
       {:try, on, options} -> nodes(on) ++ Enum.flat_map(options, fn {_, on} -> nodes(on) end)
       _end -> []
+    end)
+  end
+
+  @doc "The nodes of `nodes/1` that may run again and again: those in a loop, or run for several elements."
+  @spec repeated([block()]) :: [non_neg_integer()]
+  def repeated(blocks) do
+    Enum.flat_map(blocks, fn
+      {:loop, _, _, on} -> nodes(on)
+      {:each, %{}, on} -> nodes(on)
+      {:each, _, on} -> repeated(on)
+      {:choice, ways} -> Enum.flat_map(ways, fn {_, on} -> repeated(on) end)
+      {:try, on, options} -> Enum.flat_map([{[], on} | options], fn {_, on} -> repeated(on) end)
+      _node -> []
     end)
   end
 

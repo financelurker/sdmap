@@ -50,7 +50,7 @@ defmodule SdmapReach.CallTargets do
   @doc """
   The targets, elements and links with what methods do for the constants of a call apart
   (`SdmapReach.Given.apart/3`), for a reader that follows calls, and by the id of each such
-  function that of the method it stands for.
+  function that of the method it stands for. The links are `SdmapReach.Surely.settled/2`.
   """
   @spec apart(t(), [Element.t()], [Link.t()]) ::
           {t(), [Element.t()], [Link.t()], %{String.t() => String.t()}}
@@ -58,7 +58,7 @@ defmodule SdmapReach.CallTargets do
     {elements, all, of, own} = Given.apart(given, elements, links)
 
     if of == %{} do
-      {targets, elements, all, of}
+      {targets, elements, settled(all, targets), of}
     else
       itself = &Map.get(of, &1, &1)
 
@@ -72,8 +72,7 @@ defmodule SdmapReach.CallTargets do
         for l <- all,
             not is_map_key(of, l.from),
             is_map_key(of, l.to),
-            Surely.conditional?(targets.conditional, %{l | to: of[l.to]}),
-            do: l
+            do: {%{l | to: of[l.to]}, l}
 
       targets = %{
         targets
@@ -81,13 +80,18 @@ defmodule SdmapReach.CallTargets do
           certain: with_variants.(targets.certain),
           passing: with_variants.(targets.passing),
           conditional:
-            targets.conditional |> Map.merge(own) |> Map.merge(Surely.links(conditional)),
+            targets.conditional
+            |> Map.merge(own)
+            |> Map.merge(Surely.alike(targets.conditional, conditional)),
           given: Given.none()
       }
 
-      {targets, elements, all, of}
+      {targets, elements, settled(all, targets), of}
     end
   end
+
+  defp settled(links, targets),
+    do: Enum.map(links, &Surely.settled(targets.conditional, &1))
 
   @doc "What methods do for the constants of a call (`SdmapReach.Given`)."
   @spec given(t()) :: Given.t()

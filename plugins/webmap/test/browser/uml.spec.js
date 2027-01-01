@@ -3410,6 +3410,20 @@ test.describe("across-shop", () => {
     expect(errors).toEqual([]);
   });
 
+  // One that the sender tells of again and again runs for each time.
+  test("shows a listener that waits for the commit for each event that was sent", async ({ page }) => {
+    const errors = await open(page, "across-shop");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    expect(await flyTo(page, await numberOf(page, "Refunds", "component"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"onRefunds()\"))";
+    await zoomUntil(page, box, box + " text.flow-request-text", 6);
+    const frames = (await texts(page, box + " > g.flow > text.flow-alt-text")).join(" | ");
+    expect(frames).toMatch(/loop.*while more\(\).*loop.*for each .*Sold sent/);
+    await shot(page, "across-shop", "commit-loop");
+    await expectClean(page, "a listener for each event");
+    expect(errors).toEqual([]);
+  });
+
   // What a method does itself and what the framework sends behind it are steps of its
   // sequence and of its activity.
   for (const mode of ["sequence", "activity"]) {

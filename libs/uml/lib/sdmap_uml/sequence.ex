@@ -189,7 +189,7 @@ defmodule SdmapUml.Sequence do
               required(:calls) => [call()],
               optional(:frames) => [frame()],
               optional(:delivered) => true,
-              optional(:maybe) => boolean()
+              optional(:maybe) => boolean() | :each
             }
           | %{
               required(:alternatives) => [call()],
@@ -1018,12 +1018,11 @@ defmodule SdmapUml.Sequence do
 
   # The calls at places of one method, in the blocks of its control flow.
   defp in_blocks(places, method) do
-    flow = method && method.attributes["control_flow"]
     links = for %{calls: calls} <- places, call <- calls, do: chooses(call)
     places = chosen(places, method && Choices.made(method, links))
     nodes = for %{node: i} when is_integer(i) <- places, uniq: true, do: i
 
-    case nodes != [] && Blocks.read(flow, nodes) do
+    case nodes != [] && Blocks.of(method, nodes) do
       blocks when is_list(blocks) -> in_blocks(places, blocks, method)
       nil -> [%{note: :jumps, for: []} | in_a_row(places)]
       false -> in_a_row(places)
@@ -1127,6 +1126,11 @@ defmodule SdmapUml.Sequence do
   defp prepared_in({:loop, place, condition, on}, at) do
     {on, at} = prepared(on, at)
     {{:loop, place, condition, on}, at}
+  end
+
+  defp prepared_in({:each, what, on}, at) do
+    {on, at} = prepared(on, at)
+    {{:each, what, on}, at}
   end
 
   defp prepared_in({:try, on, options}, at) do
@@ -1887,11 +1891,12 @@ defmodule SdmapUml.Sequence do
       %{delivered: true, contract: contract} = use ->
         lines = handled(use, contract, ids, by_id)
 
-        if use.maybe,
-          do:
-            ["  opt #{label("if #{contract.name} was sent")}"] ++
-              Frames.indent(lines) ++ ["  end"],
-          else: lines
+        if use.maybe do
+          {block, text} = Words.sent(use.maybe, contract.name)
+          ["  #{block} #{label(text)}"] ++ Frames.indent(lines) ++ ["  end"]
+        else
+          lines
+        end
 
       %{contract: contract} = use ->
         arrow = if use.async, do: "-)", else: "->>"

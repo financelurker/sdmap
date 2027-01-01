@@ -50,8 +50,12 @@ sequenceDiagram
   p0->>p1: show#40;id: long#41;: String
   p1->>p2: welcome#40;id: long#41;: String
   p2->>p3: findById#40;id: long#41;: Optional#60;Owner#62;
-  p3->>p4: id#40;#41;: long
-  p2->>p4: name#40;#41;: String
+  loop for each Owner, may stop early
+    p3->>p4: id#40;#41;: long
+  end
+  opt if present
+    p2->>p4: name#40;#41;: String
+  end
 ```
 
 ## Sequences / POST /api/owners/archive
