@@ -226,11 +226,14 @@ defmodule SdmapJavaArchive.Conditional do
     end
   end
 
-  defp jdk(on, _node, _at, _n, _calls, _ctx) when on in [:logged, :error, :rejected],
-    do: :possible
+  defp jdk(on, _node, _at, _n, _calls, _ctx) when on in [:logged, :rejected], do: :possible
 
-  defp jdk(on, %{"method" => key}, at, _n, calls, ctx) when on in [nil, :result] do
+  defp jdk(:error, node, _at, _n, _calls, ctx),
+    do: if(Held.of(node["on"], ctx.held) == :failed, do: :sure, else: :possible)
+
+  defp jdk(on, %{"method" => key} = node, at, _n, calls, ctx) when on in [nil, :result] do
     cond do
+      on == :result and Held.of(node["on"], ctx.held) == :failed -> :never
       Streams.stream?(key) -> if Streams.reads?(key, ctx.fetched[at]), do: :sure, else: :possible
       key =~ @holding -> Map.get(calls, at, :sure)
       true -> :sure

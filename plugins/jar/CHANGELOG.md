@@ -351,6 +351,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- After `future.get()` on a task that always throws, only the `catch` runs, and of the callbacks
+  of such a future only that of `exceptionally`.
 - A build no longer stops with "the map violates the specification" where a call surely runs a
   method on one object and may run it on another: the `control_flow` names the method once.
 - A lambda, a method reference or an object of the application no longer counts as run where

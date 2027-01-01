@@ -11,7 +11,7 @@ defmodule SdmapSpring.TransactionsTest do
 
   alias SdmapReach.Returns
   alias SdmapSdk.{Aspect, Element, Link}
-  alias SdmapSpring.{Analyzer, Java, Transactions}
+  alias SdmapSpring.{Analyzer, EventPhases, Java, Transactions}
 
   # The links of a type that the analyzer gives for the callbacks app with
   # `persists`, as `Class#method`, or, of calls, both.
@@ -172,8 +172,47 @@ defmodule SdmapSpring.TransactionsTest do
   # The `persists` of what methods write and call, where each runs these calls in turn, the
   # last one returns, and `if` goes on or returns at once. `settings` are the methods in a
   # transaction, or with `:async`, and `events` who publishes to whom, with the listener's phase,
-  # or `:aside` in a thread of its own.
+  # or `:aside` in a thread of its own, or `{from, channel}` for one more publisher.
   defp stored(methods, settings \\ [], events \\ []) do
+    for %{type: type, attributes: %{"persists" => how}} = l when type != "listens" <-
+          marked_links(methods, settings, events),
+        into: %{} do
+      from = short(l.from)
+      {if(type == "calls", do: {from, short(l.to)}, else: from), how}
+    end
+  end
+
+  # The listeners that may not store what they write for one of the publishers.
+  defp losing(methods, settings, events) do
+    for %{type: "listens", attributes: %{"persists" => "possible"}} = l <-
+          marked_links(methods, settings, events),
+        do: short(l.from)
+  end
+
+  defp marked_links(methods, settings, events) do
+    {_java, _functions, links, events, transactions} = run(methods, settings, events)
+    writes = Enum.flat_map(methods, &writes/1)
+    table = element("dataset", "t", nil, %{"contract" => %{"technology" => "sql"}})
+    {writes, marked} = Transactions.unstored(transactions, writes, links ++ events, [table])
+    writes ++ marked
+  end
+
+  # When each listener with a phase runs, by its name.
+  defp heard_in(methods, settings, events, all_known? \\ true) do
+    {java, functions, _links, links, transactions} = run(methods, settings, events)
+    input = %{elements: functions}
+
+    {settled, unheard} =
+      EventPhases.settled(links, input, %{java: java}, [transactions], all_known?)
+
+    never = for %{location: %{"element" => id}} <- unheard, into: %{}, do: {short(id), :never}
+
+    for %{type: "listens", attributes: %{"phase" => _} = a} = l <- settled, into: never do
+      {short(l.from), String.to_atom(a["runs"] || "always")}
+    end
+  end
+
+  defp run(methods, settings, events) do
     artifact = element("artifact", "artifact", nil, %{})
     class = element("unit", "C", "artifact", %{"kind" => "class", "access" => []})
 
@@ -191,7 +230,6 @@ defmodule SdmapSpring.TransactionsTest do
         link("calls", "C##{name}()V", "C##{to}()V")
       end
 
-    writes = Enum.flat_map(methods, &writes/1)
     aspects = Enum.map(settings, &aspect(artifact, &1))
     events = Enum.flat_map(events, &heard(methods, &1))
     settings = Transactions.settings(java, aspects)
@@ -200,13 +238,7 @@ defmodule SdmapSpring.TransactionsTest do
     transactions =
       Transactions.new(java, links ++ events, settings, Transactions.in_code(functions))
 
-    table = element("dataset", "t", nil, %{"contract" => %{"technology" => "sql"}})
-    {writes, calls} = Transactions.unstored(transactions, writes, links, [table])
-
-    for %{attributes: %{"persists" => how}} = l <- writes ++ calls, into: %{} do
-      from = short(l.from)
-      {if(l.type == "calls", do: {from, short(l.to)}, else: from), how}
-    end
+    {java, functions, links, events, transactions}
   end
 
   defp writes({name, steps}) do
@@ -223,6 +255,12 @@ defmodule SdmapSpring.TransactionsTest do
   defp aspect(artifact, {name, setting}) do
     from = Aspect.id(artifact, "spring", "transaction")
     link("intercepts", from, "C##{name}()V", %{"transaction" => setting})
+  end
+
+  # `from` publishes to the listeners of what the method `channel` publishes.
+  defp heard(methods, {from, channel}) do
+    at = Enum.find_index(methods[from], &(&1 == @publish))
+    [link("publishes", "C##{from}()V", channel, %{"nodes" => [at]})]
   end
 
   defp heard(methods, {from, to, phase}) do
@@ -271,6 +309,65 @@ defmodule SdmapSpring.TransactionsTest do
   defp call(:save), do: %{"kind" => "call", "method" => "Store#save()V"}
   defp call(key) when is_binary(key), do: %{"kind" => "call", "method" => key}
   defp call(name), do: %{"kind" => "call", "method" => "C##{name}()V"}
+
+  @fails {:throw, "java.lang.IllegalStateException"}
+
+  test "a listener with a phase runs for an event if the transaction surely ends so" do
+    heard = fn steps, settings, phase, known? ->
+      heard_in([a: steps, b: [:save]], settings, [{:a, :b, phase}], known?)["b"]
+    end
+
+    required = [a: %{}]
+    assert heard.([@publish], required, "after_commit", true) == :always
+    assert heard.([@publish, @fails], required, "after_commit", true) == :never
+    assert heard.([@publish, @fails], required, "before_commit", true) == :never
+    assert heard.([@publish, @fails], required, "after_rollback", true) == :always
+    assert heard.([@publish, @fails], required, "after_completion", true) == :always
+    # Another event, of an unknown class, may be of this one.
+    assert heard.([@publish, @fails], required, "after_commit", false) == :possible
+
+    # It returns on one way, throws something that does not roll back, or an unknown class.
+    assert heard.([@publish, :if, @fails], required, "after_commit", true) == :always
+
+    for class <- ["java.io.IOException", "shop.Unknown"] do
+      steps = [@publish, {:throw, class}]
+      assert heard.(steps, required, "after_commit", true) == :possible
+      assert heard.(steps, required, "after_rollback", true) == :possible
+    end
+
+    nested = [a: %{"propagation" => "nested"}]
+    assert heard.([@publish, @fails], nested, "after_commit", true) == :possible
+    # A caller may catch what a method without a transaction of its own throws.
+    calls = [c: [:a], a: [@publish, @fails], b: [:save]]
+    assert heard_in(calls, [c: %{}], [{:a, :b, "after_commit"}])["b"] == :possible
+
+    # Outside of a transaction whoever calls the method, or only as far as the map tells.
+    assert heard.([@publish], [a: :async], "after_commit", true) == :never
+    assert heard.([@publish], [], "after_commit", true) == :possible
+  end
+
+  test "an event that a listener publishes after the commit reaches no listener with a phase" do
+    methods = [a: [@publish], b: [@publish], c: [:save]]
+    events = [{:a, :b, "after_commit"}, {:b, :c, "after_commit"}]
+    assert heard_in(methods, [a: %{}], events) == %{"b" => :always, "c" => :never}
+  end
+
+  test "a listener loses what it writes with the transaction of one of the publishers" do
+    methods = [a: [@publish, @fails], b: [:save], c: [@publish]]
+    settings = [a: %{}, c: %{}]
+    # `b` hears both, and keeps what it writes for `c`.
+    events = [{:a, :b, :at_once}, {:c, :a}]
+    assert stored(methods, settings, events) == %{}
+    assert losing(methods, settings, events) == ["b"]
+    assert losing(methods, settings, [{:a, :b, :aside}, {:c, :a}]) == []
+    assert losing(methods, settings, [{:c, :b, :at_once}]) == []
+  end
+
+  test "an exception before the commit rolls back what the publisher wrote" do
+    methods = [a: [:save, @publish], b: [@fails]]
+    assert stored(methods, [a: %{}], [{:a, :b, "before_commit"}]) == %{"a" => "possible"}
+    assert stored(methods, [a: %{}], [{:a, :b, "after_commit"}]) == %{}
+  end
 
   test "each place in a transaction that the code begins itself counts for itself" do
     assert stored(a: [@begin, :save, @commit]) == %{}

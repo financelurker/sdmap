@@ -114,9 +114,17 @@ defmodule SdmapJar.Lambdas do
   defp returned({_class, name, descriptor} = ref, found, known) do
     case known.methods[ref] do
       %{control_flow: %{"nodes" => nodes, "truncated" => false}} ->
-        if descriptor =~ @holding or String.starts_with?(name, "lambda$"),
-          do: returned(nodes, ref, found, known),
-          else: found
+        cond do
+          descriptor =~ @holding or String.starts_with?(name, "lambda$") ->
+            returned(nodes, ref, found, known)
+
+          # One that always throws.
+          held = Enum.all?(nodes, &(&1["kind"] != "return")) and Held.returned(nodes, %{}) ->
+            Map.put(found, ref, held)
+
+          true ->
+            found
+        end
 
       _ ->
         found
@@ -160,6 +168,7 @@ defmodule SdmapJar.Lambdas do
     {nodes, unused} = without_unused(nodes)
     ctx = Map.merge(known, %{nodes: List.to_tuple(nodes), signatures: signatures})
     nodes = Enum.map(nodes, &called(&1, ctx))
+    ctx = Map.put(ctx, :held, Held.read(nodes, &ctx.returned[returning(&1, ctx)]))
     static = for write <- flow["static_writes"] || [], do: Map.put(write, "kind", "write")
     ctx = within(ctx, nodes ++ static)
 
@@ -520,7 +529,8 @@ defmodule SdmapJar.Lambdas do
     case Later.only_on(key, n) do
       :present -> empty?(node["on"], ctx)
       :absent -> filled?(node["on"] || hd(node["from"]), ctx)
-      on -> on in [:error, :rejected]
+      :error -> Held.of(node["on"], ctx.held) != :failed
+      on -> on == :rejected
     end
   end
 

@@ -239,6 +239,35 @@ class Endings {
     c();
   }
 
+  // The task always throws, so only the handler runs.
+  void failedTask(java.util.concurrent.ExecutorService pool) {
+    var task = pool.submit(() -> number());
+    try {
+      task.get();
+      a();
+    } catch (java.util.concurrent.ExecutionException | InterruptedException e) {
+      b();
+    }
+  }
+
+  void workingTask(java.util.concurrent.ExecutorService pool) {
+    var task = pool.submit(() -> a());
+    try {
+      task.get();
+      a();
+    } catch (java.util.concurrent.ExecutionException | InterruptedException e) {
+      b();
+    }
+  }
+
+  // Something else gives the future its result.
+  void completedByHand() {
+    var future = java.util.concurrent.CompletableFuture.supplyAsync(() -> number());
+    future.complete(1);
+    future.join();
+    a();
+  }
+
   void anyInstance(Object base) {
     if (base instanceof Base) a();
     else b();

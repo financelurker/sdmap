@@ -236,13 +236,16 @@ defmodule SdmapReach.Chains do
 
   defp at_home({id, %Link{} = link, possible}, by_id, homes) do
     case SdmapReach.behind(link, nil, &by_id[&1], homes) do
-      {_application, _calls} = home -> {id, home, possible}
-      application -> {id, {application, %{}}, possible}
+      {:reading, home} -> {id, with_calls(home), possible}
+      home -> {id, with_calls(home), possible}
     end
   end
 
   defp at_home({id, contract, possible}, _by_id, homes),
     do: {id, {SdmapReach.home(contract, homes), %{}}, possible}
+
+  defp with_calls({_application, _calls} = home), do: home
+  defp with_calls(application), do: {application, %{}}
 
   # By application, and by method, the contracts that the method uses
   # only in other applications (rule 9).

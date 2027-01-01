@@ -327,7 +327,8 @@ defmodule SdmapReach do
   def behind(%Link{to: to} = link, _home, element, homes) do
     application = if homes != [], do: home(element.(to), homes)
     named = named(link)
-    if named, do: {application, named}, else: application
+    home = if named, do: {application, named}, else: application
+    if unstored?(link), do: {:reading, home}, else: home
   end
 
   @doc """

@@ -47,6 +47,22 @@ defmodule SdmapJavaArchive.Later do
   # What completes it without a result.
   @fails ~w(cancel completeExceptionally)
 
+  # What gives a future for the code that it gets.
+  @starts [
+    @concurrent <> "CompletableFuture#runAsync",
+    @concurrent <> "CompletableFuture#supplyAsync",
+    @concurrent <> "ExecutorService#submit",
+    @concurrent <> "ForkJoinPool#submit",
+    @concurrent <> "ScheduledExecutorService#submit",
+    @concurrent <> "ThreadPoolExecutor#submit"
+  ]
+  # What waits for a future throws if this has no result.
+  @cancelled @concurrent <> "CancellationException"
+  @failing %{
+    "get" => [@concurrent <> "ExecutionException", @cancelled, "java.lang.InterruptedException"],
+    "join" => [@concurrent <> "CompletionException", @cancelled]
+  }
+
   @optional ~w(java.util.Optional java.util.OptionalDouble java.util.OptionalInt
                java.util.OptionalLong)
   # What a collection, a map, an iterator or an array is given for its elements.
@@ -171,6 +187,30 @@ defmodule SdmapJavaArchive.Later do
       :error -> nil
     end
   end
+
+  @doc "Whether the call gives a future for the code that is its first argument."
+  @spec starts?(String.t()) :: boolean()
+  def starts?(key), do: hd(String.split(key, "(", parts: 2)) in @starts
+
+  @doc """
+  What a call that waits for the result of a future throws if the code of this always
+  throws; `nil` for any other call.
+
+      iex> SdmapJavaArchive.Later.failing("java.util.concurrent.CompletableFuture#join()Ljava/lang/Object;")
+      ["java.util.concurrent.CompletionException", "java.util.concurrent.CancellationException"]
+  """
+  @spec failing(String.t()) :: [String.t()] | nil
+  def failing(key) do
+    case String.split(key, ["#", "("]) do
+      [@concurrent <> _, name, ")" <> _] -> @failing[name]
+      [@concurrent <> _, "get", _limit] -> [@concurrent <> "TimeoutException" | @failing["get"]]
+      _ -> nil
+    end
+  end
+
+  @doc "Whether a method is one of a `CompletableFuture`, by its key."
+  @spec future?(String.t()) :: boolean()
+  def future?(key), do: key |> String.split("#") |> hd() |> then(&(&1 in @future))
 
   @doc "Whether the call makes a future that has no result yet, or never gets one."
   @spec open?(map()) :: boolean()

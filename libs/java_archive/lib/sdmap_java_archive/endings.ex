@@ -31,7 +31,7 @@ defmodule SdmapJavaArchive.Endings do
   Everything is a pure function of the classes.
   """
 
-  alias SdmapJavaArchive.{ClassFile, Descriptor, Exceptions, Hierarchy}
+  alias SdmapJavaArchive.{ClassFile, Descriptor, Exceptions, Hierarchy, Later}
   alias SdmapSdk.Parallel
 
   @exits ["java.lang.System#exit(I)V"] ++
@@ -92,7 +92,7 @@ defmodule SdmapJavaArchive.Endings do
   defp method(%{"nodes" => nodes} = flow) do
     nodes
     |> Enum.with_index()
-    |> Enum.reduce(%{flow: flow, returns: [], throws: [], calls: []}, fn
+    |> Enum.reduce(%{flow: flow, returns: [], throws: [], calls: [], waits: waits(nodes)}, fn
       {%{"kind" => "return"}, i}, m -> %{m | returns: [i | m.returns]}
       {%{"kind" => "throw"}, i}, m -> %{m | throws: [i | m.throws]}
       {%{"lambda" => true}, _i}, m -> m
@@ -101,8 +101,39 @@ defmodule SdmapJavaArchive.Endings do
     end)
   end
 
-  defp ends?(method, ended),
-    do: Enum.any?(method.calls, fn {_i, key} -> is_map_key(ended, key) end)
+  defp ends?(method, ended) do
+    Enum.any?(method.calls, fn {_i, key} -> is_map_key(ended, key) end) or
+      Enum.any?(method.waits, fn {_i, code, _types} -> is_map_key(ended, code) end)
+  end
+
+  # The calls that wait for the result of code which the method hands to another thread:
+  # its key, and what they throw if it has none.
+  defp waits(nodes) do
+    waits =
+      for {%{"method" => key, "on" => %{"node" => i}} = node, n} <- Enum.with_index(nodes),
+          node["lambda"] != true,
+          types = Later.failing(key),
+          do: {n, i, for(type <- types, do: {:exactly, type})}
+
+    if waits == [], do: [], else: waits(waits, List.to_tuple(nodes), completed(nodes))
+  end
+
+  defp waits(waits, nodes, completed) do
+    for {n, i, types} <- waits,
+        i not in completed,
+        %{"method" => start, "from" => [%{"node" => j} | _]} <- [elem(nodes, i)],
+        Later.starts?(start),
+        %{"lambda" => true, "method" => code} <- [elem(nodes, j)],
+        do: {n, code, types}
+  end
+
+  # The futures that the method may give a result itself.
+  defp completed(nodes) do
+    for %{"method" => key, "on" => %{"node" => i}} <- nodes,
+        not Later.resultless?(key),
+        into: MapSet.new(),
+        do: i
+  end
 
   defp changed(method, class, changed) do
     case changed[key({class, method.name, method.descriptor})] do
@@ -311,6 +342,11 @@ defmodule SdmapJavaArchive.Endings do
     values = Map.new(flow["thrown"] || [], &{&1["node"], &1["value"]})
     nodes = if method.throws == [], do: {}, else: List.to_tuple(flow["nodes"])
     throws = for i <- method.throws, into: %{}, do: {i, {:throws, types(values[i], nodes)}}
+
+    throws =
+      for {i, code, types} <- method.waits, is_map_key(ended, code), into: throws do
+        {i, if(ended[code] == [], do: :exit, else: {:throws, types})}
+      end
 
     for {i, called} <- method.calls, is_map_key(ended, called), into: throws do
       {i, if(ended[called] == [], do: :exit, else: {:throws, ended[called]})}
