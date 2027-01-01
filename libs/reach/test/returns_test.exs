@@ -375,10 +375,11 @@ defmodule SdmapReach.ReturnsTest do
     assert runs(events([{throwing(@ends), @at_once}], caught: "any")) == caught
   end
 
-  test "a listener that runs later, or only possibly, does not keep the sender from going on" do
+  test "a listener that runs later, only possibly, or keeps its errors does not keep the sender from going on" do
     for attributes <- [
           %{},
           %{"synchronous" => false},
+          Map.put(@at_once, "errors", "contained"),
           Map.put(@at_once, "phase", "after_commit"),
           Map.put(@at_once, "condition", "#event.paid")
         ],

@@ -807,6 +807,11 @@ defmodule SdmapSpring.Aspects do
   @spec async?(Java.t(), Element.t(), Element.t()) :: boolean()
   def async?(java, class, method), do: lookup(java, class, method, %{read: &async/2}) != nil
 
+  @doc "The name of the executor that `@Async` gives a method of a class of beans, or nil."
+  @spec executor(Java.t(), Element.t(), Element.t()) :: String.t() | nil
+  def executor(java, class, method),
+    do: (lookup(java, class, method, %{read: &async/2}) || %{})["executor"]
+
   defp looked_at(_java, class, _method, %{inherited: :object}), do: class
   defp looked_at(java, _class, method, _rule), do: Java.owner(java, method)
 

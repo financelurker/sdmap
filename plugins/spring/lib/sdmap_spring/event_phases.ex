@@ -17,6 +17,8 @@ defmodule SdmapSpring.EventPhases do
   | in a transaction that commits | runs | only if it fails | runs |
   | in one that may be rolled back | may run | may run | runs |
   | in one that the method surely rolls back with an exception | never | runs | runs |
+  | while it commits | only after it | only if it fails | runs |
+  | once it has committed (`afterCommit`) | only after it | never | runs |
   | in none | only with `fallbackExecution` | the same | the same |
 
   A `listens` link gets `runs: possible` unless the listener surely runs for each place that
@@ -103,11 +105,15 @@ defmodule SdmapSpring.EventPhases do
   defp runs(_phase, end_, true) when end_ in [:none, :outside], do: :always
   defp runs(_phase, :outside, _anyway?), do: :never
   defp runs(_phase, end_, _anyway?) when end_ in [:none, :unknown], do: :possible
+  defp runs("before_commit", end_, _anyway?) when end_ in [:committing, :committed], do: :never
+  defp runs("after_rollback", :committed, _anyway?), do: :never
   defp runs("after_completion", _end, _anyway?), do: :always
   defp runs("after_rollback", :rollback, _anyway?), do: :always
   defp runs(phase, :rollback, _anyway?) when phase in ~w(before_commit after_commit), do: :never
   defp runs("after_rollback", _end, _anyway?), do: :possible
-  defp runs(_phase, how, _anyway?), do: if(how == :commit, do: :always, else: :possible)
+
+  defp runs(_phase, how, _anyway?),
+    do: if(how in [:commit, :committing, :committed], do: :always, else: :possible)
 
   defp anyway?(java, method) do
     java
@@ -131,15 +137,16 @@ defmodule SdmapSpring.EventPhases do
         do: end_of(state, one, method, i)
   end
 
-  defp end_of(:over, _transactions, _method, _i), do: :outside
+  defp end_of(state, _transactions, _method, _i) when state in [:over, :outside, :request],
+    do: :outside
 
-  defp end_of(state, transactions, method, _i) when state in [:none, :request],
-    do: if(Transactions.outside?(transactions, method), do: :outside, else: :none)
+  defp end_of(state, _transactions, _method, _i) when state in [:none, :committed], do: state
 
   defp end_of(state, transactions, method, i) do
     cond do
       Transactions.fails?(transactions, method, i) -> :rollback
       state == :undone or not Undoing.returns?(method.attributes["control_flow"], i) -> :maybe
+      state == :committing -> :committing
       true -> :commit
     end
   end

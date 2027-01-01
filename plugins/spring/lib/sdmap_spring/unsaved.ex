@@ -518,9 +518,14 @@ defmodule SdmapSpring.Unsaved do
 
   defp runs(states, change, later?) do
     cond do
-      :writes not in states and :undone not in states -> if later?, do: :possible, else: :never
-      states == [:writes] and change.sure and stores?(change.method) -> :always
-      true -> :possible
+      not Enum.any?(states, &(&1 in [:writes, :committing, :undone])) ->
+        if later?, do: :possible, else: :never
+
+      states == [:writes] and change.sure and stores?(change.method) ->
+        :always
+
+      true ->
+        :possible
     end
   end
 

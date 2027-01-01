@@ -1882,6 +1882,12 @@ A `listens` link may carry attributes that say when the listener runs:
   `@Async`, or, with a `phase`, once that comes. `false`: it runs in a thread of its
   own, such as with `@Async`. Without the attribute, the map does not tell, and the
   message counts as delivered later, as with a message broker.
+- `lane`: the name of the executor with just one thread that runs the listener. Listeners with
+  the same `lane` run one after another, in the order in which they get the messages (see
+  `precedence`), and beside the sender.
+- `errors: contained`: an error of the listener does not reach the sender, which goes on, as do
+  the other listeners. Without the attribute, an error of a listener with `synchronous: true`
+  and no `phase` ends the sending.
 - `phase`: the step of the sender's transaction after which the listener
   runs, as the framework names it in lower case, such as `after_commit`
   (`@TransactionalEventListener`). With `runs: possible`, that step may not come for a

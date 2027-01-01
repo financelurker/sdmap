@@ -6,6 +6,7 @@ package io.sdmap.effects;
 import java.util.List;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -82,6 +83,7 @@ public class Shop {
     }
 
     /** A private method between two writes publishes an event and calls a bean. */
+    @Transactional
     @PostMapping("/ship")
     public String ship(String item) {
         jdbc.update("INSERT INTO shipments (item) VALUES (?)", item);

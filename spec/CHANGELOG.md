@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `lane` and `errors` of a `listens` link: the executor with one thread that runs the listener,
+  and that its errors do not reach the sender.
 - `picks` of a `call` node: which method runs for which key, such as in
   `Map.of("open", this::open, "close", this::close).get(name).run()`. It is optional.
 - The values `class_of` and `instance_of`, with which `given` says for which classes of an

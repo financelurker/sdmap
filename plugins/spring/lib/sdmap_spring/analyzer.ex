@@ -609,7 +609,7 @@ defmodule SdmapSpring.Analyzer do
     # A JAR that cannot be read has none.
     read = for %{stored: stored} <- results, do: stored
     settings = for %{settings: s} <- read, one <- s, into: %{}, do: one
-    requested = for %{requested: ids} <- read, id <- ids, into: MapSet.new(), do: id
+    started = for %{started: started} <- read, one <- started, into: %{}, do: one
     injected = for %{injected: i} <- read, one <- i, into: %{}, do: one
     in_code = Parallel.async(fn -> Transactions.in_code(input.elements) end)
     by_id = input.elements |> Map.new(&{&1.id, &1}) |> Returns.after_events(calls)
@@ -637,7 +637,7 @@ defmodule SdmapSpring.Analyzer do
 
         transactions =
           Parallel.async(
-            fn -> Transactions.new(java, calls, settings, in_code, requested, injected) end,
+            fn -> Transactions.new(java, calls, settings, in_code, started, injected) end,
             beside?(java)
           )
 
@@ -1168,8 +1168,8 @@ defmodule SdmapSpring.Analyzer do
     extra = security.targets ++ aop.transactions
     aspects = Aspects.analyze(java, classes, proxied, called, values, extra)
 
-    requested =
-      if(open_in_view?(java, classes, values), do: requested(served), else: MapSet.new())
+    started =
+      started(served, job_links ++ startup.links, open_in_view?(java, classes, values))
 
     settings = Transactions.settings(java, aspects.links)
 
@@ -1243,7 +1243,7 @@ defmodule SdmapSpring.Analyzer do
       stored: %{
         source: java.artifact.source,
         settings: settings,
-        requested: requested,
+        started: started,
         injected: injected,
         links: data.links,
         daos: daos
@@ -1711,11 +1711,13 @@ defmodule SdmapSpring.Analyzer do
       )
   end
 
-  defp requested(served) do
-    for {_, _, %{mvc?: true, handlers: handlers}} <- served,
+  # What Spring runs where no transaction can be open: the code for a request, for which JPA
+  # may keep a session, for a schedule and for the start of the application.
+  defp started(served, triggers, open_in_view?) do
+    for {_, _, %{mvc?: mvc?, handlers: handlers}} <- served,
         handler <- handlers,
-        into: MapSet.new(),
-        do: handler.id
+        into: Map.new(triggers, &{&1.from, :outside}),
+        do: {handler.id, if(mvc? and open_in_view?, do: :request, else: :outside)}
   end
 
   ## Endpoints
@@ -2370,6 +2372,8 @@ defmodule SdmapSpring.Analyzer do
   defp listen_attributes(listener) do
     compact(%{
       "synchronous" => listener.synchronous,
+      "lane" => listener[:lane],
+      "errors" => if(listener[:contained], do: "contained"),
       "precedence" => listener[:precedence],
       "phase" => listener.phase,
       "condition" => listener.condition,

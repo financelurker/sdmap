@@ -263,6 +263,7 @@ defmodule SdmapReach.ErrorsTest do
 
     assert heard?(sends, %{"synchronous" => true})
     refute heard?(catches, %{"synchronous" => true})
+    refute heard?(sends, %{"synchronous" => true, "errors" => "contained"})
     refute heard?(sends, %{})
     refute heard?(sends, %{"synchronous" => false})
     refute heard?(sends, %{"synchronous" => true, "phase" => "after_commit"})

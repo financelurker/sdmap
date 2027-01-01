@@ -191,6 +191,14 @@ defmodule SdmapReach.Concurrent do
 
   def at_once?(%Link{}), do: false
 
+  @doc """
+  Whether an error of such code (`at_once?/1`) reaches the one that sends the message: not if
+  the link says that it is `contained`.
+  """
+  @spec fails_sender?(Link.t()) :: boolean()
+  def fails_sender?(%Link{attributes: %{"errors" => "contained"}}), do: false
+  def fails_sender?(link), do: at_once?(link)
+
   @typedoc """
   Whether a method waits for what one of its steps starts beside it: false if nowhere,
   true if it does for the code of the step, `"started"` if it does for what a method that

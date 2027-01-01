@@ -379,7 +379,7 @@ defmodule SdmapReach.Errors do
   defp heard(links) do
     heard =
       for %{type: "listens"} = l <- links,
-          before_commit?(l) or Concurrent.at_once?(l),
+          before_commit?(l) or Concurrent.fails_sender?(l),
           do: l
 
     # Before the commit, the code that sent the event has left its handlers.
