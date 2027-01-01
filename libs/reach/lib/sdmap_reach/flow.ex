@@ -94,35 +94,6 @@ defmodule SdmapReach.Flow do
   defp ended(%{graph: %{n: n}}), do: [[n - 1]]
   defp ended(_read), do: []
 
-  # A use of these without a place in the code belongs to the method as a whole (a
-  # repository method and its table), so it happens when the method runs.
-  @whole_method ["reads", "writes", "requires"]
-  @fails "if it fails"
-
-  @doc """
-  The nodes at which `method` uses a contract by `link` (`uses/2`), sorted, and when.
-  Without a node, a request or message may happen anywhere in the method, unless it is
-  abstract (a declarative client such as a Feign method) or the framework sends it once
-  the method is over: if it fails, or whenever it returns (at which `return` it does
-  so may be unknown).
-  """
-  @spec use(t(), SdmapSdk.Link.t(), SdmapSdk.Element.t()) :: {[non_neg_integer()], condition()}
-  def use(read, link, method) do
-    nodes = read |> uses(link) |> Enum.concat() |> Enum.sort()
-    {nodes, if(nodes == [], do: whole(link, method), else: condition(read, nodes))}
-  end
-
-  defp whole(link, method) do
-    case Order.after_method(link) do
-      nil -> if of_method?(link, method), do: :always
-      "after_throwing" -> [@fails]
-      _returned -> if link.attributes["lines"] == nil, do: :always
-    end
-  end
-
-  defp of_method?(link, method),
-    do: link.type in @whole_method or "abstract" in List.wrap(method.attributes["access"])
-
   @doc """
   When any of `nodes` runs: `:always` if one of them always runs, else the
   conditions of the first one that has them; `nil` if unknown. A decision of

@@ -44,7 +44,7 @@ defmodule SdmapCore.Query.Impact do
   """
 
   alias SdmapCore.Query.{Aspects, Index, Steps, Ways}
-  alias SdmapReach.{Concurrent, EachElement, Flow, Transaction}
+  alias SdmapReach.{Concurrent, EachElement, Flow, MethodRun, Transaction}
   alias SdmapSdk.{Element, Link}
 
   @max_expansions 100_000
@@ -1182,12 +1182,11 @@ defmodule SdmapCore.Query.Impact do
   # The items of one method: its effects and calls, placed under the
   # decisions they depend on.
   defp build(method, inner, home, access, left, stack, ctx) do
-    {{method, analysis, each}, ctx} = analysis(method, ctx)
+    {{method, read}, ctx} = analysis(method, ctx)
 
     here = %{
       method: method,
-      analysis: analysis,
-      each: each,
+      read: read,
       access: access,
       home: home,
       left: left,
@@ -1207,7 +1206,7 @@ defmodule SdmapCore.Query.Impact do
     unknown_items =
       unknown |> Enum.sort_by(& &1.rank) |> Enum.map(&Map.put(&1.item, :unknown, true))
 
-    {arrange(known, method, analysis) ++ unknown_items, ctx}
+    {arrange(known, method, read.flow) ++ unknown_items, ctx}
   end
 
   # The steps are read without the control flow, which only what is built needs.
@@ -1218,8 +1217,7 @@ defmodule SdmapCore.Query.Impact do
 
       analyses ->
         method = Index.element(ctx.index, id)
-        flow = Flow.analyze(method.attributes["control_flow"])
-        analysis = {method, flow, EachElement.read(method.attributes)}
+        analysis = {method, MethodRun.read(method, :decisions)}
         {analysis, %{ctx | analyses: Map.put(analyses, id, analysis)}}
     end
   end
@@ -1236,7 +1234,7 @@ defmodule SdmapCore.Query.Impact do
     {nodes, whole?} =
       if link.type == "calls" do
         declared = here.access.element.(link.to)
-        {if(declared, do: Flow.calls_to(here.analysis, declared.key), else: []), false}
+        {if(declared, do: Flow.calls_to(here.read.flow, declared.key), else: []), false}
       else
         use_nodes(link, here)
       end
@@ -1249,24 +1247,13 @@ defmodule SdmapCore.Query.Impact do
     {dependence, pos} =
       case whole? do
         true -> {[], -1}
-        false -> {dependence(here, nodes), first(nodes)}
+        false -> {MethodRun.dependence(here.read, nodes), first(nodes)}
         "after_returning" -> {[], nil}
         "after_throwing" -> {[{:catch, "an exception"}], nil}
       end
 
     for {item, i} <- Enum.with_index(items),
         do: %{dependence: dependence, pos: pos, rank: {rank, i}, item: item}
-  end
-
-  # What runs for the elements of a chain stands within its rounds.
-  defp dependence(here, nodes) do
-    with [_ | _] = rounds <- EachElement.rounds(here.each, nodes),
-         on when on != nil <- Flow.dependence(here.analysis, nodes),
-         do: on ++ for({id, what} <- rounds, do: {:each, id, what}),
-         else: (
-           [] -> Flow.dependence(here.analysis, nodes)
-           nil -> nil
-         )
   end
 
   # The items of steps at one place; `inner`: those for `:proceed`.
@@ -1384,7 +1371,7 @@ defmodule SdmapCore.Query.Impact do
 
   defp use_nodes(link, here) do
     at = SdmapReach.Order.proceeds(here.method.attributes)
-    nodes = here.analysis |> Flow.uses(link) |> Enum.concat() |> Enum.sort()
+    nodes = here.read.flow |> Flow.uses(link) |> Enum.concat() |> Enum.sort()
     nodes = if nodes == [at], do: nodes, else: nodes -- [at]
 
     case {nodes, SdmapReach.Order.after_method(link)} do

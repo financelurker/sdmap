@@ -8,7 +8,7 @@ defmodule SdmapReach.GrowthTest do
   use ExUnit.Case, async: false
 
   alias SdmapReach.{CallTargets, Chains, Dispatch, Entries, Flow}
-  alias SdmapReach.{Interceptions, Order, Origins, Passing, Returns}
+  alias SdmapReach.{Interceptions, MethodRun, Order, Origins, Passing, Returns}
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapTest.CallCount
 
@@ -99,15 +99,16 @@ defmodule SdmapReach.GrowthTest do
         edges = Enum.flat_map(0..(n - 1), &returned(&1, 3 * n + 1))
         edges = [%{"from" => 0, "to" => 1} | edges]
         flow = %{"nodes" => nodes ++ [%{"kind" => "final"}], "edges" => edges, "regions" => []}
+        method = %{method | attributes: %{"control_flow" => flow}}
 
         uses =
           for i <- 1..n, phase <- [%{}, %{"phase" => "after_returning"}] do
             Link.new("requests", method.id, "#{i}", Map.put(phase, "lines", [i]))
           end
 
-        CallCount.total([Flow, Order], fn ->
-          read = Flow.read(flow)
-          for use <- uses, do: assert({[_], [_ | _]} = Flow.use(read, use, method))
+        CallCount.total([Flow, MethodRun, Order], fn ->
+          read = MethodRun.read(method)
+          for use <- uses, do: assert({[_], [_ | _]} = MethodRun.use(read, use, method))
           Order.in_order(Enum.map(uses, &{&1}), flow, & &1)
         end)
       end

@@ -97,9 +97,9 @@ defmodule SdmapCliEffectsTest do
             method = by_id[from],
             n = numbers[method.key],
             activity = activities[n],
-            flow = SdmapReach.Flow.read(method.attributes["control_flow"]),
+            read = SdmapReach.MethodRun.read(method),
             dead = SdmapSdk.ControlFlow.unreached(method.attributes["control_flow"]),
-            used = used(links, flow, method, dead, by_id),
+            used = used(links, read, method, dead, by_id),
             used != [] do
           names = Enum.uniq(used)
 
@@ -118,10 +118,10 @@ defmodule SdmapCliEffectsTest do
 
   # The names of what a method uses, in the order of its code; what the framework sends
   # once the method is over comes last.
-  defp used(links, flow, method, dead, by_id) do
+  defp used(links, read, method, dead, by_id) do
     for l <- links,
         l.type in ~w(reads writes requests publishes),
-        {nodes, condition} = SdmapReach.Flow.use(flow, l, method),
+        {nodes, condition} = SdmapReach.MethodRun.use(read, l, method),
         condition != nil or nodes != [],
         at <- if(nodes == [], do: [:end], else: Enum.reject(nodes, &(&1 in dead))) do
       {at, by_id[l.to].name}

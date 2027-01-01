@@ -52,7 +52,7 @@ defmodule SdmapWebmap.Uml do
   """
 
   alias SdmapLifecycle.Report
-  alias SdmapReach.{Blocks, CallTargets, Concurrent, Order, Surely}
+  alias SdmapReach.{CallTargets, Concurrent, MethodRun, Order, Surely}
   alias SdmapSdk.Parallel
   alias SdmapSpec.CanonicalJson
   alias SdmapUml.{Frames, Layout}
@@ -1393,10 +1393,10 @@ defmodule SdmapWebmap.Uml do
           do: step_calls(node, key, i, at, env)
 
     (steps ++ unplaced(id, Order.calls_and_creates(flow), env, seen))
-    |> Enum.reject(&match?({_, {_, _, {_, []}}}, &1))
+    |> Enum.reject(&match?({_, {_, _, {_, _, {_, []}}}}, &1))
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(&elem(&1, 1))
-    |> Concurrent.arrange(at.concurrent)
+    |> then(&MethodRun.arrange(method, at.concurrent, &1))
     |> in_frames(method)
     |> Enum.concat(at_end(at, nodes))
   end
@@ -1426,7 +1426,7 @@ defmodule SdmapWebmap.Uml do
 
     {place, _how} = at.places[key] || {i, nil}
     run = Map.get(at.runs, i, i)
-    {{run, i}, {if(starts?, do: place, else: run), starts?, {run, calls}}}
+    {{run, i}, {if(starts?, do: place, else: run), starts?, {run, i, {run, calls}}}}
   end
 
   # The calls that no node of the control flow makes, such as those that code
@@ -1439,8 +1439,13 @@ defmodule SdmapWebmap.Uml do
       target = env.by_id[to]
 
       case target && nodes[target.key] do
-        nil -> {[{{last, {n}}, {nil, false, {nil, call_of(target, {id, nil}, seen, env)}}}], last}
-        [node | _] -> {[], node}
+        nil ->
+          {[
+             {{last, {n}}, {nil, false, {nil, {n}, {nil, call_of(target, {id, nil}, seen, env)}}}}
+           ], last}
+
+        [node | _] ->
+          {[], node}
       end
     end)
     |> elem(0)
@@ -1463,48 +1468,28 @@ defmodule SdmapWebmap.Uml do
   defp async?(called, method, env),
     do: Activity.Aspects.async?(env.aspects, called.id, called.parent, method, env.by_id)
 
-  # The calls of the steps, as `Concurrent.arrange/2` gives them: those in
-  # parallel together, others in the blocks of the control flow.
-  defp in_frames(steps, method) do
-    steps
-    |> Enum.chunk_by(&match?({:step, _}, &1))
-    |> Enum.flat_map(fn
-      [{:step, _} | _] = steps -> steps |> Enum.map(&elem(&1, 1)) |> in_blocks(method)
-      others -> Enum.map(others, &aside(&1, method))
-    end)
+  # The calls of the steps as they run, in the frames of the blocks.
+  defp in_frames(parts, method), do: Enum.flat_map(parts, &in_frame(&1, method))
+
+  defp in_frame({:row, places}, _method), do: all_calls(places)
+  defp in_frame({:jumps, places}, _method), do: [{:text, Frames.no_blocks()} | all_calls(places)]
+  defp in_frame({:apart, places}, _method), do: apart(places)
+
+  defp in_frame({:blocks, blocks, at}, method),
+    do: blocks |> Frames.read(method) |> Enum.flat_map(&at_nodes(&1, at))
+
+  defp in_frame({:parallel, parts}, method) do
+    [
+      {:frame, "par",
+       for({kind, parts} <- parts, do: {SdmapUml.Sequence.part(kind), in_frames(parts, method)})}
+    ]
   end
 
-  defp aside({:parallel, parts}, method) do
-    {:frame, "par",
-     for({kind, steps} <- parts, do: {SdmapUml.Sequence.part(kind), in_frames(steps, method)})}
-  end
-
-  defp aside({note, places}, _method), do: {:note, note, all_calls(places)}
+  defp in_frame({note, places}, _method), do: [{:note, note, all_calls(places)}]
 
   defp all_calls(places), do: Enum.flat_map(places, &elem(&1, 1))
 
-  defp in_blocks(places, method) do
-    at = Enum.group_by(places, &elem(&1, 0), &elem(&1, 1))
-    nodes = at |> Map.keys() |> List.delete(nil)
-
-    case nodes != [] && Blocks.of(method, nodes) do
-      false -> all_calls(places)
-      nil -> [{:text, Frames.no_blocks()} | all_calls(places)]
-      blocks -> in_blocks(places, at, blocks, method)
-    end
-  end
-
-  # What no block has stands before or behind them: the calls that no node makes,
-  # and those at nodes that the code never gets to, as far as the map tells.
-  defp in_blocks(places, at, blocks, method) do
-    shown = MapSet.new(Blocks.nodes(blocks))
-    {before, rest} = Enum.split_while(places, fn {i, _} -> i not in shown end)
-    rest = Enum.reject(rest, fn {i, _} -> i in shown end)
-    calls = blocks |> Frames.read(method) |> Enum.flat_map(&at_nodes(&1, at))
-    apart(before) ++ calls ++ apart(rest)
-  end
-
-  defp at_nodes({:node, i}, at), do: Enum.concat(at[i])
+  defp at_nodes({:node, i}, at), do: all_calls(at[i])
 
   defp at_nodes({:frame, name, parts}, at) do
     parts = for {text, on} <- parts, do: {text, Enum.flat_map(on, &at_nodes(&1, at))}
