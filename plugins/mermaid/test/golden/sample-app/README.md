@@ -586,6 +586,7 @@ sequenceDiagram
   participant p2 as OwnerService
   p0->>p1: list#40;#41;: List#60;Owner#62;
   p1->>p2: all#40;#41;: List#60;Owner#62;
+  Note right of p2: goes on, not shown
 ```
 
 ## Sequences › GET /api/ping
@@ -610,6 +611,7 @@ sequenceDiagram
   participant p2 as OwnerService
   p0->>p1: show#40;id: long#41;: String
   p1->>p2: welcome#40;id: long#41;: String
+  Note right of p2: goes on, not shown
 ```
 
 ## Sequences › POST /api/owners/archive
@@ -623,4 +625,5 @@ sequenceDiagram
   participant p2 as OwnerService
   p0->>p1: archive#40;#41;: int
   p1->>p2: archive#40;#41;: int
+  Note right of p2: goes on, not shown
 ```

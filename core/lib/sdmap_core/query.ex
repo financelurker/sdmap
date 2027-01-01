@@ -242,7 +242,8 @@ defmodule SdmapCore.Query do
   then not expanded again), `ends` for a contract that ends the chain
   (stored `data` and `configuration`), `dispatch` for a method that a
   `calls` link with `dispatch: true` may reach instead of the method it
-  leads to (`link` is then that `calls` link), `resumed` for code that
+  leads to (`link` is then that `calls` link), `condition` and `repeated` when the code
+  of `via` takes the step (`nil` and false if the map does not tell), `resumed` for code that
   intercepts the steps before it, where it goes on behind them, `cut` where
   the chain goes on deeper than asked for.
   """
@@ -256,6 +257,8 @@ defmodule SdmapCore.Query do
           dispatch: boolean(),
           resumed: boolean(),
           cut: boolean(),
+          condition: SdmapReach.Flow.condition(),
+          repeated: boolean(),
           later: SdmapReach.Concurrent.later()
         }
 
@@ -344,7 +347,8 @@ defmodule SdmapCore.Query do
             Abstract.chain(start, access, max)
         end
 
-      {:ok, start, Walk.page(steps, Keyword.get(opts, :limit, 50))}
+      page = Walk.page(steps, Keyword.get(opts, :limit, 50))
+      {:ok, start, Chain.timed(page, opts, &Index.element(index, &1))}
     end
   end
 

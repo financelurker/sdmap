@@ -25,7 +25,9 @@ defmodule SdmapUml.Sequence do
   lifelines of their own. A listener that does not run just as the message comes
   says when it does: `(after commit)`, `(possible, if #order.paid)`. What the
   framework sends once the method is over (`phase`) comes behind its steps,
-  in `opt if it fails` if only then.
+  in `opt if it fails` if only then. Code that serves a contract and is no method, such as
+  a routine of a database, is a lifeline of its own. What a method reads, writes or
+  requires is a message that says so, `read`, to the table or the setting.
 
   **Order.** The calls of a method stand in the blocks of its control flow
   (`SdmapReach.Blocks`, drawn by `SdmapUml.Frames`): in its branches,
@@ -40,8 +42,7 @@ defmodule SdmapUml.Sequence do
 
   **Depth.** `depth` is how many levels of calls are shown below the entry
   method: 1 shows its own calls, 2 also the calls these make, and so on.
-  A method on the other side of a contract with calls below that says that
-  it goes on, so that a flow over contracts does not end without a word.
+  A method with more below that says that it goes on, so that no flow ends without a word.
 
   **Dispatch.** A call marked `dispatch: true` (see the specification of
   `calls` links) may reach a method that overrides or implements the
@@ -144,6 +145,7 @@ defmodule SdmapUml.Sequence do
   alias SdmapSdk.Element
   alias SdmapUml.{Aspects, Choices, Commits, Frames, Gaps, Mermaid, Names, Signature}
 
+  @uses ~w(publishes reads requests requires uses writes)
   @max_messages 500
   @max_provided 5
   @max_text Mermaid.max_text()
@@ -481,7 +483,7 @@ defmodule SdmapUml.Sequence do
 
     used =
       for l <- links,
-          l.type in ["requests", "publishes"],
+          l.type in @uses,
           contract = by_id[l.to],
           by_id[l.from] != nil and contract != nil,
           do: {l, contract}
@@ -492,8 +494,7 @@ defmodule SdmapUml.Sequence do
 
     offerers =
       for {_l, contract} <- used, uniq: true, into: %{} do
-        {contract.id,
-         for({_, %{type: "function"}, _} = o <- SdmapReach.offerers(contract, reach), do: o)}
+        {contract.id, SdmapReach.offerers(contract, reach)}
       end
 
     for {l, contract} <- used, reduce: %{} do
@@ -513,7 +514,7 @@ defmodule SdmapUml.Sequence do
     end)
   end
 
-  defp choices(%{attributes: %{"choices" => choices}}), do: %{choices: choices}
+  defp choices(%{attributes: %{"choices" => _} = a}), do: %{choices: Choices.by_node(a)}
   defp choices(_link), do: %{}
 
   # Uses of one contract alike, but for their clients, are one, with all
@@ -574,6 +575,7 @@ defmodule SdmapUml.Sequence do
 
     %{
       contract: contract,
+      does: Words.does(use) || contract.name,
       async: Concurrent.unanswered?(use, Enum.map(offerers, &elem(&1, 0))),
       beside: Concurrent.goes_on?(use),
       handlers: for({_, m, _} <- offerers, do: m),
@@ -1005,8 +1007,14 @@ defmodule SdmapUml.Sequence do
 
   # What runs, in the words of `t:call/0`.
   defp arranged(parts, method) do
-    links = for part <- parts, place <- places(part), call <- place.calls, do: chooses(call)
-    made = method && Choices.made(method, links)
+    choices =
+      for part <- parts,
+          %{node: node} = place <- places(part),
+          call <- place.calls,
+          choice <- Map.get(chooses(call), node, []),
+          do: choice
+
+    made = method && Choices.made(method, choices)
     parts |> Enum.flat_map(&part(&1, made, method)) |> joined()
   end
 
@@ -1057,7 +1065,7 @@ defmodule SdmapUml.Sequence do
   defp by_choice(calls, node, made),
     do: calls |> Choices.parts(node, &chooses/1, made) |> Enum.flat_map(&choice/1)
 
-  defp chooses(%{choices: choices}), do: %{"choices" => choices}
+  defp chooses(%{choices: choices}), do: choices
   defp chooses(_call), do: %{}
 
   defp choice({:always, calls}), do: calls
@@ -1196,6 +1204,7 @@ defmodule SdmapUml.Sequence do
     crossed =
       %{
         contract: use.contract,
+        does: use.does,
         async: use.async,
         synchronous: use.synchronous,
         event: use.event,
@@ -1315,7 +1324,8 @@ defmodule SdmapUml.Sequence do
 
       # Its result is left alone, so it does nothing more.
       {:unused, _called} ->
-        call(to, 1, path, by_id, graph, acc, count)
+        with {[%{cut: _} = node | acc], count} <- call(to, 1, path, by_id, graph, acc, count),
+             do: {[Map.delete(node, :cut) | acc], count}
 
       {methods, %SdmapSdk.Element{} = called} when is_list(methods) and count < @max_messages ->
         {node, count} = dispatched(methods, called, depth, path, by_id, graph, count + 1)
@@ -1370,7 +1380,8 @@ defmodule SdmapUml.Sequence do
       true ->
         {below, count2} = expand(to, depth - 1, [to | path], by_id, graph, count + 1)
         caller = by_id[hd(path)]
-        node = %{method: target, recursion: false, calls: below}
+        cut = depth == 1 and goes_on?(to, graph)
+        node = %{method: target, recursion: false, calls: below, cut: cut}
         {node, count2} = framed(node, caller, depth, path, by_id, graph, count2)
         {[node | acc], count2}
     end
@@ -1893,7 +1904,7 @@ defmodule SdmapUml.Sequence do
 
       %{contract: contract} = use ->
         arrow = if use.async, do: "-)", else: "->>"
-        line = "  #{ids[from]}#{arrow}#{ids[contract.id]}: #{label(contract.name)}"
+        line = "  #{ids[from]}#{arrow}#{ids[contract.id]}: #{label(use.does)}"
 
         order =
           if use.any_order and use[:above] == nil,

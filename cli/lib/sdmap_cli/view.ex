@@ -56,6 +56,7 @@ defmodule SdmapCli.View do
   @type t :: SdmapSdk.Output.Input.view()
 
   @shown ["public", "protected"]
+  @hidden_conditions "hidden_conditions"
   @hidden ["synthetic", "bridge"]
   # What a function does when it runs, besides its calls.
   @effects ~w(reads writes requests publishes requires uses renders reads_resource reads_config)
@@ -166,7 +167,7 @@ defmodule SdmapCli.View do
   # `dispatch` if any of its places has it, `heuristic` only if all have it.
   # The `lines` and `nodes` of what a hidden function does are those of its
   # own code, so it gets those at which the shown function calls the hidden
-  # one.
+  # one. Conditions that it has for them are not those of the shown code: `hidden_conditions`.
   defp inline(%Element{id: from} = shown, calls, effects, hidden, kept?, by_id) do
     lines = fn id -> calls_at(shown, by_id[id]) end
 
@@ -204,7 +205,8 @@ defmodule SdmapCli.View do
 
         # Once more where it surely runs, if it was found under a condition.
         MapSet.member?(hidden, l.to) and Map.get(seen, l.to, 2) > here ->
-          below(l.to, put_elem(place, 3, here == 1), calls, effects, hidden, kept?, acc)
+          place = place |> put_elem(1, conditions(at, l)) |> put_elem(3, here == 1)
+          below(l.to, place, calls, effects, hidden, kept?, acc)
 
         true ->
           acc
@@ -224,8 +226,14 @@ defmodule SdmapCli.View do
   defp at(link, nil), do: link
 
   defp at(link, at) do
+    at = conditions(at, link)
     known = Map.reject(at, fn {_key, numbers} -> numbers == [] end)
     %{link | attributes: link.attributes |> Map.drop(Map.keys(at)) |> Map.merge(known)}
+  end
+
+  # The places of a hidden function with whether `link` runs there only under a condition.
+  defp conditions(at, link) do
+    if at && Dispatched.conditional?(link), do: Map.put(at, @hidden_conditions, true), else: at
   end
 
   # The lines and nodes at which the code of a function calls another one.

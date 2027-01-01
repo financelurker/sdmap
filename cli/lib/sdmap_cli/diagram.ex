@@ -88,7 +88,7 @@ defmodule SdmapCli.Diagram do
 
   @structure_types ~w(function unit data_type)
 
-  @uses ~w(requests publishes)
+  @uses ~w(publishes reads requests requires uses writes)
 
   @doc """
   Writes the diagram of `entry`, from the query index in the cache if
@@ -813,8 +813,9 @@ defmodule SdmapCli.Diagram do
     # the last level.
     called_uses = for l <- calls, u <- Index.followed(index, l.to), u.type in @uses, do: u
 
-    # What offers a contract at the last level says whether it goes on.
-    goes_on = for {_o, m} <- offers, budget == 1, l <- goes_on(index, m.id), do: l
+    # What is called, or offers a contract, at the last level says whether it goes on.
+    last = if budget == 1, do: for({target, 0} <- next, uniq: true, do: target.id), else: []
+    goes_on = Enum.flat_map(last, &goes_on(index, &1))
 
     offers = Enum.map(offers, &elem(&1, 0)) ++ matches
     links = calls ++ overrides ++ uses ++ called_uses ++ goes_on ++ offers
@@ -836,7 +837,6 @@ defmodule SdmapCli.Diagram do
     offers =
       for contract <- contracts,
           {o, target, _possible} <- SdmapReach.offerers(contract, Steps.reach(index)),
-          target.type == "function",
           do: {o, target}
 
     matches =

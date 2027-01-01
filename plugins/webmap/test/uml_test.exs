@@ -1460,6 +1460,66 @@ defmodule SdmapWebmap.UmlTest do
            }
   end
 
+  test "a routine of a database is a step by its name, and does what it writes" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    a = Enum.find(base.elements, &(&1.key == "com.x.A"))
+
+    flow = %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        %{"kind" => "call", "method" => "jdbc", "line" => 3},
+        %{"kind" => "final"}
+      ],
+      "edges" => [%{"from" => 0, "to" => 1}, %{"from" => 1, "to" => 2}],
+      "regions" => [],
+      "truncated" => false
+    }
+
+    run =
+      Element.new("function", "s", "com.x.A#old()V",
+        name: "old()",
+        parent: a.id,
+        layers: ["java"],
+        attributes: %{"access" => ["public"], "control_flow" => flow}
+      )
+
+    [routine, call, table] =
+      for {type, key} <- [{"db_routine", "shop.old"}, {"operation", "sql old"}, {"dataset", "t"}],
+          do: Element.new(type, "s", key, name: key, parent: artifact.id)
+
+    links = [
+      Link.new("requests", run.id, call.id, %{"nodes" => [1]}),
+      Link.new("exposes", routine.id, call.id),
+      Link.new("writes", routine.id, table.id)
+    ]
+
+    files =
+      files(%{
+        base
+        | elements: Enum.sort_by([run, routine, call, table | base.elements], & &1.id),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
+      })
+
+    found =
+      for {"uml/d/" <> _, content} <- files,
+          {_kind, [_, %{"elements" => all}]} <- [call(content)],
+          {n, e} <- all,
+          into: %{},
+          do: {e["key"], {String.to_integer(n), e["calls"]}}
+
+    {n, calls} = found["shop.old"]
+    assert [["access", "data access", [["t", nil, _, "out" | _]]]] = calls
+    assert {_, [["request", _, _, [[^n, ^n]]]]} = found["com.x.A#old()V"]
+
+    assert ["sql old → shop.old"] =
+             for({"uml/c/" <> _, c} <- files, {_, [_, all | _]} <- [call(c)], do: all)
+             |> Enum.flat_map(&Map.values/1)
+             |> Enum.flat_map(& &1["nodes"])
+             |> Enum.flat_map(fn [_, _, text | _] -> [text] end)
+             |> Enum.filter(&(is_binary(&1) and &1 =~ "shop.old"))
+  end
+
   test "a call to an operation of the map names the parameters of the method that serves it" do
     base = input()
     artifact = Enum.find(base.elements, &(&1.type == "artifact"))

@@ -238,6 +238,26 @@ defmodule SdmapCliViewTest do
     assert under?.(%{}) == [{"calls", false}, {"writes", false}]
   end
 
+  test "a view says of what hidden code does under a condition of its own that it has one" do
+    pkg = el("namespace", "x", nil, nil)
+    api = el("unit", "x.Api", ["public"], pkg)
+    [run, go] = for n <- ~w(run go), do: el("function", "x.Api##{n}()V", ["public"], api)
+    a = el("function", "x.Api#a()V", ["private"], api)
+
+    # run() calls the hidden a(), and a() calls go().
+    hidden? = fn shown, own ->
+      links = [Link.new("calls", run.id, a.id, shown), Link.new("calls", a.id, go.id, own)]
+      {_shown, [link]} = View.project([pkg, api, run, go, a], links, @code)
+      {Dispatched.conditional?(link), link.attributes["hidden_conditions"]}
+    end
+
+    only_if = %{"sdmap.conditional" => true}
+    assert hidden?.(%{}, %{}) == {false, nil}
+    # The condition of the shown code is told by its own control flow.
+    assert hidden?.(only_if, %{}) == {true, nil}
+    assert hidden?.(%{}, only_if) == {true, true}
+  end
+
   test "a bean's call reaches what the calls of its methods reach together" do
     pkg = el("namespace", "x", nil, nil)
     api = el("unit", "x.Api", ["public"], pkg)

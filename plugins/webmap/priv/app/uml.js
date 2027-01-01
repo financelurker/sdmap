@@ -1885,7 +1885,9 @@
     var sc = scaleOf(k);
     if (!LOD.rows(z.row, sc.px) || flowNodes >= FLOW_MAX_NODES) return false;
     var g = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "flow" }, parent);
-    g.__pick = pickOf(null, owner, null);
+    // What has no element of its own stands for the flow's method, and in a
+    // ref frame for that frame, which is then marked.
+    g.__pick = pickOf(key, owner, null);
     var showText = LOD.text(sc.font) === "text";
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var wx = at.x + x0 * unit, wy = at.y + y0 * unit;
@@ -2081,7 +2083,7 @@
   function refLabel(st, own, names) {
     if (st.aspect) return st.label;
     if (st.cross) return crossLabel(st.cross);
-    return (st.to === own ? "" : names[st.to] + ".") + (labelFor(st.method) || "…") + (st.mark || "");
+    return (st.to === own || st.to === st.method ? "" : names[st.to] + ".") + (labelFor(st.method) || "…") + (st.mark || "");
   }
 
   // How many characters of its name fit in a line of a ref frame that starts

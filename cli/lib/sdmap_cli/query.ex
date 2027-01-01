@@ -1821,8 +1821,10 @@ defmodule SdmapCli.Query do
       "cut" => step.cut,
       "ends" => step.ends,
       "dispatch" => step.dispatch,
+      "condition" => condition_json(step.condition),
       "later" => ImpactOutput.later_json(step.later)
     }
+    |> Map.merge(if Map.get(step, :repeated, false), do: %{"repeated" => true}, else: %{})
     |> Map.merge(if Map.get(step, :resumed, false), do: %{"resumed" => true}, else: %{})
     |> Map.merge(abstract_json(step))
   end
@@ -1899,7 +1901,6 @@ defmodule SdmapCli.Query do
   defp abstract_json(%{shown: shown} = step) do
     %{
       "shown" => shown.id,
-      "condition" => condition_json(step.condition),
       "after" => step.after,
       "then" => step.then && step.then.id,
       "while" => Enum.map(step.while, &if(is_binary(&1), do: &1, else: &1.id)),
@@ -2023,6 +2024,7 @@ defmodule SdmapCli.Query do
         runs_note(step.link) ++
         later_notes(step) ++
         for(text <- List.wrap(SdmapReach.stored(step.link)), do: "(#{text})") ++
+        for(text <- when_note(step), do: text(text)) ++
         if(step.resumed, do: ["(goes on)"], else: []) ++
         cond do
           step.seen -> ["(shown above)"]
@@ -2132,6 +2134,15 @@ defmodule SdmapCli.Query do
 
     method ++
       runs_note(step.link) ++ later_notes(step) ++ List.wrap(end_text(step))
+  end
+
+  # When code takes a step, unless that is always, and once.
+  defp when_note(%{condition: condition, repeated: repeated?}) do
+    case condition do
+      [_ | _] -> [Flow.text(condition)]
+      _ when repeated? -> ["again and again"]
+      _ -> []
+    end
   end
 
   # When a step begins to run, if not with the one it is below.

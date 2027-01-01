@@ -1298,7 +1298,7 @@ defmodule SdmapWebmap.Uml do
     made =
       froms
       |> Enum.uniq()
-      |> Enum.filter(&(is_map_key(numbers, &1) and match?(%{type: "function"}, by_id[&1])))
+      |> Enum.filter(&(is_map_key(numbers, &1) and runs?(by_id[&1])))
       |> map_once({env, beans, variants}, shared?, fn from, {env, beans, variants} ->
         list = calls_json(from, env, beans)
         {from, list, calls_on(from, Map.get(variants, from, []), list, env, beans)}
@@ -1317,6 +1317,12 @@ defmodule SdmapWebmap.Uml do
 
     {Map.merge(plain, provided), on}
   end
+
+  # Whether an element is code, such as a method or a routine of a database, and no part
+  # of the code.
+  defp runs?(nil), do: false
+  defp runs?(%{type: "unit"}), do: false
+  defp runs?(%{type: type}), do: SdmapSpec.Contract.concept(type) == nil
 
   # The generated methods, such as the body of a lambda, that a method only possibly
   # runs, with that method.
@@ -1401,8 +1407,10 @@ defmodule SdmapWebmap.Uml do
     |> Enum.concat(at_end(at, nodes))
   end
 
-  # What the method does somewhere, and what the framework sends once it is over.
-  defp at_end(_at, []), do: []
+  # What the method does somewhere, and what the framework sends once it is over. Of code
+  # without a control flow, such as a routine of a database, that is all there is.
+  defp at_end(%{placement: %{unplaced: requests}, accesses: accesses}, []),
+    do: access(accesses[nil], nil, false) ++ request(requests)
 
   defp at_end(%{placement: %{ended: ended}, accesses: accesses}, _nodes) do
     {failed, sent} = Enum.split_with(ended, &(Order.after_method(&1) == "after_throwing"))
