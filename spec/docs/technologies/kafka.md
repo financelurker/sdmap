@@ -32,8 +32,8 @@ matches none (`SdmapSpec.Pattern.overlap/3`).
 **Attribute `kafka`:** `topic`, the topic name or pattern of the address.
 
 **Failures.** A listener that fails MAY send its record on to a dead letter
-topic. That is a `publishes` of the listener with `runs: possible` and
-`phase: after_throwing`, so that the
+topic. That is a `publishes` of the listener with `runs: possible`, unless the listener
+always fails, and `phase: after_throwing`, so that the
 chain goes on to what listens there, such as a `@DltHandler` of Spring. Code that
 runs because the listener failed, such as an error handler, links with
 `intercepts` to the listener, with `phase: after_throwing`, `mechanism: pipeline`,

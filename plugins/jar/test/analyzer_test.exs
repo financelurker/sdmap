@@ -1641,6 +1641,35 @@ defmodule SdmapJar.AnalyzerTest do
              )
     end
 
+    @states "io.sdmap.handed.States#"
+
+    defp states(c, method) do
+      for {to, a} <- calls_of(c, @states <> method <> "()V"),
+          do: {to |> String.split(["#", "("]) |> Enum.at(1), Map.drop(a, ["order"])}
+    end
+
+    test "a transaction surely runs what a synchronization does at its end" do
+      assert {"afterCommit", %{}} in states(handed_app(), "afterCommit")
+      assert {"suspend", %{"handed" => true}} in states(handed_app(), "afterCommit")
+    end
+
+    test "a pool of the source that inherits how it runs tasks surely runs a lambda" do
+      runs = for {"lambda$inPool$" <> _, a} <- states(handed_app(), "inPool"), do: a
+      assert runs == [%{}]
+    end
+
+    test "a callback of a future that surely failed gets an error and no result" do
+      received = fn method ->
+        element = Enum.find(handed_app().elements, &(&1.key == @states <> method <> "()V"))
+
+        for %{"receives" => receives} <- element.attributes["control_flow"]["nodes"],
+            do: receives
+      end
+
+      assert received.("failed") == [[%{"constant" => "null"}, %{"constant" => "error"}]]
+      refute [%{"constant" => "null"}, %{"constant" => "error"}] in received.("open")
+    end
+
     test "an object that other methods pass on to code outside is handed over too" do
       c = handed_app()
       run = "io.sdmap.handed.Beside$Job#run()V"

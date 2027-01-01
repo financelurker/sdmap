@@ -29,9 +29,12 @@ sources() { find "$1" -name '*.java' | LC_ALL=C sort; }
 
 JAVAC="javac --release 17 -encoding UTF-8 -g:source,lines,vars -implicit:none"
 
-mkdir -p "$WORK/classes"
+# Placeholders with the real names of Spring; they are not packaged.
+mkdir -p "$WORK/stubs" "$WORK/classes"
 # shellcheck disable=SC2046
-$JAVAC -d "$WORK/classes" $(sources src)
+$JAVAC -d "$WORK/stubs" $(sources stubs)
+# shellcheck disable=SC2046
+$JAVAC -cp "$WORK/stubs" -d "$WORK/classes" $(sources src)
 cp -R src/META-INF "$WORK/classes/META-INF"
 
 (cd "$WORK/classes" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$WORK/list"

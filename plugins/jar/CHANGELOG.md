@@ -366,6 +366,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - An entry of `Map.ofEntries` of which nothing is known no longer ends the analysis.
+- A call of each listener in a list (`for (Listener l : listeners) l.on(…)`) leads only to those
+  that the application adds, no longer to each implementation of the interface, where the
+  code of the application tells all of them.
+- `whenComplete` and `handle` of a future whose code always throws go only the way of the error.
+- A lambda for an own `ThreadPoolExecutor`, and `afterCommit` of a `TransactionSynchronization`,
+  run for certain and no longer only possibly.
 - After `future.get()` on a task that always throws, only the `catch` runs, and of the callbacks
   of such a future only that of `exceptionally`.
 - A build no longer stops with "the map violates the specification" where a call surely runs a

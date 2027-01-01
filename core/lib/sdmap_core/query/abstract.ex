@@ -606,7 +606,7 @@ defmodule SdmapCore.Query.Abstract do
   defp may(%Link{attributes: %{"choices" => _}}), do: :texts
 
   # The words of `MethodRun.use/4`, so that they are said once.
-  defp may(%Link{type: "publishes", attributes: %{"phase" => "after_throwing"}}),
+  defp may(%Link{type: "publishes", attributes: %{"phase" => "after_throwing", "runs" => _}}),
     do: ["if it fails"]
 
   # The analyzer is not sure of the step itself.

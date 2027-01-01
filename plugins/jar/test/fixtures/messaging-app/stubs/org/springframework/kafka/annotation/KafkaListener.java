@@ -9,4 +9,6 @@ public @interface KafkaListener {
     String containerFactory() default "";
 
     String errorHandler() default "";
+
+    String filter() default "";
 }

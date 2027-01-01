@@ -45,6 +45,10 @@ defmodule SdmapJavaArchive.Callbacks do
      ~w(ResultSetExtractor PreparedStatementCreator PreparedStatementSetter)}
   ]
 
+  # What a transaction calls of each synchronization that code registers with it.
+  @registers ~r/^org\.springframework\.transaction\.support\.TransactionSynchronizationManager#registerSynchronization\(/
+  @synchronization ~w(afterCommit afterCompletion beforeCommit beforeCompletion)
+
   alias SdmapJavaArchive.Descriptor
 
   @doc """
@@ -63,6 +67,13 @@ defmodule SdmapJavaArchive.Callbacks do
     key =~ @runs or
       Enum.any?(@types, fn {methods, types} -> key =~ methods and type(key, n) in types end)
   end
+
+  @doc """
+  The names of the methods that a call surely runs of the object that it gets, if it
+  knows several (`afterCommit` of a `TransactionSynchronization`); `[]` for any other.
+  """
+  @spec methods(String.t()) :: [String.t()]
+  def methods(key), do: if(key =~ @registers, do: @synchronization, else: [])
 
   @doc """
   Whether such a call returns only after the function has run without an exception.

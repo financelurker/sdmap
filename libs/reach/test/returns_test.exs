@@ -30,6 +30,53 @@ defmodule SdmapReach.ReturnsTest do
   defp flow(nodes, edges, regions \\ []),
     do: %{"nodes" => nodes, "edges" => edges, "regions" => regions, "truncated" => false}
 
+  test "a method always throws if each way ends with an error, also one of a call" do
+    throws = fn nodes, edges ->
+      nodes = for kind <- nodes, do: %{"kind" => kind}
+      Returns.always_throws?(method(class("S"), "run", flow(nodes, edges)))
+    end
+
+    assert Returns.always_throws?(method(class("S"), "run", throwing(@ends)))
+
+    both = ~w(initial decision throw throw final)
+    assert throws.(both, [edge(0, 1), edge(1, 2), edge(1, 3)])
+
+    # It may return, by a statement or at its end.
+    refute throws.(~w(initial decision throw return final), [edge(0, 1), edge(1, 2), edge(1, 3)])
+    refute throws.(~w(initial decision throw final), [edge(0, 1), edge(1, 2), edge(1, 3)])
+
+    # It never ends, or what throws is not reached.
+    refute throws.(~w(initial call final), [edge(0, 1), edge(1, 1)])
+    refute throws.(~w(initial return throw final), [edge(0, 1), edge(1, 3)])
+    refute Returns.always_throws?(method(class("S"), "run", nil))
+    refute Returns.always_throws?(nil)
+
+    cut = put_in(throwing(@ends)["truncated"], true)
+    refute Returns.always_throws?(method(class("S"), "run", cut))
+  end
+
+  test "what a framework sends after a failure is sure where the method always fails" do
+    sent = fn flow, aspects, more ->
+      listener = method(class("L"), "on", flow)
+      others = for {flow, i} <- Enum.with_index(aspects), do: advice(flow, i)
+
+      links = [
+        Link.new("publishes", listener.id, "dead", Map.put(more, "phase", "after_throwing"))
+        | for(a <- others, do: Link.new("intercepts", a.id, listener.id, %{"phase" => "around"}))
+      ]
+
+      [l | _] = Returns.after_failures(links, Map.new([listener | others], &{&1.id, &1}))
+      l.attributes["runs"]
+    end
+
+    assert sent.(throwing(@ends), [], %{}) == nil
+    assert sent.(nil, [], %{}) == "possible"
+    # The framework may do something else with what failed.
+    assert sent.(throwing(@ends), [], %{"runs" => "possible"}) == "possible"
+    # Code around it may keep the error.
+    assert sent.(throwing(@ends), [catching(@ends)], %{}) == "possible"
+  end
+
   defp throwing(class) do
     flow(
       [

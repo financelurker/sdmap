@@ -222,10 +222,17 @@ defmodule SdmapReach.Given do
 
   defp runs(_node, method, _m, _index), do: method.id
 
-  # A lambda gets what it captures first, after `this`.
-  defp arguments(%{"lambda" => true, "from" => from}, lambda) do
+  # A lambda gets what it captures first, after `this`, then what the call gives it that runs
+  # it; a reference to a method without an object runs that on the first of these.
+  defp arguments(%{"lambda" => true, "from" => from} = node, lambda) do
     static? = "static" in Map.get(lambda.attributes, "access", [])
-    if static?, do: from, else: Enum.drop(from, 1)
+    given = node["receives"] || []
+
+    cond do
+      static? -> from ++ given
+      from == [] -> Enum.drop(given, 1)
+      true -> tl(from) ++ given
+    end
   end
 
   defp arguments(node, _method), do: node["from"] || []

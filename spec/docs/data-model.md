@@ -170,7 +170,7 @@ as `com.example.Op$1`), it is the constant's name (`ADD`).
 
 `errors` says which errors that code handles elsewhere may come out of a
 method, where handlers of errors [intercept](#cross-cutting-behaviour) it
-(`stage: handling`, `phase: after_throwing`). It has one of two members:
+(`stage: handling`, `phase: after_throwing`). It has one of these two members:
 
 - `possible`: of the classes that these handlers name (`exceptions` of their
   `error_handling`), sorted, those whose errors may come out of the method. A
@@ -186,6 +186,11 @@ method, where handlers of errors [intercept](#cross-cutting-behaviour) it
   constructor or a lambda, whose errors get to its caller.
 - `handled_by`: the key of the handler that surely gets the one error that the
   method always ends with.
+
+Either may come with `always: true`, which also stands alone: the method always ends with
+an error, and nothing that intercepts it keeps that from code that runs because of
+it. What intercepts it `after_throwing` and is no handler of certain errors then runs
+whenever the method does.
 
 A handler that names none of the `possible` classes, or that is not
 `handled_by`, does not run for the method: readers leave its link out there.
@@ -722,7 +727,11 @@ container. An object that another method makes, or that the method gets from cod
 outside the map, but whose class is known, is a value with the key of
 this class as `class`: in
 `for (Port port : ServiceLoader.load(Port.class))`, of a class that
-`META-INF/services` names.
+`META-INF/services` names. A lambda or a method reference of another method, or a field
+of its object, is a value with the key of that method as `at` and what it is there as
+`value`, where a private collection has it from callers of the method that fills it:
+`{"at": "app.Setup#init()V", "value": {"node": 3}}` for `bus.add(this::first)`. The
+collection is left out as soon as anything in it is not known.
 
 `receives` of a node with `lambda: true` lists what the call that gets the
 lambda or method reference gives it when it runs it, one value of the
@@ -731,8 +740,10 @@ that value, or an object that it holds. In
 `first.thenCombine(second, (a, b) -> b.run())`, `a` comes from `first` and
 `b` from `second`. Of a container, the value is the node that makes it,
 with its `objects`, or the objects themselves. A value is `null` where it
-is something else, such as the key of a map. The `jar` analyzer sets it for the methods of the JDK
-that it knows.
+is something else, such as the key of a map. A callback for a result or an error
+(`whenComplete`) of a future whose code always throws gets the constant `null` for the one
+and the constant `error` for the other, an error of which nothing more is known. The `jar`
+analyzer sets it for the methods of the JDK that it knows.
 
 `objects` of an entry in the `fields` of a `unit` lists the keys of the
 classes, sorted, of the objects that the field or the collection in it
@@ -1850,7 +1861,8 @@ sends, but the framework once the method is over:
   Where the method returns a result that is still to come, such as a
   `CompletableFuture`, the framework sends once that is there: later than the return.
 - `after_throwing`: because the method failed, such as the record that goes to a
-  dead letter topic. The link has `runs: possible` too.
+  dead letter topic. The link has `runs: possible` too, unless the method
+  always fails and the framework then sends in any case.
 
 Without the attribute, the code of the method sends. If both do, the link has no
 `phase` and the `lines` and `nodes` of the code. Nor has it one if the framework
@@ -2179,7 +2191,8 @@ leaves out the rest: `execute` of an own `ThreadPoolExecutor` runs its
 call runs the code in any case and gets one known object
 (`pool.submit(new Job())`, `new Mailer().start()`,
 `pool.invokeAll(List.of(new Job()))`), the link has no `handed`; the node
-still lists the method there.
+still lists the method there. So it is with what a transaction of Spring
+runs of a `TransactionSynchronization` (`afterCommit`).
 
 Where the object is created and the call that names a method of a type
 outside the map is made on it in the same method

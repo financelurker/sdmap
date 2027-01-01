@@ -767,8 +767,9 @@ defmodule SdmapCli.Growth.Apps do
   # the descriptor), an implementation, a client that builds its channel and
   # a method that gets the stub from elsewhere.
   # Listeners that assign a topic, match topics or bind a queue themselves, and one
-  # whose factory hands its failures to a bean and to a dead letter topic. Clients of
-  # Kafka itself. Events that Spring Modulith sends to a topic and may send again.
+  # whose factory hands its failures to a bean and to a dead letter topic, every fourth
+  # one behind a filter. Clients of Kafka itself. Events that Spring Modulith sends to a
+  # topic and may send again.
   defp sources(:messaging, n) do
     kafka = "#{@spring}.kafka.annotation"
     rabbit = "#{@spring}.amqp.rabbit.annotation"
@@ -784,7 +785,7 @@ defmodule SdmapCli.Growth.Apps do
          @#{rabbit}.RabbitListener(bindings = @#{rabbit}.QueueBinding(value = @#{rabbit}.Queue("q#{i}")))
          public void bound(String m) { System.out.println(m); }
          @#{kafka}.KafkaListener(topics = "failing#{i}", containerFactory = "f#{i}")
-         public void failing(String m) { System.out.println(m); }
+         public void failing(String m) { throw new IllegalStateException(m); }
        }
        """}
     end) ++
@@ -1054,6 +1055,7 @@ defmodule SdmapCli.Growth.Apps do
            var f = new #{@spring}.kafka.config.ConcurrentKafkaListenerContainerFactory<String, String>();
            f.setCommonErrorHandler(new DefaultErrorHandler(r#{i}));
            f.setCommonErrorHandler(new DefaultErrorHandler(new DeadLetterPublishingRecoverer(null)));
+           #{if rem(i, 4) == 0, do: "f.setRecordFilterStrategy(r -> r == null);"}
            return f;
          }
        }
@@ -1182,6 +1184,8 @@ defmodule SdmapCli.Growth.Apps do
           "TopicPartition[] topicPartitions() default {}; String[] topics() default {}; " <>
             ~s|String topicPattern() default ""; String containerFactory() default "";|
         ),
+        {"#{@spring}.kafka.listener.adapter.RecordFilterStrategy",
+         "public interface RecordFilterStrategy { boolean filter(Object r); }"},
         {"#{@spring}.kafka.listener.CommonErrorHandler",
          "public interface CommonErrorHandler {}"},
         {"#{@spring}.kafka.listener.ConsumerRecordRecoverer",
@@ -1195,7 +1199,8 @@ defmodule SdmapCli.Growth.Apps do
            "public void accept(Object record, Exception e) {} }"},
         {"#{@spring}.kafka.config.ConcurrentKafkaListenerContainerFactory",
          "public class ConcurrentKafkaListenerContainerFactory<K, V> { " <>
-           "public void setCommonErrorHandler(#{@spring}.kafka.listener.CommonErrorHandler h) {} }"},
+           "public void setCommonErrorHandler(#{@spring}.kafka.listener.CommonErrorHandler h) {} " <>
+           "public void setRecordFilterStrategy(#{@spring}.kafka.listener.adapter.RecordFilterStrategy f) {} }"},
         {"org.apache.kafka.clients.producer.ProducerRecord",
          "public class ProducerRecord<K, V> { public ProducerRecord(String t, V v) {} }"},
         {"org.apache.kafka.clients.producer.KafkaProducer",

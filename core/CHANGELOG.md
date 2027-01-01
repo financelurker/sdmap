@@ -111,6 +111,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A chain and what an entry sets off say `if none` for what runs only if an `Optional` has no value,
   and no longer that this follows what runs only for its value.
+- What is sent because a method failed has no condition where the method always fails.
 - The queries follow `persists` on `listens`: what the listener writes may not be stored.
 - `impact/4`, `path/5` and `chain/4` no longer go on from a generic service to the tables
   of every repository that it may hold, nor back from a table to the entries of all others:

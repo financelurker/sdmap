@@ -28,7 +28,7 @@ defmodule SdmapSpring.Messaging do
     * a Kafka listener method with `@SendTo("topic")` sends its result to
       that topic;
     * a listener with `@RetryableTopic` sends a record that still fails to that
-      dead letter topic (`possible`);
+      dead letter topic;
     * a call of `KafkaTemplate.send` (or `KafkaOperations.send`), or of `sendAndReceive` of a
       `ReplyingKafkaTemplate`, sends to
       its first argument, followed through the code
@@ -352,7 +352,7 @@ defmodule SdmapSpring.Messaging do
       channel: topic,
       method: method,
       heuristic: false,
-      possible: true,
+      possible: false,
       at: {nil, nil},
       phase: "after_throwing",
       sent: nil

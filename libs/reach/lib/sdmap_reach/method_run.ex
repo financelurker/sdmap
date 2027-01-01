@@ -84,8 +84,8 @@ defmodule SdmapReach.MethodRun do
   The nodes at which `method` uses a contract by `link` (`SdmapReach.Flow.uses/2`), sorted, and when.
   Without a node, a request or message may happen anywhere in the method, unless it is
   abstract (a declarative client such as a Feign method) or the framework sends it once
-  the method is over: if it fails, or whenever it returns (at which `return` it does
-  so may be unknown). `surely?` is as in `condition/3`.
+  the method is over: if it fails, unless it always does, or whenever it returns (at which
+  `return` it does so may be unknown). `surely?` is as in `condition/3`.
   """
   @spec use(t(), Link.t(), Element.t(), boolean()) :: {[non_neg_integer()], Flow.condition()}
   def use(read, link, method, surely? \\ false) do
@@ -96,7 +96,7 @@ defmodule SdmapReach.MethodRun do
   defp whole(link, method) do
     case Order.after_method(link) do
       nil -> if of_method?(link, method), do: :always
-      "after_throwing" -> [@fails]
+      "after_throwing" -> if Link.possible?(link), do: [@fails], else: :always
       _returned -> if link.attributes["lines"] == nil, do: :always
     end
   end

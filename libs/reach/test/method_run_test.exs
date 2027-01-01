@@ -49,8 +49,12 @@ defmodule SdmapReach.MethodRunTest do
     assert MethodRun.use(read, forward, method) == {[3], ["if ok()"]}
 
     # The nodes of the method have no part in what follows an exception.
-    dead = use.("publishes", %{"phase" => "after_throwing"})
+    dead = use.("publishes", %{"phase" => "after_throwing", "runs" => "possible"})
     assert MethodRun.use(read, dead, method) == {[], ["if it fails"]}
+
+    # Nor are there conditions for a method that always fails.
+    dead = use.("publishes", %{"phase" => "after_throwing"})
+    assert MethodRun.use(read, dead, method) == {[], :always}
 
     # The calls of the method itself, and what belongs to it as a whole.
     assert MethodRun.use(read, use.("publishes", %{"lines" => [2]}), method) == {[2], ["if ok()"]}

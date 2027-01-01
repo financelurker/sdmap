@@ -725,8 +725,19 @@ defmodule SdmapReach.Dispatch do
         index |> with_together([key]) |> Enum.map(&run(index, &1, owners)) |> first()
 
       nil ->
-        if MapSet.member?(lambdas, key), do: {nil, index.functions[key]}
+        if MapSet.member?(lambdas, key),
+          do: {nil, index.functions[key]},
+          else: named(index, key, owners)
     end
+  end
+
+  # A method that a reference to it puts in place of the called one.
+  defp named(index, key, owners) do
+    with %Element{} = m <- index.functions[key],
+         class = owner_key(index, m),
+         %{^class => ^m} <- owners,
+         do: {index.classes[class], m},
+         else: (_ -> nil)
   end
 
   # Of what the classes of one bean run, its own code comes before a method
@@ -1476,6 +1487,16 @@ defmodule SdmapReach.Dispatch do
 
   defp found(index, _m, %{"class" => class}, _depth, known),
     do: {in_map(index, class), known}
+
+  defp found(%{functions: functions} = index, _m, %{"at" => key, "value" => value}, depth, known)
+       when is_map_key(functions, key) do
+    m = functions[key]
+
+    with %{"field" => name, "of" => %{"this" => true}} <- value,
+         [_ | _] = beans <- point(index, value["in"] || owner_key(index, m), {"field", name}),
+         do: {beans, known},
+         else: (_ -> made(index, m, value, depth + 1, known))
+  end
 
   defp found(index, m, %{"one_of" => values}, depth, known) when is_list(values),
     do: all_made(index, for(v <- values, do: {m, v}), depth, known)

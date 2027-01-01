@@ -250,7 +250,7 @@ defmodule SdmapSpring.AnalyzerTest do
     intercepts =
       for l <- c.links,
           l.type == "intercepts",
-          not (n[l.to] =~ ~r/FailingListeners#|RetriedListener#/),
+          not (n[l.to] =~ ~r/FailingListeners#|RetriedListener#|FilteredL/),
           do:
             {n[l.to] |> String.split(".") |> List.last(), l.attributes["order"],
              short.(n[l.from]), l.attributes["phase"], l.attributes["binding"]}

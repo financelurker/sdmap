@@ -67,7 +67,7 @@ defmodule SdmapJar.AcrossTest do
       {SdmapJavaArchive.Hierarchy, :new, 2},
       {SdmapJavaArchive.Endings, :apply, 3},
       {SdmapJavaArchive.Reflection, :resolve, 2},
-      {SdmapJavaArchive.Objects, :mark, 1},
+      {SdmapJavaArchive.Objects, :mark, 2},
       {SdmapJavaArchive.Implied, :mark, 3},
       {SdmapJar.Across, :join, 3}
     ]

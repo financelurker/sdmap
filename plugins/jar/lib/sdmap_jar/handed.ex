@@ -62,7 +62,7 @@ defmodule SdmapJar.Handed do
   """
 
   alias SdmapJar.Kept
-  alias SdmapJavaArchive.{Concurrent, Descriptor, Hierarchy, Hooks, Lasting}
+  alias SdmapJavaArchive.{Callbacks, Concurrent, Descriptor, Hierarchy, Hooks, Lasting}
 
   # Calls by whose names an object of a library runs none of its code.
   @still ~r/^(add|await|bind|cancel|clear|close|contains|equals|has|install|interrupt|is[A-Z]|join|listen|on[A-Z]|register|remove|set|shutdown|size|subscribe|toString|unregister|unsubscribe|with)/
@@ -333,10 +333,18 @@ defmodule SdmapJar.Handed do
 
   defp hooks(at, _class, {_declared, name, _descriptor} = ref, hierarchy, started?) do
     class = declarer(hierarchy, ref)
+    key = key(put_elem(ref, 0, class))
 
-    if (started? and name == "<init>") or Hooks.runner?(class, name) or
-         Concurrent.runs?(key(put_elem(ref, 0, class)), at),
-       do: {:tasks, Hooks.tasks()}
+    cond do
+      (started? and name == "<init>") or Hooks.runner?(class, name) or Concurrent.runs?(key, at) ->
+        {:tasks, Hooks.tasks()}
+
+      Callbacks.methods(key) != [] ->
+        {:tasks, Callbacks.methods(key)}
+
+      true ->
+        nil
+    end
   end
 
   # Whether the call gets one of several values there.

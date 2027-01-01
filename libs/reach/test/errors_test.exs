@@ -95,6 +95,39 @@ defmodule SdmapReach.ErrorsTest do
              %{"get" => ["missing", "other"], "all" => ["other"]}
   end
 
+  test "code that runs for any error is sure where the method always fails" do
+    app = app()
+
+    flow = fn last ->
+      %{
+        "nodes" => for(kind <- ["initial", last, "final"], do: %{"kind" => kind}),
+        "edges" => [%{"from" => 0, "to" => 1}],
+        "truncated" => false
+      }
+    end
+
+    runs = fn last, attributes ->
+      %{get: get} = put_in(app.get.attributes["control_flow"], flow.(last))
+
+      after_error =
+        Link.new(
+          "intercepts",
+          app.on_other.id,
+          get.id,
+          Map.put(attributes, "phase", "after_throwing")
+        )
+
+      elements = settle([app.web, get, app.handlers, app.on_other], [after_error])
+      [l] = Index.interceptors(Index.new(by_id(elements), [after_error]), get.id)
+      {hd(for e <- elements, e.id == get.id, do: e.attributes["errors"]), l.attributes["runs"]}
+    end
+
+    assert runs.("throw", %{}) == {%{"always" => true}, "always"}
+    assert runs.("return", %{}) == {nil, nil}
+    # Whether this code is there is not known.
+    assert runs.("throw", %{"heuristic" => true}) == {%{"always" => true}, nil}
+  end
+
   test "one of a class below counts, also behind calls to an interface" do
     app = app()
     service = class("Service", %{"kind" => "interface"})

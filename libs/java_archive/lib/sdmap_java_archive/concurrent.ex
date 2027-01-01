@@ -37,7 +37,8 @@ defmodule SdmapJavaArchive.Concurrent do
   @guava "com.google.common.util.concurrent."
   @executor ~r/(Executor|ExecutorService|CompletionService|ForkJoinPool|TaskScheduler)$/
   @in_place ~r/(Sync|Direct|Immediate)\w*$/
-  @task_starts ~w(execute schedule scheduleAtFixedRate scheduleWithFixedDelay submit)
+  @task_starts ~w(execute schedule scheduleAtFixedRate scheduleWithFixedDelay submit
+                  submitCompletable submitListenable)
   @future ~w(CompletableFuture CompletionStage)
   @future_type ~r/^(java|com\.google\.common)\.util\.concurrent\.(\w*Future|FutureTask|CompletionStage)$/
   @grpc_calls "io.grpc.stub.ClientCalls"

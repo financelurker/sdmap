@@ -100,6 +100,28 @@ defmodule SdmapReach.GivenTest do
     assert found[keep] == ["A#close"]
   end
 
+  test "a lambda does what the call decides that gives it a constant" do
+    lambda = branch("A#done", "A#remove", "A#close", &truth/1)
+    static = put_in(lambda.attributes["access"], ["static"])
+    [remove, close] = for name <- ~w(A#remove A#close), do: method(name, [])
+    told = %{"lambda" => true, "receives" => [%{"constant" => "1"}]}
+
+    runs = fn lambda, more ->
+      run = method("A#run", [call("A#done", Map.merge(told, more))])
+      links = [calls(run, lambda), calls(lambda, remove), calls(lambda, close)]
+      found = called([class("A"), lambda, remove, close, run], links)
+      found[hd(found["A#run"])]
+    end
+
+    assert runs.(static, %{"from" => []}) == ["A#remove"]
+    assert runs.(lambda, %{"from" => [@this]}) == ["A#remove"]
+
+    # What it captures comes first, and what a reference without an object gets is its object.
+    assert runs.(static, %{"from" => [%{"parameter" => 0}]}) == ["A#close", "A#remove"]
+    assert runs.(lambda, %{"from" => []}) == ["A#close", "A#remove"]
+    assert runs.(static, %{"from" => [], "receives" => [nil]}) == ["A#close", "A#remove"]
+  end
+
   test "a question that no constant decides makes no variant" do
     code = %{"field" => "code", "of" => %{"static" => "x.S#PAID"}}
     finish = branch("A#finish", "A#remove", "A#close", &%{truth(&1) | &1 => [code]})

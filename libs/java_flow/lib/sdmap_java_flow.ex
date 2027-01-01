@@ -414,7 +414,7 @@ defmodule SdmapJavaFlow do
     nodes = List.to_tuple(nodes(method))
 
     case n < tuple_size(nodes) and elem(nodes, n) do
-      %{"objects" => [_ | _] = objects} = node ->
+      %{"objects" => [object | _] = objects} = node when not is_map_key(object, "at") ->
         always? = always_put(node, objects, method, at)
         Enum.map(objects, &{made(ctx, &1, nodes), always?.(&1)})
 
