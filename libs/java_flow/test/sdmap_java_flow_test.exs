@@ -73,7 +73,7 @@ defmodule SdmapJavaFlowTest do
 
     callers =
       for %Element{type: "function"} = m <- elements,
-          %{"kind" => "call", "method" => key} <- m.attributes["control_flow"]["nodes"],
+          %{"method" => key} <- m.attributes["control_flow"]["nodes"],
           callee = by_key[key],
           callee != nil,
           reduce: %{} do
@@ -808,6 +808,135 @@ defmodule SdmapJavaFlowTest do
       ])
 
     assert sites([a, init, send, other], init) == [{"A#send()V", 4, "Placed", false}]
+  end
+
+  @accept "java.util.function.Consumer#accept(Ljava/lang/Object;)V"
+  @for_each "java.util.List#forEach(Ljava/util/function/Consumer;)V"
+
+  # A method that hands `publishEvent` out as its node 0.
+  defp handing(owner, signature, nodes, attributes \\ %{}) do
+    lambda = call(@publish, [], %{"lambda" => true, "line" => 1})
+    m = method(owner, signature, [lambda | nodes])
+    %{m | attributes: Map.merge(m.attributes, attributes)}
+  end
+
+  test "a method reference is handed what the method, or one that it passes it to, calls it with" do
+    [a, b] = [class("A"), class("B")]
+    line = &%{"line" => &1}
+
+    # `Consumer<Object> sink = events::publishEvent; sink.accept(new Placed());`
+    own =
+      handing(a, "own()V", [
+        create("Placed"),
+        call(@accept, [at(1)], Map.put(line.(2), "on", at(0)))
+      ])
+
+    assert sites([a, own], own) == [{"A#own()V", 2, "Placed", true}]
+
+    # `sink.andThen(other)` calls nothing.
+    then = "java.util.function.Consumer#andThen(Ljava/util/function/Consumer;)V"
+    chained = handing(a, "chained()V", [create("Placed"), call(then, [at(1)], %{"on" => at(0)})])
+    assert sites([a, chained], chained) == [{"A#chained()V", 1, nil, false}]
+
+    # `order.done(events::publishEvent)`: what `done`, and `deeper` behind it, pass.
+    on = %{"on" => parameter()}
+
+    deeper =
+      method(b, "deeper(LC;LE;)V", [
+        call(@accept, [parameter(1)], on),
+        create("Paid"),
+        call(@accept, [at(1)], on)
+      ])
+
+    done = method(b, "done(LC;LE;)V", [call(deeper.key, [parameter(), parameter(1)], %{})])
+    outer = handing(a, "outer()V", [create("Placed"), call(done.key, [at(0), at(1)], line.(3))])
+    found = sites([a, b, deeper, done, outer], outer)
+
+    assert Enum.map(found, &Tuple.delete_at(&1, 3)) == [
+             {"A#outer()V", 3, "Paid"},
+             {"A#outer()V", 3, "Placed"}
+           ]
+  end
+
+  test "a method reference returned as an interface of the source is handed what its calls pass" do
+    [config, a] = [class("Config"), class("A")]
+    port = class("Port", %{"kind" => "interface"})
+    raise_ = method(port, "raise(Ljava/lang/Object;)V", [])
+    raise_ = %{raise_ | attributes: Map.put(raise_.attributes, "access", ["abstract"])}
+    bean = handing(config, "port()LPort;", [returns(at(0))], %{"returns" => port.key})
+    caller = passing(a, "order()V", raise_, "Placed", 4)
+
+    assert sites([config, a, port, raise_, bean, caller], bean) == [
+             {"A#order()V", 4, "Placed", false}
+           ]
+  end
+
+  test "a method reference is handed what is in the list of the object that gets it" do
+    [a, order] = [class("A"), class("Order")]
+    field = %{"field" => "events", "of" => %{"this" => true}}
+    add = "java.util.List#add(Ljava/lang/Object;)Z"
+    done = method(order, "done()V", [create("Placed"), call(add, [at(0)], %{"on" => field})])
+    next = call("java.util.Iterator#next()Ljava/lang/Object;", [], %{"on" => field})
+
+    each = method(order, "each(LC;)V", [call(@for_each, [parameter()], %{"on" => field})])
+
+    loop =
+      method(order, "loop(LC;)V", [next, call(@accept, [at(0)], %{"on" => parameter()})])
+
+    for tell <- [each, loop] do
+      outer = handing(a, "outer()V", [call(tell.key, [at(0)], %{"line" => 3})])
+      found = sites([a, order, done, tell, outer], outer)
+      assert found == [{"A#outer()V", 3, "Placed", false}]
+    end
+  end
+
+  test "a stream of a list has its elements, also of one that a method fills and returns" do
+    [a, order] = [class("A"), class("Order")]
+
+    list = %{
+      "kind" => "create",
+      "class" => "java.util.ArrayList",
+      "method" => "java.util.ArrayList#<init>()V"
+    }
+
+    add = call("java.util.List#add(Ljava/lang/Object;)Z", [at(1)], %{"on" => at(0)})
+    make = method(order, "make()LL;", [list, create("Placed"), add, returns(at(0))])
+    stream = call("java.util.List#stream()Ljava/util/stream/Stream;", [], %{"on" => at(1)})
+    each = call("java.util.stream.Stream#forEach(LC;)V", [at(0)], %{"on" => at(2), "line" => 4})
+    all = handing(a, "all()V", [call(make.key, [], %{}), stream, each])
+    assert [{"A#all()V", 4, "Placed", false}] = sites([a, order, make, all], all)
+  end
+
+  test "forEach on what a method of the map returns hands on what is in its field or list" do
+    [a, order] = [class("A"), class("Order")]
+    field = %{"field" => "events", "of" => %{"this" => true}}
+
+    list =
+      call("java.util.List#of(Ljava/lang/Object;)Ljava/util/List;", [at(0)], %{
+        "objects" => [at(0)]
+      })
+
+    # A record gets the list in its constructor.
+    write = %{"kind" => "write", "field" => "events", "value" => parameter()}
+    init = method(order, "<init>(LL;)V", [write])
+    events = method(order, "events()LL;", [returns(field)])
+
+    make =
+      method(a, "make()V", [
+        create("Placed"),
+        list,
+        Map.merge(create("Order"), %{"method" => init.key, "from" => [at(1)]})
+      ])
+
+    fresh = method(order, "fresh()LL;", [create("Paid"), list, returns(at(1))])
+
+    for {of, expected} <- [{events, "Placed"}, {fresh, "Paid"}] do
+      nodes = [call(of.key, [], %{}), call(@for_each, [at(0)], %{"on" => at(1), "line" => 5})]
+      all = handing(a, "all()V", nodes)
+
+      assert [{"A#all()V", 5, ^expected, _}] =
+               sites([a, order, init, events, make, fresh, all], all)
+    end
   end
 
   test "a loop publishes the elements of what a method of the map returns, or of a parameter" do

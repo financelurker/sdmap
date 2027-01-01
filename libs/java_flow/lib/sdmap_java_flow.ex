@@ -36,8 +36,8 @@ defmodule SdmapJavaFlow do
       `remove()`, `pop()`, `get(i)`) is an element of it in the same way.
       Of a collection that is a field of the class, it has, never for
       sure, the classes of what the methods of the class put into the
-      field (`add`, `addAll`, `offer`, `push`), also what their callers
-      pass; of what a method of the map returns, those of the field that
+      field (`add`, `addAll`, `offer`, `push`) or store there as the whole
+      collection (a record), also what their callers pass; of what a method of the map returns, those of the field that
       it returns, also as a copy (`new ArrayList<>(events)`). Of any other, such as
       one that the method fills with `add`, it has the `objects` that the
       `jar` analyzer knows to be in it: for sure if it is always put in before;
@@ -54,7 +54,11 @@ defmodule SdmapJavaFlow do
   that name: the caller decides whether it counts.
 
   `handed/3` finds the same for a method reference (`events::publishEvent`)
-  by what it is handed. `returned/3` finds it for what a method returns,
+  by what it is handed: by `forEach` or `ifPresent`, by the calls that the method
+  makes on it, by a method of the map that it passes it to and that calls it
+  (`order.done(events::publishEvent)`, the place is then that call), and, never for
+  sure, by the calls on a field that keeps it and those of the one method of an
+  interface of the source as which it is returned. `returned/3` finds it for what a method returns,
   without its callers: the class of the object, or of the elements of an
   array or a collection that the method builds in place. Nothing is
   executed. `SdmapJavaFlow.Texts` does the same for texts.
@@ -100,7 +104,13 @@ defmodule SdmapJavaFlow do
   # one or several in, and that copy a collection.
   @taking ~r/^java\.util\.[\w.]+#((next|poll|pop|remove)\(\)|(get|remove)\(I\))/
   @putting ~r/^java\.util\.[\w.]+#(add|addAll|offer|push)\(/
-  @copying ~r/^java\.util\.[\w.]+#(copyOf|unmodifiable\w+|iterator)\(/
+  @copying ~r/^java\.util\.[\w.]+#(copyOf|unmodifiable\w+|iterator|stream|parallelStream|filter|sorted|distinct|limit|skip|peek|toList)\(/
+
+  # Calls on a function that make another one of it.
+  @combining ~r/#(and|andThen|compose|negate|or)$/
+
+  # Calls that hand the elements of what they are made on to a function.
+  @iterating ~r/#(forEach|ifPresent)\(/
 
   @typedoc """
   What `sites/4` reads: the classes and their methods, the ids of the
@@ -248,8 +258,8 @@ defmodule SdmapJavaFlow do
   """
   @spec handed(context(), Element.t(), map()) :: [site()]
   def handed(ctx, method, node) do
-    case iterations(ctx, method, node, {@max_callers, nil}, MapSet.new([method.id])) ++
-           kept(ctx, method, node) do
+    case received(ctx, method, node, 0, {@max_callers, nil}, MapSet.new([method.id])) ++
+           kept(ctx, method, node) ++ ported(ctx, method, node) do
       [] -> [site(method, node, nil, false)]
       sites -> sorted(sites)
     end
@@ -268,6 +278,23 @@ defmodule SdmapJavaFlow do
         not is_map_key(on, "in"),
         match?([_], call["from"]),
         site <- sites(ctx, m, Map.put(call, "at", at), 0),
+        do: %{site | sure: false}
+  end
+
+  # The same where `method` returns it as an object of an interface of the source with this
+  # one method: what the calls of that method pass. Another object may be behind them.
+  defp ported(ctx, method, lambda) do
+    n = lambda["at"]
+
+    for %{"kind" => "return", "value" => %{"node" => ^n}} <- nodes(method),
+        %{attributes: %{"kind" => "interface"}} = port <- [
+          ctx.java.types[method.attributes["returns"]]
+        ],
+        [asked] <- [
+          for(m <- Classes.methods(ctx.java, port), "abstract" in m.attributes["access"], do: m)
+        ],
+        {caller, %{} = call, _sure?} <- calls_of(ctx, [{asked, true}], MapSet.new()),
+        site <- sites(ctx, caller, call, 0),
         do: %{site | sure: false}
   end
 
@@ -494,11 +521,30 @@ defmodule SdmapJavaFlow do
   # other collection.
   defp held(ctx, method, origin, limits, deeper?) do
     case collection(origin, method) do
-      %{"field" => _, "of" => %{"this" => true}} = field -> put(ctx, method, field, limits)
-      %{"node" => n} when deeper? -> handed_out(ctx, Enum.at(nodes(method), n), limits)
-      _ -> nil
+      %{"field" => _, "of" => %{"this" => true}} = field ->
+        put(ctx, method, field, limits)
+
+      %{"node" => n} = made ->
+        held_by(ctx, method, {made, Enum.at(nodes(method), n)}, limits, deeper?)
+
+      _ ->
+        nil
     end
   end
+
+  # What the method puts into a collection that it makes, or what a method of the map gives.
+  defp held_by(
+         ctx,
+         method,
+         {made, %{"kind" => "create", "class" => "java.util." <> _} = node},
+         limits,
+         _
+       )
+       when not is_map_key(node, "objects"),
+       do: put_in_it(ctx, [method], made, limits)
+
+  defp held_by(ctx, _method, {_made, node}, limits, true), do: handed_out(ctx, node, limits)
+  defp held_by(_ctx, _method, _made, _limits, false), do: nil
 
   defp handed_out(ctx, %{"kind" => "call", "method" => key}, limits) do
     with %Element{} = callee <- Classes.method(ctx.java, key) do
@@ -513,20 +559,50 @@ defmodule SdmapJavaFlow do
 
   defp handed_out(_ctx, _node, _limits), do: nil
 
-  # What the methods of the class of `method` put into its field.
-  defp put(ctx, method, field, {depth, seen}) do
-    own = Map.delete(field, "in")
+  # The classes of what surely is in the collection that a call of a method of the map gives.
+  defp surely_returned(ctx, method, %{"node" => n}) do
+    with %{"kind" => "call", "method" => key} = call <- Enum.at(nodes(method), n),
+         %Element{} = callee <- Classes.method(ctx.java, key),
+         false <- other_run?(ctx, call),
+         do: for({class, true} <- returned(ctx, callee, true), do: class),
+         else: (_ -> [])
+  end
 
-    for m <- siblings(ctx, method, field),
-        %{"kind" => "call", "method" => key, "on" => ^own, "from" => [_ | _] = from} = call <-
-          nodes(m),
-        key =~ @putting,
-        next = if(key =~ "#addAll(", do: &elements_placed/6, else: &placed/6),
-        %{class: class} <- next.(List.last(from), ctx, m, call, depth, MapSet.put(seen, m.id)),
+  defp surely_returned(_ctx, _method, _origin), do: []
+
+  # What the methods of the class of `method` put into its field.
+  defp put(ctx, method, field, limits),
+    do: put_in_it(ctx, siblings(ctx, method, field), Map.delete(field, "in"), limits)
+
+  defp put_in_it(ctx, methods, own, {depth, seen}) do
+    for m <- methods,
+        {node, at} <- Enum.with_index(nodes(m)),
+        {next, value} <- putting(node, own),
+        node = Map.put(node, "at", at),
+        %{class: class} <- next.(value, ctx, m, node, depth, MapSet.put(seen, m.id)),
         class != nil,
         uniq: true,
         do: class
   end
+
+  # The value that a node puts into the collection in `field`, or writes there as one.
+  defp putting(
+         %{"kind" => "call", "on" => field, "method" => key, "from" => [_ | _] = from},
+         field
+       ) do
+    cond do
+      key =~ "#addAll(" -> [{&elements_placed/6, List.last(from)}]
+      key =~ @putting -> [{&placed/6, List.last(from)}]
+      true -> []
+    end
+  end
+
+  defp putting(%{"kind" => "write", "field" => name, "value" => %{"parameter" => _} = value}, %{
+         "field" => name
+       }),
+       do: [{&elements_placed/6, value}]
+
+  defp putting(_node, _field), do: []
 
   # The collection behind an iterator or a copy of it.
   defp collection(%{"node" => n} = origin, method) do
@@ -536,7 +612,7 @@ defmodule SdmapJavaFlow do
 
       %{"kind" => "call", "method" => key} = call ->
         if key =~ @copying,
-          do: collection(call["on"] || hd(call["from"] || [nil]), method),
+          do: collection(call["on"] || List.first(call["from"] || []), method),
           else: origin
 
       _ ->
@@ -573,7 +649,11 @@ defmodule SdmapJavaFlow do
   defp filled_placed(origin, ctx, method, node, depth, seen) do
     case filled(ctx, origin, method, node["at"]) do
       [] ->
-        declared([site(method, node, nil, false)], element_type(origin, ctx, method))
+        classes = held(ctx, method, origin, {depth, seen}, true) || []
+        sure = surely_returned(ctx, method, collection(origin, method))
+        found = for class <- classes, do: site(method, node, class, class in sure)
+        found = if found == [], do: [site(method, node, nil, false)], else: found
+        declared(found, element_type(origin, ctx, method))
 
       found ->
         for {object, always?} <- found,
@@ -589,10 +669,123 @@ defmodule SdmapJavaFlow do
 
     for {%{"kind" => "call", "method" => key, "from" => [%{"node" => ^n}], "on" => on} = call, at} <-
           Enum.with_index(nodes(method)),
-        key =~ ~r/#(forEach|ifPresent)\(/,
+        key =~ @iterating,
         site <- elements_placed(on, ctx, method, Map.put(call, "at", at), depth, seen),
         do: site
   end
+
+  # What `method` passes where it calls the lambda itself (`sink.accept(event)`), and what
+  # a method of the map passes that gets it as a parameter. The place is the call in `method`.
+  defp applied(ctx, method, lambda, index, depth, seen) do
+    given = %{"node" => lambda["at"]}
+
+    for {%{"kind" => "call"} = call, at} <- Enum.with_index(nodes(method)),
+        call = Map.put(call, "at", at),
+        site <- calling(ctx, method, call, {given, index}, depth, seen),
+        do: site
+  end
+
+  defp calling(ctx, method, %{"on" => on} = call, {on, index}, depth, seen) do
+    if length(call["from"] || []) > index and not (called(call["method"] || "") =~ @combining),
+      do: passed(ctx, method, call, index, depth, seen),
+      else: []
+  end
+
+  defp calling(
+         ctx,
+         method,
+         %{"method" => key, "from" => from} = call,
+         {given, index},
+         depth,
+         seen
+       )
+       when is_binary(key) and not is_map_key(call, "lambda") do
+    for i <- positions(from, given),
+        %Element{} = callee <- [Classes.method(ctx.java, key)],
+        value <- run_with(ctx, callee, {i, index}, [method.id]),
+        site <- told(value, ctx, method, call, depth, seen),
+        do: site
+  end
+
+  defp calling(_ctx, _method, _call, _lambda, _depth, _seen), do: []
+
+  defp positions(from, given), do: for({^given, i} <- Enum.with_index(from), do: i)
+
+  # What a method passes at `index` where it calls its parameter `i`, or passes that on,
+  # each with whether it always does.
+  defp run_with(ctx, callee, {i, index}, seen) do
+    if callee.id in seen or length(seen) > @max_steps do
+      []
+    else
+      given = %{"parameter" => i}
+
+      for {%{"kind" => "call"} = call, at} <- Enum.with_index(nodes(callee)),
+          {value, sure?} <- ran(ctx, call, {given, index}, [callee.id | seen]),
+          do: {value, sure? and always?(callee, at)}
+    end
+  end
+
+  defp ran(ctx, %{"on" => on, "from" => [_ | _]} = call, {on, index}, seen) do
+    callee = ctx.methods[hd(seen)]
+
+    call
+    |> origin(index)
+    |> values(ctx, callee, true)
+    |> Enum.flat_map(fn
+      {:taken, from} -> ran_with_elements(ctx, callee, from)
+      value -> [{value, true}]
+    end)
+  end
+
+  defp ran(
+         ctx,
+         %{"method" => "java.util." <> _ = key, "from" => [given], "on" => on},
+         {given, 0},
+         seen
+       ) do
+    callee = ctx.methods[hd(seen)]
+    if key =~ @iterating, do: ran_with_elements(ctx, callee, on), else: []
+  end
+
+  defp ran(ctx, %{"method" => key, "from" => from} = call, {given, index}, seen)
+       when is_binary(key) and not is_map_key(call, "lambda") do
+    for at <- positions(from, given),
+        %Element{} = next <- [Classes.method(ctx.java, key)],
+        {value, sure?} <- run_with(ctx, next, {at, index}, seen),
+        do: {passed_back(value, call), sure? and not other_run?(ctx, call)}
+  end
+
+  defp ran(_ctx, _call, _lambda, _seen), do: []
+
+  # What may be in a collection of the method: nothing tells that it surely is.
+  defp ran_with_elements(ctx, callee, collection) do
+    case held(ctx, callee, collection, {{@max_callers, nil}, MapSet.new([callee.id])}, true) do
+      [_ | _] = classes -> for class <- classes, do: {{:class, class, false}, false}
+      _ -> [{:unknown, false}]
+    end
+  end
+
+  # A parameter of the called method is what the call passes for it.
+  defp passed_back({:parameter, i}, call) do
+    case origin(call, i) do
+      %{"parameter" => outer} -> {:parameter, outer}
+      _ -> :unknown
+    end
+  end
+
+  defp passed_back(value, _call), do: value
+
+  defp told({{:class, class, sure}, sure?}, ctx, method, call, _depth, _seen),
+    do: [site(method, call, class, sure and sure? and not other_run?(ctx, call))]
+
+  defp told({{:parameter, i}, sure?}, ctx, method, call, depth, seen) do
+    for s <- passed(ctx, method, call, i, depth, seen),
+        do: %{s | sure: s.sure and sure? and not other_run?(ctx, call)}
+  end
+
+  defp told(_value, _ctx, method, call, _depth, _seen), do: [site(method, call, nil, false)]
+
+  defp other_run?(ctx, call), do: call["dispatch"] == true and other?(ctx, call["method"])
 
   # What the parameter `index` of a method gets where `caller` hands the
   # method out as `lambda`: a value the lambda captures (the first
@@ -611,7 +804,9 @@ defmodule SdmapJavaFlow do
   # What the call that gets the lambda hands it as its parameter `index`: an element of what
   # `forEach` is called on, or a value that the `jar` analyzer knows.
   defp received(ctx, method, lambda, index, depth, seen) do
-    iterated = if index == 0, do: iterations(ctx, method, lambda, depth, seen), else: []
+    iterated =
+      if(index == 0, do: iterations(ctx, method, lambda, depth, seen), else: []) ++
+        applied(ctx, method, lambda, index, depth, seen)
 
     case {iterated, Enum.at(lambda["receives"] || [], index)} do
       {[], %{} = value} ->
@@ -707,9 +902,9 @@ defmodule SdmapJavaFlow do
 
   defp calls_in(caller, keys) do
     found =
-      for {%{"kind" => "call", "method" => key} = call, at} <-
+      for {%{"kind" => kind, "method" => key} = call, at} <-
             Enum.with_index(ControlFlow.nodes(caller.attributes["control_flow"])),
-          is_map_key(keys, key),
+          kind in ["call", "create"] and is_map_key(keys, key),
           do: Map.put(call, "at", at)
 
     if found == [], do: [nil], else: found
@@ -732,7 +927,8 @@ defmodule SdmapJavaFlow do
 
   # A field of the object holds, as a heuristic, the objects of classes of
   # the map that the methods of its class create and store there.
-  defp values(%{"field" => field, "of" => %{"this" => true}} = value, ctx, method, true) do
+  defp values(%{"field" => field, "of" => %{"this" => true}} = value, ctx, method, deeper?)
+       when deeper? in [true, :fields] do
     stored =
       for m <- siblings(ctx, method, value),
           %{"kind" => "write", "field" => ^field, "value" => value} <- nodes(m),
@@ -774,7 +970,7 @@ defmodule SdmapJavaFlow do
       {nil, %{"parameter" => i}, _taking?} ->
         [{:supplied, i}]
 
-      {%Element{}, _on, _taking?} when deeper? ->
+      {%Element{}, _on, _taking?} when deeper? == true ->
         ctx |> returned(key) |> Enum.map(&unsure(&1, call["dispatch"] && other?(ctx, key)))
 
       _ ->
@@ -844,7 +1040,7 @@ defmodule SdmapJavaFlow do
            for(
              m <- Classes.bodies(ctx.java, method),
              %{"kind" => "return", "value" => origin} <- nodes(m),
-             value <- values(origin, ctx, m, false),
+             value <- values(origin, ctx, m, :fields),
              uniq: true,
              do: if(match?({:class, _, _}, value), do: value, else: :unknown)
            ) do
