@@ -34,8 +34,8 @@ defmodule SdmapJavaArchive.QuietTest do
   defp call(key), do: %{"kind" => "call", "method" => key <> "()V"}
 
   # The calls that surely throw nothing, by the method that makes them.
-  defp quiet(classes, whole? \\ true) do
-    hierarchy = Hierarchy.new(classes, [], whole?)
+  defp quiet(classes, unread \\ nil) do
+    hierarchy = Hierarchy.new(classes, [], unread)
 
     resolved =
       for c <- classes,
@@ -99,8 +99,10 @@ defmodule SdmapJavaArchive.QuietTest do
 
     assert quiet([base, sub, deep.([])]) == [{"run", "a.Base#act"}]
     assert quiet([base, sub, deep.([@throw])]) == []
-    # A class that could not be read may override it.
-    assert quiet([base, sub], false) == []
+    # A class that could not be read may override it, if it may be below that class.
+    assert quiet([base, sub], :any) == []
+    assert quiet([base, sub], MapSet.new(["a.Sub", "a.Base", "java.lang.Object"])) == []
+    assert quiet([base, sub], MapSet.new(["java.lang.Object"])) == [{"run", "a.Base#act"}]
   end
 
   test "a method whose calls the code does not show may throw" do

@@ -10,6 +10,7 @@ defmodule SdmapJavaFlowTest do
 
   import StreamData, only: [shuffle: 1]
 
+  alias SdmapJavaArchive.Hierarchy
   alias SdmapJavaFlow.Classes
   alias SdmapSdk.Element
 
@@ -248,9 +249,28 @@ defmodule SdmapJavaFlowTest do
 
     assert sites(elements, made) == [{"A#made()V", 3, "Placed", true}]
     assert sites(elements, loaded) == [{"A#loaded()V", 3, "Paid", true}]
-    # Another class, which could not be read, may implement it, too.
-    lost = Element.new("unit", "app", @p <> "Lost", attributes: %{"unread" => "not_a_class_file"})
-    assert sites([lost | elements], loaded) == [{"A#loaded()V", 3, "Paid", false}]
+
+    # Another class, which could not be read, may implement it, too: if nothing tells what is above
+    # it or if that is this type.
+    lost = fn above ->
+      unread = Map.put(above, "unread", "not_a_class_file")
+      [Element.new("unit", "app", @p <> "Lost", attributes: unread) | elements]
+    end
+
+    object = %{"super" => "java.lang.Object"}
+    above = &Map.put(object, "interfaces", [&1])
+    unsure = [{"A#loaded()V", 3, "Paid", false}]
+    assert sites(lost.(%{}), loaded) == unsure
+    assert sites(lost.(above.(port.key)), loaded) == unsure
+    assert sites(lost.(object), loaded) == [{"A#loaded()V", 3, "Paid", true}]
+    assert sites(lost.(above.("lib.Other")), loaded) == [{"A#loaded()V", 3, "Paid", true}]
+    # Of what is above a type of a library nothing is known: that may be another one of it.
+    below? = fn above ->
+      java = index(lost.(above))
+      Hierarchy.more_below?(Classes.unread(java), "lib.Some", java.types)
+    end
+
+    assert {below?.(above.("lib.Other")), below?.(above.(port.key))} == {true, false}
 
     # Two classes below return different objects: each may be it.
     more = elements ++ [method(two, "make()Ljava/lang/Object;", [create("Sent"), returns(at(0))])]
