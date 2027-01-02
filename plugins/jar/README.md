@@ -90,8 +90,9 @@ source to code outside it (one that it creates, or `this`, as an
 argument typed with a library type other than `Object`, or as the object
 a library method is called on), the method gets a `calls` link with
 `handed: true` to each method of the object that the code there may
-call: the ones that override or implement a method of a library type
-(`SdmapJar.Handed`; see the
+call: the ones that override or implement a method of a library type, by
+what the bundled libraries declare (`SdmapJar.LibraryTypes`), and those
+that reflection may find (`SdmapJar.Handed`; see the
 [data model](../../spec/docs/data-model.md#objects-handed-to-code-outside-the-map)).
 Whether the library calls them is not known, so readers count what lies
 behind such a link as possible. An object that reaches the library

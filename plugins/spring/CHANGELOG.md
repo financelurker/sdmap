@@ -169,6 +169,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An `@Async` listener publishes what it returns only if that is a `CompletableFuture`, as Spring
+  gets no other value of it.
 - A class that wraps the base interface of the repositories (`@NoRepositoryBean`) does not
   count as their code, which hid their methods.
 - Methods of a base class of repositories with the same name are told apart by the number of

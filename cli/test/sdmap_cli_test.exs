@@ -1167,7 +1167,7 @@ defmodule SdmapCliTest do
     File.write!(config, JSON.encode!(project))
     {0, _, _} = run(["run", "--config", config])
 
-    # Three methods hear a cancelled order, one under a condition.
+    # Five methods hear a cancelled order, one under a condition.
     for view <- ["augmented", "code"] do
       event = "spring_event io.sdmap:events-app io.sdmap.events.order.OrderCancelled"
 
@@ -1177,7 +1177,7 @@ defmodule SdmapCliTest do
       heard = out |> String.split("\n") |> Enum.filter(&String.starts_with?(&1, "listens"))
       assert [under] = Enum.filter(heard, &(&1 =~ "(possible)"))
       assert under =~ "cancelled()"
-      assert length(heard) == 3
+      assert length(heard) == 5
     end
   end
 

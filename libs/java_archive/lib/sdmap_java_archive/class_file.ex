@@ -348,6 +348,38 @@ defmodule SdmapJavaArchive.ClassFile do
   def above(_bytes), do: :error
 
   @doc """
+  The types directly above a class, and the methods that it declares for the classes below it,
+  each by its name and number of parameters. Their code is not read.
+
+      iex> SdmapJavaArchive.ClassFile.declares("no class file")
+      :error
+  """
+  @spec declares(binary()) ::
+          {:ok, %{above: [String.t()], methods: MapSet.t({String.t(), non_neg_integer()})}}
+          | :error
+  def declares(<<0xCAFEBABE::32, _version::32, count::16, rest::binary>>) do
+    {pool, rest} = constant_pool(rest, 1, count, %{})
+    {head, rest} = head(rest, pool)
+    {_fields, rest} = members(rest, pool)
+    {methods, _rest} = members(rest, pool)
+
+    declared =
+      for %{access: access, name: "" <> name, descriptor: descriptor} <- methods,
+          (access &&& 0x000A) == 0 and not String.starts_with?(name, "<"),
+          {:ok, {parameters, _returns}} <- [Descriptor.method(descriptor)],
+          into: MapSet.new(),
+          do: {name, length(parameters)}
+
+    {:ok, %{above: Enum.reject([head.super | head.interfaces], &is_nil/1), methods: declared}}
+  rescue
+    _ in [MatchError, CaseClauseError, FunctionClauseError, KeyError, ArgumentError] -> :error
+  catch
+    {:class_file, _reason} -> :error
+  end
+
+  def declares(_bytes), do: :error
+
+  @doc """
   The exceptions that each method of a class declares to throw, by its name
   and descriptor; none if the class file cannot be read.
 

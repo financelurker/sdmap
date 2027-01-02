@@ -128,6 +128,13 @@ defmodule SdmapSpring.EventsTest do
             channel(@o <> "OrderShipped"), %{"phase" => "after_returning"}} in publishes
 
     refute Enum.any?(publishes, fn {from, _, _} -> String.contains?(from, "#forward(") end)
+
+    # Of an asynchronous listener, only what its future yields.
+    assert [{later, channel, %{"phase" => "after_returning"}}] =
+             Enum.filter(publishes, &(elem(&1, 0) =~ ~r/#ship(Unheard|Later)/))
+
+    assert later =~ "#shipLater("
+    assert channel == channel(@o <> "OrderShipped")
   end
 
   test "a listens link names the beans that inherit its listener method" do
@@ -218,7 +225,7 @@ defmodule SdmapSpring.EventsTest do
             from |> String.replace_prefix(@n <> "Notifications#", "") |> String.split("(") |> hd()
 
     assert Enum.sort(below) ==
-             ~w(cancelled inModule payload placed rolledBack shipAll shipOnPlace)
+             ~w(cancelled inModule payload placed rolledBack shipAll shipLater shipOnPlace shipUnheard)
 
     # A listener of a class that is published exactly hears nothing more.
     shipping = @n <> "ShippingListener#onApplicationEvent(Lio/sdmap/events/order/OrderShipped;)V"

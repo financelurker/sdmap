@@ -373,6 +373,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An object that the code gives to a library no longer counts as if the library may call each of
+  its methods: only those that a type of a library above its class declares, and those that
+  reflection may find, such as getters. This led to effects that never happen.
 - A call on an object that is surely of one class of the source leads to its method, also where
   the call names an interface of a library and passes an object: it was taken for a call of the
   library that may run code of that object.

@@ -2227,13 +2227,17 @@ flow of one method shows it:
 The methods are the ones that code outside the map can know: the public
 and protected instance methods with code, declared in the class or in a
 super class in the map, that override or implement a method of a type
-outside the map, or may do so because a type above the class is not in
-the map. Constructors, plain getters and setters (see `property`) and
-methods that `java.lang.Object` declares are left out; a bridge method
+outside the map. The analyzer reads what the types of the bundled
+libraries declare, and knows it of some common types of the platform
+(`Runnable`, `Callable`, `Comparator`). Besides, a library may find a
+method by reflection: a getter or setter with code of its own, and one
+with an annotation, unless that belongs to a callback that the map links
+where it happens (`@PostPersist`, `@PostConstruct`, `@EventListener`).
+Where a type above the class is known by neither, each method may be one
+of its methods. Constructors, plain getters and setters (see `property`)
+and methods that `java.lang.Object` declares are left out; a bridge method
 stands back for the method of its name. Whether the code outside calls
-any of them is not known, but of some common types of the platform the
-analyzer knows what they declare (`Runnable`, `Callable`, `Comparator`),
-and leaves out the other methods of the class. A reader that tells what
+any of them is not known. A reader that tells what
 may happen from what does happen counts what lies behind such a link as
 possible. A link to a method that the method also calls itself has no
 `handed`.

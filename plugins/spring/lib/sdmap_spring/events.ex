@@ -97,7 +97,8 @@ defmodule SdmapSpring.Events do
       `CompletionStage`, a `Mono` or a `Flux`, what it yields. Where that
       type says nothing (`Object`, `List<Object>`), the classes of the
       objects, or of the elements, that the code of the method creates and
-      returns (`SdmapJavaFlow.returned/3`). Other generic
+      returns (`SdmapJavaFlow.returned/3`). An `@Async` method publishes only
+      what its `CompletableFuture` yields, as Spring gets no other value of it. Other generic
       containers, `void` and `Void` publish nothing;
     * Spring Data publishes the domain events of an aggregate when it is
       saved or deleted through its repository: the methods of the
@@ -175,8 +176,11 @@ defmodule SdmapSpring.Events do
   # Spring publishes each element of a returned array or collection, and
   # what a returned future or reactive type yields.
   @collections ~w(java.util.Collection java.util.List java.util.Set)
-  @yielding ~w(java.util.concurrent.CompletableFuture java.util.concurrent.CompletionStage
-               reactor.core.publisher.Flux reactor.core.publisher.Mono)
+  @future "java.util.concurrent.CompletableFuture"
+  @yielding [
+    @future | ~w(java.util.concurrent.CompletionStage reactor.core.publisher.Flux
+                 reactor.core.publisher.Mono)
+  ]
 
   @payload "org.springframework.context.PayloadApplicationEvent"
   # An event that the code wraps itself stands for its payload:
@@ -849,12 +853,7 @@ defmodule SdmapSpring.Events do
           %{String.t() => [String.t()]}
         ) :: {[publisher()], [unresolved()]}
   def publishers(java, classes, read, callers) do
-    returns =
-      for %{method: m} = l <- listeners(java, classes),
-          not is_map_key(l, :callback),
-          r = returned(m),
-          uniq: true,
-          do: {m, r}
+    returns = returning(java, classes)
 
     parsed =
       for class <- classes,
@@ -1063,6 +1062,19 @@ defmodule SdmapSpring.Events do
       true -> named(type, type != return)
     end
   end
+
+  # The listeners that answer with an event, each with what it returns.
+  defp returning(java, classes) do
+    for %{method: m} = l <- listeners(java, classes),
+        not is_map_key(l, :callback),
+        l.synchronous or future?(m),
+        r = returned(m),
+        uniq: true,
+        do: {m, r}
+  end
+
+  # The caller of an `@Async` method gets no value, unless it is this future.
+  defp future?(m), do: elem(parameters(m), 1) == @future
 
   defp named("java.lang.Void", _elements?), do: nil
   defp named(type, elements?) when type == nil or type in @unspecific, do: {:open, elements?}

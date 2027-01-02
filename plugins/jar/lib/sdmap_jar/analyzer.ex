@@ -119,7 +119,8 @@ defmodule SdmapJar.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJar.{Across, Answers, Files, Handed, Injected, Kept, Keyed, Lambdas, LoadTime, Woven}
+  alias SdmapJar.{Across, Answers, Files, Handed, Injected, Kept, Keyed, Lambdas}
+  alias SdmapJar.{LibraryTypes, LoadTime, Woven}
 
   alias SdmapJavaArchive.{
     Applications,
@@ -572,12 +573,14 @@ defmodule SdmapJar.Analyzer do
           into: %{},
           do: {class, library}
 
+    library_types = LibraryTypes.above(jars, parsed, bundled)
+
     {java_elements, links, call_warnings, resolved} =
       java(
         {jars, {homes, unread}},
         {{parsed, forget_parsed}, services},
         package_infos,
-        bundled,
+        {bundled, library_types},
         {opts[:apart], opts[:max_concurrency], opts[:across]}
       )
 
@@ -618,7 +621,7 @@ defmodule SdmapJar.Analyzer do
       diagnostics:
         Enum.flat_map(jars, & &1.diagnostics) ++
           class_warnings ++ call_warnings ++ load_time_warnings ++ resource_warnings,
-      across: if(opts[:across], do: across(jars, resolved))
+      across: if(opts[:across], do: across(jars, resolved, library_types))
     }
   end
 
@@ -661,16 +664,7 @@ defmodule SdmapJar.Analyzer do
 
   # What SdmapJar.Across reads of a group of sources: its classes as the hierarchy
   # needs them, and the calls of each method that it could not resolve.
-  defp across(jars, {classes, resolved, gained, kept, concurrent}) do
-    slim =
-      for class <- classes do
-        methods = Enum.map(class.methods, &Map.take(&1, [:name, :descriptor, :access, :property]))
-
-        class
-        |> Map.take([:name, :kind, :access, :super, :interfaces])
-        |> Map.put(:methods, methods)
-      end
-
+  defp across(jars, {classes, resolved, gained, kept, concurrent}, libraries) do
     open =
       for class <- classes,
           method <- class.methods,
@@ -683,7 +677,8 @@ defmodule SdmapJar.Analyzer do
     %{
       id: hd(jars).source.id,
       sources: Enum.map(jars, & &1.source.id),
-      classes: slim,
+      classes: Enum.map(classes, &Hierarchy.declared/1),
+      libraries: libraries,
       open: open,
       kept: kept,
       concurrent: Concurrent.kept(concurrent),
@@ -1169,14 +1164,14 @@ defmodule SdmapJar.Analyzer do
          {jars, {homes, unread}},
          {{classes, _} = parsed, services},
          package_infos,
-         bundled,
+         {bundled, libraries},
          {apart, workers, across?}
        ) do
     artifacts = Map.new(jars, &{&1.source.id, &1.artifact})
     locs = Map.new(jars, &{&1.source.id, &1.loc})
     by_name = Map.new(classes ++ unread, &{&1.name, &1})
     above = above_unread(unread, by_name)
-    {hierarchy, _} = apart.(fn -> Hierarchy.new(classes, Map.keys(bundled), above) end)
+    {hierarchy, _} = apart.(fn -> Hierarchy.new(classes, Map.keys(bundled), above, libraries) end)
 
     homes = Map.merge(homes, Map.new(unread, &{&1.name, &1.source}))
     packages = packages(classes ++ unread, homes, package_infos, artifacts)

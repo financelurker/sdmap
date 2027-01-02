@@ -321,12 +321,15 @@ defmodule SdmapJar.Across do
 
     groups = for %{id: id, sources: all} <- sources, source <- all, into: %{}, do: {source, id}
 
+    libraries =
+      for %{libraries: known} <- Enum.reverse(sources), {k, v} <- known, into: %{}, do: {k, v}
+
     %{
       sources: sources,
       groups: groups,
       owner: owner,
       classes: names,
-      hierarchy: classes |> Hierarchy.new() |> Hierarchy.inherit(inherited),
+      hierarchy: classes |> Hierarchy.new([], nil, libraries) |> Hierarchy.inherit(inherited),
       ids: Map.new(methods, &{{groups[&1.source], &1.key}, &1.id})
     }
   end

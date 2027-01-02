@@ -54,6 +54,16 @@ defmodule SdmapJavaArchive.Hierarchy do
   ]
 
   # Types above a class that declare no method, or none that counts here.
+  # Annotations that make no library call the method of an object that it gets: those of Java
+  # itself, and of callbacks that hang where the framework triggers them (`SdmapJpa.Callbacks`,
+  # `SdmapSpring.Startup`, `SdmapSpring.Events`).
+  @no_call ~w(java. jakarta.persistence. javax.persistence. jakarta.annotation.PostConstruct
+              javax.annotation.PostConstruct org.springframework.context.event.EventListener
+              org.springframework.transaction.event.TransactionalEventListener)
+
+  # A method that a library may take for one that reads or sets a property.
+  @property ~r/^(get|is|set)[A-Z]/
+
   @empty [@object, "java.io.Serializable", "java.lang.Cloneable"]
 
   # What some types of the platform declare that code often implements.
@@ -78,8 +88,20 @@ defmodule SdmapJavaArchive.Hierarchy do
             classes: %{String.t() => map()},
             methods: %{ref() => map()},
             external: %{String.t() => String.t()},
-            unread: unread()
+            unread: unread(),
+            libraries: libraries()
           }
+
+  @typedoc """
+  The library types above the classes that could be read: the types directly above each, and the
+  methods it declares (see `SdmapJavaArchive.ClassFile.declares/1`).
+  """
+  @type libraries :: %{
+          String.t() => %{
+            above: [String.t()],
+            methods: MapSet.t({String.t(), non_neg_integer()})
+          }
+        }
 
   @typedoc """
   The types above the classes that could not be read, and whether one of them is of a library.
@@ -97,9 +119,10 @@ defmodule SdmapJavaArchive.Hierarchy do
   call that names one of them is inherited (see `resolve/2`), so that the
   methods that implement it are found. `above` are the types above the classes that could not be
   read: `:any` if not all are known, `nil` if there is no such class.
+  `libraries` tell which methods the library types declare (see `handed/3`).
   """
-  @spec new([ClassFile.t()], [String.t()], MapSet.t(String.t()) | :any | nil) :: t()
-  def new(classes, external \\ [], above \\ nil) do
+  @spec new([ClassFile.t()], [String.t()], MapSet.t(String.t()) | :any | nil, libraries()) :: t()
+  def new(classes, external \\ [], above \\ nil, libraries \\ %{}) do
     by_name = Map.new(classes, &{&1.name, declared(&1)})
 
     methods =
@@ -118,19 +141,37 @@ defmodule SdmapJavaArchive.Hierarchy do
           into: %{},
           do: {type, kind}
 
-    %{classes: by_name, methods: methods, external: external, unread: unread(above, by_name)}
+    %{
+      classes: by_name,
+      methods: methods,
+      external: external,
+      unread: unread(above, by_name),
+      libraries: libraries
+    }
   end
 
-  # What a class and its methods declare, without their code: the hierarchy
-  # lives as long as the classes, whose code is replaced meanwhile.
-  defp declared(class) do
+  @doc """
+  What a class and its methods declare, without their code: all that `new/4`
+  needs. The hierarchy lives as long as the classes, whose code is replaced meanwhile.
+  """
+  @spec declared(ClassFile.t() | map()) :: map()
+  def declared(class) do
     methods =
-      Enum.map(class.methods, &Map.take(&1, [:name, :descriptor, :access, :property]))
+      for method <- class.methods do
+        declared = Map.take(method, [:name, :descriptor, :access, :property, :reflective])
+        if reflective?(method), do: Map.put(declared, :reflective, true), else: declared
+      end
 
     class
     |> Map.take([:name, :kind, :access, :super, :interfaces])
     |> Map.put(:methods, methods)
   end
+
+  # Whether a library may look for the method by its annotations.
+  defp reflective?(%{annotations: annotations}),
+    do: Enum.any?(annotations, &(not String.starts_with?(&1["type"], @no_call)))
+
+  defp reflective?(_method), do: false
 
   @doc """
   Resolves a method reference to the method it names: `{:ok, ref}` with
@@ -416,9 +457,14 @@ defmodule SdmapJavaArchive.Hierarchy do
   `java.lang.Object` do not count, and neither does a plain getter or
   setter (`property`), which causes nothing.
 
-  Whether a library type declares the method is known only for some types
-  of the platform (`java.util.Comparator`, `java.lang.Runnable`), so for
-  the others, and if the class inherits what the type declares from a
+  Where all library types above the class are known (see `new/4`), only a
+  method that one of them declares counts, and one that a library may find by
+  reflection: a getter or setter with code of its own, or one with an
+  annotation that does not belong to a callback SDMap reads by itself.
+
+  Else, whether a library type declares the method is known only for some
+  types of the platform (`java.util.Comparator`, `java.lang.Runnable`), so
+  for the others, and if the class inherits what the type declares from a
   library, this is what such code may call, not what it calls.
 
       iex> classes = [
@@ -493,7 +539,52 @@ defmodule SdmapJavaArchive.Hierarchy do
     end
     |> Enum.map(fn {{name, descriptor}, type} -> {type, name, descriptor} end)
     |> Enum.filter(&library_method?(hierarchy, class, bridge(hierarchy, &1)))
+    |> reachable(hierarchy, library_types_above(hierarchy, [class], %{}, []))
     |> Enum.sort()
+  end
+
+  # The library types above, `:unknown` if what one of them declares is not known.
+  defp library_types_above(_hierarchy, [], _seen, found), do: found
+
+  defp library_types_above(hierarchy, [type | rest], seen, found) when is_map_key(seen, type),
+    do: library_types_above(hierarchy, rest, seen, found)
+
+  defp library_types_above(hierarchy, [type | rest], seen, found) do
+    seen = Map.put(seen, type, true)
+
+    cond do
+      not library?(hierarchy, type) ->
+        %{super: super, interfaces: interfaces} = hierarchy.classes[type]
+        library_types_above(hierarchy, List.wrap(super) ++ interfaces ++ rest, seen, found)
+
+      known = hierarchy.libraries[type] ->
+        library_types_above(hierarchy, known.above ++ rest, seen, [type | found])
+
+      type in @empty ->
+        library_types_above(hierarchy, rest, seen, found)
+
+      is_map_key(@declared, type) ->
+        library_types_above(hierarchy, rest, seen, [type | found])
+
+      true ->
+        :unknown
+    end
+  end
+
+  defp reachable(methods, _hierarchy, :unknown), do: methods
+
+  defp reachable(methods, hierarchy, types) do
+    for {_, name, descriptor} = ref <- methods,
+        is_map_key(hierarchy.methods[ref], :reflective) or name =~ @property or
+          Enum.any?(types, &declares?(hierarchy, &1, {name, arity(descriptor)})),
+        do: ref
+  end
+
+  defp declares?(hierarchy, type, {name, _} = method) do
+    case hierarchy.libraries do
+      %{^type => %{methods: methods}} -> method in methods
+      _ -> name in @declared[type]
+    end
   end
 
   # A type whose code is not among the classes.
