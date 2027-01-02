@@ -527,6 +527,16 @@ defmodule SdmapWebmap.UmlTest do
            end)
   end
 
+  test "says that a dependency without a scope is optional" do
+    base = input()
+    [artifact] = for %{type: "artifact"} = e <- base.elements, do: e
+    [lib] = for %{type: "library"} = e <- base.elements, do: e
+    link = Link.new("depends_on", artifact.id, lib.id, %{"optional" => true})
+    files = files(%{base | links: Enum.sort_by([link | base.links], &Link.sort_key/1)})
+
+    assert Enum.any?(files, fn {_path, content} -> content =~ ~s|"depends_on (optional)"| end)
+  end
+
   test "says of a link whether what it stands for is only possible" do
     base = input()
 

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A dependency without a scope says that it is optional, as one on an optional application of Erlang
+  or Elixir is.
 - A sequence and an activity show a listener that waits for the transaction at the end of the
   method, or of the lambda of a `TransactionTemplate`, that begins it, however deep the event
   is sent; where that is, a note names the method. Without a transaction, a sequence shows the

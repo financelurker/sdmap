@@ -28,6 +28,8 @@ describes it.
 | `SdmapBeam.Lines.files/1` | The source files that the `Line` chunk records |
 | `SdmapBeam.Lines.source/1` | The one of them that is the module's own source |
 | `SdmapBeam.Lines.items/1` | The lines of steps and functions in the module's own source, from the `Line` chunk |
+| `SdmapBeam.Opcodes.info/1` | The name of an instruction, and whether the analysis reads it |
+| `SdmapBeam.Records.read/2` | The native records of an Erlang module, from the `Recs` chunk |
 | `SdmapBeam.Term.decode/1` | Erlang's external term format, as in the `Attr` chunk |
 | `SdmapBeam.Term.atoms/1` | The atoms a decoded term names |
 | `SdmapBeam.Term.texts/1` | The texts in a decoded term |

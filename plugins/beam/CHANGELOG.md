@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `generated: true` on a function that a macro wrote, such as `child_spec/1` by `use GenServer` or
+  `__struct__/0` by `defstruct`.
+- The unit of an Erlang module has its native `records` (Erlang/OTP 29) and the `features` it was
+  compiled with.
+- A library has its `optional_applications`, and its `depends_on` link to one `optional: true`.
+- `cookie` on the artifact says that the release has the file `releases/COOKIE`. The file is never
+  opened.
+- The warning `not_evaluated` says what the map lacks of what the code does, such as calls of a
+  function that is a value (`fun.(x)`), how often, and names a function that does it.
 - The warning `truncated_control_flow` names a function whose control flow has only
   its first steps.
 - The connector finds a release built in a folder, in

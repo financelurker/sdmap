@@ -14,6 +14,8 @@ defmodule SdmapBeamAnalyzer.Connector do
       the release's configuration
     * `releases/<version>/consolidated/<protocol>.beam`, the protocols of
       Elixir as the release runs them, with all their implementations
+    * `releases/COOKIE`, without its content: the file holds a secret, so
+      it is never opened
     * `lib/<application>-<version>/ebin/<application>.app`
     * `lib/<application>-<version>/ebin/<module>.beam`
     * `lib/<application>-<version>/priv/**`, the files an application
@@ -35,7 +37,8 @@ defmodule SdmapBeamAnalyzer.Connector do
     * `path` (required): the release folder, relative to the configuration
       file
 
-  The revision of each item is `sha256:<digest of the file>`. The revision
+  The revision of each item is `sha256:<digest of the file>` (of an empty
+  one for `releases/COOKIE`). The revision
   of the source, which mode `pinned` checks, is `sha256:` and the digest of
   the lines `<digest> <key>` of all items, sorted by key.
   """
@@ -43,8 +46,11 @@ defmodule SdmapBeamAnalyzer.Connector do
   @behaviour SdmapSdk.Connector
 
   alias SdmapBeamAnalyzer.Otp
-  alias SdmapSdk.{Acquisition, Connector, Diagnostic, Options}
+  alias SdmapSdk.{Acquisition, Connector, Diagnostic, Item, Options}
 
+  # The file of the secret that the nodes of a cluster share.
+  @cookie "releases/COOKIE"
+  @releases ["start_erl.data", "COOKIE"]
   @max_files 10_000
   @max_file_size 64 * 1024 * 1024
   @max_priv_depth 16
@@ -140,7 +146,7 @@ defmodule SdmapBeamAnalyzer.Connector do
     end
   end
 
-  # start_erl.data, and the .rel and configuration files of releases/, if
+  # start_erl.data and COOKIE, and the .rel and configuration files of releases/, if
   # it exists.
   defp releases(root, loc) do
     if File.exists?(Path.join(root, "releases")),
@@ -153,7 +159,7 @@ defmodule SdmapBeamAnalyzer.Connector do
          dirs = for({name, :directory} <- entries, do: "releases/" <> name),
          {:ok, rels} <-
            flat_map_ok(dirs, &release_dir(root, &1, loc)) do
-      {:ok, for({"start_erl.data", :regular} <- entries, do: "releases/start_erl.data") ++ rels}
+      {:ok, for({name, :regular} <- entries, name in @releases, do: "releases/" <> name) ++ rels}
     end
   end
 
@@ -327,6 +333,16 @@ defmodule SdmapBeamAnalyzer.Connector do
           {:error, unreadable(key, reason, loc)}
       end
     end)
+  end
+
+  defp item(_root, path, @cookie) do
+    {:ok,
+     %Item{
+       key: @cookie,
+       content: {:binary, ""},
+       origin: Path.join(path, @cookie),
+       revision: "sha256:" <> SdmapSpec.Id.digest("")
+     }}
   end
 
   defp item(root, path, key),

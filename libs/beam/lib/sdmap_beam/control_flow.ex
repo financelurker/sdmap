@@ -55,7 +55,8 @@ defmodule SdmapBeam.ControlFlow do
   a row on named values that fail to the same place are one decision.
   The test that Elixir adds to a string interpolation (`is_binary`, else
   `String.Chars.to_string/1`) is a plain call, and the way Elixir adds
-  for `x.field` where `x` is no map (`elixir_erl_pass:no_parens_remote/2`)
+  for `x.field` where `x` is no map (`elixir_erl_pass:no_parens_remote/2`,
+  or the same code in place before Elixir 1.17)
   is left out.
 
   A BEAM file has no names of variables. A condition is written in the
@@ -120,7 +121,7 @@ defmodule SdmapBeam.ControlFlow do
   @loop_rec_end 24
   @wait 25
   @wait_timeout 26
-  @timeout 27
+  @timeout 22
   @jump 61
   @catch_op 62
   @catch_end 63
@@ -158,6 +159,13 @@ defmodule SdmapBeam.ControlFlow do
   @bs_skip_bits2 120
   @bs_test_tail2 121
   @swap 169
+  @build_stacktrace 160
+  @is_any_native_record 186
+  @is_native_record 187
+  @get_record_elements 188
+  @put_record 189
+  @is_record_accessible 190
+  @get_record_field 191
 
   # Calls by label, by import; the tail calls among them.
   @calls [4, 5, 6]
@@ -180,7 +188,9 @@ defmodule SdmapBeam.ControlFlow do
 
   # Tests that only read their operands.
   @tests [39, 40, 41, 42, 43, 44] ++
-           Enum.to_list(45..58) ++ [77, 114, 115, 129, 156, 157, 159]
+           Enum.to_list(45..58) ++
+           [77, 114, 115, 129, 156, 157, 159] ++
+           [@is_any_native_record, @is_native_record, @is_record_accessible]
 
   @type_tests %{
     45 => "is_integer",
@@ -196,7 +206,8 @@ defmodule SdmapBeam.ControlFlow do
     77 => "is_function",
     114 => "is_boolean",
     129 => "is_bitstring",
-    156 => "is_map"
+    156 => "is_map",
+    @is_any_native_record => "is_record"
   }
 
   # The reasons of the errors that the compilers raise when no clause
@@ -420,7 +431,7 @@ defmodule SdmapBeam.ControlFlow do
 
   defp describe(b, i, raw, at, regs, ctx) do
     next = if i + 1 < tuple_size(raw), do: i + 1, else: nil
-    compiler? = compiler?(b, ctx)
+    compiler? = compiler?(b, i, raw, at, ctx)
     nodes = if compiler?, do: [], else: block_nodes(b, ctx)
     {last_pos, line, last} = List.last(b.instrs, {nil, nil, nil})
     {pos, _, _} = List.first(b.instrs, {nil, nil, nil})
@@ -487,14 +498,33 @@ defmodule SdmapBeam.ControlFlow do
 
   # Elixir's way for `x.field` where `x` is no map (a call of a function
   # of the module `x`, `elixir_erl_pass:no_parens_remote/2`) is code the
-  # compiler adds: the block leads nowhere.
-  defp compiler?(b, ctx) do
+  # compiler adds: the block leads nowhere. Before Elixir 1.17, the code is
+  # in place: if `x` is an atom other than `nil`, `true` and `false`, it
+  # applies the function of that module, else it raises `{:badkey, _, x}`.
+  defp compiler?(b, i, raw, at, ctx) do
     Enum.any?(b.instrs, fn
       {_, _, {op, [_arity, {0, i} | _]}} when op in @calls_ext ->
         imported(ctx, i) == {"elixir_erl_pass", "no_parens_remote", 2}
 
+      {_, _, {48, [{5, error}, x]}} when i + 2 < tuple_size(raw) and ctx.language == :elixir ->
+        no_parens?(elem(raw, i + 1).instrs, register(x), error, ctx) and
+          error |> then(&elem(raw, target(at, &1)).instrs) |> badkey?(ctx)
+
       _ ->
         false
+    end)
+  end
+
+  defp no_parens?([{_, _, {@select_val, [y, _apply, {:list, list}]}}], x, error, ctx) do
+    atoms = for [{2, a}, {5, ^error}] when a > 0 <- Enum.chunk_every(list, 2), do: atom(ctx, a)
+    register(y) == x and length(list) == 6 and Enum.sort(atoms) == ["false", "nil", "true"]
+  end
+
+  defp no_parens?(_instrs, _x, _error, _ctx), do: false
+
+  defp badkey?(instrs, ctx) do
+    Enum.any?(instrs, fn {_, _, {_op, operands}} ->
+      Enum.any?(atoms_in(operands), &(atom(ctx, &1) == "badkey"))
     end)
   end
 
@@ -887,7 +917,8 @@ defmodule SdmapBeam.ControlFlow do
     {"is_tuple(", "{"},
     {"is_list(", "["},
     {"is_map(", "\#{"},
-    {"is_bitstring(", "<<"}
+    {"is_bitstring(", "<<"},
+    {"is_record(", "#"}
   ]
 
   defp joined(a, a, _ctx), do: a
@@ -942,6 +973,11 @@ defmodule SdmapBeam.ControlFlow do
 
     extended(context, regs, &bounded_match(&1, &2 ++ [part], :binary, []))
   end
+
+  # Compilers before Erlang/OTP 26 match the rest of a binary as one of
+  # the size `all`, an atom.
+  defp matched({@bs_get_binary2, [_fail, context, _live, {2, _all}, {0, 8}, _, dst]}, regs, _ctx),
+    do: extended(context, regs, &bounded_match(&1, &2, :binary, [{dst, nil}]))
 
   defp matched({op, [_fail, context, _live, size, unit, _flags, dst]}, regs, _ctx)
        when op in [@bs_get_integer2, @bs_get_binary2] do
@@ -1038,7 +1074,8 @@ defmodule SdmapBeam.ControlFlow do
   defp bs_command({:equal, _bits, _value}, _src, {parts, tail, dsts}),
     do: {parts ++ [:unknown], tail, dsts}
 
-  defp bits({_, size}, {_, unit}) when is_integer(size) and is_integer(unit) and size >= 0,
+  # The size of a part, or nil if a register holds it.
+  defp bits({tag, size}, {0, unit}) when tag in [0, 1] and is_integer(size) and size >= 0,
     do: size * unit
 
   defp bits(_size, _unit), do: nil
@@ -1361,6 +1398,9 @@ defmodule SdmapBeam.ControlFlow do
       of -> %{"field" => atom(ctx, i), "of" => of}
     end
   end
+
+  defp flow({:record_field, v, {_id, {2, i}}}, index, ctx, depth) when i > 0,
+    do: flow({:field, v, i}, index, ctx, depth)
 
   defp flow({kind, v, _x}, index, ctx, depth) when kind in [:elem, :hd, :tl],
     do: flows(:computed, [v], index, ctx, depth)
@@ -1716,9 +1756,7 @@ defmodule SdmapBeam.ControlFlow do
   # One pass in the order of the blocks: the state of each block before
   # its last instruction, and the states that ways back carry.
   defp register_pass(raw, at, ctx, args, handlers, back) do
-    count = tuple_size(raw)
-
-    0..(count - 1)//1
+    0..(tuple_size(raw) - 1)//1
     |> Enum.reduce({%{}, %{}, %{}, %{}}, fn i, {ins, befores, outs, uses} ->
       b = elem(raw, i)
 
@@ -1733,18 +1771,18 @@ defmodule SdmapBeam.ControlFlow do
 
       if state == nil,
         do: {ins, befores, outs, uses},
-        else: register_block(b, i, state, {ins, befores, outs, uses}, count, at, ctx)
+        else: register_block(b, i, state, {ins, befores, outs, uses}, raw, at, ctx)
     end)
     |> then(fn {_ins, befores, outs, uses} -> {befores, outs, uses} end)
   end
 
-  defp register_block(b, i, state, {ins, befores, outs, uses}, count, at, ctx) do
+  defp register_block(b, i, state, {ins, befores, outs, uses}, raw, at, ctx) do
     {init, last} = Enum.split(b.instrs, -1)
     {before, uses} = Enum.reduce(init, {state, uses}, &step(&1, &2, ctx))
     {out, uses} = Enum.reduce(last, {before, uses}, &step(&1, &2, ctx))
 
     {ins, outs} =
-      for t <- raw_ways(b, i, count, at, ctx), reduce: {ins, outs} do
+      for t <- raw_ways(b, i, raw, at, ctx), reduce: {ins, outs} do
         {ins, outs} when t > i -> {Map.update(ins, t, out, &join(&1, out)), outs}
         {ins, outs} -> {ins, Map.update(outs, t, out, &join(&1, out))}
       end
@@ -1820,11 +1858,13 @@ defmodule SdmapBeam.ControlFlow do
     end
   end
 
-  defp raw_ways(%{failure: _}, _i, _count, _at, _ctx), do: []
+  defp raw_ways(%{failure: _}, _i, _raw, _at, _ctx), do: []
 
-  defp raw_ways(b, i, count, at, ctx) do
+  defp raw_ways(b, i, raw, at, ctx) do
+    count = tuple_size(raw)
+
     cond do
-      compiler?(b, ctx) -> []
+      compiler?(b, i, raw, at, ctx) -> []
       b.instrs == [] -> if i + 1 < count, do: [i + 1], else: []
       true -> b.instrs |> List.last() |> elem(2) |> raw_targets(i, count, at)
     end
@@ -1963,6 +2003,24 @@ defmodule SdmapBeam.ControlFlow do
     end)
   end
 
+  defp transfer({@get_record_elements, [_fail, src, {:list, list}]}, regs, _ctx) do
+    for [field, dst] <- Enum.chunk_every(list, 2), reduce: regs do
+      acc -> put(acc, register(dst), derived(:record_field, src, {nil, field}, regs))
+    end
+  end
+
+  defp transfer({@get_record_field, [_fail, src, id, field, dst]}, regs, _ctx),
+    do: put(regs, register(dst), derived(:record_field, src, {id, field}, regs))
+
+  defp transfer({@put_record, [_fail, _id, src, dst, _live, {:list, pairs}]}, regs, _ctx) do
+    values = pairs |> Enum.drop(1) |> Enum.take_every(2)
+    base = if register(src), do: [src], else: []
+    regs |> forget([dst]) |> put(register(dst), built(base ++ values, regs))
+  end
+
+  # It makes the trace in the register that held what it is made from.
+  defp transfer({@build_stacktrace, []}, regs, _ctx), do: Map.delete(regs, {:x, 0})
+
   defp transfer({op, [_fail, src, _live, dst]}, regs, _ctx) when op == @bs_start_match3,
     do: regs |> forget([dst]) |> put(register(dst), start_match(held(src, regs)))
 
@@ -2073,6 +2131,7 @@ defmodule SdmapBeam.ControlFlow do
   defp depth({:tl, v, _}, d), do: depth(v, d + 1)
   defp depth({:field, v, _}, d), do: depth(v, d + 1)
   defp depth({:key, v, _}, d), do: depth(v, d + 1)
+  defp depth({:record_field, v, _}, d), do: depth(v, d + 1)
   defp depth({:bif, _, vs}, d), do: vs |> Enum.map(&depth(&1, d + 1)) |> Enum.max(fn -> d end)
 
   defp depth({kind, vs}, d) when kind in [:computed, :tuple, :concat, :list],
@@ -2135,7 +2194,7 @@ defmodule SdmapBeam.ControlFlow do
     call_text(module, name, arguments_text(pos, arity, ctx), ctx)
   end
 
-  defp render({kind, v, x}, ctx) when kind in [:elem, :hd, :tl, :field, :key] do
+  defp render({kind, v, x}, ctx) when kind in [:elem, :hd, :tl, :field, :key, :record_field] do
     case render(v, ctx) do
       nil -> nil
       text -> part_text(kind, text, x, ctx)
@@ -2178,6 +2237,11 @@ defmodule SdmapBeam.ControlFlow do
     end
   end
 
+  defp part_text(:record_field, text, {id, {2, i}}, ctx) when i > 0,
+    do: "#{text}##{record_name(id, ctx)}.#{atom_text(atom(ctx, i), ctx)}"
+
+  defp part_text(:record_field, _text, _field, _ctx), do: nil
+
   defp part_text(:field, text, i, ctx) do
     key = atom(ctx, i)
 
@@ -2186,6 +2250,25 @@ defmodule SdmapBeam.ControlFlow do
       identifier?(key, false) -> "#{text}.#{key}"
       true -> "#{text}[#{atom_text(key, ctx)}]"
     end
+  end
+
+  # A native record as Erlang names it: `circle`, `shape:circle` for one of
+  # another module, `_` for any.
+  defp record_name({2, i}, ctx) when i > 0, do: atom_text(atom(ctx, i), ctx)
+
+  defp record_name({:literal, i}, ctx) do
+    case literal_term(i, ctx) do
+      {:ok, {:tuple, [{:atom, module}, {:atom, name}]}} -> record_name(module, name, ctx)
+      _ -> "_"
+    end
+  end
+
+  defp record_name(_id, _ctx), do: "_"
+
+  defp record_name(module, name, ctx) do
+    if module == atom(ctx, 1),
+      do: atom_text(name, ctx),
+      else: atom_text(module, ctx) <> ":" <> atom_text(name, ctx)
   end
 
   # The arguments of the call at a place, `…` for one without a text and for
@@ -2263,6 +2346,9 @@ defmodule SdmapBeam.ControlFlow do
       _ -> nil
     end
   end
+
+  defp bif_text("is_record", args, %{language: :erlang}),
+    do: "is_record(" <> Enum.map_join(args, ", ", &top/1) <> ")"
 
   defp bif_text("map_get", [k, m], %{language: :elixir}),
     do: "Map.fetch!(#{top(m)}, #{top(k)})"
@@ -2464,6 +2550,21 @@ defmodule SdmapBeam.ControlFlow do
     map_pattern(keys, a, regs, ctx)
   end
 
+  defp condition({@is_native_record, [_fail, a, {2, module}, {2, name}]}, regs, ctx)
+       when module > 0 and name > 0 do
+    record = record_name(atom(ctx, module), atom(ctx, name), ctx)
+    pattern("##{record}{}", value(a, regs, ctx), ctx)
+  end
+
+  defp condition({@is_record_accessible, [_fail, a, _scope]}, regs, ctx),
+    do: pattern("#_{}", value(a, regs, ctx), ctx)
+
+  defp condition({@get_record_elements, [_fail, a, {:list, list}]}, regs, ctx),
+    do: record_pattern(nil, list |> Enum.take_every(2), value(a, regs, ctx), ctx)
+
+  defp condition({@get_record_field, [_fail, a, id, field, _dst]}, regs, ctx),
+    do: record_pattern(id, [field], value(a, regs, ctx), ctx)
+
   defp condition({@bs_start_match3, [_fail, src, _live, _dst]}, regs, ctx),
     do: type_test("is_bitstring", value(src, regs, ctx))
 
@@ -2553,6 +2654,15 @@ defmodule SdmapBeam.ControlFlow do
     if keys != [] and length(keys) <= @max_pattern and nil not in texts,
       do: pattern(map_text(texts, ctx), value(a, regs, ctx), ctx),
       else: nil
+  end
+
+  defp record_pattern(id, fields, value, ctx) do
+    if length(fields) <= @max_pattern and Enum.all?(fields, &match?({2, i} when i > 0, &1)) do
+      fields =
+        Enum.map_join(fields, ", ", fn {2, i} -> atom_text(atom(ctx, i), ctx) <> " = _" end)
+
+      pattern("##{record_name(id, ctx)}{#{fields}}", value, ctx)
+    end
   end
 
   # A key of a map: an atom by its name, any other constant by its text.

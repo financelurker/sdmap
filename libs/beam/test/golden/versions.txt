@@ -1,0 +1,451 @@
+#### Elixir.Orders.Printable.Orders.beam, elixir-1.20-29
+kind: "implementation"
+source_file: "orders.ex"
+behaviours: ["Orders.Printable"]
+fields: []
+records: []
+features: []
+__impl__/1 line 
+__impl__/1   decision arg1
+__impl__/1   return Orders.Printable
+__impl__/1   return Orders
+__impl__/1   call {:local, "-inlined-__impl__/1-", 1}
+__impl__/1   return …
+print/1 line 43
+print/1   return arg1.id
+-inlined-__impl__/1-/1 line 
+-inlined-__impl__/1-/1   throw FunctionClauseError
+-inlined-__info__/1-/1 line 
+-inlined-__info__/1-/1   throw FunctionClauseError
+== elixir-1.20-27
+== elixir-1.19-28
+== elixir-1.19-26
+== elixir-1.18-28
+== elixir-1.18-25
+== elixir-1.17-27
+== elixir-1.17-25
+== elixir-1.16-26
+== elixir-1.16-24
++ __impl__/1   throw FunctionClauseError
+- __impl__/1   call {:local, "-inlined-__impl__/1-", 1}
+- __impl__/1   return …
+- -inlined-__impl__/1-/1 line 
+- -inlined-__impl__/1-/1   throw FunctionClauseError
+- -inlined-__info__/1-/1 line 
+- -inlined-__info__/1-/1   throw FunctionClauseError
+
+#### Elixir.Orders.Printable.beam, elixir-1.20-29
+kind: "protocol"
+source_file: "orders.ex"
+behaviours: ["Protocol"]
+fields: []
+records: []
+features: []
+__protocol__/1 line 
+__protocol__/1   decision arg1
+__protocol__/1   return Orders.Printable
+__protocol__/1   return :not_consolidated
+__protocol__/1   return [print: 1]
+__protocol__/1   return false
+__protocol__/1   call {:local, "-inlined-__protocol__/1-", 1}
+__protocol__/1   return …
+impl_for/1 line 
+impl_for/1   decision match?(%{__struct__: _}, arg1) and is_atom(arg1.__struct__)
+impl_for/1   call {:remote, "Elixir.Protocol", "__concat__", 2}
+impl_for/1   call {:remote, "Elixir.Code", "ensure_compiled", 1}
+impl_for/1   decision match?({_, _}, Code.ensure_compiled(Protocol.__concat__(Orders.Printable, arg1.__struct__)))
+impl_for/1   decision elem(Code.ensure_compiled(Protocol.__concat__(Orders.Printable, arg1.__struct__)), 0)
+impl_for/1   decision is_tuple(arg1)
+impl_for/1   call {:remote, "Elixir.Code", "ensure_compiled", 1}
+impl_for/1   decision match?({_, _}, Code.ensure_compiled(Orders.Printable.Tuple))
+impl_for/1   decision elem(Code.ensure_compiled(Orders.Printable.Tuple), 0)
+impl_for/1   decision is_atom(arg1)
+impl_for/1   call {:remote, "Elixir.Code", "ensure_compiled", 1}
+impl_for/1   decision match?({_, _}, Code.ensure_compiled(Orders.Printable.Atom))
+impl_for/1   decision elem(Code.ensure_compiled(Orders.Printable.Atom), 0)
+impl_for/1   decision is_list(arg1)
+impl_for/1   call {:remote, "Elixir.Code", "ensure_compiled", 1}
+impl_for/1   decision match?({_, _}, Code.ensure_compiled(Orders.Printable.List))
+impl_for/1   decision elem(Code.ensure_compiled(Orders.Printable.List), 0)
+impl_for/1   decision is_map(arg1)
+impl_for/1   call {:remote, "Elixir.Code", "ensure_compiled", 1}
+impl_for/1   decision match?({_, _}, Code.ensure_compiled(Orders.Printable.Map))
+impl_for/1   decision elem(Code.ensure_compiled(Orders.Printable.Map), 0)
+impl_for/1   decision is_bitstring(arg1)
+impl_for/1   call {:remote, "Elixir.Code", "ensure_compiled", 1}
+impl_for/1   decision match?({_, _}, Code.ensure_compiled(Orders.Printable.BitString))
+impl_for/1   decision elem(Code.ensure_compiled(Orders.Printable.BitString), 0)
+impl_for/1   decision is_integer(arg1)
+impl_for/1   call {:remote, "Elixir.Code", "ensure_compiled", 1}
+impl_for/1   decision match?({_, _}, Code.ensure_compiled(Orders.Printable.Integer))
+impl_for/1   decision elem(Code.ensure_compiled(Orders.Printable.Integer), 0)
+impl_for/1   decision is_float(arg1)
+impl_for/1   call {:remote, "Elixir.Code", "ensure_compiled", 1}
+impl_for/1   decision match?({_, _}, Code.ensure_compiled(Orders.Printable.Float))
+impl_for/1   decision elem(Code.ensure_compiled(Orders.Printable.Float), 0)
+impl_for/1   decision is_function(arg1)
+impl_for/1   call {:remote, "Elixir.Code", "ensure_compiled", 1}
+impl_for/1   decision match?({_, _}, Code.ensure_compiled(Orders.Printable.Function))
+impl_for/1   decision elem(Code.ensure_compiled(Orders.Printable.Function), 0)
+impl_for/1   decision is_pid(arg1)
+impl_for/1   call {:remote, "Elixir.Code", "ensure_compiled", 1}
+impl_for/1   decision match?({_, _}, Code.ensure_compiled(Orders.Printable.PID))
+impl_for/1   decision elem(Code.ensure_compiled(Orders.Printable.PID), 0)
+impl_for/1   decision is_port(arg1)
+impl_for/1   call {:remote, "Elixir.Code", "ensure_compiled", 1}
+impl_for/1   decision match?({_, _}, Code.ensure_compiled(Orders.Printable.Port))
+impl_for/1   decision elem(Code.ensure_compiled(Orders.Printable.Port), 0)
+impl_for/1   decision is_reference(arg1)
+impl_for/1   call {:remote, "Elixir.Code", "ensure_compiled", 1}
+impl_for/1   decision match?({_, _}, Code.ensure_compiled(Orders.Printable.Reference))
+impl_for/1   decision elem(Code.ensure_compiled(Orders.Printable.Reference), 0)
+impl_for/1   return …
+impl_for/1   return nil
+impl_for/1   return nil
+impl_for/1   throw CaseClauseError
+impl_for!/1 line 
+impl_for!/1   call {:local, "impl_for", 1}
+impl_for!/1   decision impl_for(arg1)
+impl_for!/1   call {:remote, "Elixir.Protocol.UndefinedError", "exception", 1}
+impl_for!/1   throw …
+impl_for!/1   return impl_for(arg1)
+print/1 line 39
+print/1   call {:local, "impl_for!", 1}
+print/1   call {:dynamic, "print", 1}
+print/1   return …
+behaviour_info/1 line 
+behaviour_info/1   decision arg1
+behaviour_info/1   return []
+behaviour_info/1   return [print: 1]
+behaviour_info/1   call {:local, "-inlined-behaviour_info/1-", 1}
+behaviour_info/1   return …
+-inlined-__info__/1-/1 line 
+-inlined-__info__/1-/1   throw FunctionClauseError
+-inlined-__protocol__/1-/1 line 
+-inlined-__protocol__/1-/1   throw FunctionClauseError
+-inlined-behaviour_info/1-/1 line 
+-inlined-behaviour_info/1-/1   throw FunctionClauseError
+== elixir-1.20-27
+== elixir-1.19-28
+== elixir-1.19-26
+== elixir-1.18-28
+== elixir-1.18-25
+== elixir-1.17-27
++ behaviours: []
++ impl_for/1   call {:remote, "Elixir.Module", "concat", 2}
++ impl_for/1   decision match?({_, _}, Code.ensure_compiled(Module.concat(Orders.Printable, arg1.__struct__)))
++ impl_for/1   decision elem(Code.ensure_compiled(Module.concat(Orders.Printable, arg1.__struct__)), 0)
+- behaviours: ["Protocol"]
+- impl_for/1   call {:remote, "Elixir.Protocol", "__concat__", 2}
+- impl_for/1   decision match?({_, _}, Code.ensure_compiled(Protocol.__concat__(Orders.Printable, arg1.__struct__)))
+- impl_for/1   decision elem(Code.ensure_compiled(Protocol.__concat__(Orders.Printable, arg1.__struct__)), 0)
+== elixir-1.17-25
++ behaviours: []
++ impl_for/1   call {:remote, "Elixir.Module", "concat", 2}
++ impl_for/1   decision match?({_, _}, Code.ensure_compiled(Module.concat(Orders.Printable, arg1.__struct__)))
++ impl_for/1   decision elem(Code.ensure_compiled(Module.concat(Orders.Printable, arg1.__struct__)), 0)
+- behaviours: ["Protocol"]
+- impl_for/1   call {:remote, "Elixir.Protocol", "__concat__", 2}
+- impl_for/1   decision match?({_, _}, Code.ensure_compiled(Protocol.__concat__(Orders.Printable, arg1.__struct__)))
+- impl_for/1   decision elem(Code.ensure_compiled(Protocol.__concat__(Orders.Printable, arg1.__struct__)), 0)
+== elixir-1.16-26
++ behaviours: []
++ impl_for/1   call {:remote, "Elixir.Module", "concat", 2}
++ impl_for/1   decision match?({_, _}, Code.ensure_compiled(Module.concat(Orders.Printable, arg1.__struct__)))
++ impl_for/1   decision elem(Code.ensure_compiled(Module.concat(Orders.Printable, arg1.__struct__)), 0)
+- behaviours: ["Protocol"]
+- impl_for/1   call {:remote, "Elixir.Protocol", "__concat__", 2}
+- impl_for/1   decision match?({_, _}, Code.ensure_compiled(Protocol.__concat__(Orders.Printable, arg1.__struct__)))
+- impl_for/1   decision elem(Code.ensure_compiled(Protocol.__concat__(Orders.Printable, arg1.__struct__)), 0)
+== elixir-1.16-24
++ behaviours: []
++ __protocol__/1   throw FunctionClauseError
++ impl_for/1   call {:remote, "Elixir.Module", "concat", 2}
++ impl_for/1   decision match?({_, _}, Code.ensure_compiled(Module.concat(Orders.Printable, arg1.__struct__)))
++ impl_for/1   decision elem(Code.ensure_compiled(Module.concat(Orders.Printable, arg1.__struct__)), 0)
++ behaviour_info/1   throw FunctionClauseError
+- behaviours: ["Protocol"]
+- __protocol__/1   call {:local, "-inlined-__protocol__/1-", 1}
+- __protocol__/1   return …
+- impl_for/1   call {:remote, "Elixir.Protocol", "__concat__", 2}
+- impl_for/1   decision match?({_, _}, Code.ensure_compiled(Protocol.__concat__(Orders.Printable, arg1.__struct__)))
+- impl_for/1   decision elem(Code.ensure_compiled(Protocol.__concat__(Orders.Printable, arg1.__struct__)), 0)
+- behaviour_info/1   call {:local, "-inlined-behaviour_info/1-", 1}
+- behaviour_info/1   return …
+- -inlined-__info__/1-/1 line 
+- -inlined-__info__/1-/1   throw FunctionClauseError
+- -inlined-__protocol__/1-/1 line 
+- -inlined-__protocol__/1-/1   throw FunctionClauseError
+- -inlined-behaviour_info/1-/1 line 
+- -inlined-behaviour_info/1-/1   throw FunctionClauseError
+
+#### Elixir.Orders.beam, elixir-1.20-29
+kind: "struct"
+source_file: "orders.ex"
+behaviours: ["GenServer"]
+fields: ["id", "total"]
+records: []
+features: []
+__struct__/0 line 8
+__struct__/0   return %{__struct__: Orders, id: nil, total: 0}
+__struct__/1 line 8
+__struct__/1   call {:fun, "-__struct__/1-fun-0-", 2}
+__struct__/1   call {:remote, "Elixir.Enum", "reduce", 3}
+__struct__/1   return Enum.reduce(arg1, %{__struct__: Orders, id: nil, total: 0}, …)
+init/1 line 11
+init/1   return {:ok, arg1}
+label/1 line 22
+label/1   decision is_bitstring(arg1)
+label/1   decision match?("--" <> _, arg1)
+label/1   return …
+label/1   decision match?(%{"to" => _, "kind" => _}, arg1) and arg1["kind"] == "gift"
+label/1   call {:remote, "Elixir.String.Chars", "to_string", 1}
+label/1   return …
+label/1   return nil
+place/2 line 13 fun_call=1
+place/2   decision match?(%{total: _, __struct__: _}, arg1) and arg1.__struct__ == Orders and arg1.total > 0
+place/2   call {:local, "save", 1}
+place/2   decision match?({:ok, _}, save(arg1))
+place/2   return {:ok, …}
+place/2   return save(arg1)
+place/2   return {:error, :empty}
+safe/1 line 28 fun_call=1
+safe/1   return …
+safe/1   decision == :error
+safe/1   decision …
+safe/1   decision != :badarg
+safe/1   decision …
+safe/1   call {:remote, "Elixir.Exception", "normalize", 3}
+safe/1   return {:error, Exception.normalize(:error, …, …).message}
+safe/1   throw …
+save/1 line 34
+save/1   call {:remote, "Elixir.GenServer", "call", 2}
+save/1   return GenServer.call(Orders, {:save, arg1})
+totals/1 line 26
+totals/1   call {:fun, "-totals/1-fun-0-", 2}
+totals/1   call {:remote, "Elixir.Enum", "reduce", 3}
+totals/1   call {:remote, "lists", "reverse", 1}
+totals/1   return :lists.reverse(Enum.reduce(arg1, [], …))
+child_spec/1 line 6 generated
+child_spec/1   call {:remote, "Elixir.Supervisor", "child_spec", 2}
+child_spec/1   return Supervisor.child_spec(…, [])
+code_change/3 line 6 generated
+code_change/3   return {:ok, arg2}
+handle_call/3 line 6 generated
+handle_call/3   call {:remote, "Elixir.Process", "info", 2}
+handle_call/3   decision match?({_, _}, Process.info(self(), :registered_name))
+handle_call/3   decision elem(Process.info(self(), :registered_name), 1) == []
+handle_call/3   call {:remote, "erlang", "phash2", 2}
+handle_call/3   decision :erlang.phash2(1, 1)
+handle_call/3   return {:stop, {:bad_call, arg1}, arg3}
+handle_call/3   call {:remote, "Elixir.Kernel", "inspect", 1}
+handle_call/3   call {:remote, "Elixir.RuntimeError", "exception", 1}
+handle_call/3   throw …
+handle_call/3   throw CaseClauseError
+handle_call/3   throw CaseClauseError
+handle_cast/2 line 6 generated
+handle_cast/2   call {:remote, "Elixir.Process", "info", 2}
+handle_cast/2   decision match?({_, _}, Process.info(self(), :registered_name))
+handle_cast/2   decision elem(Process.info(self(), :registered_name), 1) == []
+handle_cast/2   call {:remote, "erlang", "phash2", 2}
+handle_cast/2   decision :erlang.phash2(1, 1)
+handle_cast/2   return {:stop, {:bad_cast, arg1}, arg2}
+handle_cast/2   call {:remote, "Elixir.Kernel", "inspect", 1}
+handle_cast/2   call {:remote, "Elixir.RuntimeError", "exception", 1}
+handle_cast/2   throw …
+handle_cast/2   throw CaseClauseError
+handle_cast/2   throw CaseClauseError
+handle_info/2 line 6 generated
+handle_info/2   call {:remote, "Elixir.Process", "info", 2}
+handle_info/2   decision match?({_, _}, Process.info(self(), :registered_name))
+handle_info/2   decision elem(Process.info(self(), :registered_name), 1) == []
+handle_info/2   call {:remote, "logger", "error", 2}
+handle_info/2   return {:noreply, arg2}
+handle_info/2   throw CaseClauseError
+terminate/2 line 6 generated
+terminate/2   return :ok
+-totals/1-fun-0-/2 line 26
+-totals/1-fun-0-/2   decision match?(%{total: _}, arg1) and arg1.total > 0
+-totals/1-fun-0-/2   return …
+-totals/1-fun-0-/2   return arg2
+-__struct__/1-fun-0-/2 line 
+-__struct__/1-fun-0-/2   decision match?({_, _}, arg1)
+-__struct__/1-fun-0-/2   decision is_map(arg2)
+-__struct__/1-fun-0-/2   return …
+-__struct__/1-fun-0-/2   throw …
+-__struct__/1-fun-0-/2   call {:local, "-__struct__/1-inlined-0-", 2}
+-__struct__/1-fun-0-/2   return …
+-__struct__/1-inlined-0-/2 line 
+-__struct__/1-inlined-0-/2   throw FunctionClauseError
+-inlined-__info__/1-/1 line 
+-inlined-__info__/1-/1   throw FunctionClauseError
+== elixir-1.20-27
+== elixir-1.19-28
++ safe/1   decision != true
+== elixir-1.19-26
++ safe/1   decision != true
+== elixir-1.18-28
++ safe/1   decision != true
+== elixir-1.18-25
++ safe/1   decision != true
+== elixir-1.17-27
++ safe/1   decision != true
+== elixir-1.17-25
++ safe/1   decision != true
+== elixir-1.16-26
++ safe/1   decision != true
+== elixir-1.16-24
++ label/1 line 22 binary=4
++ safe/1   decision != true
++ handle_call/3 line 6 generated binary=5
++ handle_cast/2 line 6 generated binary=5
++ -__struct__/1-fun-0-/2   throw FunctionClauseError
+- label/1 line 22
+- handle_call/3 line 6 generated
+- handle_cast/2 line 6 generated
+- -__struct__/1-fun-0-/2   call {:local, "-__struct__/1-inlined-0-", 2}
+- -__struct__/1-fun-0-/2   return …
+- -__struct__/1-inlined-0-/2 line 
+- -__struct__/1-inlined-0-/2   throw FunctionClauseError
+- -inlined-__info__/1-/1 line 
+- -inlined-__info__/1-/1   throw FunctionClauseError
+
+#### figures.beam, otp-29
+kind: "module"
+source_file: nil
+behaviours: []
+fields: []
+records: [%{name: "circle", fields: ["radius", "name"], exported?: true}, %{name: "box", fields: ["w", "h"], exported?: false}]
+features: ["maybe_expr"]
+new/1 line 11
+new/1   return …
+area/1 line 13
+area/1   decision is_record(Arg1)
+area/1   decision #box{} = Arg1 andalso #_{w = _, h = _} = Arg1
+area/1   return {ok, Arg1#_.w * Arg1#_.h}
+area/1   decision #circle{} = Arg1 andalso #_{radius = _} = Arg1 andalso Arg1#_.radius > 0
+area/1   return {ok, (Arg1#_.radius * 3) * Arg1#_.radius}
+area/1   return error
+grow/2 line 17
+grow/2   decision #circle{} = Arg1
+grow/2   return …
+grow/2   throw badrecord
+circle/1 line 19
+circle/1   decision is_record(Arg1)
+circle/1   return is_record(Arg1, figures, circle)
+circle/1   return false
+name/1 line 21
+name/1   decision Arg1#circle.name =:= undefined
+name/1   return none
+name/1   return Arg1#circle.name
+any/1 line 27
+any/1   decision is_record(Arg1)
+any/1   return yes
+any/1   return no
+foreign/1 line 30
+foreign/1   return Arg1#other:point.x
+
+#### shapes.beam, otp-29
+kind: "module"
+source_file: nil
+behaviours: ["gen_server"]
+fields: []
+records: []
+features: ["maybe_expr"]
+init/1 line 10
+init/1   return {ok, Arg1}
+handle_call/3 line 11
+handle_call/3   return {reply, ok, Arg3}
+handle_cast/2 line 12
+handle_cast/2   return {noreply, Arg2}
+area/1 line 14
+area/1   decision is_tuple(Arg1)
+area/1   decision Arg1
+area/1   decision element(1, Arg1) =:= rect
+area/1   return element(2, Arg1) * element(3, Arg1)
+area/1   decision element(1, Arg1) =:= square andalso is_integer(element(2, Arg1)) andalso element(2, Arg1) >= 1
+area/1   return element(2, Arg1) * element(2, Arg1)
+area/1   decision #{radius := _, kind := _} = Arg1 andalso maps:get(kind, Arg1) =:= circle
+area/1   return (maps:get(radius, Arg1) * 3) * maps:get(radius, Arg1)
+area/1   return error
+apply_to/2 line 19 fun_call=1
+apply_to/2   return …
+label/2 line 21
+label/2   return …
+parse/1 line 23 binary_pattern=2
+parse/1   decision is_bitstring(Arg1)
+parse/1   decision <<_, _/binary>> = Arg1 andalso <<"v", _/binary>> = Arg1 andalso <<_, "1:", _/binary>> = Arg1 andalso … andalso …
+parse/1   return {…, …}
+parse/1   decision …
+parse/1   return …
+parse/1   return none
+tail/1 line 27 binary_pattern=1
+tail/1   decision is_bitstring(Arg1)
+tail/1   decision <<"--", _/binary>> = Arg1
+tail/1   return …
+tail/1   return …
+tail/1   return Arg1
+scale/2 line 30
+scale/2   decision is_map(Arg1)
+scale/2   return …
+scale/2   throw …
+ask/2 line 32 receive_marker=5
+ask/2   call {:remote, "erlang", "make_ref", 0}
+ask/2   send …
+ask/2   receive …
+ask/2   decision {_, _} = Message andalso …
+ask/2   return {ok, element(2, Message)}
+ask/2   return timeout
+rename/2 line 40 tuple=1
+rename/2   decision {shape, _, _} = Arg1
+rename/2   return …
+rename/2   throw function_clause
+guarded/1 line 42
+guarded/1   call {:remote, "lists", "map", 2}
+guarded/1   decision …
+guarded/1   call {:remote, "erlang", "garbage_collect", 0}
+guarded/1   return …
+guarded/1   throw …
+guarded/1   call {:remote, "erlang", "garbage_collect", 0}
+guarded/1   throw …
+squares/1 line 51 binary=1
+squares/1   call {:local, "-squares/1-lbc$^0/2-0-", 2}
+squares/1   return '-squares/1-lbc$^0/2-0-'(Arg1, 256)
+half/1 line 53
+half/1   decision is_float(Arg1)
+half/1   return …
+half/1   throw function_clause
+-squares/1-lbc$^0/2-0-/2 line 51
+-squares/1-lbc$^0/2-0-/2   decision is_bitstring(Arg1)
+-squares/1-lbc$^0/2-0-/2   decision <<_, _/binary>> = Arg1
+-squares/1-lbc$^0/2-0-/2   call {:local, "-squares/1-lbc$^0/2-0-", 2}
+-squares/1-lbc$^0/2-0-/2   return '-squares/1-lbc$^0/2-0-'(…, …)
+-squares/1-lbc$^0/2-0-/2   return Arg2
+-squares/1-lbc$^0/2-0-/2   throw …
+== otp-28
+== otp-27
+== otp-26
++ features: []
+- features: ["maybe_expr"]
+== otp-25
++ features: []
++ area/1   decision element(1, Arg1) =:= square andalso is_integer(element(2, Arg1)) andalso element(2, Arg1) > 0
++ rename/2 line 40
++ rename/2   return {shape, Arg2, [1]}
+- features: ["maybe_expr"]
+- area/1   decision element(1, Arg1) =:= square andalso is_integer(element(2, Arg1)) andalso element(2, Arg1) >= 1
+- rename/2 line 40 tuple=1
+- rename/2   return …
+== otp-24
++ features: []
++ area/1   decision element(1, Arg1) =:= square andalso is_integer(element(2, Arg1)) andalso element(2, Arg1) > 0
++ label/2 line 21 binary=6
++ rename/2 line 40
++ rename/2   return {shape, Arg2, [1]}
++ -squares/1-lbc$^0/2-0-/2 line 51 binary=2
+- features: ["maybe_expr"]
+- area/1   decision element(1, Arg1) =:= square andalso is_integer(element(2, Arg1)) andalso element(2, Arg1) >= 1
+- label/2 line 21
+- rename/2 line 40 tuple=1
+- rename/2   return …
+- -squares/1-lbc$^0/2-0-/2 line 51

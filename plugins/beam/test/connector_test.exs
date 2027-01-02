@@ -63,6 +63,15 @@ defmodule SdmapBeamAnalyzer.ConnectorTest do
     assert digest == SdmapSpec.Id.digest(File.read!(file))
   end
 
+  test "never opens the cookie", %{tmp_dir: dir} do
+    File.write!(Path.join(dir, "rel/releases/COOKIE"), "secret")
+
+    assert {:ok, items} = Connector.acquire(source(dir))
+    item = Enum.find(items, &(&1.key == "releases/COOKIE"))
+    assert item.content == {:binary, ""}
+    assert item.revision == "sha256:" <> SdmapSpec.Id.digest("")
+  end
+
   test "delivers the consolidated protocols of each release version", %{tmp_dir: dir} do
     folder = Path.join(dir, "rel/releases/0.1.0/consolidated")
     File.mkdir_p!(folder)
