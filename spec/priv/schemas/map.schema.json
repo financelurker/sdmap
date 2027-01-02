@@ -642,6 +642,7 @@
         "value": {"$ref": "#/$defs/flow_value"},
         "of": {"$ref": "#/$defs/flow_value"},
         "same_as": {"$ref": "#/$defs/flow_value"},
+        "throws": {"const": false},
         "throws_if": {"$ref": "#/$defs/flow_test"},
         "picks": {
           "type": "object",

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Quiet` tells which calls surely throw nothing.
 - `SdmapJavaArchive.Hierarchy.whole?/1`: whether all classes could be read.
 - `Unreadable` runs a step over all classes so that code it fails on costs only the control
   flow of that method: it finds the method and cuts it. Timeouts and a lack of memory still end the step.

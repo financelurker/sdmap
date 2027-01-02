@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A call that surely throws nothing has `throws: false`: one of code of the application that has no
+  `throw` and calls nothing that may throw, or of a method of the JDK that is known for it.
 - A class file, a bundled JAR or an artifact that cannot be read is in the map with its name and the
   reason (`unread`). It was missing, and only a warning told of it. An artifact with such a
   class is `unread: incomplete`, and nothing counts as certain because no other class is known.

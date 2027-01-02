@@ -132,7 +132,17 @@ defmodule SdmapJar.Analyzer do
   }
 
   alias SdmapJavaArchive.{Endings, Exceptions, Fields, Hierarchy, Implied, Objects, Outside}
-  alias SdmapJavaArchive.{Passed, Properties, Reflection, Switches, Transactions, Unreadable}
+
+  alias SdmapJavaArchive.{
+    Passed,
+    Properties,
+    Quiet,
+    Reflection,
+    Switches,
+    Transactions,
+    Unreadable
+  }
+
   alias SdmapJavaArchive.{Weaving, Zip}
   alias SdmapJavaFlow.EnumConstants
   alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Link, Options, Parallel}
@@ -568,7 +578,7 @@ defmodule SdmapJar.Analyzer do
         {{parsed, forget_parsed}, services},
         package_infos,
         bundled,
-        {opts[:apart], opts[:max_concurrency]}
+        {opts[:apart], opts[:max_concurrency], opts[:across]}
       )
 
     {classes, _resolved, _gained, _kept, _concurrent} = resolved
@@ -1148,7 +1158,7 @@ defmodule SdmapJar.Analyzer do
          {{classes, _} = parsed, services},
          package_infos,
          bundled,
-         {apart, workers}
+         {apart, workers, across?}
        ) do
     artifacts = Map.new(jars, &{&1.source.id, &1.artifact})
     locs = Map.new(jars, &{&1.source.id, &1.loc})
@@ -1160,7 +1170,12 @@ defmodule SdmapJar.Analyzer do
     constants = enum_constants(classes)
 
     {classes, resolved, method_calls, hierarchy, failures} =
-      resolve_calls(parsed, hierarchy, services, {complete?(jars, unread), apart})
+      resolve_calls(
+        parsed,
+        hierarchy,
+        services,
+        {complete?(jars, unread), across? != true, apart}
+      )
 
     class_elements =
       Map.new(
@@ -1620,7 +1635,7 @@ defmodule SdmapJar.Analyzer do
   # Only a virtual call can reach a method of a library type that the
   # artifact overrides; any other call of one stays unresolved. An
   # inherited method then resolves to itself.
-  defp resolve_calls({classes, _} = parsed, hierarchy, services, {complete?, apart}) do
+  defp resolve_calls({classes, _} = parsed, hierarchy, services, {complete?, alone?, apart}) do
     invocations =
       for class <- classes,
           method <- class.methods,
@@ -1653,7 +1668,10 @@ defmodule SdmapJar.Analyzer do
             |> Fields.mark()
             |> Endings.apply(resolved, hierarchy)
             |> Reflection.resolve(services)),
-          &(&1 |> Objects.mark(complete?) |> Implied.mark(resolved, hierarchy))
+          &(&1
+            |> Objects.mark(complete?)
+            |> Implied.mark(resolved, hierarchy)
+            |> Quiet.mark(resolved, hierarchy, alone?))
         ],
         Tuple.insert_at(parsed, 2, []),
         fn step, {classes, forget, before} ->
