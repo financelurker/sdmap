@@ -69,7 +69,7 @@ defmodule SdmapUml.Names do
   """
   @spec of_class(SdmapSdk.Element.t()) :: [String.t(), ...]
   def of_class(class) do
-    short = class.key |> String.split(".") |> List.last()
+    short = SdmapSdk.ClassName.last(class.key)
     nested = if String.ends_with?(short, class.name), do: [short], else: []
     [class.name | nested] ++ [class.key, "#{class.source}: #{class.key}"]
   end

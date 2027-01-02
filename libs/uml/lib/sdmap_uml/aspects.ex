@@ -291,7 +291,7 @@ defmodule SdmapUml.Aspects do
   """
   @spec objects(map()) :: String.t() | nil
   def objects(%{"scope" => %{"objects" => keys}}) do
-    names = for key <- Enum.take(keys, @shown), do: key |> String.split(".") |> List.last()
+    names = for key <- Enum.take(keys, @shown), do: SdmapSdk.ClassName.last(key)
     more = length(keys) - @shown
     names = if more > 0, do: names ++ ["#{more} more"], else: names
     "on objects of " <> Enum.join(names, ", ")

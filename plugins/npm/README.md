@@ -51,10 +51,9 @@ file. The project needs neither to be built nor installed:
 - An application without a target `build`, such as one that only runs
   end-to-end tests, is left out with a warning.
 - If several projects share one `package.json`, it does not say which of
-  them needs which package: the warning `shared_packages`.
+  them needs which package. The analyzer `js_code` tells it from their imports.
 - Changes of `yarn.lock` by `resolutions` with patterns are not followed.
 - A file may have at most 16 MiB, a lock file or source map 128 MiB.
-- The code itself is delivered, but not analyzed yet.
 
 ## License
 

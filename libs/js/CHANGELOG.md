@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJs.Outline`: what a file declares, its classes with their members, and which names each
+  of them uses. `SdmapJs.Scope`: which names code takes from around it.
 - `SdmapJs.Module`: what a file imports and exports. `SdmapJs.Resolver`: which file an import
   names, as the `tsconfig.json` and the packages of the project say.
 - `SdmapJs.Json`: reads JSON files with comments, such as `tsconfig.json`.

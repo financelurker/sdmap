@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of a release. They are optional.
 - The attribute `npm` of an `artifact`: how an application or library of a JavaScript or
   TypeScript project is built. It is optional.
+- The elements of JavaScript and TypeScript code: folders, files, classes, interfaces, enums, types
+  and functions, and `type_only` and `loads` of their `references` links.
 - `development: true` of a `library`: only development needs it, such as a test runner. It is
   optional.
 - `super` and `interfaces` of an unread `unit`, if known: what it may be an implementation of.

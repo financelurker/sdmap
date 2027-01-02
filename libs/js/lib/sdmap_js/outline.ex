@@ -121,7 +121,9 @@ defmodule SdmapJs.Outline do
   # The statements of a file or a namespace.
   defp body(statements, context) do
     {declared, others} =
-      Enum.split_with(statements, fn node -> unit(node) != nil or functions(node) != [] end)
+      statements
+      |> Enum.flat_map(&each/1)
+      |> Enum.split_with(fn node -> unit(node) != nil or functions(node) != [] end)
 
     {units, functions} = Enum.split_with(declared, &(unit(&1) != nil))
     values = for s <- others, field <- values(s, context), do: field
@@ -135,6 +137,12 @@ defmodule SdmapJs.Outline do
       types: types
     }
   end
+
+  # `const a = …, b = …` as two statements.
+  defp each(%Node{kind: :declaration, children: [_, _ | _] = declarators} = node),
+    do: for(d <- declarators, do: %{node | children: [d], offset: d.offset, length: d.length})
+
+  defp each(node), do: [node]
 
   ## Units
 

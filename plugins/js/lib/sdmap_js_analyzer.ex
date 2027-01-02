@@ -5,6 +5,9 @@ defmodule SdmapJsAnalyzer do
   @moduledoc """
   JavaScript plugin of the Software Documentation Map (SDMap).
 
+    * `SdmapJsAnalyzer.Code` (type `js_code`) reads the TypeScript and
+      JavaScript of npm projects: their files, classes and functions, and
+      what uses what.
     * `SdmapJsAnalyzer.Analyzer` (type `js`) reads the JavaScript that the
       `html` analyzer marked in documents: the code of event handlers
       such as `onclick="confirmDelete(…)"`, whose calls of the page's
@@ -16,5 +19,5 @@ defmodule SdmapJsAnalyzer do
 
   @doc "The plugin modules of this package."
   @spec plugins() :: [module()]
-  def plugins, do: [SdmapJsAnalyzer.Analyzer]
+  def plugins, do: [SdmapJsAnalyzer.Analyzer, SdmapJsAnalyzer.Code]
 end

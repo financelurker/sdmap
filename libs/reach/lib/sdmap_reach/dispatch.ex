@@ -1290,6 +1290,10 @@ defmodule SdmapReach.Dispatch do
 
   defp class_name(index, class, depth) do
     case index.by_id[class.parent] do
+      # A class of a file is not called after it.
+      %Element{type: "unit", attributes: %{"kind" => "module"}} ->
+        class.name
+
       %Element{type: "unit"} = outer when depth < 32 ->
         class_name(index, outer, depth + 1) <> "." <> class.name
 

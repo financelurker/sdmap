@@ -195,7 +195,7 @@ defmodule SdmapSimilarity.Structures do
   defp stereotype?(annotations) when is_list(annotations) do
     Enum.any?(annotations, fn
       %{"type" => type} when is_binary(type) ->
-        simple = type |> String.split(".") |> List.last()
+        simple = SdmapSdk.ClassName.last(type)
         simple in @stereotypes
 
       _ ->

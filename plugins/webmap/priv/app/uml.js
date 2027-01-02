@@ -7001,19 +7001,25 @@
     D.poly("line", overlay, [a.x + t[0] * dx, a.y + t[0] * dy, a.x + t[1] * dx, a.y + t[1] * dy], { "class": cls, "stroke-width": (width || 2) / cam.k, "stroke-dasharray": dash, "stroke-dashoffset": dash && t[0] > 0 ? t[0] * Math.sqrt(dx * dx + dy * dy) : null, "marker-end": marker && t[1] === 1 ? marker : null });
   }
 
+  // Without the files that hold the types (`Owner` for `src/owner.ts::Owner`),
+  // as `SdmapSdk.ClassName.short/1`.
+  function unqualified(type) { return type.replace(/[^\s<>,;|&(){}[\]\x22\x27\x60]*[/.][^\s<>,;|&(){}[\]\x22\x27\x60]*::/g, ""); }
+
   function value(v) {
     if (v === null) return "";
     if (Array.isArray(v)) return v.map(value).join(", ");
     if (typeof v === "object") {
       if (v.type && v.values) {
-        var args = Object.keys(v.values).map(function (k) { return k + "=" + value(v.values[k]); });
-        return "@" + v.type.split(".").pop() + (args.length ? "(" + args.join(", ") + ")" : "");
+        var args = Object.keys(v.values).map(function (k) { return (/^\d+$/.test(k) ? "" : k + "=") + value(v.values[k]); });
+        return "@" + unqualified(v.type).split(".").pop() + (args.length ? "(" + args.join(", ") + ")" : "");
       }
       if (v.enum) return v.enum.split(".").pop() + "." + v.constant;
       if (v["class"]) return v["class"] + ".class";
+      // What is no constant, as in the source.
+      if (typeof v.code === "string" && Object.keys(v).length === 1) return v.code;
       // A qualified name by its last part (`OrderStatus` for
       // `shop.v1.OrderStatus`); a constant such as `"1.0"` stays whole.
-      if (v.name && v.type) return v.name + ": " + v.type.replace(/[A-Za-z_$][\w$]*\./g, "");
+      if (v.name && v.type) return v.name + ": " + unqualified(v.type).replace(/[A-Za-z_$][\w$]*\./g, "");
       // A field without a type, such as one of an Elixir struct: its name.
       if (typeof v.name === "string" && Array.isArray(v.access) && v.type === undefined) return v.name;
       return Object.keys(v).sort().map(function (k) { return k + ": " + value(v[k]); }).join("; ");

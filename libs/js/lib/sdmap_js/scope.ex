@@ -71,9 +71,17 @@ defmodule SdmapJs.Scope do
   defp visit(%Node{kind: :property, value: :shorthand, children: [name | _]}, bound, found),
     do: visit(name, bound, found)
 
-  # What a class implements leaves nothing in the code that runs.
+  # What a class implements or an interface extends leaves nothing in the
+  # code that runs.
+  defp visit(%Node{kind: :interface} = node, bound, found) do
+    types =
+      Enum.map(node.types, &if(&1.kind == :extends, do: %{&1 | kind: :implements}, else: &1))
+
+    parts(%{node | types: types}, with_types(node, bound), found)
+  end
+
   defp visit(%Node{kind: kind, children: heirs}, {_, types}, found)
-       when kind in [:implements] do
+       when kind == :implements do
     for %Node{children: [heir | _], types: inner} <- heirs, reduce: found do
       found ->
         found =

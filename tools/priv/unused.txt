@@ -29,5 +29,3 @@ SdmapCli.Project.locations/1
 SdmapCli.Project.project_locations/2
 
 # The analyzer of TypeScript sources calls them, which comes next.
-SdmapJs.Lexer.start/1
-SdmapJs.parse_program/2

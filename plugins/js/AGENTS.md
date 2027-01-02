@@ -5,7 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Agent notes: JavaScript plugin (`sdmap_js_analyzer`)
 
-An analyzer for the JavaScript in HTML event handlers. It runs after the
+Two analyzers. `js_code` (`lib/sdmap_js_analyzer/code.ex`, `code/`) reads the code of
+npm projects: `Project` follows the imports, `Elements` makes elements and links. `js` is
+for the JavaScript in HTML event handlers. It runs after the
 [HTML analyzer](../html/), which marks the code of `on…` attributes and
 `javascript:` URLs as `embedded_code` of the language `js`. The code is
 parsed with [`sdmap_js`](../../libs/js/) and never run.
