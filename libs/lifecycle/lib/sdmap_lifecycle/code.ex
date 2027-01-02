@@ -126,7 +126,8 @@ defmodule SdmapLifecycle.Code do
   # What handlers do before they throw on, whatever was done before: apart from the ways
   # without an exception.
   defp thrown_on(%{wide: nil} = walk, %{plan: %{thrown_on: [first | _] = from}} = ctx) do
-    state = %{forgotten(%State{}, first, ctx) | accesses: %{}}
+    loaded = for {_, {:found, row, _}} <- walk.values, into: MapSet.new(), do: row
+    state = %{forgotten(%State{loaded: loaded}, first, ctx) | accesses: %{}}
     done = ways(%{walk | into: Map.new(from, &{&1, [state]}), returns: []}, ctx)
     %{done | returns: walk.returns, rejected: walk.rejected, failed: done.returns}
   end
@@ -321,6 +322,7 @@ defmodule SdmapLifecycle.Code do
   end
 
   # Without the values, of which there are too many: any that the function sets may be there.
+  # The objects of records stay, also where the code then deletes these.
   defp forgotten(state, i, ctx) do
     why = {"size", place(ctx.nodes[i], ctx)}
     first? = not state.forgotten
@@ -328,7 +330,7 @@ defmodule SdmapLifecycle.Code do
     held =
       for {_, {_, _} = field} <- Map.keys(state.memory), into: %{}, do: {field, {[], [:unknown]}}
 
-    state = %{state | memory: %{}, data: %{}, loaded: @none, records: %{}, forgotten: true}
+    state = %{state | memory: %{}, data: %{}, records: %{}, forgotten: true}
 
     if first? do
       all = Map.update!(loose(ctx.plan.id, ctx), :fields, &Map.merge(held, &1))
