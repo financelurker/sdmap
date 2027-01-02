@@ -92,8 +92,13 @@ Each application and library becomes a source of its own, such as
 `shop/web`, with the packages it needs in the versions of the lock file of
 npm, yarn or pnpm. Any other project with a `package.json` is added with
 `sdmap add --source npm:.`. Add `"configuration": "staging"` to the options
-for a build other than the default one. The code itself is not analyzed
-yet. See the [plugin's README](../plugins/npm/README.md) for the details.
+for a build other than the default one. See the [plugin's README](../plugins/npm/README.md) for the details.
+
+The map has the TypeScript and JavaScript that the application starts with and
+what that imports: folders, files, classes, interfaces, functions, and what uses
+what. Tests and other files that nothing imports are left out; the artifact says
+so. Calls and what Angular does with the code are not in the map yet. See the
+[README of the analyzer](../plugins/js/README.md#the-code-of-a-project).
 
 ### An Elixir or Erlang project
 

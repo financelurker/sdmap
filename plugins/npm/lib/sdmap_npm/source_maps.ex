@@ -9,7 +9,8 @@ defmodule SdmapNpm.SourceMaps do
   map only names the sources.
   """
 
-  alias SdmapNpm.{Files, Json, Projects}
+  alias SdmapJs.Json
+  alias SdmapNpm.{Files, Projects}
 
   @doc """
   The code in a source map: the path of each source with its text, without

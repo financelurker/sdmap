@@ -3,10 +3,30 @@
 
 defmodule SdmapJs.Tree do
   @moduledoc """
-  Reads a tree of `SdmapJs.Node`s: names what a chain of names refers to.
+  Reads a tree of `SdmapJs.Node`s: walks it, and names what a chain of names
+  refers to.
   """
 
   alias SdmapJs.Node
+
+  @doc """
+  Calls `fun` with each node below `node` and itself, types included, and
+  what it gave for the nodes before, as `Enum.reduce/3` does. A node comes
+  before its parts.
+
+      iex> {:ok, node} = SdmapJs.parse_expression("a(b) + 1")
+      iex> SdmapJs.Tree.reduce(node, [], &[&1.kind | &2]) |> Enum.reverse()
+      [:binary, :call, :identifier, :identifier, :number]
+  """
+  @spec reduce(Node.t(), acc, (Node.t(), acc -> acc)) :: acc when acc: term()
+  def reduce(%Node{} = node, acc, fun) do
+    acc = reduce_all(node.children, fun.(node, acc), fun)
+    reduce_all(node.types, acc, fun)
+  end
+
+  defp reduce_all([], acc, _fun), do: acc
+  defp reduce_all([nil | rest], acc, fun), do: reduce_all(rest, acc, fun)
+  defp reduce_all([node | rest], acc, fun), do: reduce_all(rest, reduce(node, acc, fun), fun)
 
   @doc """
   The dotted name of a chain of plain names, such as `owners.remove` for

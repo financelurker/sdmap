@@ -19,17 +19,18 @@ defmodule SdmapNpm.Analyzer do
   `workspace`) holds all libraries, each once, since one lock file says
   what is installed for all of them. It also `depends_on` what a
   `package.json` asks for that is not that of one project: several projects
-  that share one do not say which of them needs which package. They then get
-  no links from it, and a warning.
+  that share one do not say which of them needs which package. What their
+  code imports says it, which the analyzer of the code reads.
 
   The scripts of `package.json` are kept with their commands. They never run.
   """
 
   @behaviour SdmapSdk.Analyzer
 
-  import SdmapNpm.Json, only: [map: 1]
+  import SdmapJs.Json, only: [map: 1]
 
-  alias SdmapNpm.{Connector, Json, Lock}
+  alias SdmapJs.Json
+  alias SdmapNpm.{Connector, Lock}
   alias SdmapSdk.Analyzer.Contribution
   alias SdmapSdk.{Diagnostic, Element, Link, Options}
 
@@ -91,7 +92,7 @@ defmodule SdmapNpm.Analyzer do
       paths = ["package.json" | Enum.map(projects, & &1["package"])] |> Enum.uniq()
       packages = for path <- paths, into: %{}, do: {path, package(source, keys, path, input)}
       workspace = workspace(source, projects, packages["package.json"])
-      {askers, shared} = askers(source, projects, workspace)
+      askers = askers(source, projects, workspace)
 
       context = %{
         lock: lock,
@@ -111,7 +112,7 @@ defmodule SdmapNpm.Analyzer do
 
       List.wrap(workspace) ++
         for(p <- projects, do: artifact(source, p, packages[p["package"]])) ++
-        dependencies(askers, context) ++ shared(shared, source) ++ problems
+        dependencies(askers, context) ++ problems
     else
       _ ->
         message = "the item #{Connector.projects_key()} cannot be read"
@@ -140,8 +141,7 @@ defmodule SdmapNpm.Analyzer do
     )
   end
 
-  # Who asks for the packages of each package.json, as {file, artifact, part},
-  # and the projects that share one.
+  # Who asks for the packages of each package.json, as {file, artifact, part}.
   defp askers(source, projects, workspace) do
     projects = Enum.reject(projects, &(&1["package"] == nil))
     users = Enum.frequencies_by(projects, & &1["package"])
@@ -149,7 +149,7 @@ defmodule SdmapNpm.Analyzer do
     own = for p <- told, do: {p["package"], artifact_id(source, p), part(source, p)}
     files = Enum.uniq(["package.json" | Enum.map(shared, & &1["package"])])
     left = files -- Enum.map(told, & &1["package"])
-    {own ++ for(%Element{id: id} <- [workspace], file <- left, do: {file, id, source.id}), shared}
+    own ++ for(%Element{id: id} <- [workspace], file <- left, do: {file, id, source.id})
   end
 
   defp home(source, %Element{id: id}, _askers), do: {id, source.id}
@@ -416,16 +416,6 @@ defmodule SdmapNpm.Analyzer do
       message = "the lock file does not say which version #{file} gets of #{list(names)}"
       Diagnostic.warning(:unknown_version, message, %{"source" => part})
     end
-  end
-
-  defp shared([], _source), do: []
-
-  defp shared(projects, source) do
-    message =
-      "several projects share one package.json, which does not say which of them needs which " <>
-        "package: #{projects |> Enum.map(& &1["name"]) |> list()}"
-
-    [Diagnostic.warning(:shared_packages, message, %{"source" => source.id})]
   end
 
   defp list(names) do

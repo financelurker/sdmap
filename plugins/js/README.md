@@ -5,17 +5,41 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # JavaScript plugin (`sdmap_js_analyzer`)
 
-An analyzer for the JavaScript in HTML event handlers. It runs after the
+Two analyzers: one for the [code of a project](#the-code-of-a-project) in
+TypeScript or JavaScript, and one for the JavaScript in HTML event handlers. The code is
+parsed with [`sdmap_js`](../../libs/js/) and never run.
+
+| Plugin | Type | Does |
+|---|---|---|
+| `SdmapJsAnalyzer.Code` | analyzer `js_code` (after `npm`) | Folders, files, classes, interfaces, types and functions of a project, and what uses what |
+| `SdmapJsAnalyzer.Analyzer` | analyzer `js` (after `html`) | Interactions and requests of event handlers |
+
+## The code of a project
+
+`js_code` starts with the files that the [npm analyzer](../npm/) names as the
+start of an application or library, and follows their imports as the TypeScript
+compiler and the bundlers do: relative paths, `paths` and `baseUrl` of
+`tsconfig.json`, packages of the same workspace, files that the build
+replaces, `export * from`, `import(…)` and workers. The specification says what
+is then [in the map](../../spec/docs/data-model.md#attributes-of-javascript-and-typescript-elements).
+
+It also links each application to the packages that its code imports, if its
+`package.json` does not tell.
+
+- A file that nothing imports, such as a test, is left out. The artifact names the
+  first ones.
+- Calls, functions within functions, and types that the code does not write are not
+  in the map yet.
+- What Angular does with the code is not read yet.
+
+## Event handlers
+
+`js` runs after the
 [HTML analyzer](../html/), which marks the code of `on…` attributes and
 `javascript:` URLs as `embedded_code` of the language `js`. It reads the
 code from the file the entry names, through the file's source
 (`SdmapSdk.Analyzer.file_reader/2`), so it knows no way of packaging
-files. The code is parsed with [`sdmap_js`](../../libs/js/) and never
-run.
-
-| Plugin | Type | Does |
-|---|---|---|
-| `SdmapJsAnalyzer.Analyzer` | analyzer `js` (after `html`) | Interactions and requests of event handlers |
+files.
 
 | Handler code | Result |
 |---|---|
@@ -39,11 +63,11 @@ the first button offers `script confirmDelete`, the second
 `GET /owners/find`, which the `ui` analyzer leads to the screen its
 controller shows.
 
-## Options
+### Options
 
 None. A JAR is read within the limits of its connector.
 
-## Limits
+### Limits
 
 - Only handlers are read; scripts and the bodies of functions are not.
 - A function of the same name is the same interaction on every page of

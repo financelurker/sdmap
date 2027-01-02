@@ -9,7 +9,15 @@ defmodule SdmapSdk.ClassName do
   Compiled code joins a nested class to the class around it with `$`. A
   `$` at the beginning or the end belongs to the name instead: Scala
   compiles `object Order` to the class `Order$`, next to the class `Order`.
+
+  A language without packages names a unit by the file or the library that
+  holds it: `src/app/owner.ts::Owner`, `npm/rxjs::Observable`. What is before the
+  `::` is left out in the same way, if it has a `/` or a `.`: `<<_::8>>` and
+  `name::atom()` of Elixir and Erlang name no unit.
   """
+
+  # What is before a `::`, in a type with other names around it.
+  @home ~r/[^\s<>,;|&(){}\[\]"'`]*[\/.][^\s<>,;|&(){}\[\]"'`]*::/u
 
   # Identifiers joined by dots. Outputs shorten many names, so that names in
   # ASCII, nearly all, are read in one pass over their bytes instead.
@@ -44,9 +52,15 @@ defmodule SdmapSdk.ClassName do
       "Map<String, ? extends Order$>"
       iex> SdmapSdk.ClassName.short("{:ok, Shop.Sales.Order.t()} | :error")
       "{:ok, Order.t()} | :error"
+      iex> SdmapSdk.ClassName.short("npm/rxjs::Observable<src/app/owner.ts::Owner[]>")
+      "Observable<Owner[]>"
+      iex> SdmapSdk.ClassName.short("<<_::8, _::_*8>> | name::atom()")
+      "<<_::8, _::_*8>> | name::atom()"
   """
   @spec short(String.t()) :: String.t()
   def short(type) do
+    type = without_home(type)
+
     if ascii?(type),
       do: type |> simple(<<>>) |> dotted(),
       else: @qualified |> Regex.replace(type, &last/3) |> dotted()
@@ -55,6 +69,41 @@ defmodule SdmapSdk.ClassName do
   defp last(_all, name, parenthesis) do
     kept = if parenthesis == "", do: 1, else: 2
     (name |> String.split(".") |> Enum.take(-kept) |> Enum.join(".")) <> parenthesis
+  end
+
+  defp without_home(type) do
+    if :binary.match(type, "::") == :nomatch, do: type, else: Regex.replace(@home, type, "")
+  end
+
+  @doc """
+  The last part of the qualified name of one class, as compiled.
+
+      iex> SdmapSdk.ClassName.last("java.util.Map$Entry")
+      "Map$Entry"
+      iex> SdmapSdk.ClassName.last("src/app/owner.ts::Owner")
+      "Owner"
+  """
+  @spec last(String.t()) :: String.t()
+  def last(name), do: name |> without_home() |> String.split(".") |> List.last()
+
+  @doc """
+  The name of a class within its `package`, as `dotted/1`. A file is called by
+  its name in its folder.
+
+      iex> SdmapSdk.ClassName.within("shop.Order$Line", "shop")
+      "Order.Line"
+      iex> SdmapSdk.ClassName.within("src/app/owner.ts::Owner", "src/app")
+      "Owner"
+      iex> SdmapSdk.ClassName.within("src/app/owner.ts", "src/app")
+      "owner.ts"
+  """
+  @spec within(String.t(), String.t()) :: String.t()
+  def within(key, package) do
+    key
+    |> without_home()
+    |> String.replace_prefix(package <> ".", "")
+    |> String.replace_prefix(package <> "/", "")
+    |> dotted()
   end
 
   defguardp starts(c) when c in ?a..?z or c in ?A..?Z or c in [?_, ?$]

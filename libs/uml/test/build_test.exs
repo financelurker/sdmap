@@ -65,6 +65,31 @@ defmodule SdmapUml.BuildTest do
       [roots: Build.build(elements, links)]
     end
 
+    test "folders nest by their path, and files and their classes have short names" do
+      artifact = element("artifact", "artifact", name: "shop")
+      top = element("namespace", "src", parent: artifact.id)
+      folder = element("namespace", "src/app/my.owners", parent: artifact.id)
+      main = element("unit", "src/main.ts", parent: top.id, attributes: %{"kind" => "module"})
+      file = element("unit", "src/app/my.owners/a.ts", parent: folder.id)
+
+      owner =
+        element("unit", "src/app/my.owners/a.ts::Owner",
+          name: "Owner",
+          parent: file.id,
+          attributes: %{
+            "kind" => "class",
+            "fields" => [%{"name" => "x", "type" => "b.ts::Pet[]"}]
+          }
+        )
+
+      [root] = Build.build([artifact, top, folder, main, file, owner], [])
+      src = root |> find("Code") |> find("src")
+      assert names(src.children) == ["app/my.owners", "main.ts"]
+      owners = find(src, "app/my.owners")
+      assert names(owners.children) == ["Owner", "a.ts"]
+      assert [%{type: "Pet[]"}] = find(owners, "Owner").attributes
+    end
+
     test "is one component with a group per kind of content", %{roots: roots} do
       assert [%Node{kind: :component, name: "sample-app 0.1.0"} = app] = roots
 

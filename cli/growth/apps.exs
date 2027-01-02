@@ -62,12 +62,13 @@ defmodule SdmapCli.Growth.Apps do
     split(dir)
   end
 
-  # A workspace of n applications, each with a package of its own that needs another one.
+  # A workspace of n applications, each with a package of its own that needs another one,
+  # and classes that use those of the others, by way of a file that hands all of them on.
   def build(:npm, n, dir) do
     write = fn path, content ->
       path = Path.join(dir, path)
       File.mkdir_p!(Path.dirname(path))
-      File.write!(path, JSON.encode!(content))
+      File.write!(path, if(is_binary(content), do: content, else: JSON.encode!(content)))
     end
 
     package = &%{"version" => "1.0.0", "dependencies" => %{"p#{rem(&1, n) + 1}" => "1"}}
@@ -77,10 +78,24 @@ defmodule SdmapCli.Growth.Apps do
     projects =
       for i <- 1..n, into: %{} do
         write.("apps/a#{i}/package.json", package.(i))
-        write.("apps/a#{i}/src/main.ts", "")
+
+        write.(
+          "apps/a#{i}/src/main.ts",
+          "import {C#{i}} from './c'; import 'p#{i}'; new C#{i}().run(1);"
+        )
+
+        write.("apps/a#{i}/src/c.ts", """
+        import {C#{rem(i, n) + 1}} from '../../all';
+        @Mark({name: 'c#{i}'}) export class C#{i} {
+          constructor(private other: C#{rem(i, n) + 1}) {}
+          run(to: number): C#{rem(i, n) + 1}[] { return [this.other]; }
+        }
+        """)
+
         {"a#{i}", %{"root" => "apps/a#{i}", "architect" => %{"build" => target}}}
       end
 
+    write.("apps/all.ts", Enum.map_join(1..n, "\n", &"export * from './a#{&1}/src/c';"))
     write.("package.json", %{"name" => "growth"})
     write.("package-lock.json", %{"lockfileVersion" => 3, "packages" => packages})
     write.("angular.json", %{"projects" => projects})

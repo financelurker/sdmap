@@ -1048,11 +1048,10 @@ defmodule SdmapUml.Build do
 
   defp code(base, packages, children) do
     entries = code_entries(packages, children, & &1.key)
-    group(base <> "/code", "Code", :package, nest(entries, base <> "/code/", "."), [])
+    group(base <> "/code", "Code", :package, nest_code(entries, base <> "/code/"), [])
   end
 
-  # The packages with their classes, each under the segments of its path,
-  # for `nest/3`; `path` gives the dotted path of a package.
+  # The packages with their classes, each under its path, for `nest_code/2`; `path` gives the dotted path of a package.
   defp code_entries(packages, children, path) do
     for p <- packages do
       classes = descendants_of_type(p.id, children, "unit")
@@ -1069,8 +1068,22 @@ defmodule SdmapUml.Build do
       class_nodes =
         classes |> Enum.map(&class(&1, p, children)) |> Enum.sort_by(&{&1.name, &1.id})
 
-      {String.split(path.(p), "."), package, class_nodes}
+      {path.(p), package, class_nodes}
     end
+  end
+
+  # Packages nest by their dots, and where they are folders, by these.
+  defp nest_code(entries, prefix) do
+    sep =
+      if Enum.any?(entries, fn {path, _, _} -> String.contains?(path, "/") end),
+        do: "/",
+        else: "."
+
+    nest(
+      for({path, node, leaves} <- entries, do: {String.split(path, sep), node, leaves}),
+      prefix,
+      sep
+    )
   end
 
   ## Nesting by path
@@ -1215,10 +1228,7 @@ defmodule SdmapUml.Build do
     end)
   end
 
-  defp class_name(key, package) do
-    prefix = if package.key == "(default package)", do: "", else: package.key <> "."
-    key |> String.replace_prefix(prefix, "") |> ClassName.dotted()
-  end
+  defp class_name(key, package), do: ClassName.within(key, package.key)
 
   defp kind_stereotypes(kind) when kind in ~w(interface enum record annotation behaviour),
     do: [kind]
@@ -1892,7 +1902,7 @@ defmodule SdmapUml.Build do
     kids = Map.get(children, l.id, [])
     of = fn type -> kids |> Enum.filter(&(&1.type == type)) |> Enum.sort_by(&{&1.key, &1.id}) end
 
-    code = nest(code_entries(of.("namespace"), children, & &1.name), l.id <> "/code/", ".")
+    code = nest_code(code_entries(of.("namespace"), children, & &1.name), l.id <> "/code/")
 
     # What the groups above do not show, such as the screen of a web page
     # that the library ships, is in "Other", as for an artifact.

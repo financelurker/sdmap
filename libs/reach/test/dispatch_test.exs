@@ -951,6 +951,13 @@ defmodule SdmapReach.DispatchTest do
     assert Dispatch.class_name(index, outer) == "Outer"
   end
 
+  test "a class is not named after its file" do
+    file = class("x.ts", %{"kind" => "module"})
+    inner = class("x.ts::Inner", %{}, file.id)
+    index = Dispatch.index([file, inner], [], %{})
+    assert Dispatch.class_name(index, inner) == inner.name
+  end
+
   # Report.render() calls header() on `this` (and on another Report, a
   # parameter); AuditReport extends Report and overrides header().
   defp report_map do

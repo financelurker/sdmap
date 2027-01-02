@@ -140,7 +140,8 @@ what it is in its language, such as `class` or `interface` for a Java
 unit and `method` or `constructor` for a Java function. The language is
 a [layer](#layers) of the element, such as `java`. Keys and further
 attributes are specified per language: see [Attributes of Java
-elements](#attributes-of-java-elements) and [Attributes of BEAM
+elements](#attributes-of-java-elements), [Attributes of JavaScript and TypeScript
+elements](#attributes-of-javascript-and-typescript-elements) and [Attributes of BEAM
 elements](#attributes-of-beam-elements).
 
 ### Attributes of Java elements
@@ -969,8 +970,62 @@ result depends on what the code uses, and the map does not say. A library withou
 the lock file does not know.
 
 If several projects share one `package.json`, it does not say which of them
-needs which package. They then have no such links from it, and a warning
-says so.
+needs which package. Such a project has links to the packages that its code
+imports, with the `scope` that the workspace's link has. What only the build
+needs then is at the workspace alone.
+
+### Attributes of JavaScript and TypeScript elements
+
+The code of an [npm project](#attributes-of-npm-projects) is read from its
+sources: the files that an application or library starts with (`main` of its
+attribute `npm`), and every file that they import, as the compiler and the
+bundler find it. Of a project without such a file, it is all files. The
+elements have the layer `typescript` or `javascript`.
+
+| Type | Key | Attributes |
+|---|---|---|
+| `namespace` | the folder, such as `src/app/owners`, or `(project folder)` | none |
+| `unit` of a file | its path, such as `src/app/owners/owner.ts` | `kind: "module"`, `fields` (its constants and variables) |
+| `unit` | the path, `::` and the name, such as `src/app/owners/owner.ts::Owner`; `default` for a class without a name | `kind` (`class`, `interface`, `enum`, `type`, `namespace`), `access`, `super`, `interfaces`, `type_parameters`, `type` (what a `type` stands for), `annotations` (its decorators), `fields`, `line` |
+| `function` | the key of its unit, `#` and the name; `(get)`, `(set)` or `(static)` after it tells apart what may have the same name, such as `src/app/owners/owner.ts::Owner#name(get)` | `kind` (`function`, `method`, `constructor`), `access`, `parameters`, `parameter_names` (if each has one), `parameter_annotations`, `returns`, `annotations`, `line` |
+
+Paths are relative to the folder of the project. A unit's `parent` is the unit of
+its file, or of the namespace that it is in; a file's is its folder. A function or value outside of
+a class belongs to the unit of the file. What TypeScript merges is one
+element: interfaces of one name, or a class and the interface of its name. A field
+that holds a function is a `function`, and a parameter of a constructor
+that declares a field is one of the `fields`.
+
+Types are written as in the source. A name that the file imports or declares
+is written in full in them, in `super`, `interfaces` and the `type` of an annotation: as the key of the unit it
+names, such as `src/app/owners/owner.ts::Owner[]`, or with `npm/` and the package it
+is from, such as `npm/rxjs::Observable<string>`. A function or value in a type
+(`typeof load`) is written in the same way, `src/load.ts::load`. A parameter without a type has
+`?`; a field or result without one has no type, since SDMap does not
+work it out. `access` has `public` for what a file exports and for members that do
+not say otherwise, `private` also for `#name`.
+
+The `values` of an annotation are the arguments of a decorator: of a single
+object its values by name (`@Component({selector: "app-owner"})`), otherwise each
+by its place from `"0"`. What is no constant is `{"code": <as written>}`.
+
+`references` leads from a unit to each unit whose name its code uses. Where a
+file only hands on what another one declares (`export … from`), the link of
+whoever uses it leads to the declaration itself. For a function or a value, it is
+the unit of its file. What a file imports without a use of its name, or
+hands on, is a link of the unit of the file. The link has
+
+- `type_only: true` if only types are used, so that nothing of it is left in the
+  code that runs;
+- `loads: "lazy"` if the code loads the file only when it gets there
+  (`import("./admin")`), `loads: "worker"` if it runs in a worker.
+
+The artifact has in its `diagnostics`: `unreached_files`, the code that nothing
+imports, such as tests, with the first names; `unresolved_import` for an
+import of a file that the sources do not have; and for a file that cannot be parsed the
+code of the parser. That file's unit is `unread`.
+
+Functions within functions are not in the map.
 
 ### Attributes of BEAM elements
 
@@ -1758,7 +1813,7 @@ the run, apart from the map.
 Layers group elements and links by technical concern, so that a viewer can
 show or hide them. Layer names match `^[a-z][a-z0-9_-]{0,63}$`. Version 0.1.0
 uses: `java`, `spring`, `config`, `database`, `templates`, `jobs`,
-`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc`, `json_schema`, `setup`, `aspects`, `ui`, `elixir`, `erlang` and `otp`. Other names MAY be used by plugins.
+`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc`, `json_schema`, `setup`, `aspects`, `ui`, `elixir`, `erlang`, `otp`, `javascript` and `typescript`. Other names MAY be used by plugins.
 
 ### Bundled elements
 

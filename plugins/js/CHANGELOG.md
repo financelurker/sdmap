@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Analyzer `js_code`: the folders, files, classes, interfaces, enums, types and functions of the
+  TypeScript and JavaScript of an npm project, what uses what, and which packages each
+  application imports. Only what the application gets to from its start is in the map.
 - The analyzer reports its progress over the sources through `progress`
   in its input, and over the scripts of each through `nested`, for the
   progress bars of `sdmap run`; its result does not depend on it.

@@ -143,7 +143,7 @@ defmodule SdmapWebmap.Lineage do
 
   defp access(_link), do: nil
 
-  defp simple_name(class), do: class |> String.split(".") |> List.last()
+  defp simple_name(class), do: SdmapSdk.ClassName.last(class)
 
   defp flow(list, origins, served, by_id, of) do
     items =

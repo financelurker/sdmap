@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapNpm.Json do
+defmodule SdmapJs.Json do
   @moduledoc """
   Reads the JSON files of a project. `angular.json` and `tsconfig.json` may
   have comments and commas at the end of lists, which JSON does not know,
@@ -13,13 +13,13 @@ defmodule SdmapNpm.Json do
   @doc """
   The object in a file.
 
-      iex> SdmapNpm.Json.object(~s({"a": [1, true]}))
+      iex> SdmapJs.Json.object(~s({"a": [1, true]}))
       {:ok, %{"a" => [1, true]}}
-      iex> SdmapNpm.Json.object("{\\"a\\": null, /* b */ \\"c\\": [\\"d\\",],} // e")
+      iex> SdmapJs.Json.object("{\\"a\\": null, /* b */ \\"c\\": [\\"d\\",],} // e")
       {:ok, %{"a" => nil, "c" => ["d"]}}
-      iex> SdmapNpm.Json.object("[]")
+      iex> SdmapJs.Json.object("[]")
       {:error, :invalid}
-      iex> SdmapNpm.Json.object("{\\"a\\": f()}")
+      iex> SdmapJs.Json.object("{\\"a\\": f()}")
       {:error, :invalid}
   """
   @spec object(binary()) :: {:ok, map()} | {:error, :invalid}

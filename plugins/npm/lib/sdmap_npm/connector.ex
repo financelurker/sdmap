@@ -43,7 +43,8 @@ defmodule SdmapNpm.Connector do
 
   @behaviour SdmapSdk.Connector
 
-  alias SdmapNpm.{Files, Json, Lock, Projects, SourceMaps}
+  alias SdmapJs.Json
+  alias SdmapNpm.{Files, Lock, Projects, SourceMaps}
   alias SdmapSdk.{Acquisition, Connector, Diagnostic, Item, Options}
   alias SdmapSpec.CanonicalJson
 

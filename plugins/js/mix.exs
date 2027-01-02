@@ -15,7 +15,7 @@ defmodule SdmapJsAnalyzer.MixProject do
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description:
-        "JavaScript analyzer for Software Documentation Map: what the code of HTML event handlers offers, such as calls of the page's functions and navigations, read without running it.",
+        "JavaScript and TypeScript analyzers for Software Documentation Map: the structure of the code of a project, and what the code of HTML event handlers offers, such as calls of the page's functions and navigations, read without running it.",
       package: package(),
       docs: docs(),
       source_url: @source_url,

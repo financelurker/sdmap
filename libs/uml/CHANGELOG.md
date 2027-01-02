@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   code is known: `place(order: Order.t(), opts)` for `place/2`. `SdmapUml.Signature` has the parts of a
   label: `name/1`, `parameters/1`, `typed/1` and `by_arity?/1`.
 - A label that goes on in another line keeps `()` beside its name.
+- Namespaces that are folders nest by their `/`, and the units of a file are shown without it
+  (`Owner` for `src/app/owner.ts::Owner`).
 - A sequence of code says `no listener in the map` or `no provider in the map` at a contract that
   nothing in the map receives; it ended there without a word. `SdmapUml.Requests.unserved/2`
   says it for the calls of a method.

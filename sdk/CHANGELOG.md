@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSdk.ClassName.last/1` and `within/2`: the name of a class without its package, and within
+  one. `short/1` also leaves out the file or library before a `::`, as in
+  `src/app/owner.ts::Owner`.
 - `SdmapSdk.Connector.file_item/3`, `regular_file/2`, `revision/1` and `check_revision/4`: the
   steps that connectors of files share, which are the item of a whole file, the size of a file
   that no symbolic link leads to, the revision of several items, and the check of a pinned

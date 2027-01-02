@@ -12,9 +12,9 @@ defmodule SdmapNpm.Projects do
   runs end-to-end tests, is left out.
   """
 
-  import SdmapNpm.Json, only: [map: 1, text: 1]
+  import SdmapJs.Json, only: [map: 1, text: 1]
 
-  alias SdmapNpm.Json
+  alias SdmapJs.Json
 
   @typedoc """
   An application or library:
@@ -304,7 +304,8 @@ defmodule SdmapNpm.Projects do
   """
   @spec clean(term()) :: String.t()
   def clean(path) when is_binary(path) do
-    case Path.expand(path, "/") do
+    # Without the `/`, `~` would be the home folder of whoever runs SDMap.
+    case Path.expand("/" <> path) do
       "/" -> ""
       "/" <> inside -> inside
     end

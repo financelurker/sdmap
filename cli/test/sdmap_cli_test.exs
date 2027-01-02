@@ -197,6 +197,7 @@ defmodule SdmapCliTest do
              {"java_queue", "not_applicable"},
              {"jpa", "not_applicable"},
              {"js", "not_applicable"},
+             {"js_code", "not_applicable"},
              {"lognet_grpc", "not_applicable"},
              {"maven", "not_applicable"},
              {"neo4j", "not_applicable"},

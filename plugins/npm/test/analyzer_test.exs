@@ -202,8 +202,7 @@ defmodule SdmapNpm.AnalyzerTest do
     apps = for e <- found.elements, e.type == "artifact", e != workspace, do: e.id
     assert length(apps) == 2
     refute Enum.any?(found.links, &(&1.from in apps))
-    assert [%{code: :shared_packages, message: message}] = found.diagnostics
-    assert message =~ "admin, web"
+    assert found.diagnostics == []
   end
 
   test "gives the same result twice", %{tmp_dir: dir} do
