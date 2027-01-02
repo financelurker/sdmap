@@ -373,6 +373,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A call on an object that is surely of one class of the source leads to its method, also where
+  the call names an interface of a library and passes an object: it was taken for a call of the
+  library that may run code of that object.
 - An entry of `Map.ofEntries` of which nothing is known no longer ends the analysis.
 - A call of each listener in a list (`for (Listener l : listeners) l.on(…)`) leads only to those
   that the application adds, no longer to each implementation of the interface, where the

@@ -121,7 +121,8 @@ defmodule SdmapSpring.Events do
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
-  alias SdmapJavaFlow.{Classes, Generics}
+  alias SdmapJavaFlow.{CallPlaces, Classes, Generics}
+  alias SdmapReach.EveryWay
 
   alias SdmapSpring.{
     AnnotationCode,
@@ -131,6 +132,7 @@ defmodule SdmapSpring.Events do
     EventThreads,
     Java,
     Libraries,
+    Registrations,
     ToldTypes
   }
 
@@ -158,8 +160,7 @@ defmodule SdmapSpring.Events do
   ]
   @targets for(p <- @publishers, do: {p, "publishEvent"}) ++
              for(m <- @multicasters, do: {m, "multicastEvent"})
-
-  # An executor that runs its tasks in the calling thread.
+  @publishing ~w(publishEvent multicastEvent)
 
   # Types that say nothing about which event is published.
   @unspecific [
@@ -214,7 +215,8 @@ defmodule SdmapSpring.Events do
   hears an event but publishes nothing that it returns. `beans` are the
   classes of the beans the method runs on, where it is inherited. `takes` is what it asks of
   an event beside its class (`hears/2`). `lane` and `contained` tell of its thread and
-  its errors (`SdmapSpring.EventThreads`).
+  its errors (`SdmapSpring.EventThreads`). With `runs`, a multicaster of the application may
+  keep the event from it.
   """
   @type listener :: %{
           optional(:takes) => takes(),
@@ -226,6 +228,7 @@ defmodule SdmapSpring.Events do
           required(:condition) => String.t() | nil,
           required(:heuristic) => boolean(),
           optional(:callback) => true,
+          optional(:runs) => String.t(),
           optional(:beans) => [String.t()] | nil,
           optional(:lane) => String.t() | nil,
           optional(:contained) => boolean()
@@ -236,7 +239,8 @@ defmodule SdmapSpring.Events do
   was found by a heuristic, whether it is a declared type, so that the
   event may be of a class below it, and the source line of the call and its
   node in the `control_flow` (`nil` for a listener's return value, which
-  has the `phase` after which it is published, or where they are not known).
+  has the `phase` after which it is published, or where they are not known). With
+  `possible`, a method between the call and `publishEvent` publishes the event only sometimes.
   """
   @type publisher :: %{
           required(:event) => String.t(),
@@ -245,7 +249,8 @@ defmodule SdmapSpring.Events do
           required(:below) => boolean(),
           required(:line) => pos_integer() | nil,
           required(:node) => non_neg_integer() | nil,
-          optional(:phase) => String.t()
+          optional(:phase) => String.t(),
+          optional(:possible) => true
         }
 
   @typedoc "A call of `publishEvent` whose event class is not known: the method and the line."
@@ -294,7 +299,45 @@ defmodule SdmapSpring.Events do
       Map.merge(l, %{beans: beans, heuristic: l.heuristic or conditional?})
     end)
     |> EventThreads.settled(java)
+    |> multicast(java)
   end
+
+  # The multicaster that the application makes of an own class may keep an event from its
+  # listeners.
+  defp multicast(listeners, java) do
+    made =
+      for {_class, methods} <- java.methods_of,
+          m <- methods,
+          Beans.bean_method?(java, m) and
+            Registrations.bean_name(m) == "applicationEventMulticaster",
+          %{"kind" => "create", "class" => class} <- nodes(m),
+          uniq: true,
+          do: class
+
+    if Enum.any?(made, &filters?(java, &1)),
+      do: Enum.map(listeners, &Map.put(&1, :runs, "possible")),
+      else: listeners
+  end
+
+  # Whether the class has a way through its `multicastEvent` that does not go on to Spring's.
+  defp filters?(java, name) do
+    with %{} = class <- java.types[name], true <- own_publisher?(java, name) do
+      for(c <- Java.hierarchy(java, class), m <- Java.methods(java, c), do: m)
+      |> Enum.any?(&(Java.method_name(&1) == "multicastEvent" and not goes_on?(&1)))
+    end || false
+  end
+
+  defp goes_on?(method) do
+    on =
+      for {%{"kind" => "call", "method" => key} = node, i} <- Enum.with_index(nodes(method)),
+          [owner, "multicastEvent(" <> _] <- [String.split(key, "#", parts: 2)],
+          owner in @multicasters or node["this"] == true,
+          do: i
+
+    on != [] and EveryWay.passes?(method.attributes["control_flow"], on)
+  end
+
+  defp nodes(method), do: get_in(method.attributes, ["control_flow", "nodes"]) || []
 
   # None for a class with type parameters, whose beans may each hear another
   # event.
@@ -541,7 +584,7 @@ defmodule SdmapSpring.Events do
     do: bound_event(Enum.at(arguments, index) || "?", generic)
 
   defp bean_event({@application_listener, [argument]}, class, _bound, m) do
-    nodes = get_in(m.attributes, ["control_flow", "nodes"]) || []
+    nodes = nodes(m)
 
     created =
       for %{"kind" => "return", "value" => %{"node" => i}} <- nodes,
@@ -697,7 +740,7 @@ defmodule SdmapSpring.Events do
   # behind it listens to the class of its last parameter. Spring hands it
   # every event and drops those that are not of that class.
   defp added(java, m) do
-    nodes = get_in(m.attributes, ["control_flow", "nodes"]) || []
+    nodes = nodes(m)
 
     for %{"kind" => "call", "method" => called, "from" => from} <- nodes,
         String.ends_with?(called, @adding),
@@ -756,8 +799,10 @@ defmodule SdmapSpring.Events do
 
     unresolved = for {_class, m, []} <- found, do: m
 
-    {listeners |> Enum.sort_by(&{&1.event, &1.method.key}) |> EventThreads.settled(java),
-     Enum.sort_by(unresolved, & &1.key)}
+    {listeners
+     |> Enum.sort_by(&{&1.event, &1.method.key})
+     |> EventThreads.settled(java)
+     |> multicast(java), Enum.sort_by(unresolved, & &1.key)}
   end
 
   defp deciding?(java, class) do
@@ -848,9 +893,32 @@ defmodule SdmapSpring.Events do
     for m <- parsed.methods,
         element = methods["#{class.key}##{m.name}#{m.descriptor}"],
         element != nil,
-        found <-
-          Enum.flat_map(m.arguments, &published(flow, element, &1)),
+        {_lambda?, sites} <- Enum.group_by(m.arguments, & &1.lambda),
+        {site, node} <- CallPlaces.nodes(element, sites, &publisher?(flow.java, &1, &2)),
+        # That class publishes the event, or not: it is asked itself.
+        node == nil or not own_publisher?(flow.java, owner(elem(node, 1))),
+        found <- published(flow, element, site, node),
         do: found
+  end
+
+  defp line(%{"line" => line}) when is_integer(line) and line > 0, do: line
+  defp line(_node), do: nil
+
+  defp owner(%{"method" => key}), do: key |> String.split("#") |> hd()
+
+  defp publisher?(java, class, name),
+    do: {class, name} in @targets or (name in @publishing and own_publisher?(java, class))
+
+  # Whether a class of the source publishes in the place of Spring.
+  defp own_publisher?(java, name) do
+    with %{} = class <- java.types[name] do
+      Enum.any?(Java.hierarchy(java, class), fn %{attributes: a} ->
+        Enum.any?(
+          [a["super"] | a["interfaces"] || []],
+          &(&1 in @publishers or &1 in @multicasters)
+        )
+      end)
+    end || false
   end
 
   defp followed(sites) do
@@ -863,7 +931,8 @@ defmodule SdmapSpring.Events do
          below: false,
          line: s.line,
          node: s.node
-       }}
+       }
+       |> Map.merge(Map.take(s, [:possible]))}
     end
   end
 
@@ -907,7 +976,7 @@ defmodule SdmapSpring.Events do
   defp registered(flow, methods) do
     for m <- methods,
         {%{"kind" => "call", "method" => key} = node, at} <-
-          Enum.with_index(get_in(m.attributes, ["control_flow", "nodes"]) || []),
+          Enum.with_index(nodes(m)),
         key =~ ~r/#(registerEvent|andEvent)\(Ljava\/lang\/Object;\)/,
         sites = SdmapJavaFlow.sites(flow, m, node, 0),
         %{class: class, sure: sure} <- sites,
@@ -936,14 +1005,14 @@ defmodule SdmapSpring.Events do
   # each at the method that passes it. If that leaves a place open, also
   # what the bytecode before the call says about the argument; and if that
   # says nothing either, the classes that the open places guess.
-  defp published(flow, element, argument) do
-    node = Java.call_node(element, argument)
+  defp published(flow, element, argument, place) do
+    node = with {at, node} <- place, do: Map.put(node, "at", at)
     sites = if node, do: SdmapJavaFlow.given(flow, element, node), else: []
     followed = followed(sites)
 
     if followed != [] and length(followed) == length(sites),
       do: followed,
-      else: followed ++ guessed(declared(element, argument, sites != []), sites)
+      else: followed ++ guessed(declared(element, argument, node, sites != []), sites)
   end
 
   defp guessed({:unresolved, _method, _line} = open, sites) do
@@ -957,9 +1026,8 @@ defmodule SdmapSpring.Events do
   # The bytecode shows the type of the last argument, which is the event
   # of a call with one parameter. It reads the instructions in order, so
   # it is not exact where the flow of the values says otherwise.
-  defp declared(element, %{call: {_class, _name, descriptor}} = argument, flow?) do
-    line = Java.call_line(element, argument)
-    node = Java.call_node(element, argument)["at"]
+  defp declared(element, %{call: {_class, _name, descriptor}} = argument, node, flow?) do
+    line = line(node)
 
     case {argument.type, Descriptor.method(descriptor)} do
       {{kind, event}, {:ok, {[_], _}}} when event not in @unspecific ->
@@ -972,7 +1040,7 @@ defmodule SdmapSpring.Events do
            heuristic: below or flow?,
            below: below,
            line: line,
-           node: node
+           node: node["at"]
          }}
 
       _ ->

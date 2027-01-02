@@ -43,7 +43,8 @@ defmodule SdmapJar.Handed do
       puts there. With one, the method gets a plain `calls` link and the
       node names its code; with several, which one runs is not known, so
       each gets a link with `handed: true` and the node names them as
-      `handed`. If a key that the code names picks one of them (see
+      `handed`. Where one method is sure, this rule comes before the first, as no library gets
+      the arguments. If a key that the code names picks one of them (see
       `SdmapJar.Keyed`), this one alone is called, and of a key that a caller
       gives the node says what it `picks`. The same holds for each element of a field that a library
       hands to a lambda or method reference (`tasks.forEach(Runnable::run)`).
@@ -106,9 +107,12 @@ defmodule SdmapJar.Handed do
       nodes
       |> Enum.with_index()
       |> Enum.map_reduce({[], MapSet.new()}, fn {node, at}, {gained, seen} ->
+        kept = kept(node, ctx)
+
         {node, new} =
-          with {node, []} <- started(node, at, ctx),
-               {node, []} <- kept(node, ctx),
+          with {node, []} <- own(kept, node, ctx),
+               {node, []} <- started(node, at, ctx),
+               {_node, []} <- kept,
                {node, []} <- stored(node, ctx),
                do: passed_on(node, ctx)
 
@@ -126,6 +130,15 @@ defmodule SdmapJar.Handed do
   end
 
   def flow(flow, _self, _calls, _hierarchy, _kept), do: {flow, []}
+
+  # A call that reaches one method of the source for sure: no library gets its arguments, but
+  # that method may call the objects among them or hand them over.
+  defp own({node, [{_target, :called}] = called}, _node, ctx) do
+    {node, passed} = passed(node, objects(node, ctx), ctx)
+    {node, called ++ passed}
+  end
+
+  defp own(_kept, node, _ctx), do: {node, []}
 
   # The nodes whose object the method starts, each with the first node that
   # does: `new Thread(new Job()).start()`.
@@ -274,21 +287,29 @@ defmodule SdmapJar.Handed do
   # method, else a call that hands the object over.
   defp called(
          %{"kind" => "call"} = node,
-         {_, name, descriptor} = ref,
+         {_, name, _descriptor} = ref,
          [class],
          objects,
          {hierarchy, _started?} = context
        )
        when name != "<init>" do
-    with {:ok, target} <- Hierarchy.resolve(hierarchy, {class, name, descriptor}),
-         nil <- Hierarchy.inherited(hierarchy, target) do
-      {Map.put(node, "method", key(target)), [{target, :called}]}
-    else
-      _ -> handed(node, ref, objects, context)
+    case own_method(hierarchy, class, ref) || own_method(hierarchy, class, Callbacks.default(ref)) do
+      nil -> handed(node, ref, objects, context)
+      target -> {Map.put(node, "method", key(target)), [{target, :called}]}
     end
   end
 
   defp called(node, ref, _on, objects, context), do: handed(node, ref, objects, context)
+
+  # The method with the name and descriptor of `ref` that the source has for the class.
+  defp own_method(_hierarchy, _class, nil), do: nil
+
+  defp own_method(hierarchy, class, {_, name, descriptor}) do
+    with {:ok, target} <- Hierarchy.resolve(hierarchy, {class, name, descriptor}),
+         nil <- Hierarchy.inherited(hierarchy, target),
+         do: target,
+         else: (_ -> nil)
+  end
 
   defp handed(node, {_class, _name, descriptor} = ref, objects, {hierarchy, _} = context) do
     types = types(descriptor)
@@ -379,11 +400,18 @@ defmodule SdmapJar.Handed do
   defp kept(node, _ctx), do: {node, []}
 
   defp by_field(%{"on" => on} = node, ref, ctx) do
-    case {Kept.called(ctx, on, ref), handed_on(node, ctx)} do
+    called = with [] <- Kept.called(ctx, on, ref), do: called_by_default(ctx, on, ref)
+
+    case {called, handed_on(node, ctx)} do
       {[], []} -> {node, []}
       {[], all} -> possible(node, all)
       {all, _} -> reached(node, all, Kept.other?(ctx, on))
     end
+  end
+
+  defp called_by_default(ctx, on, ref) do
+    other = Callbacks.default(ref)
+    if other, do: Kept.called(ctx, on, other), else: []
   end
 
   # A call on what a key picks (`SdmapJar.Keyed`): of a known key its code alone. What tells

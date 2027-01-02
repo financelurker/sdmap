@@ -71,6 +71,11 @@ defmodule SdmapSpring.EventsTest do
                "Outside.Placed",
                "Outside.Special",
                "Outside.Unnamed",
+               "Routes.First",
+               "Routes.Old",
+               "Routes.Passed",
+               "Routes.Routed",
+               "Routes.Second",
                "Steps.Checked",
                "Steps.Dropped",
                "Steps.Ordered",
@@ -287,6 +292,27 @@ defmodule SdmapSpring.EventsTest do
              "results" => {"Stops.Returned", true},
              "raise" => {"Stops.Raised", true}
            }
+  end
+
+  test "a publisher of the application's own decides whether an event is published" do
+    {c, n} = analyze()
+
+    found =
+      for %{type: "publishes"} = l <- c.links,
+          ["io.sdmap.events.route.Routes", rest] <- [String.split(n[l.from], "#")],
+          [name, _] = String.split(rest, "(") do
+        {name, n[l.to], Map.delete(l.attributes, "lines")}
+      end
+
+    assert Enum.sort(found) == [
+             # The router may drop it, also where the same method publishes through Spring.
+             {"both", "Routes.First", %{"nodes" => [3], "runs" => "possible"}},
+             {"both", "Routes.Second", %{"nodes" => [6]}},
+             # Spring's interface itself calls the method for any object.
+             {"old", "Routes.Old", %{"nodes" => [3], "runs" => "possible"}},
+             {"pass", "Routes.Passed", %{"nodes" => [3]}},
+             {"route", "Routes.Routed", %{"nodes" => [3], "runs" => "possible"}}
+           ]
   end
 
   test "finds listeners with when they run" do

@@ -1938,7 +1938,8 @@ A `listens` link may carry attributes that say when the listener runs:
 - `runs: possible`: the framework gives each message to one of several
   methods, and the map does not tell to which, such as the methods with
   `@KafkaHandler` or `@RabbitHandler` of a class that listens, chosen by the
-  type of the message.
+  type of the message. Or code of the application between the framework and the
+  listener may keep a message from it.
 
 An `exposes`, `listens` or `handles` link may carry the attribute
 `calls`: an object that maps the id of a method to the ids of the methods

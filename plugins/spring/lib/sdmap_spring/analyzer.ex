@@ -2423,6 +2423,7 @@ defmodule SdmapSpring.Analyzer do
   defp place(use), do: at(use)
 
   defp at(%{at: at}), do: at
+  defp at(%{line: line, node: node, possible: true}), do: {line, node, :unsure}
   defp at(%{line: line, node: node}), do: {line, node}
   defp at(_use), do: {nil, nil}
 

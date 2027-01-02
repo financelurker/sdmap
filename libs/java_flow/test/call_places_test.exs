@@ -52,6 +52,19 @@ defmodule SdmapJavaFlow.CallPlacesTest do
     assert {3, %{"line" => 5}} = CallPlaces.node(places, %{call: @load, occurrence: 1})
   end
 
+  test "a node that names the method of the object's own class belongs to its site" do
+    own = node("p.Own#load(J)V", 3)
+    method = method([own, node("p.Other#load(I)V", 4), node("p.Repo#load(I)V", 5)])
+    sites = for i <- 0..1, do: %{call: @load, occurrence: i}
+    one? = &(&1 in ["p.Repo", "p.Own"] and &2 == "load")
+
+    assert [{_, {0, ^own}}, {_, {2, %{"line" => 5}}}] = CallPlaces.nodes(method, sites, one?)
+    # One more site than nodes: which of them has none is not known.
+    more = sites ++ [%{call: @load, occurrence: 2}]
+    found = for {_site, place} <- CallPlaces.nodes(method, more, one?), do: place
+    assert [{2, %{"line" => 5}}, nil, nil] = found
+  end
+
   test "each method has its own calls, one without control flow has none" do
     a = method([node("p.Repo#load(I)V", 1)])
     b = method([node("p.Repo#load(J)V", 2), node("p.Repo#load(I)V", 3)])

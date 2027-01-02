@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the sender has no transaction. It is optional.
 - `throws: false` of a `call` and a `create` node: the code that it runs surely throws nothing, so
   what follows in a `try` is not left out because of it. It is optional.
+- `spring_event`: `runs: possible` on `publishes` and `listens` where an event publisher or
+  multicaster of the application itself goes on to Spring only sometimes.
 - `unread` of an `artifact`, a `library` and a `unit`: why it could not be read. What the map
   tells of the whole application is only possible then. It is optional.
 - `lane` and `errors` of a `listens` link: the executor with one thread that runs the listener,

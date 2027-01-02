@@ -353,6 +353,28 @@ defmodule SdmapJavaFlowTest do
              for(%{method: ^pay} = s <- found, do: {s.node, s.line, s.class})
   end
 
+  test "what a caller passes to a method that calls only sometimes is marked as possible" do
+    bus = class("Bus")
+    a = class("A")
+    ends = [%{"kind" => "return"}, %{"kind" => "final"}]
+
+    possible = fn ways ->
+      nodes = [%{"kind" => "initial"}, call(@publish, [parameter()], %{"line" => 1}) | ends]
+      publish = method(bus, "publish(Ljava/lang/Object;)V", nodes)
+      edges = for {from, to} <- ways, do: %{"from" => from, "to" => to}
+      flow = Map.merge(publish.attributes["control_flow"], %{"edges" => edges, "regions" => []})
+      publish = put_in(publish.attributes["control_flow"], flow)
+      pay = passing(a, "pay()V", publish, "Paid", 11)
+      ctx = SdmapJavaFlow.context(index([bus, publish, a, pay]), %{publish.id => [pay.id]}, %{})
+
+      for %{method: ^pay} = s <- SdmapJavaFlow.sites(ctx, publish, published(publish), 0),
+          do: {s.sure, s[:possible]}
+    end
+
+    assert possible.([{0, 1}, {1, 2}, {2, 3}]) == [{true, nil}]
+    assert possible.([{0, 1}, {0, 2}, {1, 2}, {2, 3}]) == [{true, true}]
+  end
+
   test "a call that names the method of an interface is a place, not for sure" do
     port = class("Port", %{"kind" => "interface", "access" => ["abstract"]})
     declared = method(port, "publish(Ljava/lang/Object;)V", [])

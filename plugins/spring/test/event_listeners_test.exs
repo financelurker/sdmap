@@ -108,6 +108,42 @@ defmodule SdmapSpring.EventListenersTest do
     assert synchronous.(name, task <> "SimpleAsyncTaskExecutor") == %{plain | "Placed" => false}
   end
 
+  test "a multicaster of an own class that may keep an event makes its listeners possible" do
+    bean = %{"type" => "org.springframework.context.annotation.Bean", "values" => %{}}
+    above = "org.springframework.context.event.SimpleApplicationEventMulticaster"
+    event = "(Lorg/springframework/context/ApplicationEvent;)V"
+    config = class("Config", %{})
+    shop = class("Shop", %{})
+    own = class("Own", %{"super" => above})
+
+    runs = fn ways ->
+      made = [%{"kind" => "create", "class" => own.key}]
+      on = %{"kind" => "call", "method" => above <> "#multicastEvent" <> event}
+      nodes = [%{"kind" => "initial"}, on, %{"kind" => "return"}, %{"kind" => "final"}]
+      edges = for {from, to} <- ways, do: %{"from" => from, "to" => to}
+      flow = %{"nodes" => nodes, "edges" => edges, "regions" => [], "truncated" => false}
+
+      elements = [
+        config,
+        method(config, "applicationEventMulticaster()V", %{
+          "annotations" => [bean],
+          "control_flow" => %{"nodes" => made}
+        }),
+        own,
+        method(own, "multicastEvent" <> event, %{"control_flow" => flow}),
+        shop,
+        method(shop, on("Placed"), %{"annotations" => [@listener]})
+      ]
+
+      artifact = Element.new("artifact", "app", "app")
+      java = Java.of(Java.base([artifact | elements]), artifact)
+      for l <- Events.listeners(java, Java.classes(java)), do: l[:runs]
+    end
+
+    assert runs.([{0, 1}, {1, 2}, {2, 3}]) == [nil]
+    assert runs.([{0, 1}, {0, 2}, {1, 2}, {2, 3}]) == ["possible"]
+  end
+
   test "which of several listeners comes first is the number of its @Order" do
     order =
       &%{"type" => "org.springframework.core.annotation.Order", "values" => %{"value" => &1}}
