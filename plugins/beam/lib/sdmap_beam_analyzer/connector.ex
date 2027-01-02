@@ -43,7 +43,7 @@ defmodule SdmapBeamAnalyzer.Connector do
   @behaviour SdmapSdk.Connector
 
   alias SdmapBeamAnalyzer.Otp
-  alias SdmapSdk.{Acquisition, Connector, Diagnostic, Item, Options}
+  alias SdmapSdk.{Acquisition, Connector, Diagnostic, Options}
 
   @max_files 10_000
   @max_file_size 64 * 1024 * 1024
@@ -104,7 +104,8 @@ defmodule SdmapBeamAnalyzer.Connector do
     with {:ok, keys, priv} <- files(root, loc),
          {:ok, items} <- items(root, path, keys, loc),
          {priv_items, warnings} = priv_items(root, path, priv, loc),
-         {:ok, all} <- check_revision(source, Enum.sort_by(items ++ priv_items, & &1.key), loc) do
+         all = Enum.sort_by(items ++ priv_items, & &1.key),
+         :ok <- Connector.check_revision(source, Connector.revision(all), "release", loc) do
       if warnings == [],
         do: {:ok, all},
         else: {:ok, %Acquisition{items: all, diagnostics: warnings}}
@@ -328,44 +329,6 @@ defmodule SdmapBeamAnalyzer.Connector do
     end)
   end
 
-  defp item(root, path, key) do
-    with {:ok, digest} <- Connector.digest(Path.join(root, key)) do
-      {:ok,
-       %Item{
-         key: key,
-         content: {:file, Path.join(root, key)},
-         origin: Path.join(path, key),
-         revision: "sha256:" <> digest
-       }}
-    end
-  end
-
-  defp check_revision(%{mode: :pinned, revision: pinned}, items, loc) do
-    revision = revision(items)
-
-    if pinned == revision,
-      do: {:ok, items},
-      else:
-        {:error,
-         Diagnostic.error(
-           :revision_mismatch,
-           "the release does not match the pinned revision (it is #{revision})",
-           loc
-         )}
-  end
-
-  defp check_revision(_source, items, _loc), do: {:ok, items}
-
-  @doc """
-  The revision of a release: `sha256:` and the digest of the lines
-  `<digest> <key>` of its items, sorted by key.
-  """
-  @spec revision([Item.t()]) :: String.t()
-  def revision(items) do
-    lines =
-      for item <- Enum.sort_by(items, & &1.key),
-          do: [String.trim_leading(item.revision, "sha256:"), " ", item.key, "\n"]
-
-    "sha256:" <> SdmapSpec.Id.digest(lines)
-  end
+  defp item(root, path, key),
+    do: Connector.file_item(Path.join(root, key), key, Path.join(path, key))
 end

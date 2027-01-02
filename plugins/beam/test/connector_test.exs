@@ -93,7 +93,7 @@ defmodule SdmapBeamAnalyzer.ConnectorTest do
 
   test "checks the pinned revision", %{tmp_dir: dir} do
     {:ok, items} = Connector.acquire(source(dir))
-    revision = Connector.revision(items)
+    revision = SdmapSdk.Connector.revision(items)
 
     assert {:ok, _} = Connector.acquire(source(dir, :pinned, revision))
 

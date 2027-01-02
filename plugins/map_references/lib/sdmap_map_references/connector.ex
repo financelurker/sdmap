@@ -85,31 +85,21 @@ defmodule SdmapMapReferences.Connector do
     loc = %{"source" => source.id, "path" => path}
 
     with {:ok, file} <- locate(Path.expand(path, source.base_dir), loc),
-         {:ok, digest} <- digest(file, loc) do
-      revision = "sha256:" <> digest
+         {:ok, map} <- item(file, path, loc),
+         :ok <- Connector.check_revision(source, map.revision, "map", loc) do
+      reference =
+        SdmapSpec.CanonicalJson.encode!(%{"include" => include(source.options), "path" => path})
 
-      if source.mode == :pinned and source.revision != revision do
-        {:error,
-         Diagnostic.error(
-           :revision_mismatch,
-           "the map does not match the pinned revision (it is #{revision})",
-           loc
-         )}
-      else
-        reference =
-          SdmapSpec.CanonicalJson.encode!(%{"include" => include(source.options), "path" => path})
-
-        {:ok,
-         [
-           %Item{key: "map", content: {:file, file}, origin: path, revision: revision},
-           %Item{
-             key: "reference",
-             content: {:binary, reference},
-             origin: "options",
-             revision: "sha256:" <> SdmapSpec.Id.digest(reference)
-           }
-         ]}
-      end
+      {:ok,
+       [
+         map,
+         %Item{
+           key: "reference",
+           content: {:binary, reference},
+           origin: "options",
+           revision: "sha256:" <> SdmapSpec.Id.digest(reference)
+         }
+       ]}
     end
   end
 
@@ -142,8 +132,8 @@ defmodule SdmapMapReferences.Connector do
     end
   end
 
-  defp digest(file, loc) do
-    with {:error, reason} <- Connector.digest(file) do
+  defp item(file, path, loc) do
+    with {:error, reason} <- Connector.file_item(file, "map", path) do
       {:error,
        Diagnostic.error(:unreadable, "cannot read the map: #{:file.format_error(reason)}", loc)}
     end

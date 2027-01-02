@@ -21,7 +21,7 @@ defmodule SdmapJar.Connector do
   @behaviour SdmapSdk.Connector
 
   alias SdmapJavaArchive.Zip
-  alias SdmapSdk.{Connector, Diagnostic, Item, Options}
+  alias SdmapSdk.{Connector, Diagnostic, Options}
 
   @impl true
   def type, do: "jar"
@@ -39,19 +39,8 @@ defmodule SdmapJar.Connector do
     loc = %{"source" => source.id, "path" => path}
 
     with {:ok, %File.Stat{type: :regular}} <- File.stat(file),
-         {:ok, digest} <- Connector.digest(file) do
-      revision = "sha256:" <> digest
-
-      if source.mode == :pinned and source.revision != revision do
-        {:error,
-         Diagnostic.error(
-           :revision_mismatch,
-           "the JAR does not match the pinned revision (it is #{revision})",
-           loc
-         )}
-      else
-        {:ok, [%Item{key: "artifact", content: {:file, file}, origin: path, revision: revision}]}
-      end
+         {:ok, item} <- Connector.file_item(file, "artifact", path) do
+      with :ok <- Connector.check_revision(source, item.revision, "JAR", loc), do: {:ok, [item]}
     else
       {:ok, %File.Stat{}} ->
         {:error, Diagnostic.error(:not_a_file, "the path is not a regular file", loc)}
