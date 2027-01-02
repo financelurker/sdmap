@@ -1086,6 +1086,41 @@ defmodule SdmapReach.DispatchTest do
     assert CallTargets.certain(targets) == %{}
   end
 
+  test "a class that was not read may run in place of the only implementation" do
+    beans = [%{"points" => [%{"field" => "port", "beans" => ["x.One"]}]}]
+    bean = [[%{"on" => on_field("port")}], beans]
+    half = Element.new("artifact", "s", "artifact", attributes: %{"unread" => "incomplete"})
+    unread = &class(&1, Map.put(&2, "unread", "malformed_class_file"))
+    sure? = fn more -> apply(&one_implementation/3, bean ++ [more]) end
+    object = %{"super" => "java.lang.Object"}
+
+    # It says what it implements, itself or through another interface.
+    below = class("x.Below", %{"kind" => "interface", "interfaces" => ["x.Port"]})
+    refute sure?.([half, unread.("x.Two", Map.put(object, "interfaces", ["x.Port"]))])
+    refute sure?.([half, below, unread.("x.Two", Map.put(object, "interfaces", ["x.Below"]))])
+    assert sure?.([half, below, unread.("x.Two", object)])
+
+    # That was not read either, of one class or of a whole artifact.
+    refute sure?.([half, unread.("x.Two", %{})])
+    refute sure?.([half, unread.("x.Two", object), unread.("x.Three", %{})])
+    refute sure?.([%{half | attributes: %{"unread" => "malformed_archive"}}])
+
+    # An object made in sight is of its class.
+    assert one_implementation([%{"on" => %{"node" => 0}}], [], [half, unread.("x.Two", %{})])
+  end
+
+  test "a class that was not read may override a method of its super class" do
+    base = class("x.Base")
+    run = method(base, "run")
+    call = %{"kind" => "call", "method" => run.key, "dispatch" => true}
+    go = method(class("x.App"), "go", flow([call]))
+    two = &class("x.Two", %{"unread" => "malformed_class_file", "super" => &1})
+    certain = &CallTargets.certain(CallTargets.find([base, run, go, two.(&1)], []))
+
+    assert certain.("x.Base") == %{{go.id, run.id} => []}
+    assert certain.("java.lang.Object") == %{}
+  end
+
   test "which methods a dispatched call reaches for sure" do
     assert CallTargets.sure(["a"], nil, nil) == ["a"]
     assert CallTargets.sure(["a"], nil, []) == []

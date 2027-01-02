@@ -311,6 +311,16 @@ defmodule SdmapLifecycle.ReportTest do
                 "- orders.status = C: no entry in the map sets it"
               ]}
            ]
+
+    half = Element.new("artifact", "s", "artifact", attributes: %{"unread" => "incomplete"})
+    by_id = Map.new([half, orders | Enum.map(~w(A B C), &entry/1)], &{&1.id, &1})
+    [section] = Report.sections(entry("C"), Report.access(by_id, links))
+
+    assert "- orders.status = C: possibly no entry in the map sets it" in Report.lines(
+             section.items,
+             & &1,
+             & &1.name
+           )
   end
 
   test "the way back is bounded, and says what it leaves out" do

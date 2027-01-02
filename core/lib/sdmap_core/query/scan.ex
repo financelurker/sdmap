@@ -286,6 +286,7 @@ defmodule SdmapCore.Query.Scan do
                 CallTargets.sure(graph.reaches[at], Steps.named(link, home), graph.certain[at])
               end,
               ends?: &Reach.ends?(&1, reach(graph)),
+              unread: SdmapReach.Words.unread?(elements),
               number: & &1,
               # Nothing here knows it without reading the code.
               leads?: fn _id, marks -> {true, marks} end

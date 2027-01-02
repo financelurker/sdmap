@@ -293,6 +293,11 @@
 
   function crossLabel(c) { return c.map + ": " + c.label + (c.possible ? " (possible)" : ""); }
 
+  // What is said of the whole map `m`: only possible if some of it was not read.
+  function aboutAll(text, m) {
+    return (m === data.name ? data.unread : across && across.unread[m]) ? "possibly " + text : text;
+  }
+
   // Marks the nodes of the activities `d` of file `h` that leave their map
   // where other maps offer what they request or send. One request that
   // several maps or several methods of one may handle becomes a decision
@@ -304,9 +309,10 @@
     Object.keys(d).forEach(function (k) {
       var a = d[k];
       if (m && !a.__keyed) { keyStructures(m, a); a.__keyed = true; }
+      var own = m || data.name, count = a.nodes.length, none = aboutAll("no provider", own);
+      a.nodes.forEach(function (nd) { if (nd[2]) nd[2] = nd[2].replace(" → no provider in the map", " → " + none + " in the map"); });
       if (!across || a.__crossed) return;
       a.__crossed = true;
-      var own = m || data.name, count = a.nodes.length;
       for (var i = 0; i < count; i++) {
         var nd = a.nodes[i];
         if (nd[0] === "internal" || nd[0] === "prepare") {
@@ -320,7 +326,7 @@
         }
         var to = crossTargets(own, nd);
         if (!to) continue;
-        var text = (nd[2] || "").replace(/ → no provider in the map/, "");
+        var text = (nd[2] || "").replace(/ → (possibly )?no provider in the map/, "");
         if (to.length === 1) {
           nd.cross = to[0];
           nd[2] = text + " → " + crossLabel(to[0]);
@@ -424,7 +430,8 @@
   // map is read once the flow enters it (loadAcross).
   window.SDMAP_ACROSS = function (d) {
     var m = scriptMap(), from = m ? folderOf(m) : "";
-    across = across || { maps: {}, to: {}, from: {} };
+    across = across || { maps: {}, to: {}, from: {}, unread: {} };
+    if (d.unread) across.unread[m || data.name] = true;
     Object.keys(d.maps).forEach(function (x) { if (x !== data.name && !across.maps[x]) across.maps[x] = from + d.maps[x]; });
     Object.keys(d.to).forEach(function (k) { across.to[k] = d.to[k]; });
     Object.keys(d.from || {}).forEach(function (k) { across.from[k] = d.from[k]; });
@@ -1444,7 +1451,7 @@
           var alts = c[2], guards = c[3] || [];
           if (c[4]) { alternatives(c, method, run.within); continue; }
           if (!alts.length && crossed(c[1], effectsAt(method, c[5]))) continue;
-          push({ kind: "alt", to: own, alt: { text: c[1], head: true, none: !alts.length, last: !alts.length }, effects: effectsAt(method, c[5]) });
+          push({ kind: "alt", to: own, alt: { text: c[1], head: true, none: !alts.length && aboutAll("no implementation in the map", here), last: !alts.length }, effects: effectsAt(method, c[5]) });
           for (var j = 0; j < alts.length && !more; j++) {
             var a = alts[j], alt = { guard: a ? a[1] : null, label: guards[j], first: j === 0, last: j === alts.length - 1 };
             if (!a) push({ kind: "alt", to: own, alt: alt });
@@ -1536,7 +1543,7 @@
           if (!hs.length) {
             var to = crossOf(here, c[5] || []);
             if (to) crossSteps(c[1], c[2], to, c[6], null, c[7]);
-            else push({ kind: "note", to: own, text: c[1] + " → no provider in the map" });
+            else push({ kind: "note", to: own, text: c[1] + " → " + aboutAll("no provider in the map", here) });
             continue;
           }
           var sent = function (h, to, beside) {
@@ -1653,7 +1660,7 @@
       fragment("alt " + c[1], rows.map(function (a, j) {
         var placed = c[4][j] || [[null]], mark = placed[2] || "";
         var step = a ? { kind: "ref", to: has(a[2]) ? a[2] : a[1], method: a[0], cls: a[1], mark: mark, effects: effectsAt(method, a[0]), within: within } :
-          { kind: "note", to: own, text: (a === null ? "λ" : "no implementation in the map") + mark, effects: effectsAt(method, c[5]) };
+          { kind: "note", to: own, text: (a === null ? "λ" : aboutAll("no implementation in the map", here)) + mark, effects: effectsAt(method, c[5]) };
         step.also = placed[1];
         var guard = a === undefined ? "" : "[" + ((c[3] || [])[j] || nameFor(a && a[1]) || "…") + "]";
         return [guard, function () {
@@ -2117,7 +2124,7 @@
     if (!showText) return;
     if (a.head) {
       D.text({ x: x + p / 2, y: top + f, "class": "line flow-alt-text" }, g, "alt " + a.text, Math.floor((w - p) / cw));
-      if (a.none) D.text({ x: x + p / 2, y: top + f + lh, "class": "line flow-alt-guard" }, g, "no implementation in the map", Math.floor((w - p) / cw));
+      if (a.none) D.text({ x: x + p / 2, y: top + f + lh, "class": "line flow-alt-guard" }, g, a.none, Math.floor((w - p) / cw));
       return;
     }
     D.text({ x: x + p / 2, y: (band[0] + band[1]) / 2 + f / 2 - 3, "class": "line flow-alt-guard" }, g,
@@ -3481,7 +3488,7 @@
       },
       names: function (it) { return it[1] === null ? [""] : namesOf(f.names[it[1]]); },
       html: function (it, name) {
-        return (it[1] === null ? '<span class="type">no entry in the map</span>' : refLink(f.names[it[1]], name)) +
+        return (it[1] === null ? '<span class="type">' + aboutAll("no entry in the map", data.name) + '</span>' : refLink(f.names[it[1]], name)) +
           ' <span class="type">' + escapeHtml(it[0]) + "</span>" + accessText(it[3]);
       },
       more: function (it) {
@@ -7474,7 +7481,7 @@
     if (!sent.length) return "";
     var file = effectsFile("Behind contracts", map);
     if (typeof file === "string") return file;
-    var seen = {}, items = [], ends = [];
+    var seen = {}, items = [], ends = [], none = aboutAll("nothing in the map receives", map || data.name);
     var ahead = [], late = [];
     var go = function (e, later) { (later ? late : ahead).push({ of: e, happens: e[4] & 6, later: later }); };
     // One word for each time, in the order of the way.
@@ -7506,7 +7513,7 @@
         return effectHtml(t.e, map) + '<div class="pairs">' + (t.later ? escapeHtml(when(t)) + ", " : "") + (t.of === own ? "" : "behind " + escapeHtml(t.of) + ", ") + "in " + name + "</div>";
       }
     }) : "") + (ends.length ? lists.list({
-      title: "Nothing in the map receives", items: ends,
+      title: none[0].toUpperCase() + none.slice(1), items: ends,
       text: function (e) { return e[0] + " " + effectWhat(e); },
       html: function (e) { return effectHtml(e, map); }
     }) : "");

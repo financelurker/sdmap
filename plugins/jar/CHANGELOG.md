@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A class that could not be read (`unread`) has `super` and `interfaces` if its file tells them,
+  so that only calls of these types count as possible because of it.
 - A call that surely throws nothing has `throws: false`: one of code of the application that has no
   `throw` and calls nothing that may throw, or of a method of the JDK that is known for it.
 - A class file, a bundled JAR or an artifact that cannot be read is in the map with its name and the

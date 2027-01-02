@@ -340,6 +340,7 @@ defmodule SdmapCore.Query do
               label: Keyword.get(opts, :label, & &1.name),
               sure: &Steps.sure(index, &1, &2),
               ends?: &Reach.ends?(&1, Steps.reach(index)),
+              unread: Index.unread?(index),
               number: &Index.number(index, &1),
               leads?: &Ways.leads?(index, &1, &2)
             }
@@ -474,7 +475,9 @@ defmodule SdmapCore.Query do
   a depth; `cut` is `true` if a search stopped at its bound. On a list of
   elements, the query indexes them first, so both give the same result.
   `lifecycle`: what the entries do to a dataset, or what an entry runs
-  after, in words (`SdmapLifecycle.Report.sections/2`).
+  after, in words (`SdmapLifecycle.Report.sections/2`). `unread`: whether some
+  of what the map describes was not read, so that what the map does not show may
+  be there.
 
   The element is a method or a contract, or stands for several (`starts`):
   a class for its methods, a component for the methods of the class it
@@ -494,7 +497,8 @@ defmodule SdmapCore.Query do
              gaps: [Element.t()],
              information: [Information.entry()],
              lifecycle: [SdmapLifecycle.Report.section()],
-             cut: boolean()
+             cut: boolean(),
+             unread: boolean()
            }}
           | {:error, flow_error()}
   def impact(elements, links, ref, opts) when is_list(elements),
@@ -532,7 +536,8 @@ defmodule SdmapCore.Query do
          gaps: down.gaps,
          information: information,
          lifecycle: SdmapLifecycle.Report.sections(element, report_access(brief)),
-         cut: down.cut
+         cut: down.cut,
+         unread: Index.unread?(index)
        }}
     end
   end
@@ -543,7 +548,8 @@ defmodule SdmapCore.Query do
     %{
       element: element,
       incoming: &Index.links(index, :in, &1),
-      bringing: &SdmapLifecycle.Report.bringing(&1, element)
+      bringing: &SdmapLifecycle.Report.bringing(&1, element),
+      unread: Index.unread?(index)
     }
   end
 

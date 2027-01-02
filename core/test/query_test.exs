@@ -721,6 +721,19 @@ defmodule SdmapCore.QueryTest do
               "data"}
            ]
 
+    # Who receives a message may be in what was not read.
+    half = Element.new("artifact", "s", "artifact", attributes: %{"unread" => "incomplete"})
+    unread = fn page -> for s <- page.items, s.unread, do: {s.element.key, s.end} end
+    assert unread.(page) == []
+
+    for index? <- [false, true] do
+      all = [half | elements]
+      map = if index?, do: Index.new(all, links), else: all
+      {:ok, _, page} = Query.chain(map, links, "http ns POST /orders", abstract: owner)
+      assert unread.(page) == [{"kafka ns orders", "no_provider"}]
+      assert {:ok, %{unread: true}} = Query.impact(map, links, "http ns POST /orders", [])
+    end
+
     assert Enum.map(page.items, &(&1.then && &1.then.key)) == [nil, nil, nil, nil, nil, nil]
     index = Index.new(elements, links)
     endpoint = Enum.find(elements, &(&1.key == "http ns POST /orders"))

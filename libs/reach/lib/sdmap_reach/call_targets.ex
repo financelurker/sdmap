@@ -14,7 +14,7 @@ defmodule SdmapReach.CallTargets do
   the elements back.
   """
 
-  alias SdmapReach.{Dispatch, Given, Interceptions, Passing, Results, Returns, Surely}
+  alias SdmapReach.{Dispatch, Given, Interceptions, Passing, Results, Returns, Skipped, Surely}
   alias SdmapSdk.{Element, Link, Parallel}
 
   @enforce_keys [:index, :calls, :methods, :certain, :variants, :passing]
@@ -104,7 +104,8 @@ defmodule SdmapReach.CallTargets do
   @doc """
   The elements and links as aspects change where callers go on
   (`SdmapReach.Returns.settle/4`) and as callers use what methods return
-  (`SdmapReach.Results.settle/4`), what their calls run, and the index of
+  (`SdmapReach.Results.settle/4`), without `throws: false` where an aspect may throw
+  (`SdmapReach.Skipped.settled/3`), what their calls run, and the index of
   both (`index/2`), for the steps that follow. `by_id` has the elements.
 
   Where the change leaves alone what the calls run, that is found once. The
@@ -115,6 +116,13 @@ defmodule SdmapReach.CallTargets do
   @spec settled([Element.t()], [Link.t()], %{String.t() => Element.t()}, boolean()) ::
           {[Element.t()], [Link.t()], t(), Dispatch.t()}
   def settled(elements, links, by_id, shared? \\ false) do
+    throwing = Skipped.settled(elements, links, by_id)
+
+    {elements, by_id} =
+      if throwing == %{},
+        do: {elements, by_id},
+        else: {Enum.map(elements, &Map.get(throwing, &1.id, &1)), Map.merge(by_id, throwing)}
+
     index = Dispatch.index_of(elements, links, by_id, shared?)
     targets = found(index, elements, links, shared?)
     links = elements |> Results.settle(links, targets, by_id) |> Returns.after_failures(by_id)

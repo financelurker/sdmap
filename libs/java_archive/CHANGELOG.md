@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.ClassFile.above/1`: what a class extends and implements whose file is broken
+  behind that.
 - `SdmapJavaArchive.Quiet` tells which calls surely throw nothing.
 - `SdmapJavaArchive.Hierarchy.whole?/1`: whether all classes could be read.
 - `Unreadable` runs a step over all classes so that code it fails on costs only the control

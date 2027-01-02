@@ -20,6 +20,7 @@ defmodule SdmapLifecycle.Report do
   with the entries below it (`group`). `brief/2` leaves out most of these.
   """
 
+  alias SdmapReach.Words
   alias SdmapSdk.{Element, Link}
 
   @entries ~w(exposes listens handles offers)
@@ -54,7 +55,8 @@ defmodule SdmapLifecycle.Report do
   @type access :: %{
           element: (String.t() -> Element.t() | nil),
           incoming: (String.t() -> [Link.t()]),
-          bringing: (map() -> {[item()], non_neg_integer()})
+          bringing: (map() -> {[item()], non_neg_integer()}),
+          unread: boolean()
         }
 
   @doc "How to read a whole map, for a report on each of its elements."
@@ -67,7 +69,8 @@ defmodule SdmapLifecycle.Report do
     %{
       element: &by_id[&1],
       incoming: &Map.get(entered, &1, []),
-      bringing: &Map.fetch!(bringing, &1)
+      bringing: &Map.fetch!(bringing, &1),
+      unread: by_id |> Map.values() |> Words.unread?()
     }
   end
 
@@ -322,7 +325,8 @@ defmodule SdmapLifecycle.Report do
     case found do
       [] ->
         verb = if need["field"], do: "sets", else: "creates"
-        item("#{text}: no entry in the map #{verb} it", nil, notes)
+        none = Words.about_all("no entry in the map #{verb} it", access.unread)
+        item("#{text}: #{none}", nil, notes)
 
       [one] when more == 0 ->
         %{one | text: text, notes: notes ++ one.notes}

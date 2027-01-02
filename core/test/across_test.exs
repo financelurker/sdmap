@@ -146,8 +146,8 @@ defmodule SdmapCore.AcrossTest do
     key = Across.key([{"orders", "a", %{}}, {"payments", "b", %{}}])
 
     assert key == Across.key([{"payments", "b", %{}}, {"orders", "a", %{}}])
-    assert :ok = Across.write(path, key, pairs)
-    assert Across.read(path, key) == {:ok, pairs, Across.back(pairs)}
+    assert :ok = Across.write(path, key, pairs, ["orders"])
+    assert Across.read(path, key) == {:ok, pairs, Across.back(pairs), ["orders"]}
     assert Across.read(path, Across.key([{"orders", "c", %{}}])) == :miss
     assert onward(pairs, "orders", elem(request, 0).id) == [{"payments", true, "id"}]
   end

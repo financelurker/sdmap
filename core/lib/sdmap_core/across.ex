@@ -37,7 +37,7 @@ defmodule SdmapCore.Across do
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.{Contract, Id}
 
-  @format 2
+  @format 3
 
   @concepts ["call", "message"]
 
@@ -290,12 +290,13 @@ defmodule SdmapCore.Across do
 
   @doc """
   Writes `pairs` with their `key` to `path`, through a temporary file, and
-  with them `back/1` of them, so that a question about either reads it.
+  with them `back/1` of them, so that a question about either reads it, and the
+  names of the maps of which some was not read (`unread`).
   """
-  @spec write(Path.t(), Id.t(), pairs()) :: :ok | {:error, File.posix()}
-  def write(path, key, pairs) do
+  @spec write(Path.t(), Id.t(), pairs(), [String.t()]) :: :ok | {:error, File.posix()}
+  def write(path, key, pairs, unread) do
     tmp = "#{path}.#{System.unique_integer([:positive])}.tmp"
-    data = :erlang.term_to_binary({@format, key, pairs, back(pairs)}, [:deterministic])
+    data = :erlang.term_to_binary({@format, key, pairs, back(pairs), unread}, [:deterministic])
 
     with :ok <- File.mkdir_p(Path.dirname(path)),
          :ok <- File.write(tmp, data),
@@ -309,14 +310,15 @@ defmodule SdmapCore.Across do
   end
 
   @doc """
-  The pairs in `path` and their `back/1`, if they were found under `key`,
+  The pairs in `path`, their `back/1` and the maps not read in full, if they were found under `key`,
   else `:miss`; a file that cannot be read is a miss too.
   """
-  @spec read(Path.t(), Id.t()) :: {:ok, pairs(), back()} | :miss
+  @spec read(Path.t(), Id.t()) :: {:ok, pairs(), back(), [String.t()]} | :miss
   def read(path, key) do
     with {:ok, data} <- File.read(path),
-         {@format, ^key, pairs, back} when is_map(pairs) and is_map(back) <- safe_term(data) do
-      {:ok, pairs, back}
+         {@format, ^key, pairs, back, unread}
+         when is_map(pairs) and is_map(back) and is_list(unread) <- safe_term(data) do
+      {:ok, pairs, back, unread}
     else
       _ -> :miss
     end

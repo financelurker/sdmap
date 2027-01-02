@@ -1218,6 +1218,27 @@ defmodule SdmapJar.AnalyzerTest do
     assert by_key["artifact"].attributes["unread"] == "incomplete"
   end
 
+  test "a class whose file is broken behind its head still says what it implements" do
+    jar = File.read!(@events)
+    {:ok, entries, _} = SdmapJavaArchive.Zip.entries(jar)
+
+    files =
+      for e <- entries do
+        {:ok, content} = SdmapJavaArchive.Zip.read(jar, e)
+        keep = byte_size(content) - if(e.name =~ "ShippingListener", do: 1, else: 0)
+        {e.name, binary_part(content, 0, keep)}
+      end
+
+    {:ok, c} = Analyzer.analyze(input(zip(files)))
+
+    assert Enum.find(c.elements, &(&1.key == "io.sdmap.events.notify.ShippingListener")).attributes ==
+             %{
+               "interfaces" => ["org.springframework.context.ApplicationListener"],
+               "super" => "java.lang.Object",
+               "unread" => "malformed_class_file"
+             }
+  end
+
   test "names a method whose control flow is cut" do
     jar =
       File.read!(

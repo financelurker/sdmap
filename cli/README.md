@@ -413,7 +413,11 @@ the maps)`). `sdmap diagram sequence` draws such a flow whole.
   fixes which one first (in JSON, `any_order`).
   An effect has
   `(no listener in the map)` or `(no provider in the map)` if no code of
-  the map receives the message or the request. The search visits every
+  the map receives the message or the request. Where some of what the map
+  describes could not be read, such as a damaged class file, that code may
+  be there: then these texts, here and in `chain`, `diagram sequence` and the
+  web map, start with `possibly` (in JSON, `"unread": true`, of `chain` at
+  the step). The search visits every
   method and contract it can reach, so the lists are complete; it stops
   only after 100,000 visits, and a last item then says so. `--limit` cuts each
   section. `--details` adds the key, the id (its first 8 digits) and the

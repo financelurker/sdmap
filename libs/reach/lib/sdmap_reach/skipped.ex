@@ -13,11 +13,14 @@ defmodule SdmapReach.Skipped do
 
   An exception counts for a node if a call, a `new` or a `throw` before it in a
   protected range may throw it, and if the method then goes on to its end
-  without having to pass the node. Any call may throw. What the node itself
+  without having to pass the node. Any call may throw that does not say `throws: false`,
+  which `settled/3` takes from those that other code intercepts. What the node itself
   throws does not count, nor does a handler that only throws again.
   """
 
   alias SdmapReach.Dominators
+  alias SdmapSdk.Aspect.Index
+  alias SdmapSdk.{Element, Link}
 
   @typedoc """
   `from`: the node after which the way leaves the one to the skipped node (that
@@ -101,12 +104,76 @@ defmodule SdmapReach.Skipped do
         i <- at,
         node = elem(nodes, i),
         node["lambda"] != true,
-        node["kind"] in ["call", "create"] or {i, h} in ways,
+        (node["kind"] in ["call", "create"] and node["throws"] != false) or {i, h} in ways,
         uniq: true,
         do: {i, h, region["exception"]}
   end
 
   def caught(_flow), do: []
+
+  @doc """
+  The methods whose `throws: false` changes, by id: without it at each call of a method that
+  other code intercepts, or of one above that in a super class or an interface, and at each
+  step that it intercepts itself. It tells of the code that the call runs, and what goes round
+  that, such as the commit of a transaction, may throw.
+  """
+  @spec settled([Element.t()], [Link.t()], %{String.t() => Element.t()}) ::
+          %{String.t() => Element.t()}
+  def settled(elements, links, by_id) do
+    case Enum.filter(links, &(&1.type == "intercepts")) do
+      [] ->
+        %{}
+
+      intercepts ->
+        index = Index.new(by_id, links)
+        ids = for l <- intercepts, id <- Index.places(index, l), uniq: true, do: id
+
+        above =
+          for(%{type: "implements"} = l <- links, do: l) |> Enum.group_by(& &1.from, & &1.to)
+
+        keys =
+          for id <- up(ids, above, MapSet.new(ids)),
+              e = by_id[id],
+              into: MapSet.new(),
+              do: e.key
+
+        steps =
+          for(%{to: id} = l <- intercepts, Index.at_steps?(l), do: {id, l})
+          |> Enum.group_by(&elem(&1, 0), &elem(&1, 1).attributes["scope"]["nodes"])
+
+        for e <- elements,
+            new = may_throw(e, keys, List.flatten(Map.get(steps, e.id, []))),
+            into: %{},
+            do: {e.id, new}
+    end
+  end
+
+  defp up([], _above, seen), do: seen
+
+  defp up([id | rest], above, seen) do
+    new = Enum.reject(Map.get(above, id, []), &(&1 in seen))
+    up(new ++ rest, above, MapSet.union(seen, MapSet.new(new)))
+  end
+
+  defp may_throw(%{attributes: %{"control_flow" => %{"nodes" => nodes}}} = e, keys, steps) do
+    throws? = fn {node, i} ->
+      node["throws"] == false and (node["method"] in keys or i in steps)
+    end
+
+    nodes = Enum.with_index(nodes)
+
+    if Enum.any?(nodes, throws?) do
+      nodes =
+        Enum.map(
+          nodes,
+          &if(throws?.(&1), do: Map.delete(elem(&1, 0), "throws"), else: elem(&1, 0))
+        )
+
+      put_in(e.attributes["control_flow"]["nodes"], nodes)
+    end
+  end
+
+  defp may_throw(_element, _keys, _steps), do: nil
 
   defp throw?(nodes, i), do: elem(nodes, i)["kind"] == "throw"
 

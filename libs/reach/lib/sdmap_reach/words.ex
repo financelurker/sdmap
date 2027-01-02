@@ -8,10 +8,26 @@ defmodule SdmapReach.Words do
   """
 
   alias SdmapReach.{Concurrent, Condition, Transaction}
-  alias SdmapSdk.Link
+  alias SdmapSdk.{Element, Link}
 
   # How many decisions the text of a condition names.
   @words 4
+
+  @doc """
+  Whether some of what the map describes could not be read (attribute `unread` of an
+  artifact). It may then hold what is missed elsewhere, so that nothing said about the
+  whole map is certain.
+  """
+  @spec unread?([Element.t()]) :: boolean()
+  def unread?(elements),
+    do: Enum.any?(elements, &(&1.type == "artifact" and is_map_key(&1.attributes, "unread")))
+
+  @doc """
+  What an output says about the whole map, such as `no provider in the map`: only
+  possible if some of it was not read (`unread?/1`).
+  """
+  @spec about_all(String.t(), boolean()) :: String.t()
+  def about_all(text, unread?), do: if(unread?, do: "possibly " <> text, else: text)
 
   @doc """
   A condition of a block in words, for the `nodes` of its flow: what has to

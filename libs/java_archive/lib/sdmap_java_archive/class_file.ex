@@ -328,6 +328,26 @@ defmodule SdmapJavaArchive.ClassFile do
   def parse(_bytes, _opts), do: {:error, :not_a_class_file}
 
   @doc """
+  The super class and the interfaces of a class whose file `parse/2` cannot read, where only what
+  comes after them is broken.
+
+      iex> SdmapJavaArchive.ClassFile.above("no class file")
+      :error
+  """
+  @spec above(binary()) :: {:ok, %{super: String.t() | nil, interfaces: [String.t()]}} | :error
+  def above(<<0xCAFEBABE::32, _version::32, count::16, rest::binary>>) do
+    {pool, rest} = constant_pool(rest, 1, count, %{})
+    {head, _rest} = head(rest, pool)
+    {:ok, Map.take(head, [:super, :interfaces])}
+  rescue
+    _ in [MatchError, CaseClauseError, FunctionClauseError, KeyError, ArgumentError] -> :error
+  catch
+    {:class_file, _reason} -> :error
+  end
+
+  def above(_bytes), do: :error
+
+  @doc """
   The exceptions that each method of a class declares to throw, by its name
   and descriptor; none if the class file cannot be read.
 
@@ -607,23 +627,26 @@ defmodule SdmapJavaArchive.ClassFile do
   # The class from its access flags on, its members and attributes not
   # read yet.
   defp structure(bin, pool) do
-    <<access::16, this::16, super::16, icount::16, ifaces::binary-size(icount * 2), rest::binary>> =
-      bin
-
+    {head, rest} = head(bin, pool)
     {fields, rest} = members(rest, pool)
     {methods, rest} = members(rest, pool)
     <<acount::16, rest::binary>> = rest
     {attrs, <<>>} = attributes(rest, acount, pool, [])
+    Map.merge(head, %{fields: fields, methods: methods, attrs: attrs})
+  end
 
-    %{
+  defp head(bin, pool) do
+    <<access::16, this::16, super::16, icount::16, ifaces::binary-size(icount * 2), rest::binary>> =
+      bin
+
+    head = %{
       access: access,
       name: declared_class(pool, this),
       super: if(super == 0, do: nil, else: declared_class(pool, super)),
-      interfaces: for(<<i::16 <- ifaces>>, do: declared_class(pool, i)),
-      fields: fields,
-      methods: methods,
-      attrs: attrs
+      interfaces: for(<<i::16 <- ifaces>>, do: declared_class(pool, i))
     }
+
+    {head, rest}
   end
 
   ## Weaving

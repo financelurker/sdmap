@@ -640,7 +640,7 @@ defmodule SdmapCore.Query.Index.Files do
   defp valid?({:trigger, _n}, {id, called, sure, possible}),
     do: is_binary(id) and is_boolean(called) and ids?(sure) and ids?(possible)
 
-  defp valid?(kind, value) when kind in [:intercepts, :saving], do: is_boolean(value)
+  defp valid?(kind, value) when kind in [:intercepts, :saving, :unread], do: is_boolean(value)
   defp valid?(:containers, value), do: is_map(value)
   defp valid?(:homes, value), do: ids?(value)
 

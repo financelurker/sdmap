@@ -1047,11 +1047,23 @@ defmodule SdmapJar.Analyzer do
     {classes, advice} = woven(hd(jars).source.id, classes, entries, opts)
 
     unread =
-      for {{:error, reason}, {_bytes, _e, path, loc}} <- parsed,
+      for {{:error, reason}, {bytes, entry, path, loc}} <- parsed,
           Path.basename(path) != "package-info.class",
-          do: %{source: loc["source"], name: class_name(path), reason: Atom.to_string(reason)}
+          do: %{
+            source: loc["source"],
+            name: class_name(path),
+            attributes: Map.put(extended(bytes, entry), "unread", Atom.to_string(reason))
+          }
 
     {classes, {homes, unread}, package_infos, Enum.reverse(warnings), advice}
+  end
+
+  # What an unread class extends and implements, if its file tells that much.
+  defp extended(bytes, entry) do
+    with {:ok, content} <- Zip.read(bytes, entry),
+         {:ok, %{super: super, interfaces: interfaces}} <- ClassFile.above(content),
+         do: compact(%{"super" => super, "interfaces" => interfaces}),
+         else: (_ -> %{})
   end
 
   defp class_name(path),
@@ -1869,15 +1881,16 @@ defmodule SdmapJar.Analyzer do
   defp package_key(""), do: "(default package)"
   defp package_key(pkg), do: pkg
 
-  # A class whose file cannot be read: the map has its name, and why the rest is missing.
-  defp unread_element(%{source: source, name: key, reason: reason}, by_name, places) do
+  # A class whose file cannot be read: the map has its name, why the rest is missing, and what
+  # it extends, if known.
+  defp unread_element(%{source: source, name: key} = class, by_name, places) do
     {parent, name} = place_of(source, key, by_name, places)
 
     Element.new("unit", source, key,
       name: name,
       parent: parent,
       layers: ["java"],
-      attributes: %{"unread" => reason}
+      attributes: class.attributes
     )
   end
 

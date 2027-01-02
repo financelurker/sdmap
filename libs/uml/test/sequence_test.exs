@@ -327,6 +327,11 @@ defmodule SdmapUml.SequenceTest do
              "end"
            ]
 
+    # Where some of the map was not read, one may be there.
+    half = Element.new("artifact", "s", "artifact", attributes: %{"unread" => "incomplete"})
+    [d] = SdmapUml.sequences([half | elements], links, 3)
+    assert d.text =~ "Note over p1: possibly no implementation in the map\n"
+
     # A concrete method that nothing overrides is a plain call.
     concrete =
       Enum.map(elements, fn
