@@ -12,6 +12,8 @@ defmodule SdmapBeamAnalyzer.Connector do
     * `releases/start_erl.data` and `releases/<version>/<name>.rel`
     * `releases/<version>/sys.config` and `releases/<version>/runtime.exs`,
       the release's configuration
+    * `releases/<version>/consolidated/<protocol>.beam`, the protocols of
+      Elixir as the release runs them, with all their implementations
     * `lib/<application>-<version>/ebin/<application>.app`
     * `lib/<application>-<version>/ebin/<module>.beam`
     * `lib/<application>-<version>/priv/**`, the files an application
@@ -236,7 +238,18 @@ defmodule SdmapBeamAnalyzer.Connector do
     end
   end
 
-  defp release_dir(root, dir, loc), do: matching(root, dir, &release_file?/1, loc)
+  # The files of a folder of releases/ and of its folder consolidated/.
+  defp release_dir(root, dir, loc) do
+    protocols = dir <> "/consolidated"
+
+    with {:ok, files} <- matching(root, dir, &release_file?/1, loc),
+         {:ok, beams} <-
+           if(File.exists?(Path.join(root, protocols)),
+             do: matching(root, protocols, &(Path.extname(&1) == ".beam"), loc),
+             else: {:ok, []}
+           ),
+         do: {:ok, files ++ beams}
+  end
 
   defp release_file?(name),
     do: Path.extname(name) == ".rel" or name in ["sys.config", "runtime.exs"]

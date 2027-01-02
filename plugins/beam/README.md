@@ -91,6 +91,7 @@ configuration file:
 ```
 
 It reads only `releases/start_erl.data`, `releases/*/*.rel`, the
+protocols as the release runs them in `releases/*/consolidated`, the
 release's configuration `releases/*/sys.config` and
 `releases/*/runtime.exs` (which the `beam_io` analyzer reads),
 `lib/*/ebin/*.app|*.beam` and `lib/*/priv/**` (up to 16 folders deep) of

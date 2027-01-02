@@ -941,8 +941,8 @@ with an upper case letter is written with a leading `:`, such as
 | `artifact` | `artifact` | `layout: "otp-release"`, `release` (its name) and `version` (from `releases/<version>/<name>.rel`), `erts_version` (from `releases/start_erl.data`); `sha256` and `size` if it is read from an archive |
 | `library` | `path:` and the path of the application's folder in the release, such as `path:lib/sdmap_core-0.1.0` | `path`, `application`, `version`, `description` (from the `.app` file), `applications` (the applications it needs, from `applications` and `included_applications`, sorted), `otp: true` for an application that Erlang/OTP or Elixir ships, such as `kernel` or `logger`; layer `libraries` |
 | `namespace` | the application, `/`, and the module name up to its last `.`, such as `sdmap_core/SdmapCore.Query`; `(default namespace)` after the `/` for a module name without `.` | none |
-| `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `fields` (of a `struct` or `exception`, see below), `source_file` (the path of the source file that the `Line` chunk records, left out if it is absolute) |
-| `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function`, `macro`, `anonymous` or `callback`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`; `["private", "synthetic"]` for the body of an anonymous function, as for the body of a Java lambda), `line` (its first line, from the `Line` and `Code` chunks); for a callback `optional: true` if the behaviour declares it optional and `macro: true` for a macro callback |
+| `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `fields` (of a `struct` or `exception`, see below), `source_file` (the path of its source file in its project, from the `Line` chunk, where that records it) |
+| `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function`, `macro`, `anonymous` or `callback`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`; `["private", "synthetic"]` for the body of an anonymous function, as for the body of a Java lambda), `line` (its first line, from the `Line` and `Code` chunks; for a function that an Elixir macro adds, the line that uses the macro); `compile_time: true` for a function that only the compiler or Mix runs (a macro, a hook such as `__before_compile__/1` or `__mix_recompile__?/0`, and the anonymous functions in them), not the release; for a callback `optional: true` if the behaviour declares it optional and `macro: true` for a macro callback |
 | `component` | the module name, as for its unit | `framework: "beam"`, `stereotypes` and `behaviours` (see below); layer `otp`; its `parent` is the artifact, and it `represents` the module's unit |
 | `resource_file` | the application, `/`, and the file's path in the application's folder, such as `sdmap_webmap/priv/app/index.html`, for each file in `priv/` of an application that Erlang/OTP or Elixir does not ship | `path` (the file's path in the release, such as `lib/sdmap_webmap-0.1.0/priv/app/index.html`), `size`, `sha256`, `media_type` (by its extension, as for Java resources); layer `resources`; its `parent` is the application's library |
 
@@ -986,13 +986,31 @@ more argument; its element has the name and arity as written in the
 source. The body of an anonymous function (`fn … end` in Elixir, `fun
 … end` in Erlang) is a function that the compiler names after the
 function it is written in, such as `-run/2-fun-0-` for the first one in
-`run/2`; its element has the `kind` `anonymous`, the key with that name,
+`run/2` (`-run/2-anonymous-0-` without a place in the source,
+`-run/2-Loop/1-0-` for `fun Loop(X) -> … end` in Erlang); its element has the `kind` `anonymous`, the key with that name,
 such as `SdmapCore.Build#-run/2-fun-0-/2` (its arity counts the values
 it captures too), and the name `fn 0 in run/2` (with the macro's name
 and arity for one in a macro). Other functions that the compiler
 generates, `module_info/0`, `module_info/1`, `__info__/1`,
 `behaviour_info/1` and the other ones whose name begins with `-`, have
 no element.
+
+Creating an anonymous function does not run it. Its node in the
+`control_flow` has `lambda: true` and `kept: true`, and the `calls` link
+to it `handed: true` (see [Lambdas](#lambdas)), as long as no analyzer
+knows when the function that gets it runs it.
+
+The steps of a `control_flow` have a `line` only if it is a line of the
+module's own source: a macro such as `use GenServer` adds code whose
+lines are those of another file. A path of the source files as it was on
+the machine that compiled them, which Elixir's `__DIR__` and the
+metadata of log messages hold, is written from the folder of its project
+on (`lib/shop/order.ex`).
+
+A release loads the protocols of Elixir from
+`releases/<version>/consolidated`, where each knows all its
+implementations, and not the ones with the same names in `lib/`. The
+functions of such a module are those of the consolidated one.
 
 A module that implements the behaviour of an OTP process or application
 (`gen_server`, `gen_statem`, `gen_event`, `supervisor` or `application`,

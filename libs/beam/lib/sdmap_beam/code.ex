@@ -278,7 +278,9 @@ defmodule SdmapBeam.Code do
   arities, only those functions. With `texts: true` as well, its data
   flow holds the texts the code works with, for an analyzer that needs
   them, such as the path of a file; such a control flow must not go into
-  the map (see `SdmapBeam.ControlFlow`).
+  the map (see `SdmapBeam.ControlFlow`). `replace` gives texts of the
+  literals that the control flow has others for
+  (`SdmapBeam.Literals.replace/2`).
   """
   @spec read(%{String.t() => binary()}, SdmapBeam.Atoms.t(), keyword()) ::
           {:ok, [function_code()]} | {:error, reason()}
@@ -292,13 +294,15 @@ defmodule SdmapBeam.Code do
          {:ok, imports} <- imports(chunks, atoms),
          {:ok, funs} <- funs(chunks),
          {:ok, lines} <- Lines.items(chunks),
-         lines = List.to_tuple(lines),
-         {:ok, functions, labels} <- functions(instructions, atoms, lines),
+         {:ok, functions, labels} <- functions(instructions, atoms, heads(lines)),
          {:ok, functions} <- resolve(functions, labels, imports, funs, atoms) do
+      lines = lines |> Enum.map(&elem(&1, 0)) |> List.to_tuple()
       tables = %{atoms: atoms, imports: imports, funs: funs, labels: labels, lines: lines}
       tables = if Keyword.get(opts, :texts), do: texts(tables, chunks), else: tables
       only = if list = Keyword.get(opts, :only), do: Map.new(list, &{&1, true})
-      flows(functions, Map.merge(tables, %{chunks: chunks, only: only}), language)
+      replace = Keyword.get(opts, :replace, %{})
+      tables = Map.merge(tables, %{chunks: chunks, only: only, replace: replace})
+      flows(functions, tables, language)
     end
   end
 
@@ -359,7 +363,7 @@ defmodule SdmapBeam.Code do
          {:ok, imports} <- imports(chunks, atoms),
          {:ok, funs} <- funs(chunks),
          {:ok, lines} <- Lines.items(chunks),
-         {:ok, functions, labels} <- functions(instructions, atoms, List.to_tuple(lines)) do
+         {:ok, functions, labels} <- functions(instructions, atoms, heads(lines)) do
       {:ok,
        %{
          functions: Map.new(functions, &{{&1.name, &1.arity}, &1.code}),
@@ -380,9 +384,10 @@ defmodule SdmapBeam.Code do
   defp flows(functions, tables, language) do
     {chunks, tables} = Map.pop(tables, :chunks)
     {only, tables} = Map.pop(tables, :only)
+    {replace, tables} = Map.pop(tables, :replace)
+    literals = chunks |> literals() |> Literals.replace(replace)
 
-    tables =
-      Map.merge(tables, %{literals: literals(chunks), strings: Map.get(chunks, "StrT", "")})
+    tables = Map.merge(tables, %{literals: literals, strings: Map.get(chunks, "StrT", "")})
 
     Enum.reduce_while(functions, {:ok, []}, fn
       f, {:ok, acc} when is_map(only) and not is_map_key(only, {f.name, f.arity}) ->
@@ -500,6 +505,9 @@ defmodule SdmapBeam.Code do
   # Splits the instructions into functions: {name, arity, line, calls},
   # with the calls still naming labels, imports and anonymous functions,
   # and a map from each label to the function it belongs to.
+  # The lines that line items give to whole functions (`Lines.items/1`).
+  defp heads(lines), do: lines |> Enum.map(&elem(&1, 1)) |> List.to_tuple()
+
   defp functions(instructions, atoms, lines) do
     initial = %{current: nil, line: nil, label: nil, functions: [], labels: %{}}
 

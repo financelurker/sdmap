@@ -97,6 +97,34 @@ defmodule SdmapBeam.Term do
   defp atoms(list, acc) when is_list(list), do: Enum.reduce(list, acc, &atoms/2)
   defp atoms(_term, acc), do: acc
 
+  @doc """
+  The texts in a term, at any depth, in the order they appear, with
+  repeats: binaries and lists of code points, as `text/1` reads them.
+
+      iex> SdmapBeam.Term.texts({:tuple, ["a", [~c"b", 1], {:atom, "c"}]})
+      ["a", "b"]
+  """
+  @spec texts(t()) :: [String.t()]
+  def texts(term), do: term |> texts([]) |> Enum.reverse()
+
+  defp texts({:tuple, elements}, acc), do: Enum.reduce(elements, acc, &texts/2)
+  defp texts({:improper_list, elements, tail}, acc), do: texts(tail, texts(elements, acc))
+
+  defp texts({:map, pairs}, acc),
+    do: Enum.reduce(pairs, acc, &texts(elem(&1, 1), texts(elem(&1, 0), &2)))
+
+  defp texts([_ | _] = list, acc) do
+    case text(list) do
+      {:ok, text} -> [text | acc]
+      :error -> Enum.reduce(list, acc, &texts/2)
+    end
+  end
+
+  defp texts(binary, acc) when is_binary(binary),
+    do: if(String.valid?(binary), do: [binary | acc], else: acc)
+
+  defp texts(_term, acc), do: acc
+
   defp term(_rest, depth) when depth > @max_depth, do: {:error, :too_deep}
 
   # Integers

@@ -63,6 +63,18 @@ defmodule SdmapBeamAnalyzer.ConnectorTest do
     assert digest == SdmapSpec.Id.digest(File.read!(file))
   end
 
+  test "delivers the consolidated protocols of each release version", %{tmp_dir: dir} do
+    folder = Path.join(dir, "rel/releases/0.1.0/consolidated")
+    File.mkdir_p!(folder)
+    File.write!(Path.join(folder, "Elixir.Size.beam"), "code")
+    File.write!(Path.join(folder, "notes.txt"), "")
+
+    assert {:ok, items} = Connector.acquire(source(dir))
+
+    assert for(%{key: "releases/0.1.0/consolidated/" <> name} <- items, do: name) ==
+             ["Elixir.Size.beam"]
+  end
+
   test "leaves out a file of priv/ that is too large, with a warning", %{tmp_dir: dir} do
     # A sparse file: larger than the limit, without writing its bytes.
     {:ok, file} = :file.open(Path.join(dir, "rel/lib/greeter-0.1.0/priv/large.bin"), [:write])

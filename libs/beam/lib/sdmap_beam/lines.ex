@@ -9,67 +9,110 @@ defmodule SdmapBeam.Lines do
   The chunk has a header (version, flags, the number of instructions, of
   line items and of file names), the line items in the compact term
   encoding (a line as tag i; a switch to another file as tag a, followed
-  by its line), and the file names, each with a 16-bit length. The
-  compiler records only the names of files other than the module's own
-  source, as it knew it: Elixir modules have their source file there,
-  Erlang modules usually none.
+  by its line), and the file names, each with a 16-bit length.
+
+  Code that a macro or an include file brings into a module keeps the
+  lines of the file it was written in: `use GenServer` adds functions
+  whose calls have lines of `gen_server.ex`. These are not lines of the
+  module. Its own source is the file of its first line item, since both
+  compilers put the functions written in the module first. An Erlang
+  module whose source has no name there has the file 0. Elixir writes the
+  module's own source as a relative path, so if the first file of an
+  Elixir module is absolute, all its lines come from macros.
   """
 
   alias SdmapBeam.Compact
 
+  @elixir [".ex", ".exs"]
+  # The files of Erlang code, whose functions have lines of their own file.
+  @erlang [".erl", ".hrl", ".yrl", ".xrl"]
+
   @doc """
-  The file names in the order of the chunk. A file without a `Line` chunk
-  has none.
+  The names of the files, in the order of the chunk. A file without a
+  `Line` chunk has none.
   """
   @spec files(%{String.t() => binary()}) :: {:ok, [String.t()]} | {:error, :malformed}
-  def files(%{"Line" => data}) do
+  def files(chunks) do
+    with {:ok, _items, names} <- read(chunks), do: {:ok, names}
+  end
+
+  @doc """
+  The name of the module's own source file as the compiler recorded it, or
+  `nil` if it recorded none.
+  """
+  @spec source(%{String.t() => binary()}) :: {:ok, String.t() | nil} | {:error, :malformed}
+  def source(chunks) do
+    with {:ok, items, names} <- read(chunks) do
+      case own(items, names) do
+        file when file in [0, nil] -> {:ok, nil}
+        file -> {:ok, names |> Enum.at(file - 1) |> named()}
+      end
+    end
+  end
+
+  @doc """
+  The line items, in the order of the chunk: item `n` of a `line`
+  instruction is the `n`-th of them. Each has the line in the module's own
+  source that it stands for where it is the line of a step in the code,
+  and where it is the line of a whole function, `0` for none. They differ
+  for a function that an Elixir macro adds: its steps have lines of the
+  macro's file, but the function has the line on which the module uses the
+  macro, although the chunk names the macro's file there too. A file
+  without a `Line` chunk has no items.
+  """
+  @spec items(%{String.t() => binary()}) ::
+          {:ok, [{step :: non_neg_integer(), function :: non_neg_integer()}]}
+          | {:error, :malformed}
+  def items(chunks) do
+    with {:ok, items, names} <- read(chunks) do
+      own = own(items, names)
+      macro? = names |> Enum.map(&(Path.extname(&1) not in @erlang)) |> List.to_tuple()
+
+      {:ok,
+       for {file, line} <- items do
+         cond do
+           file == own -> {line, line}
+           file > 0 and file <= tuple_size(macro?) and elem(macro?, file - 1) -> {0, line}
+           true -> {0, 0}
+         end
+       end}
+    end
+  end
+
+  defp named(""), do: nil
+  defp named(name), do: name
+
+  defp own([], _names), do: nil
+  defp own([{0, _line} | _], _names), do: 0
+
+  defp own([{file, _line} | _], names) do
+    name = Enum.at(names, file - 1, "")
+    if Path.type(name) == :absolute and Path.extname(name) in @elixir, do: nil, else: file
+  end
+
+  defp read(%{"Line" => data}) do
     case data do
       <<0::32, _flags::32, _instructions::32, items::32, names::32, rest::binary>>
       when items <= byte_size(rest) and names * 2 <= byte_size(rest) ->
-        with {:ok, rest} <- skip_items(items, rest), do: names(names, rest, [])
+        with {:ok, items, rest} <- items(items, rest, 0, []),
+             {:ok, names} <- names(names, rest, []),
+             do: {:ok, items, names}
 
       _ ->
         {:error, :malformed}
     end
   end
 
-  def files(_chunks), do: {:ok, []}
+  defp read(_chunks), do: {:ok, [], []}
 
-  @doc """
-  The line numbers of the line items, in the order of the chunk: item `n`
-  of a `line` instruction is the `n`-th of them (`0` means none). A file
-  without a `Line` chunk has none.
-  """
-  @spec items(%{String.t() => binary()}) :: {:ok, [non_neg_integer()]} | {:error, :malformed}
-  def items(%{"Line" => data}) do
-    case data do
-      <<0::32, _flags::32, _instructions::32, items::32, _names::32, rest::binary>>
-      when items <= byte_size(rest) ->
-        read_items(items, rest, [])
+  # The items as their file, by its number from 1 or 0 for the one without
+  # a name, and line.
+  defp items(0, rest, _file, acc), do: {:ok, Enum.reverse(acc), rest}
 
-      _ ->
-        {:error, :malformed}
-    end
-  end
-
-  def items(_chunks), do: {:ok, []}
-
-  defp read_items(0, _rest, acc), do: {:ok, Enum.reverse(acc)}
-
-  defp read_items(n, rest, acc) do
+  defp items(n, rest, file, acc) do
     case Compact.read(rest) do
-      {:ok, 1, line, rest} -> read_items(n - 1, rest, [line | acc])
-      {:ok, 2, _file, rest} -> read_items(n, rest, acc)
-      _ -> {:error, :malformed}
-    end
-  end
-
-  defp skip_items(0, rest), do: {:ok, rest}
-
-  defp skip_items(n, rest) do
-    case Compact.read(rest) do
-      {:ok, 1, _line, rest} -> skip_items(n - 1, rest)
-      {:ok, 2, _file, rest} -> skip_items(n, rest)
+      {:ok, 1, line, rest} -> items(n - 1, rest, file, [{file, line} | acc])
+      {:ok, 2, file, rest} -> items(n, rest, file, acc)
       _ -> {:error, :malformed}
     end
   end

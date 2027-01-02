@@ -113,6 +113,11 @@ defmodule SdmapBeamIo.Analyzer do
         String.split(key, "/")
       )
 
+  # Code that only the compiler or Mix runs, such as a macro, uses the
+  # files and the environment of the machine that builds the release, not
+  # those of the release.
+  defp compile_time?(element), do: element.attributes["compile_time"] == true
+
   @doc """
   Options: `schemas` (object): for the address of a file, the `$id` of the
   JSON schema its content follows.
@@ -138,10 +143,11 @@ defmodule SdmapBeamIo.Analyzer do
   def analyze(input) do
     releases = for source <- input.sources, source.type == "otp_release", do: source.id
     by_id = Map.new(input.elements, &{&1.id, &1})
+    run = Enum.reject(input.elements, &(&1.type == "function" and compile_time?(&1)))
 
     callers =
       input.links
-      |> Enum.filter(&(&1.type == "calls"))
+      |> Enum.filter(&(&1.type == "calls" and not compile_time?(by_id[&1.from])))
       |> Enum.group_by(& &1.to, & &1.from)
       |> Map.new(fn {to, from} -> {to, from |> Enum.uniq() |> Enum.sort()} end)
 
@@ -153,7 +159,7 @@ defmodule SdmapBeamIo.Analyzer do
             |> Enum.filter(&(&1.type == "artifact" and &1.source in releases))
             |> Enum.sort_by(& &1.id) do
         functions =
-          input.elements
+          run
           |> Enum.filter(&(&1.source == artifact.source and targets(&1) != []))
           |> Enum.sort_by(& &1.id)
 
@@ -165,9 +171,9 @@ defmodule SdmapBeamIo.Analyzer do
           read: input.read
         }
 
-        config = config(artifact, input, ctx)
+        config = config(artifact, %{input | elements: run}, ctx)
         release = analyze_release(functions, Map.put(ctx, :config_envs, config.envs))
-        cli = Cli.contribution(artifact, input.elements, by_id, input.read)
+        cli = Cli.contribution(artifact, run, by_id, input.read)
 
         %{
           release
