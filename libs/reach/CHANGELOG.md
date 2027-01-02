@@ -163,6 +163,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapReach.Effects.reached_each/4` follows only the calls of methods that may reach an
+  effect. Of what serves entries alone, `entered` has only the methods for which that may
+  change what they reach, which takes work that grows with the methods, no longer with the
+  entries times the methods.
 - `SdmapReach.CallTargets.settled/4` finds the targets of all calls a second time only where
   calls that are gone can change them: one of a bridge method, or one that told what a
   method gets. Else it finds only those of the methods that changed. With `shared?` it uses

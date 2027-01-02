@@ -193,8 +193,9 @@ defmodule SdmapReach.Effects do
   The effects of the methods: `by_method` has them by the
   `t:key/0` (`t:found/0`); methods without any are left out. `entered`
   holds, for each method that runs for entries alone whose links name what they
-  call (`SdmapReach.Entries.by_method/3`), what each method behind it
-  reaches for them, and which of that may not happen. `reading` has the calls,
+  call (`SdmapReach.Entries.by_method/3`), what the methods behind it
+  reach for them, and which of that may not happen: of those for which the names may
+  change it. The others have what `by_method` says. `reading` has the calls,
   as calling and called method, with what these do under `{:reading, method}`.
   """
   @spec reached([own()], [Link.t()], %{String.t() => Element.t()}, follow()) :: %{
@@ -225,21 +226,20 @@ defmodule SdmapReach.Effects do
     grade = grade(Map.get(follow, :conditional, %{}))
     callbacks = run(Map.get(follow, :callbacks, []), at, losable?, grade)
 
+    beside =
+      callbacks ++ run(Map.get(follow, :steps, []), at, losable?, grade) ++ provided(by_id, links)
+
     waiting = waiting(by_id)
 
+    # Only the calls of methods that may reach one with effects matter.
     calls =
       links
-      |> calls(by_id, at, reading, grade, follow)
-      |> passing(Map.get(follow, :intercepted, fn _from, _to -> nil end))
+      |> targets(by_id, follow)
+      |> leading(beside, owns)
+      |> calls(at, reading, grade, Map.get(follow, :sides, %{}))
 
     waits = waits(calls, waiting, by_id)
-
-    edges =
-      calls
-      |> through(grade)
-      |> Enum.concat(callbacks)
-      |> Enum.concat(run(Map.get(follow, :steps, []), at, losable?, grade))
-      |> Enum.concat(provided(by_id, links))
+    edges = calls |> through(grade) |> Enum.concat(beside)
 
     with_own = with_own(edges)
     directs = for own <- owns, do: own |> direct(at) |> with_own.()
@@ -277,17 +277,27 @@ defmodule SdmapReach.Effects do
 
     [now, sure_now, always_now] = now
 
-    ways = [
-      {next, directs, now, nil},
-      {sure_next, sure_directs, sure_now, :sure},
-      {always_next, always_directs, always_now, :always}
-    ]
+    {ways, later} =
+      behind(
+        [
+          %{kind: nil, next: next, directs: directs, now: now},
+          %{kind: :sure, next: sure_next, directs: sure_directs, now: sure_now},
+          %{kind: :always, next: always_next, directs: always_directs, now: always_now}
+        ],
+        waits
+      )
+
+    # Where nothing leads to a call that serves entries alone, they change nothing.
+    open = Map.take(next, Map.keys(open(Map.values(serving), next, callers)))
 
     entered =
-      for {method, graph} <- serving |> by_way_of(edges) |> Entries.behind(next, always),
-          do: {method, entered(graph, one[method], waits, ways)}
+      for {method, graph} <- serving |> by_way_of(edges) |> Entries.behind(open, always) do
+        graph = Map.take(graph, Map.keys(open([serving[method]], graph, callers(graph))))
+        {method, entered(graph, one[method], waits, ways)}
+      end
 
-    [directs | behind(ways, waits)]
+    [directs | Enum.map(ways, & &1.found)]
+    |> Enum.concat([later])
     |> Enum.zip()
     |> Enum.with_index(fn {direct, found, sure, always, later}, i ->
       %{
@@ -296,6 +306,14 @@ defmodule SdmapReach.Effects do
         reading: calls_reading
       }
     end)
+  end
+
+  # The nodes of a graph that lead to one of a method that `named` has calls of.
+  defp open(named, graph, callers) do
+    named = for calls <- named, {from, _to} <- calls, into: %{}, do: {from, true}
+    nodes = if named == %{}, do: [], else: Map.keys(graph)
+    at = for node <- nodes, is_map_key(named, called(node)), do: node
+    Origins.leading(Map.keys(named) ++ at, callers)
   end
 
   defp graded(owns, grades, grade, direct) do
@@ -309,17 +327,27 @@ defmodule SdmapReach.Effects do
     end)
   end
 
-  # For each list of effects, what each node of the graph has at all, for sure and always,
-  # and what of that only `later`. `ways` has these three graphs, each with what the
-  # nodes do themselves, at all and at once.
+  # The `ways` (at all, for sure and always), each a graph with what the nodes do
+  # themselves, at all and at once, of each list of effects, with what each node has on it
+  # (`found`), and has where everything is waited for (`at_once`); and what the nodes have
+  # only `later`.
   defp behind(ways, waits) do
-    found = for {next, directs, _now, _kind} <- ways, do: closures(next, directs)
+    ways = for way <- ways, do: Map.put(way, :found, closures(way.next, way.directs))
+    ids = late(hd(ways), waits)
+    with_at_once(ways, ids, waits, for(%{found: found} <- ways, do: {found, ids}))
+  end
 
+  # `beyond` has for each of the `ways` what the nodes have that are not in `ids`, and
+  # which of those, and of `ids`, have it apart where the caller waits.
+  defp with_at_once(ways, ids, waits, beyond) do
     ways =
-      for {{next, directs, now, _kind}, found} <- Enum.zip(ways, found),
-          do: {next, directs, now, found}
+      for {way, beyond} <- Enum.zip(ways, beyond),
+          do: Map.put(way, :at_once, at_once(ids, way, waits, beyond))
 
-    found ++ [later(ways, waits)]
+    found = Enum.map(ways, & &1.found)
+
+    {ways,
+     Enum.zip_with(found ++ Enum.map(ways, & &1.at_once), &later_of(ids, Enum.split(&1, 3)))}
   end
 
   # A link with whether its method waits for what it starts beside itself there.
@@ -328,10 +356,8 @@ defmodule SdmapReach.Effects do
     &Concurrent.waiting(&1, get_in(by_id, [&1.to, Access.key(:key)]), parallel[&1.from])
   end
 
-  # What each node has only through something that nobody waits for, on the ways that are
-  # as sure as it gets: what these have less what those of them have on which everything
-  # is waited for. Only nodes that lead to such a step have any.
-  defp later([{next, directs, now, _found} | _] = ways, waits) do
+  # The nodes that lead to something that nobody waits for.
+  defp late(%{next: next, directs: directs, now: now}, waits) do
     late = for {from, to} <- waits, {_target, false} <- to, is_map_key(next, from), do: from
 
     late =
@@ -342,25 +368,18 @@ defmodule SdmapReach.Effects do
           reduce: late,
           do: (late -> [id | late])
 
-    if late == [] do
-      Enum.map(directs, fn _direct -> %{} end)
-    else
-      callers =
-        for({from, to} <- next, t <- to, do: {t, from})
-        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-
-      ids = Origins.leading(late, callers)
-
-      at_once =
-        for {next, directs, now, found} <- ways,
-            do: at_once(ids, next, waits, {directs, now, found})
-
-      found = for {_next, _directs, _now, found} <- ways, do: found
-
-      Enum.zip_with(found ++ at_once, &later_of(ids, Enum.split(&1, 3)))
-    end
+    callers = if late == [], do: %{}, else: callers(next)
+    Origins.leading(late, callers)
   end
 
+  defp callers(next) do
+    for({from, to} <- next, t <- to, do: {t, from})
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  # What each of the nodes `ids` has only through something that nobody waits for, on the
+  # ways that are as sure as it gets: what these have less what those of them have on
+  # which everything is waited for.
   defp later_of(ids, {found, at_once}) do
     for {id, true} <- ids,
         have = &Map.get(&1, id, []),
@@ -377,11 +396,13 @@ defmodule SdmapReach.Effects do
     |> Places.union(all |> Places.difference(sure) |> Places.difference(now))
   end
 
-  # What the nodes `ids` have on the ways on which everything is waited for; `found` has
+  # What the nodes `ids` have on the ways on which everything is waited for; `beyond` has
   # all that the others have. A node whose caller waits for what it starts
-  # (`"started"`) counts apart as `{:waited, id}`, as in `SdmapReach.Concurrent.along/2`.
-  defp at_once(ids, next, waits, {directs, now, found}) do
-    waited = &if(is_map_key(ids, &1), do: {:waited, &1}, else: &1)
+  # (`"started"`) counts `apart` as `{:waited, id}`, as in `SdmapReach.Concurrent.along/2`.
+  defp at_once(ids, _way, _waits, {beyond, _apart}) when ids == %{}, do: beyond
+
+  defp at_once(ids, %{next: next, directs: directs, now: now}, waits, {beyond, apart}) do
+    waited = &if(is_map_key(apart, &1), do: {:waited, &1}, else: &1)
 
     steps =
       for {id, true} <- ids, waited? <- [false, true], into: %{} do
@@ -390,11 +411,11 @@ defmodule SdmapReach.Effects do
         {if(waited?, do: {:waited, id}, else: id), List.flatten(to)}
       end
 
-    of_ids = &for({id, places} <- &1, is_map_key(ids, id), do: {&2.(id), places})
+    of_ids = &for({id, true} <- ids, places = &1[id], do: {&2.(id), places})
 
     sets =
-      for {direct, now, found} <- Enum.zip([directs, now, found]) do
-        found
+      for {direct, now, beyond} <- Enum.zip([directs, now, beyond]) do
+        beyond
         |> Map.reject(fn {id, _places} -> is_map_key(ids, id) end)
         |> Map.merge(Map.new(of_ids.(direct, waited) ++ of_ids.(now, & &1)))
       end
@@ -407,35 +428,51 @@ defmodule SdmapReach.Effects do
   defp step(to, nil, true, waited), do: waited.(to)
   defp step(to, _waits, _waited?, _waited), do: to
 
-  # What each method of the `graph` behind one that runs for entries alone reaches for
-  # them, of each of the lists of effects; `named` are the calls whose target these name.
+  # What the methods behind one that runs for entries alone reach for them, of each of the
+  # lists of effects: those of the `graph`, which may reach something else for the entries
+  # than at all. What they lead to beyond it reaches the same. `named` are the calls whose
+  # target the entries name.
   defp entered(graph, named, waits, ways) do
-    ids = Map.keys(graph)
-    behind = &Enum.map(&1, fn direct -> Map.take(direct, ids) end)
+    ids = Map.new(graph, fn {id, _to} -> {id, true} end)
+    beyond = for {_id, to} <- graph, id <- to, not is_map_key(ids, id), uniq: true, do: id
+    both = beyond ++ Enum.map(beyond, &{:waited, &1})
 
-    surely = fn
-      _next, nil ->
-        graph
+    solved =
+      for way <- ways do
+        next = surely(graph, way, named)
+        sets = for {own, far} <- Enum.zip(way.directs, way.found), do: near(own, ids, far, beyond)
+        Map.merge(way, %{next: next, found: closures(next, sets)})
+      end
 
-      next, kind ->
-        Map.new(graph, fn {id, to} ->
-          known = MapSet.new(Map.get(next, id, []))
+    at_once = for way <- ways, do: Enum.map(way.at_once, &Map.take(&1, both))
 
-          {id,
-           Enum.filter(to, &(&1 in known or named[{called(id), called(&1)}] in named_as(kind)))}
-        end)
-    end
+    apart =
+      for id <- beyond, Enum.any?(at_once, &has?(&1, {:waited, id})), into: ids, do: {id, true}
 
-    ways =
-      for {next, directs, now, kind} <- ways,
-          do: {surely.(next, kind), behind.(directs), behind.(now), kind}
+    {[%{found: found}, %{found: sure}, %{found: always}], later} =
+      with_at_once(solved, ids, waits, Enum.map(at_once, &{&1, apart}))
 
-    for {found, sure, always, later} <- ways |> behind(Map.take(waits, ids)) |> Enum.zip() do
-      Map.new(ids, fn id ->
+    for {found, sure, always, later} <- Enum.zip([found, sure, always, later]) do
+      Map.new(ids, fn {id, true} ->
         all = Map.get(found, id, [])
         {id, {all, unsure(all, {sure, always, later}, id)}}
       end)
     end
+  end
+
+  defp has?(each, id), do: Enum.any?(each, &is_map_key(&1, id))
+
+  defp near(own, ids, far, beyond),
+    do: Map.merge(Map.take(own, Map.keys(ids)), Map.take(far, beyond))
+
+  defp surely(graph, %{kind: nil}, _named), do: graph
+
+  defp surely(graph, %{next: next, kind: kind}, named) do
+    Map.new(graph, fn {id, to} ->
+      known = MapSet.new(Map.get(next, id, []))
+
+      {id, Enum.filter(to, &(&1 in known or named[{called(id), called(&1)}] in named_as(kind)))}
+    end)
   end
 
   defp named_as(:sure), do: [:always, :conditional]
@@ -593,18 +630,49 @@ defmodule SdmapReach.Effects do
         do: {l.from, to}
   end
 
-  # The methods each call leads to, on each side it stands on, with whether it
-  # runs them (`grade/1`), and the link.
-  defp calls(links, by_id, at, reading, grade, follow) do
-    goes_on = Map.get(follow, :sides, %{})
+  # The methods that each call leads to, each with whether the call surely runs it and
+  # what intercepts it there.
+  defp targets(links, by_id, follow) do
+    intercepted = Map.get(follow, :intercepted, fn _from, _to -> nil end)
 
-    for %{type: "calls", from: f} = l <- links,
-        not SdmapReach.unused?(l),
-        {to, sure?} <- followed(l, by_id, follow),
+    for %{type: "calls"} = l <- links, not SdmapReach.unused?(l) do
+      {l,
+       for {to, sure?} <- followed(l, by_id, follow) do
+         {to, sure?, intercepted.(l.from, method(to)) || []}
+       end}
+    end
+  end
+
+  # The calls of the methods from which calls, and the edges `beside` them, lead to one of
+  # the effects, whatever it takes to get there.
+  defp leading(calls, beside, owns) do
+    called =
+      for {l, targets} <- calls,
+          {to, _sure?, codes} <- targets,
+          id <- [method(to) | Enum.map(codes, &method(elem(&1, 0)))],
+          do: {id, l.from}
+
+    callers =
+      for({from, to, _grade} <- beside, do: {method(to), method(from)})
+      |> Enum.concat(called)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    lead = for(own <- owns, {from, _, _} <- own, do: from) |> Origins.leading(callers)
+    Enum.filter(calls, fn {l, _targets} -> is_map_key(lead, l.from) end)
+  end
+
+  # The calls on each side they stand on, with whether they run the method (`grade/1`), the
+  # link and the code that intercepts them.
+  defp calls(calls, at, reading, grade, goes_on) do
+    for {%{from: f} = l, targets} <- calls,
+        keys = [f | at.(f, l)],
+        {to, sure?, codes} <- targets,
         to = if(SdmapReach.unstored?(l) and to in reading, do: {:reading, to}, else: to),
         grade = if(sure?, do: grade.(l), else: :possible),
-        key <- [f | at.(f, l)],
-        do: {key, going_on(key, to, goes_on), grade, l}
+        key <- keys,
+        to = going_on(key, to, goes_on),
+        # What intercepts a method does so once, not on each of its sides.
+        do: {key, to, grade, l, if(is_binary(called(to)), do: codes, else: [])}
   end
 
   defp followed(%{from: f, to: t} = link, by_id, follow) do
@@ -625,14 +693,6 @@ defmodule SdmapReach.Effects do
   # A method that goes on for the code that calls it has its own sides.
   defp going_on({side, _id}, to, goes_on) when is_map_key(goes_on, to), do: {side, to}
   defp going_on(_from, to, _goes_on), do: to
-
-  # The calls, each with the code that intercepts it.
-  defp passing(calls, intercepted) do
-    for {from, to, grade, l} <- calls,
-        id = called(to),
-        codes = (is_binary(id) && intercepted.(caller(from), id)) || [],
-        do: {from, to, grade, l, codes}
-  end
 
   # What each node says of the steps it makes (`t:SdmapReach.Concurrent.waits/0`), by node
   # and by where the step leads: what the link says, of several links what holds for any,
@@ -714,8 +774,10 @@ defmodule SdmapReach.Effects do
     end
   end
 
-  defp caller({_side, id}), do: id
-  defp caller(id), do: id
+  # The method that a node stands for.
+  defp method({to, codes}) when is_list(codes), do: method(to)
+  defp method({_kind, id}), do: id
+  defp method(id), do: id
 
   # The method that a call leads to, by way of what intercepts it or not, in any
   # transaction.

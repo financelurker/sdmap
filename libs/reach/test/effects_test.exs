@@ -349,6 +349,42 @@ defmodule SdmapReach.EffectsTest do
     assert size2 < 2.2 * size
   end
 
+  test "the work for n entries that run the same n methods grows with n" do
+    count = fn n ->
+      entries = for i <- 1..n, do: %{Element.new("function", "s", "in#{i}") | id: "in#{i}"}
+
+      contracts =
+        for i <- 1..n, do: %{Element.new("operation", "s", "o#{i}") | id: "o#{i}"}
+
+      by_id = by_id([dataset("t"), dataset("u") | entries ++ contracts])
+      named = &%{"calls" => %{"in#{&1}" => ["m1"]}}
+
+      links =
+        for i <- 1..n,
+            link <- [
+              Link.new("exposes", "in#{i}", "o#{i}", named.(i)),
+              calls("in#{i}", "m1"),
+              calls("in#{i}", "other"),
+              calls("m#{i}", "m#{i + 1}")
+            ],
+            do: link
+
+      links = [writes("m#{n}", "t"), writes("other", "u") | links]
+      %{own: own} = links |> own(by_id) |> Effects.numbered()
+      modules = [Effects, SdmapReach.Entries, CalleesFirst, Places]
+
+      CallCount.total(modules, fn ->
+        %{entered: entered, by_method: by_method} = Effects.reached(own, links, by_id)
+        # For its entry, a method runs only what the entry names. The methods behind it
+        # do the same for all.
+        assert entered["in1"] == %{"in1" => {[{0, 1}], {[], [], []}}}
+        assert {[], [{0, 3}], _unsure} = by_method["in1"]
+      end)
+    end
+
+    assert count.(400) < 2.2 * count.(200)
+  end
+
   test "the work for effects in threads of their own grows with the methods" do
     count = fn n ->
       # Each method starts the next one in a thread, and waits for every second one.
