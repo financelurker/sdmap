@@ -156,7 +156,7 @@ strings, as are integers beyond the range of attribute values.
 | Type | Key | Attributes |
 |---|---|---|
 | `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest), `containers` |
-| `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `bundled: false`, without `path`, `sha256` and `size`, if the artifact needs the library but does not contain it; `licenses`, as its POM names them, each with a `name`, a `url` or both; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
+| `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `bundled: false`, without `path`, `sha256` and `size`, if the artifact needs the library but does not contain it; `development: true` if only development needs it; `licenses`, as its POM or the lock file of npm names them, each with a `name`, a `url` or both; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `namespace` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`, and `objects`, `injected` and `holds` where known, see below), `stored_as` |
 | `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `injected`, `control_flow`, `steps`, `errors`, `inherited` |
@@ -949,9 +949,9 @@ has a `scope`: `runtime` (`dependencies`), `peer` (`peerDependencies`) or
 
 A `library` of npm has its `purl` (`pkg:npm/…`) as key, its `version`, and
 its `licenses` where the lock file names them. One that only development
-needs has `development: true` and `bundled: false`. For the others
-`bundled` is left out: the build takes what the code uses, and the lock
-file does not say what that is. A library without a `version` is one that
+needs has `development: true`. All have `bundled: false`: the sources need
+the library but do not contain it. Whether the build puts it into its
+result depends on what the code uses, and the map does not say. A library without a `version` is one that
 the lock file does not know.
 
 If several projects share one `package.json`, it does not say which of them

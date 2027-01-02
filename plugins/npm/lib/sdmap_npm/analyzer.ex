@@ -12,8 +12,8 @@ defmodule SdmapNpm.Analyzer do
   project of the same source, or else a `library` with the exact version of
   the lock file. Libraries `depends_on` what they need in turn. A library
   that only development needs, such as a test runner, has
-  `development: true` and `bundled: false`. Of the others it is not said
-  whether the build puts them into its result: that depends on the code.
+  `development: true`. All have `bundled: false`: the sources do not hold
+  them. Whether the build puts one into its result depends on the code.
 
   A `package.json` that several projects share does not say which of them
   needs which package. They then get no links from it, and a warning.
@@ -322,7 +322,7 @@ defmodule SdmapNpm.Analyzer do
         present(%{
           "purl" => purl(name, version),
           "version" => version,
-          "bundled" => if(not used?, do: false),
+          "bundled" => false,
           "development" => if(not used?, do: true),
           "licenses" => if(license, do: [%{"name" => license}])
         })

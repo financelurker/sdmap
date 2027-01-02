@@ -199,6 +199,7 @@ defmodule SdmapCliTest do
              {"js", "not_applicable"},
              {"lognet_grpc", "not_applicable"},
              {"maven", "not_applicable"},
+             {"npm", "not_applicable"},
              {"neo4j", "not_applicable"},
              {"reactor", "not_applicable"},
              {"sdmap", "not_applicable"},
