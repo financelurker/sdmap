@@ -48,6 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Writing the web map again after a change arranges only the diagrams in which a box, a label
   or a line changed. The others lie as they did; they are kept beside the activities in the
   map's cache. kafka-clients spends 1.9 instead of 10.5 seconds on its diagrams.
+- Writing the web map of an application with many methods that do different things for the
+  constants given to them takes less time: 85 instead of 105 seconds for the 129,000 elements of
+  an application with Hibernate. The time no longer grows with such methods times tables and
+  contracts.
 
 ### Fixed
 
