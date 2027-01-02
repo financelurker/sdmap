@@ -74,8 +74,7 @@ defmodule SdmapNpm.ConnectorTest do
       "shared/page.html" => "",
       "dist/main.js" => "",
       "node_modules/rxjs/index.js" => "",
-      ".angular/cache.js" => "",
-      ".env" => "SECRET=1"
+      ".angular/cache.js" => ""
     })
   end
 

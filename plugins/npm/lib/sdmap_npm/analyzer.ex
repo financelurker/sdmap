@@ -22,8 +22,7 @@ defmodule SdmapNpm.Analyzer do
   that share one do not say which of them needs which package. They then get
   no links from it, and a warning.
 
-  The names of the scripts in `package.json` are kept, not their commands:
-  those may hold secrets, and they never run.
+  The scripts of `package.json` are kept with their commands. They never run.
   """
 
   @behaviour SdmapSdk.Analyzer
@@ -129,7 +128,11 @@ defmodule SdmapNpm.Analyzer do
     version = version(package["version"])
     name = if is_binary(package["name"]), do: package["name"], else: source.id
 
-    npm = %{"kind" => "workspace", "package" => "package.json", "scripts" => scripts(package)}
+    npm = %{
+      "kind" => "workspace",
+      "package" => "package.json",
+      "scripts" => scripts(package)
+    }
 
     Element.new("artifact", source.id, "artifact",
       name: Enum.join([name | List.wrap(version)], " "),
@@ -220,13 +223,19 @@ defmodule SdmapNpm.Analyzer do
       "replaced",
       for({file, by} <- Enum.sort(project["replaced"]), do: %{"file" => file, "by" => by})
     )
-    |> Map.put("scripts", if(own?(project), do: scripts(package), else: []))
+    |> Map.put("scripts", if(own?(project), do: scripts(package), else: %{}))
     |> present()
   end
 
-  defp scripts(package), do: package["scripts"] |> map() |> Map.keys() |> Enum.sort()
+  defp scripts(package),
+    do:
+      for(
+        {name, command} when is_binary(command) <- map(package["scripts"]),
+        into: %{},
+        do: {name, command}
+      )
 
-  defp present(map), do: Map.reject(map, fn {_, value} -> value in [nil, [], ""] end)
+  defp present(map), do: Map.reject(map, fn {_, value} -> value in [nil, [], "", %{}] end)
 
   ## Packages
 
@@ -375,8 +384,7 @@ defmodule SdmapNpm.Analyzer do
     end
   end
 
-  # A lock file may name an address instead of a version, and an address
-  # may hold a password.
+  # A lock file may name an address instead of a version.
   defp version(version) when is_binary(version),
     do: if(version =~ ~r/\A\d[0-9A-Za-z.+-]*\z/, do: version)
 

@@ -934,7 +934,7 @@ build. Its attribute `npm` says what it is and how it is built:
 | `configuration` | the configuration of the build that the map describes, if there is one |
 | `main`, `index`, `tsconfig` | the files where the build starts |
 | `replaced` | the files that the build takes instead of others, each with `file` and `by` |
-| `scripts` | the names of the scripts in its own `package.json`, sorted. Their commands are never part of the map, because they may hold secrets |
+| `scripts` | the scripts in its own `package.json`, each name with its command |
 
 Paths are relative to the folder of the project. Fields without a value
 are left out.
