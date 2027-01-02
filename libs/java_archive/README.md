@@ -12,7 +12,7 @@ analyzer or output of its own.
 
 | Module | Does |
 |---|---|
-| `SdmapJavaArchive.Zip` | Lists and reads JAR, WAR and ZIP entries in memory, with limits on entries, sizes and compression ratio; rejects unsafe paths |
+| `SdmapJavaArchive.Zip` | Lists and reads the entries of a JAR, WAR or EAR by [`SdmapFiles.Zip`](../files/), and tells where the classes and files of the application are in it |
 | `SdmapJavaArchive.ClassFile` | Parses class files: classes, fields, methods, annotations, calls, string constants |
 | `SdmapJavaArchive.Applications` | Says which JARs are analyzed as one with the application that bundles them, and moves what an analyzer finds there to the JAR that it comes from |
 | `SdmapJavaArchive.Descriptor` | Decodes field and method descriptors into Java types |

@@ -7,9 +7,8 @@ defmodule SdmapJavaArchive do
   Documentation Map (SDMap) that analyze Java artifacts: the Java analyzer and
   framework analyzers such as Spring.
 
-    * `SdmapJavaArchive.Zip` lists and reads the entries of a JAR, WAR or ZIP
-      in memory, with limits against oversized archives and decompression
-      bombs.
+    * `SdmapJavaArchive.Zip` lists and reads the entries of a JAR, WAR or EAR
+      in memory, with the limits of `SdmapFiles.Zip`.
     * `SdmapJavaArchive.ClassFile` parses class files.
     * `SdmapJavaArchive.Descriptor` and `SdmapJavaArchive.ModifiedUtf8` decode
       the encodings used in class files.
