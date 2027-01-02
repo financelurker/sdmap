@@ -30,6 +30,7 @@ defmodule SdmapNpm.MixProject do
     [
       {:sdmap_spec, sdmap_dep("spec", "~> 0.0.0-dev")},
       {:sdmap_sdk, sdmap_dep("sdk", "~> 0.0.0-dev")},
+      {:sdmap_js, sdmap_dep("libs/js", "~> 0.0.0-dev")},
       {:sdmap_yaml, sdmap_dep("libs/yaml", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
