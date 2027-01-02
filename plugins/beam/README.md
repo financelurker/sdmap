@@ -26,7 +26,7 @@ The elements follow the spec's
 | `artifact` (layout `otp-release`) | The release: name and version from `releases/<version>/<name>.rel` for the version in `releases/start_erl.data`, and its ERTS version; `cookie` if it has the file `releases/COOKIE`, which is never opened |
 | `library` | Each application with an `.app` file, with its version, description, the applications it needs and which of them are optional. Applications that Erlang/OTP or Elixir ship get `otp: true` and no further elements |
 | `namespace` | The module name prefixes of an application's modules |
-| `unit` | Each module, with its `kind` (module, struct, exception, protocol, implementation, behaviour), behaviours and source file; a struct or exception with its `fields` in the order of `defstruct`, each public and without a type (a release keeps no typespecs); an Erlang module with its native `records` |
+| `unit` | Each module, with its `kind` (module, struct, exception, protocol, implementation, behaviour), behaviours and source file; a struct or exception with its `fields` in the order of `defstruct`, each public; an Erlang module with its native `records` |
 | `function` | Each function and macro, exported (`access: ["public"]`) or not (`["private"]`), and the body of each anonymous function (`kind: "anonymous"`, `access: ["private", "synthetic"]` as a Java lambda body, named such as `fn 0 in run/2`), with its first line, and `generated: true` if a macro wrote it; and each callback of a behaviour (`kind: "callback"`, no code), unless the behaviour has a function of that name and arity |
 | `component` (layer `otp`) | Each module with a behaviour of an OTP process or application (`gen_server`, `gen_statem`, `gen_event`, `supervisor`, `application`, and Elixir's `GenServer`, `Supervisor`, `DynamicSupervisor`, `Application`) or a behaviour that the release defines, keyed and named by the module. It `represents` the module, as a Spring bean its class, and its `stereotypes` name the behaviours: `gen_server`, `supervisor`, `application`, or for a behaviour of the release the last part of its name, such as `analyzer` for `SdmapSdk.Analyzer` |
 | `data_type` (layer `json_schema`) | Each JSON schema that an application ships in `priv/` (a JSON object whose `$schema` names a draft of json-schema.org), each of its definitions in `$defs` that is an object or an enum, and each enum of their properties, under the application's library; attribute `json_schema` with the `file`, the `kind` (`object` or `enum`), the `fields` (`name`, `type`, `label`: `required`, `optional` or `repeated`, and `ref` to another data type) or the `values`. Conditions, patterns and bounds are left out |
@@ -70,6 +70,21 @@ calls come from and what returns return; see the
 [data model](../../spec/docs/data-model.md#control-flow) and
 `SdmapBeam.ControlFlow`). It makes the map larger; the option
 `"control_flow": false` leaves it out.
+
+A release keeps neither the names of parameters nor types and
+descriptions. With its source code as a source of the type
+[`source_code`](../sourcecode/), its modules, functions and callbacks get them:
+`parameter_names`, `parameters`, `returns`, `documentation`, `deprecated`,
+the `type` of the fields of a struct and whether they are `required`, and
+the records of Erlang that are tuples. Conditions name the parameters, too,
+instead of `arg1`. The source code never adds an element, a link or a step.
+
+| Warning | Meaning |
+|---|---|
+| `no_source_code` | The map has no source code of the release |
+| `module_not_in_source_code` | The source code has some modules of an application, but not this one |
+| `source_code_moved`, `not_in_source_code`, `not_in_release` | Functions are at another line in the source code, or only one of the two has them: the source code may be that of another release |
+| `unreadable_source_code`, `unreadable_declaration` | A file, or a declaration that only a macro makes valid, cannot be parsed |
 
 A file that cannot be read, a module that two applications hold and a
 module that its application does not list are reported as warnings; the

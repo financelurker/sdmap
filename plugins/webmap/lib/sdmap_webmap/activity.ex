@@ -201,6 +201,7 @@ defmodule SdmapWebmap.Activity do
   alias SdmapReach.{Chains, Concurrent, Interceptions, Places, Words}
   alias SdmapReach.Effects, as: Reached
   alias SdmapSdk.{ClassName, ControlFlow}
+  alias SdmapUml.Signature
   alias SdmapWebmap.Activity.{Aspects, EffectSets, Kept, Known, Parallel, Pipeline, Shared}
 
   import SdmapWebmap.Activity.Known, only: [ask: 2, at: 2]
@@ -1637,7 +1638,7 @@ defmodule SdmapWebmap.Activity do
         |> Enum.map(&edge_json(&1, index))
         |> Enum.sort_by(fn [f, t, g | _] -> {f, t, g || ""} end),
       "regions" => regions(Map.get(flow, "regions", []), at, env),
-      "params" => attributes |> Map.get("parameters", []) |> params(),
+      "params" => params(attributes),
       "result" => result(Map.get(attributes, "returns")),
       "truncated" => Map.get(flow, "truncated") == true
     }
@@ -2067,8 +2068,8 @@ defmodule SdmapWebmap.Activity do
         bean -> name_of(bean, env)
       end
 
-    args = if Map.get(h.attributes, "parameters", []) == [], do: "()", else: "(…)"
-    owner <> "." <> (h.name |> String.split("(", parts: 2) |> hd()) <> args
+    args = if Signature.parameters(h.attributes) == [], do: "()", else: "(…)"
+    owner <> "." <> Signature.name(h) <> args
   end
 
   defp edge_json({f, t, g}, index), do: [index[f], index[t], g]
@@ -4000,8 +4001,11 @@ defmodule SdmapWebmap.Activity do
 
   defp exception(_other, _env), do: "any"
 
-  defp params(list) when is_list(list), do: for(p <- list, is_binary(p), do: simple(p))
-  defp params(_other), do: []
+  defp params(attributes) do
+    if Signature.by_arity?(attributes),
+      do: Signature.parameters(attributes),
+      else: for(p <- List.wrap(attributes["parameters"]), is_binary(p), do: simple(p))
+  end
 
   defp result(r) when is_binary(r) and r != "void", do: simple(r)
   defp result(_other), do: nil

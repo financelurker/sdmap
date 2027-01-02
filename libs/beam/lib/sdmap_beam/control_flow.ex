@@ -67,8 +67,8 @@ defmodule SdmapBeam.ControlFlow do
   a map with keys of any constants (`%{"kind" => _}`) or the bytes at the
   start of a binary (`"--" <> _`, `<<_, "-", _::binary>>`, Erlang
   `<<"--", _/binary>>`). It names the value where the code shows where it
-  comes from: an argument of the function as it came in (`arg1`, Erlang
-  `Arg1`), the message of a `receive` (`message`), the result of a call
+  comes from: an argument of the function as it came in (by its name from
+  the source code, or else `arg1`, Erlang `Arg1`), the message of a `receive` (`message`), the result of a call
   (`MapServer.status(arg1)`), a part of a named value (`arg1.id`,
   `arg1["kind"]`, `elem(arg1, 0)`, `hd(arg1)`) or a built-in operation on
   named values (`arg2 * 60`), followed through loops; otherwise without it
@@ -238,7 +238,8 @@ defmodule SdmapBeam.ControlFlow do
   `func_info`, its arity and the language of the module; with them, the
   literals (`SdmapBeam.Literals`), which constants in the data flow are
   written from, and the string table, for an analyzer that needs texts
-  (see the module's documentation). `given` and
+  (see the module's documentation), and the names of the parameters as far
+  as the source code gives them. `given` and
   `nested` are its own: the uses of the calls, and how many calls the text
   of one stands in.
   """
@@ -246,6 +247,7 @@ defmodule SdmapBeam.ControlFlow do
           optional(:literals) => tuple(),
           optional(:strings) => binary(),
           optional(:texts) => binary(),
+          optional(:names) => tuple(),
           optional(:given) => map(),
           optional(:nested) => non_neg_integer(),
           atoms: tuple(),
@@ -2415,6 +2417,9 @@ defmodule SdmapBeam.ControlFlow do
       true -> :unknown
     end
   end
+
+  defp argument(n, %{names: names}) when n <= tuple_size(names) and elem(names, n - 1) != nil,
+    do: elem(names, n - 1)
 
   defp argument(n, %{language: :erlang}), do: "Arg#{n}"
   defp argument(n, _ctx), do: "arg#{n}"

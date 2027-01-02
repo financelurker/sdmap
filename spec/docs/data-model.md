@@ -263,6 +263,14 @@ of a graph's relationships are neither.
 with `-parameters`, or with debug information. Otherwise it is left out;
 viewers show the types alone and never make up names such as `arg0`.
 
+`documentation` of an element of code, such as a `unit` or a `function`, is
+its description in the source code, as it stands there: the text of a
+comment or an attribute for documentation, without what marks it as one. It
+may hold markup, such as Markdown, which a viewer may show as text.
+`deprecated` says that the source
+code advises against using the element: `true`, or the text that says why
+or what to use instead. Both apply to every language.
+
 `property` marks a plain accessor of a field of the method's own class:
 `{"name": <field>, "access": "read"}` for a getter, such as a record
 component's accessor, and `{"name": <field>, "access": "write"}` for a
@@ -974,6 +982,14 @@ from the `.app` file of each application and from the chunks of the
 `.beam` files. It parses them and never loads them into a running
 system, and it creates no atoms from them.
 
+A release keeps neither the names of parameters nor types and
+descriptions. They come from the source code of the release, if the map has
+a source with it (`source_code`): it adds attributes to the elements of the
+release, and never an element, a link or a step. A function of the source
+code is that of the release with the same module, name and arity. An
+analyzer takes for granted that the two belong together and warns where
+they differ.
+
 A module is an Elixir module if its name begins with `Elixir.`, and
 otherwise an Erlang module; its unit and functions have the layer
 `elixir` or `erlang`, and a namespace and the artifact have the layers
@@ -988,8 +1004,8 @@ with an upper case letter is written with a leading `:`, such as
 | `artifact` | `artifact` | `layout: "otp-release"`, `release` (its name) and `version` (from `releases/<version>/<name>.rel`), `erts_version` (from `releases/start_erl.data`), `cookie` (the path of the file with the secret that the nodes of a cluster share, if the release has one; the file is never opened); `sha256` and `size` if it is read from an archive |
 | `library` | `path:` and the path of the application's folder in the release, such as `path:lib/sdmap_core-0.1.0` | `path`, `application`, `version`, `description` (from the `.app` file), `applications` (the applications it needs, from `applications` and `included_applications`, sorted), `optional_applications` (those of them that it also runs without, sorted), `otp: true` for an application that Erlang/OTP or Elixir ships, such as `kernel` or `logger`; layer `libraries` |
 | `namespace` | the application, `/`, and the module name up to its last `.`, such as `sdmap_core/SdmapCore.Query`; `(default namespace)` after the `/` for a module name without `.` | none |
-| `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `fields` (of a `struct` or `exception`, see below), `records` (the native records it defines, see below), `features` (the features of Erlang that were enabled when it was compiled, such as `maybe_expr`, sorted), `source_file` (the path of its source file in its project, from the `Line` chunk, where that records it) |
-| `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function`, `macro`, `anonymous` or `callback`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`; `["private", "synthetic"]` for the body of an anonymous function, as for the body of a Java lambda), `line` (its first line, from the `Line` and `Code` chunks; for a function that an Elixir macro adds, the line that uses the macro); `compile_time: true` for a function that only the compiler or Mix runs (a macro, a hook such as `__before_compile__/1` or `__mix_recompile__?/0`, and the anonymous functions in them), not the release; `generated: true` for a function that a macro wrote and not the source of the module (see below); for a callback `optional: true` if the behaviour declares it optional and `macro: true` for a macro callback |
+| `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `fields` (of a `struct` or `exception`, see below), `records` (the native records it defines, see below), `documentation` (from the source code), `features` (the features of Erlang that were enabled when it was compiled, such as `maybe_expr`, sorted), `source_file` (the path of its source file in its project, from the `Line` chunk, where that records it) |
+| `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function`, `macro`, `anonymous` or `callback`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`; `["private", "synthetic"]` for the body of an anonymous function, as for the body of a Java lambda), `line` (its first line, from the `Line` and `Code` chunks; for a function that an Elixir macro adds, the line that uses the macro); `compile_time: true` for a function that only the compiler or Mix runs (a macro, a hook such as `__before_compile__/1` or `__mix_recompile__?/0`, and the anonymous functions in them), not the release; `generated: true` for a function that a macro wrote and not the source of the module (see below); for a callback `optional: true` if the behaviour declares it optional and `macro: true` for a macro callback; from the source code `parameter_names`, `parameters`, `returns`, `documentation` and `deprecated` (see below) |
 | `component` | the module name, as for its unit | `framework: "beam"`, `stereotypes` and `behaviours` (see below); layer `otp`; its `parent` is the artifact, and it `represents` the module's unit |
 | `resource_file` | the application, `/`, and the file's path in the application's folder, such as `sdmap_webmap/priv/app/index.html`, for each file in `priv/` of an application that Erlang/OTP or Elixir does not ship | `path` (the file's path in the release, such as `lib/sdmap_webmap-0.1.0/priv/app/index.html`), `size`, `sha256`, `media_type` (by its extension, as for Java resources); layer `resources`; its `parent` is the application's library |
 
@@ -1018,16 +1034,33 @@ value, the literal map that `__struct__/0` returns, each with its `name`
 and `access: ["public"]` (any code may read them), in the order of
 `defstruct` as the literal list of `__info__(:struct)` records it (Elixir
 1.14 and later), else sorted by name. Fields whose names begin with
-`__`, such as `__exception__`, are left out. Fields have no `type`,
-since a release keeps no typespecs, and their default values are never
-recorded, since they may hold secrets.
+`__`, such as `__exception__`, are left out. The source code adds the
+`type` of a field, if the type of the struct declares it
+(`@type t :: %__MODULE__{…}`), and `required: true` if the module enforces
+it (`@enforce_keys`). Default values are never recorded, since they may
+hold secrets.
 
 The `records` of an Erlang module are the native records it defines
 (Erlang/OTP 29 and later, `-record #circle{…}`), in the order of the
 source, each with its `name`, its `access` (`["public"]` if the module
 exports it, else `["private"]`) and its `fields`, as those of a struct.
 Their default values are never recorded. A record defined with
-`-record(circle, {…})` is a tuple and leaves no trace in a release.
+`-record(circle, {…})` is a tuple and leaves no trace in a release; the
+source code adds it with `tuple: true`, its `name` and its `fields`, each
+with its `type` if the source declares one. Records of header files are
+left out.
+
+The `parameter_names` of a function are the names that its clauses give the
+parameters, in their order, without a leading `_`: the first name a clause
+has, or else the one in its specification. A parameter that only has
+patterns, such as `{:ok, _}`, is `_`. `parameters` and `returns` are the
+types of its `@spec` or `-spec`, as the source writes them, but with the
+names of modules in full and with the type of a variable that `when`
+declares in its place; of a specification with several clauses, each has
+all its alternatives (`a | b`). Conditions and calls in its `control_flow`
+name its parameters so, too, instead of `arg1`. Viewers show such a function
+with its parameters instead of its arity: `place(order: Order.t(), opts)`
+for `place/2`.
 
 A function is `generated` if its code is that of a macro's file, such as
 `child_spec/1` in a module with `use GenServer`, or if `defstruct`,

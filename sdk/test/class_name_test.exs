@@ -24,7 +24,7 @@ defmodule SdmapSdk.ClassNameTest do
 
   property "names in ASCII are read as all others" do
     # A letter outside of ASCII makes the same name take the general way.
-    parts = member_of(~w(a B Ab1 1 $ _ . .. < > [] , ? com. java.util. ) ++ [" "])
+    parts = member_of(~w(a B Ab1 1 $ _ . .. < > [] , ? com. java.util. \( \) ) ++ [" "])
 
     check all(text <- map(list_of(parts, max_length: 12), &Enum.join/1)) do
       assert ClassName.short(text <> " é") == ClassName.short(text) <> " é"

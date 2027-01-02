@@ -262,6 +262,38 @@ defmodule SdmapUml.BuildTest do
            ]
   end
 
+  test "a function with an arity has its parameters in its place, if they are known" do
+    artifact = element("artifact", "a")
+    package = element("namespace", "Shop", parent: artifact.id)
+    unit = class(package, "Order")
+
+    functions =
+      for {arity, more} <- [
+            {1, %{}},
+            {2,
+             %{
+               "parameter_names" => ["order", "opts"],
+               "parameters" => ["Shop.Order.t()", "keyword()"],
+               "returns" => "Shop.Order.t()"
+             }}
+          ] do
+        element("function", "Shop.Order#place/#{arity}",
+          parent: unit.id,
+          name: "place/#{arity}",
+          attributes:
+            Map.merge(%{"access" => ["public"], "name" => "place", "arity" => arity}, more)
+        )
+      end
+
+    [root] = Build.build([artifact, package, unit | functions], [])
+    node = find(all_nodes([root]), "Order")
+
+    assert Enum.map(node.operations, &{&1.name, &1.parameters, &1.type}) == [
+             {"place", ["order: Order.t()", "opts: keyword()"], "Order.t()"},
+             {"place/1", [], nil}
+           ]
+  end
+
   test "does not draw links inside one node or between roots" do
     a = element("artifact", "a.jar")
     b = element("artifact", "b.jar")

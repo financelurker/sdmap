@@ -56,6 +56,7 @@ defmodule SdmapCli.MixProject do
       {:sdmap_lognet_grpc, sdmap_dep("plugins/lognet_grpc", "~> 0.0.0-dev")},
       {:sdmap_beam_analyzer, sdmap_dep("plugins/beam", "~> 0.0.0-dev")},
       {:sdmap_beam_io, sdmap_dep("plugins/beam_io", "~> 0.0.0-dev")},
+      {:sdmap_source_code, sdmap_dep("plugins/sourcecode", "~> 0.0.0-dev")},
       {:sdmap_maven_analyzer, sdmap_dep("plugins/maven", "~> 0.0.0-dev")},
       {:sdmap_npm, sdmap_dep("plugins/npm", "~> 0.0.0-dev")},
       {:sdmap_webmap, sdmap_dep("plugins/webmap", "~> 0.0.0-dev")},

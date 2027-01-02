@@ -398,11 +398,9 @@ defmodule SdmapUml.Structure do
         type -> members ++ [result_member(type)]
       end
 
-    name = method.name |> String.split("(", parts: 2) |> hd()
-
     %Node{
       id: "parameters " <> method.id,
-      name: name,
+      name: Signature.name(method),
       element: method.id,
       stereotype: "parameters",
       members: members
@@ -415,6 +413,7 @@ defmodule SdmapUml.Structure do
   defp method_refs(method) do
     params =
       for {name, type} <- parameters(method),
+          type != nil,
           do: association(name, {:text, type}, nil)
 
     case result(method) do
@@ -423,19 +422,11 @@ defmodule SdmapUml.Structure do
     end
   end
 
-  # The parameters of a method: names (else `argN`) and types, with type
-  # arguments where known.
+  # The parameters of a method with their names, or else `argN`.
   defp parameters(method) do
-    a = method.attributes
-    erased = strings(a["parameters"])
-    generic = strings(a["generic_parameters"])
-    names = strings(a["parameter_names"])
-    types = if length(generic) == length(erased), do: generic, else: erased
-    names = if length(names) == length(erased), do: names, else: []
-
-    types
-    |> Enum.with_index()
-    |> Enum.map(fn {type, i} -> {Enum.at(names, i) || "arg#{i}", type} end)
+    method.attributes
+    |> Signature.typed()
+    |> Enum.with_index(fn {name, type}, i -> {name || "arg#{i}", type} end)
   end
 
   defp result(method) do

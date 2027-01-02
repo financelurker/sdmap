@@ -255,6 +255,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapSdk.ClassName.short/1` keeps the last module before a type with parentheses, as Elixir writes
+  one: `Order.t()` for `Shop.Sales.Order.t()`.
 - `SdmapSdk.Analyzer.map_nested/5` copies the input once for each scheduler instead of
   once for each item.
 - An enrichment may add `diagnostics` to an element of any type.

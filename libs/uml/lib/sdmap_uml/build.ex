@@ -118,7 +118,7 @@ defmodule SdmapUml.Build do
   alias SdmapReach.Effects, as: Reached
   alias SdmapReach.Places
   alias SdmapSdk.ClassName
-  alias SdmapUml.{Aspects, Edge, Effects, Interceptors, Member, Names, Node}
+  alias SdmapUml.{Aspects, Edge, Effects, Interceptors, Member, Names, Node, Signature}
 
   @link_labels %{
     "calls" => "call",
@@ -1250,10 +1250,10 @@ defmodule SdmapUml.Build do
       name:
         if(constructor?,
           do: class_name(class.key, package) |> String.split(".") |> List.last(),
-          else: method_name(m.key)
+          else: method_name(m)
         ),
       visibility: visibility(access),
-      parameters: Enum.map(parameter_types(a), &simple_type/1),
+      parameters: operation_parameters(a),
       type:
         if(constructor? or a["returns"] in [nil, "void"],
           do: nil,
@@ -1266,6 +1266,12 @@ defmodule SdmapUml.Build do
       annotations: m |> annotation_names(),
       properties: if(a["optional"] == true, do: ["optional"], else: [])
     }
+  end
+
+  defp operation_parameters(a) do
+    if Signature.by_arity?(a),
+      do: Signature.parameters(a),
+      else: Enum.map(parameter_types(a), &simple_type/1)
   end
 
   # The declared parameter types, with type arguments where known.
@@ -1281,7 +1287,11 @@ defmodule SdmapUml.Build do
   defp operation_order(op),
     do: {if("create" in op.stereotypes, do: 0, else: 1), op.name, op.parameters}
 
-  defp method_name(key), do: key |> String.split("#") |> Enum.at(1) |> String.split("(") |> hd()
+  defp method_name(m) do
+    if Signature.by_arity?(m.attributes),
+      do: m.attributes["name"],
+      else: m.key |> String.split("#") |> Enum.at(1) |> String.split("(") |> hd()
+  end
 
   defp annotation_names(element),
     do: element.attributes |> Map.get("annotations", []) |> Enum.map(&simple_type(&1["type"]))

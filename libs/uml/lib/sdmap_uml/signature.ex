@@ -11,6 +11,10 @@ defmodule SdmapUml.Signature do
   `generic_returns`). Parameter names come from `parameter_names`; without
   them a parameter shows only its type. Constructors, `void` methods and
   static initializers show no result.
+
+  A function that is known by its arity, as in Erlang and Elixir, has its
+  parameters instead of the arity if its source code is known:
+  `place(order: Order.t(), opts)` for `place/2`.
   """
 
   alias SdmapUml.Build
@@ -26,31 +30,62 @@ defmodule SdmapUml.Signature do
       ...>     "generic_returns" => "java.util.Optional<a.Owner>"}}
       iex> SdmapUml.Signature.label(method)
       "find(id: long): Optional<Owner>"
+      iex> place = %{method | name: "place/2", attributes: %{"name" => "place", "arity" => 2,
+      ...>     "parameter_names" => ["order", "opts"]}}
+      iex> SdmapUml.Signature.label(place)
+      "place(order, opts)"
   """
   @spec label(SdmapSdk.Element.t()) :: String.t()
-  def label(%{type: "function", name: name, attributes: a}) when is_map(a) do
-    case String.split(name, "(", parts: 2) do
-      [simple, _] -> simple <> "(" <> parameters(a) <> ")" <> result(a)
-      [_] -> name
-    end
+  def label(%{type: "function", name: name, attributes: a} = element) when is_map(a) do
+    if by_arity?(a) or String.contains?(name, "("),
+      do: name(element) <> "(" <> Enum.join(parameters(a), ", ") <> ")" <> result(a),
+      else: name
   end
 
   def label(%{name: name}), do: name
 
-  defp parameters(a) do
-    erased = list(a["parameters"])
-    types = a["generic_parameters"] |> list() |> same_length(erased)
-    names = a["parameter_names"] |> list() |> same_length(erased)
+  @doc "The name of a function in its label, without its parameters."
+  @spec name(SdmapSdk.Element.t()) :: String.t()
+  def name(%{name: name, attributes: a}) do
+    if by_arity?(a), do: a["name"], else: name |> String.split("(", parts: 2) |> hd()
+  end
 
-    erased
-    |> Enum.with_index()
-    |> Enum.map_join(", ", fn {type, i} ->
-      type = Build.simple_type(Enum.at(types, i) || type)
+  @doc """
+  Whether a function that is known by its arity has parameters to show
+  instead, from its attributes.
+  """
+  @spec by_arity?(map()) :: boolean()
+  def by_arity?(%{"arity" => _, "name" => _, "parameter_names" => names}), do: is_list(names)
+  def by_arity?(_attributes), do: false
 
-      case Enum.at(names, i) do
-        name when is_binary(name) and name != "" -> name <> ": " <> type
-        _ -> type
-      end
+  @doc "The parameters of a function as its label shows them, from its attributes."
+  @spec parameters(map()) :: [String.t()]
+  def parameters(a) do
+    for {name, type} <- typed(a) do
+      type = Build.simple_type(type)
+      if name not in [nil, "_"] and type != nil, do: name <> ": " <> type, else: type || name
+    end
+  end
+
+  @doc """
+  The names and the types of a function's parameters, each `nil` if it is not
+  known; a type with its type arguments if they are known.
+  """
+  @spec typed(map()) :: [{String.t() | nil, String.t() | nil}]
+  def typed(a) do
+    names = list(a["parameter_names"])
+
+    erased =
+      if is_list(a["parameters"]),
+        do: list(a["parameters"]),
+        else: Enum.map(names, fn _ -> nil end)
+
+    generic = a["generic_parameters"] |> list() |> same_length(erased)
+    names = same_length(names, erased)
+
+    Enum.with_index(erased, fn type, i ->
+      name = Enum.at(names, i)
+      {if(name != "", do: name), Enum.at(generic, i) || type}
     end)
   end
 

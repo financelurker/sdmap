@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.Source.read/2` reads what a release does not keep from Elixir and Erlang source files: names of
+  parameters, types, descriptions, what is deprecated, the types and required fields of structs, and
+  the records of Erlang. It creates no atoms, expands no macro and runs nothing.
+- `SdmapBeam.Code.read/3` has the option `names`, which gives the names of a function's parameters; its
+  control flow has them instead of `arg1`.
 - `SdmapBeam.Opcodes` says of each of the 191 instructions of Erlang/OTP 29 whether the analysis
   reads it, whether it has no effect, or what the map lacks. `SdmapBeam.Code.read/3` counts the
   latter for each function (`unread`) and says whether a macro wrote it (`generated?`).

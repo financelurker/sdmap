@@ -38,7 +38,7 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
     do: Enum.find(contribution.elements, &(&1.type == type and &1.key == key))
 
   test "matches the golden file for the sample release" do
-    {:ok, contribution} = Analyzer.analyze(input())
+    {:ok, contribution} = Analyzer.analyze(input(files(release()), code()))
     actual = canonical(contribution)
 
     if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
@@ -411,7 +411,7 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
       files = Map.put(files(release()), "releases/#{version}/consolidated/#{name}", consolidated)
       {:ok, c} = Analyzer.analyze(input(files))
       assert by_key(c, "function", "Greeter.Size#consolidated/0") != nil == there?
-      assert c.diagnostics == []
+      assert [%{code: :no_source_code}] = c.diagnostics
     end
   end
 
@@ -550,17 +550,16 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
     server = by_key(c, "unit", "counter_server")
     assert server.layers == ["erlang"]
     assert Enum.find(c.elements, &(&1.id == server.parent)).key == "counter/(default namespace)"
-    assert c.diagnostics == []
+    assert [%{code: :no_source_code}] = c.diagnostics
   end
 
   test "gives the same result whatever the order of the items" do
-    base = input()
+    base = input(files(release()), code())
     {:ok, expected} = Analyzer.analyze(base)
-    [source] = base.sources
 
     for order <- [&Enum.reverse/1, &rotate(&1, 3), &rotate(&1, 7)] do
-      {:ok, other} =
-        Analyzer.analyze(%{base | sources: [%{source | items: order.(source.items)}]})
+      sources = for source <- order.(base.sources), do: %{source | items: order.(source.items)}
+      {:ok, other} = Analyzer.analyze(%{base | sources: sources})
 
       assert canonical(other) == canonical(expected)
     end
@@ -584,6 +583,7 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
              Enum.sort_by(c.diagnostics, & &1.location["item"]),
              &{&1.code, &1.location["item"]}
            ) == [
+             {:no_source_code, nil},
              {:unreadable_application, "lib/counter-0.2.0/ebin/counter.app"},
              {:duplicate_module, "lib/greeter-0.1.0/ebin/Elixir.Greeter.Hello.beam"},
              {:unreadable_module, "lib/greeter-0.1.0/ebin/Elixir.Greeter.Point.beam"}

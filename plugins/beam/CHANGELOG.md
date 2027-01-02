@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- With the source code of the release (source type `source_code`), functions, callbacks and modules have
+  the names of their parameters, types, descriptions and what is deprecated, structs the types of
+  their fields, and Erlang modules the records that are tuples. A warning says where the release and
+  its source code differ (`source_code_moved`, `not_in_source_code`, `not_in_release`,
+  `module_not_in_source_code`), and that a release has none (`no_source_code`).
 - `generated: true` on a function that a macro wrote, such as `child_spec/1` by `use GenServer` or
   `__struct__/0` by `defstruct`.
 - The unit of an Erlang module has its native `records` (Erlang/OTP 29) and the `features` it was

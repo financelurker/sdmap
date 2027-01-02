@@ -13,9 +13,34 @@ defmodule SdmapBeamAnalyzer.TestHelper do
 
   @doc """
   An analyzer input with one otp_release source whose items are `files`,
-  a map from key to bytes; by default the files of the fixture.
+  a map from key to bytes; by default the files of the fixture. With
+  `code`, it has a source_code source with these files, too.
   """
-  def input(files \\ files(@release)) do
+  def input(files \\ files(@release), code \\ nil) do
+    sources =
+      [{"app", "otp_release", files}] ++ if(code, do: [{"code", "source_code", code}], else: [])
+
+    contents = Map.new(sources, fn {id, _type, files} -> {id, files} end)
+
+    %SdmapSdk.Analyzer.Input{
+      sources: for({id, type, files} <- sources, do: source(id, type, files)),
+      read: fn id, key -> {:ok, contents |> Map.fetch!(id) |> Map.fetch!(key)} end,
+      elements: [],
+      links: [],
+      options: %{}
+    }
+  end
+
+  @doc "The source code of the fixture's applications, by its path in them."
+  def code do
+    for app <- ["greeter", "counter"],
+        {path, text} <- files(Path.join([@release, "../src", app])),
+        Path.extname(path) in [".ex", ".erl"],
+        into: %{},
+        do: {app <> "/" <> path, text}
+  end
+
+  defp source(id, type, files) do
     items =
       for {key, bytes} <- Enum.sort(files) do
         sha = SdmapSpec.Id.digest(bytes)
@@ -24,25 +49,12 @@ defmodule SdmapBeamAnalyzer.TestHelper do
           key: key,
           sha256: sha,
           size: byte_size(bytes),
-          origin: "release/" <> key,
+          origin: id <> "/" <> key,
           revision: "sha256:" <> sha
         }
       end
 
-    %SdmapSdk.Analyzer.Input{
-      sources: [
-        %SdmapSdk.Analyzer.SnapshotSource{
-          id: "app",
-          type: "otp_release",
-          mode: :frozen,
-          items: items
-        }
-      ],
-      read: fn "app", key -> {:ok, Map.fetch!(files, key)} end,
-      elements: [],
-      links: [],
-      options: %{}
-    }
+    %SdmapSdk.Analyzer.SnapshotSource{id: id, type: type, mode: :frozen, items: items}
   end
 
   @doc "The files of a release folder, by their path in it."
