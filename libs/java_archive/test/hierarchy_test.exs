@@ -324,25 +324,69 @@ defmodule SdmapJavaArchive.HierarchyTest do
         )
       ]
 
-      # `list` implements a method of the application; `close` may come from
-      # the library as well as `run`: the hierarchy cannot tell. `step` cannot, as an
-      # interface declares no protected method.
-      all = [{"a.Base", "close", "()V"}, {"a.Task", "run", "()V"}]
-      assert handed(classes, "a.Task", "x.Lib") == all
+      # `list` implements a method of the application, and `Runnable` declares
+      # only `run`.
+      run = [{"a.Task", "run", "()V"}]
+      assert handed(classes, "a.Task", "x.Lib") == run
 
+      # With a type that nothing is known of, `close` may come from the library as well:
+      # the hierarchy cannot tell. `step` cannot, as an interface declares no protected method.
+      all = [{"a.Base", "close", "()V"} | run]
       [api, base, task] = classes
+      unknown = [api, base, %{task | interfaces: ["x.Job" | task.interfaces]}]
+      assert handed(unknown, "a.Task", "x.Lib") == all
+
       extended = [api, %{base | super: "x.Base"}, task]
       assert handed(extended, "a.Task", "x.Lib") == all ++ [{"a.Task", "step", "()V"}]
 
       # What Runnable declares is known. A class without it inherits it from
       # a library, which may call what the class has instead.
-      assert handed(classes, "a.Task", "java.lang.Runnable") == [{"a.Task", "run", "()V"}]
-      assert handed(classes, "a.Task", "java.util.concurrent.Callable") == all
+      assert handed(unknown, "a.Task", "java.lang.Runnable") == run
+      assert handed(unknown, "a.Task", "java.util.concurrent.Callable") == all
 
       hierarchy = Hierarchy.new(classes)
       assert Hierarchy.protected?(hierarchy, {"a.Task", "step", "()V"})
       refute Hierarchy.protected?(hierarchy, {"a.Task", "run", "()V"})
       refute Hierarchy.protected?(hierarchy, {"x.Lib", "run", "()V"})
+    end
+
+    test "gives what the library types above declare, and what reflection may find" do
+      classes = [
+        class("a.Task",
+          super: "x.Base",
+          interfaces: ["java.io.Serializable"],
+          methods: [
+            method("run"),
+            method("stop"),
+            %{method("stop") | descriptor: "(I)V"},
+            method("extra"),
+            method("getName"),
+            method("getaway"),
+            Map.put(method("hook"), :annotations, [%{"type" => "x.Hook"}]),
+            Map.put(method("old"), :annotations, [%{"type" => "java.lang.Deprecated"}]),
+            Map.put(method("gone"), :annotations, [%{"type" => "jakarta.persistence.PostRemove"}])
+          ]
+        )
+      ]
+
+      base = %{above: ["java.lang.Object", "x.Job"], methods: MapSet.new([{"stop", 1}])}
+      job = %{above: [], methods: MapSet.new([{"run", 0}])}
+      libraries = %{"x.Base" => base, "x.Job" => job}
+
+      names = fn libraries ->
+        hierarchy = Hierarchy.new(classes, ["x.Base"], nil, libraries)
+        call = {"x.Base", "start", "()V"}
+
+        for hierarchy <- [hierarchy, Hierarchy.inherit(hierarchy, [call])],
+            uniq: true,
+            do: for({_, name, d} <- Hierarchy.handed(hierarchy, "a.Task", "x.Job"), do: name <> d)
+      end
+
+      assert names.(libraries) == [["getName()V", "hook()V", "run()V", "stop(I)V"]]
+
+      # If one of them could not be read, each method may be one of its.
+      assert [all] = names.(Map.delete(libraries, "x.Job"))
+      assert length(all) == 9
     end
 
     test "gives none for an object handed over as Object or as a known type" do

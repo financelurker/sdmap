@@ -223,6 +223,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `handed`: only the methods that a type outside the map above the class declares, and those that a
+  library may find by reflection, where these types are known. Before, each method of the class.
 - A call that does something else with each of its arguments stands among the `operators` of a `chain` once
   for each. The format has not changed.
 - `SdmapSpec.CanonicalJson` looks at seven bytes of a text in one step, so that a map is

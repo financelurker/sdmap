@@ -669,6 +669,21 @@ defmodule SdmapJar.AnalyzerTest do
            ]
   end
 
+  test "a library calls of an object what its types declare, and what reflection finds" do
+    {:ok, c} = Analyzer.analyze(input(File.read!(@external_app)))
+
+    handed =
+      for {"io.sdmap.ext.app.Setup#start()V", to, %{"handed" => true}} <- calls_by_key(c),
+          do: to |> String.replace_prefix("io.sdmap.ext.app.OnlineGateway#", "")
+
+    assert Enum.sort(handed) == [
+             "added()V",
+             "charge(Ljava/lang/String;)Ljava/lang/String;",
+             "getName()Ljava/lang/String;",
+             "refund(Ljava/lang/String;)V"
+           ]
+  end
+
   test "leads calls of a library's interface to another source that holds it" do
     sources = [{"api", File.read!(@external_api)}, {"app", File.read!(@external_app)}]
     {:ok, c} = Analyzer.analyze(inputs(sources))
@@ -687,7 +702,7 @@ defmodule SdmapJar.AnalyzerTest do
                do: {by_id[from].source, by_id[to].source}
              )
 
-    assert 2 == Enum.count(c.links, &(&1.type == "implements" and &1.to == charge.id))
+    assert 3 == Enum.count(c.links, &(&1.type == "implements" and &1.to == charge.id))
     assert Enum.all?(c.links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
   end
 

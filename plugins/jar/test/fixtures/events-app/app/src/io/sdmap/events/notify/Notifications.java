@@ -8,6 +8,7 @@ import io.sdmap.events.order.OrderEvent;
 import io.sdmap.events.order.OrderPlaced;
 import io.sdmap.events.order.OrderShipped;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.PayloadApplicationEvent;
 import org.springframework.context.event.EventListener;
@@ -59,6 +60,19 @@ public class Notifications {
     @EventListener
     public List<OrderShipped> shipAll(OrderCancelled event) {
         return List.of(new OrderShipped(this));
+    }
+
+    /** Spring gets no value of an asynchronous method, unless it is a future. */
+    @Async
+    @EventListener
+    public OrderShipped shipUnheard(OrderCancelled event) {
+        return new OrderShipped(this);
+    }
+
+    @Async
+    @EventListener
+    public CompletableFuture<OrderShipped> shipLater(OrderCancelled event) {
+        return CompletableFuture.completedFuture(new OrderShipped(this));
     }
 
     @EventListener
