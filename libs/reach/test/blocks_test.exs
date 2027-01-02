@@ -12,6 +12,7 @@ defmodule SdmapReach.BlocksTest do
   doctest SdmapReach.Words
 
   alias SdmapReach.{Blocks, Condition, Words}
+  alias SdmapSdk.Element
 
   ## A control flow from a program: `:call`, `:return`, `:throw`, `:leave` (a
   ## loop), `{:if, then, else}`, `{:switch, cases}`, `{:while, body}`,
@@ -208,6 +209,25 @@ defmodule SdmapReach.BlocksTest do
         found = follow(blocks, run, [0])
         ends = if how == :returned, do: found.on ++ found.ended, else: found.any
         assert length(run) in ends
+      end
+    end
+  end
+
+  property "a method that is read once has the blocks of any of its nodes" do
+    check all(program <- program(), seed <- integer(1..1_000_000), max_runs: 200) do
+      :rand.seed(:exsss, seed)
+      flow = flow(program)
+      calls = calls(flow)
+
+      code =
+        Blocks.code(
+          Element.new("function", "s", "m", attributes: %{"control_flow" => flow}),
+          calls
+        )
+
+      for most <- [1, 2, 4] do
+        shown = Enum.filter(calls, fn _ -> :rand.uniform(most) == 1 end)
+        assert Blocks.of(code, shown) == Blocks.read(flow, shown)
       end
     end
   end

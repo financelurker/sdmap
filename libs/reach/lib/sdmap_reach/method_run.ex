@@ -128,27 +128,30 @@ defmodule SdmapReach.MethodRun do
   """
   @spec arrange(Element.t() | nil, Concurrent.t(), [step(item)]) :: [part(item)]
         when item: term()
-  def arrange(method, parallel, steps),
-    do: steps |> Concurrent.arrange(parallel) |> parts(method)
+  def arrange(method, parallel, steps) do
+    nodes = for {_from, _beside?, {node, _, _}} when is_integer(node) <- steps, do: node
+    code = if nodes != [], do: Blocks.code(method, nodes)
+    steps |> Concurrent.arrange(parallel) |> parts(code)
+  end
 
-  defp parts(steps, method) do
+  defp parts(steps, code) do
     steps
     |> Enum.chunk_by(&match?({:step, _}, &1))
     |> Enum.flat_map(fn
-      [{:step, _} | _] = steps -> steps |> Enum.map(&elem(&1, 1)) |> in_blocks(method)
-      others -> Enum.map(others, &beside(&1, method))
+      [{:step, _} | _] = steps -> steps |> Enum.map(&elem(&1, 1)) |> in_blocks(code)
+      others -> Enum.map(others, &beside(&1, code))
     end)
   end
 
-  defp beside({:parallel, parts}, method),
-    do: {:parallel, for({kind, steps} <- parts, do: {kind, parts(steps, method)})}
+  defp beside({:parallel, parts}, code),
+    do: {:parallel, for({kind, steps} <- parts, do: {kind, parts(steps, code)})}
 
-  defp beside({note, places}, _method), do: {note, items(places)}
+  defp beside({note, places}, _code), do: {note, items(places)}
 
-  defp in_blocks(places, method) do
+  defp in_blocks(places, code) do
     nodes = for {node, _, _} when is_integer(node) <- places, uniq: true, do: node
 
-    case nodes != [] && Blocks.of(method, nodes) do
+    case nodes != [] && code && Blocks.of(code, nodes) do
       false -> [{:row, items(places)}]
       nil -> [{:jumps, items(places)}]
       blocks -> in_blocks(places, blocks, blocks |> Blocks.nodes() |> MapSet.new())

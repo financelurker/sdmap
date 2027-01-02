@@ -145,4 +145,24 @@ defmodule SdmapReach.MethodRunTest do
 
     assert count.(200) / count.(100) < 2.5
   end
+
+  # N is the number of steps, half of them tasks that run beside the others.
+  test "the work to arrange many tasks of one method grows with them" do
+    count = fn n ->
+      nodes =
+        for i <- 1..n,
+            do:
+              "X#a()V"
+              |> call(i)
+              |> Map.merge(if rem(i, 2) == 1, do: %{"parallel" => true}, else: %{})
+
+      edges = for i <- 0..n, do: edge(i, i + 1)
+      nodes = [%{"kind" => "initial"}] ++ nodes ++ [%{"kind" => "final"}]
+      method = method(%{"nodes" => nodes, "edges" => edges})
+      steps = for i <- 1..n, do: step(i, i, rem(i, 2) == 1)
+      CallCount.total([Blocks, Concurrent, MethodRun], fn -> arrange(method, steps) end)
+    end
+
+    assert count.(400) < 2.5 * count.(200)
+  end
 end

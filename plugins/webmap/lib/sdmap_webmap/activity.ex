@@ -3691,44 +3691,53 @@ defmodule SdmapWebmap.Activity do
   # one, the edges out of the call leaving the merge, and the new nodes in
   # every region the call is in.
   defp branch(nodes, edges, flow) do
-    nodes
-    |> Enum.filter(fn {_i, n} -> elem(n, 0) == :dispatch end)
-    |> Enum.sort()
-    |> Enum.reduce({nodes, edges, flow, %{}}, fn {i, {:dispatch, line, label, branches}},
-                                                 {nodes, edges, flow, objects} ->
-      first = first_free(nodes)
-      merge = first + length(branches)
-      numbered = Enum.with_index(branches, first)
-
-      nodes =
-        Enum.reduce(numbered, Map.put(nodes, i, {:decision, line, label}), fn {{_, n, _}, j},
-                                                                              acc ->
-          Map.put(acc, j, n)
-        end)
-        |> Map.put(merge, {:merge})
-
-      edges =
-        Enum.map(edges, fn
-          {^i, t, g} -> {merge, t, g}
-          edge -> edge
-        end) ++
-          Enum.flat_map(numbered, fn {{guard, _, _}, j} -> [{i, j, guard}, {j, merge, nil}] end)
-
-      added = Enum.map(numbered, &elem(&1, 1)) ++ [merge]
-      objects = for {{_, _, key}, j} <- numbered, into: objects, do: {j, key}
-      {nodes, edges, Map.update(flow, "regions", [], &add_to_regions(&1, i, added)), objects}
-    end)
+    calls = nodes |> Enum.filter(fn {_i, n} -> elem(n, 0) == :dispatch end) |> Enum.sort()
+    branched(calls, nodes, edges, flow)
   end
 
-  defp add_to_regions(regions, i, added) when is_list(regions),
-    do: Enum.map(regions, &add_to_region(&1, i, added))
+  defp branched([], nodes, edges, flow), do: {nodes, edges, flow, %{}}
 
-  defp add_to_regions(regions, _i, _added), do: regions
+  defp branched(calls, nodes, edges, flow) do
+    {calls, _free} =
+      Enum.map_reduce(calls, first_free(nodes), fn {i, {:dispatch, line, label, branches}},
+                                                   first ->
+        merge = first + length(branches)
+        {{i, {:decision, line, label}, Enum.with_index(branches, first), merge}, merge + 1}
+      end)
 
-  defp add_to_region(%{"nodes" => nodes} = region, i, added) when is_list(nodes),
-    do: if(i in nodes, do: %{region | "nodes" => nodes ++ added}, else: region)
+    branches = for {_i, _decision, branches, _merge} <- calls, branch <- branches, do: branch
+    own = for {i, decision, _, merge} <- calls, new <- [{i, decision}, {merge, {:merge}}], do: new
+    nodes = Enum.into(own ++ for({{_, n, _}, j} <- branches, do: {j, n}), nodes)
+    merges = for {i, _, _, merge} <- calls, into: %{}, do: {i, merge}
 
-  defp add_to_region(region, _i, _added), do: region
+    added =
+      for {i, _, branches, merge} <- calls,
+          {{guard, _, _}, j} <- branches,
+          edge <- [{i, j, guard}, {j, merge, nil}],
+          do: edge
+
+    edges = for({from, to, g} <- edges, do: {Map.get(merges, from, from), to, g}) ++ added
+
+    within =
+      for {i, _, branches, merge} <- calls,
+          into: %{},
+          do: {i, Enum.map(branches, &elem(&1, 1)) ++ [merge]}
+
+    objects = for {{_, _, key}, j} <- branches, into: %{}, do: {j, key}
+    {nodes, edges, Map.update(flow, "regions", [], &in_regions(&1, within)), objects}
+  end
+
+  defp in_regions(regions, added) when is_list(regions),
+    do: Enum.map(regions, &in_region(&1, added))
+
+  defp in_regions(regions, _added), do: regions
+
+  defp in_region(%{"nodes" => nodes} = region, added) when is_list(nodes) do
+    new = nodes |> Enum.uniq() |> Enum.sort() |> Enum.flat_map(&Map.get(added, &1, []))
+    %{region | "nodes" => nodes ++ new}
+  end
+
+  defp in_region(region, _added), do: region
 
   # ---- Object nodes and returns ----
 
