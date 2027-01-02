@@ -19,4 +19,6 @@ public @interface EnableJpaRepositories {
     Class<?>[] basePackageClasses() default {};
 
     Class<?> repositoryBaseClass() default Object.class;
+
+    Class<?> repositoryFactoryBeanClass() default Object.class;
 }

@@ -64,8 +64,8 @@ defmodule SdmapSpring.Data do
       followed through the code (`SdmapJavaFlow.Texts`), else the statement's
       string constant (as a guess, `heuristic: true`); a text without a constant part is not read.
     * A call of a method of a custom repository base class
-      (`@EnableJpaRepositories(repositoryBaseClass = …)`) on a
-      repository reads or writes the tables of the repository's entity
+      (`@EnableJpaRepositories(repositoryBaseClass = …)`, or what its
+      `repositoryFactoryBeanClass` gives) on a repository reads or writes the tables of the repository's entity
       by what the method's code does (`SdmapSpring.RepositoryBase`,
       heuristic); other inherited methods by their names.
     * Callers of generic DAOs and services read and write the tables of
@@ -833,12 +833,13 @@ defmodule SdmapSpring.Data do
   # The names of the methods of a repository's fragments: interfaces of
   # the map it extends that a class of the artifact implements, such as
   # `OwnerRepositoryCustom` with `OwnerRepositoryImpl`. Their code reads
-  # and writes, not the names of their methods.
+  # and writes, not the names of their methods. A `@NoRepositoryBean` is none: a class that
+  # implements it may wrap a repository, but Spring Data does not run it for one.
   defp fragment_methods(java, class, implementers) do
     for name <- class.attributes["interfaces"] || [],
         Map.has_key?(implementers, name),
         fragment = java.types[name],
-        fragment != nil,
+        fragment != nil and not no_repository_bean?(fragment),
         m <- Java.methods(java, fragment),
         into: MapSet.new(),
         do: Java.method_name(m)
@@ -1334,7 +1335,7 @@ defmodule SdmapSpring.Data do
           %{}
           |> Lifecycle.put(ctx.lifecycles, repo.entity, events)
           |> with_objects(ctx, repo, method, name, events)
-          |> put_key(name == "findById" and not overridden?(ctx, repo, name))
+          |> put_key(name == "findById" and not overridden?(ctx, repo, own(method)))
           |> found_first(type, name, events)
           |> in_bulk(name, repo.entity)
           |> on_use(name, is_map_key(method.attributes, "inherited"))
@@ -1375,7 +1376,7 @@ defmodule SdmapSpring.Data do
   # `findById` and `deleteById`. `save` creates an object if none of the
   # fields in `if_unset` has a value, else where there is none with its key.
   defp with_objects(%{"lifecycle" => _} = attrs, ctx, repo, method, name, events) do
-    if overridden?(ctx, repo, name),
+    if overridden?(ctx, repo, own(method)),
       do: attrs,
       else: with_details(attrs, ctx, repo.entity, name, method.attributes["parameters"], events)
   end
@@ -1440,6 +1441,7 @@ defmodule SdmapSpring.Data do
 
   defp by_name(ctx, repos, {type, method, table, attrs, made}) do
     {owner, name, descriptor} = made.call
+    called = RepositoryBase.method(name, descriptor)
 
     attrs =
       cond do
@@ -1451,8 +1453,8 @@ defmodule SdmapSpring.Data do
           |> put_key(by_key?(events, name))
           |> on_use(name, true)
 
-        Enum.any?(repos[made.entity] || [], &overridden?(ctx, &1, name)) ->
-          attrs
+        Enum.any?(repos[made.entity] || [], &overridden?(ctx, &1, called)) ->
+          Enum.reduce(repos[made.entity], attrs, &based(&2, ctx, &1, type, called))
 
         true ->
           events = Lifecycle.repository_events(name)
@@ -1465,6 +1467,12 @@ defmodule SdmapSpring.Data do
       end
 
     {type, method, table, attrs}
+  end
+
+  # What the method of a base class of the repositories does to the entity.
+  defp based(attrs, ctx, repo, type, called) do
+    events = (RepositoryBase.types(ctx.bases, repo.class.key, called) || %{})[type] || []
+    Lifecycle.put(attrs, ctx.lifecycles, repo.entity, events)
   end
 
   # The object or key that the caller gives.
@@ -1508,10 +1516,12 @@ defmodule SdmapSpring.Data do
   defp with_key(key), do: %{"where" => [%{"field" => key, "value" => %{"parameter" => 0}}]}
 
   # Whether the application has its own code for the method.
-  defp overridden?(ctx, repo, name),
+  defp overridden?(ctx, repo, {name, _} = method),
     do:
-      RepositoryBase.types(ctx.bases, repo.class.key, name) != nil or
+      RepositoryBase.types(ctx.bases, repo.class.key, method) != nil or
         MapSet.member?(repo.fragments, name)
+
+  defp own(method), do: {method_name(method), length(method.attributes["parameters"] || [])}
 
   # The fields that are the key of each entity, and those that tell Spring
   # Data whether an object is new: its version, unless that is a number that
@@ -1751,11 +1761,11 @@ defmodule SdmapSpring.Data do
     end
   end
 
-  defp inherited(ctx, element, {_, name, _} = call, repo, tables) do
+  defp inherited(ctx, element, {_, name, descriptor} = call, repo, tables) do
     own? = Enum.any?(repo.methods, &(method_name(&1) == name))
 
     for false <- [own?],
-        {type, attrs} <- inherited_types(ctx, repo, name),
+        {type, attrs} <- inherited_types(ctx, repo, RepositoryBase.method(name, descriptor)),
         table <- tables do
       placed = Texts.put_places(attrs, Java.call_places(element, call), element)
       {type, element, table, on_use(placed, name, not is_map_key(attrs, "heuristic"))}
@@ -1774,13 +1784,19 @@ defmodule SdmapSpring.Data do
 
   # A base class's interface is implemented by a class of the artifact
   # too, but is no fragment: the base class does not know the entity.
-  defp inherited_types(ctx, repo, name) do
-    based = RepositoryBase.types(ctx.bases, repo.class.key, name)
+  defp inherited_types(ctx, repo, {name, _} = method) do
+    based = RepositoryBase.types(ctx.bases, repo.class.key, method)
 
     cond do
-      based != nil -> for type <- based, do: {type, %{"heuristic" => true}}
-      MapSet.member?(repo.fragments, name) -> []
-      true -> for type <- List.wrap(kind(name)), do: {type, lifecycle(ctx, repo, name)}
+      based != nil ->
+        for {type, events} <- Enum.sort(based),
+            do: {type, Lifecycle.put(%{"heuristic" => true}, ctx.lifecycles, repo.entity, events)}
+
+      MapSet.member?(repo.fragments, name) ->
+        []
+
+      true ->
+        for type <- List.wrap(kind(name)), do: {type, lifecycle(ctx, repo, name)}
     end
   end
 
@@ -1891,10 +1907,8 @@ defmodule SdmapSpring.Data do
           do: call
 
     open =
-      for {:call, {owner, name, _} = call} <- m.sequence,
-          type = kind(name),
-          type != nil,
-          data_interface?(owner) or open_base?(ctx.java, owner, name),
+      for {:call, call} <- m.sequence,
+          type <- open_types(ctx, call),
           at <- nodes(element, call),
           uniq: true,
           do: {:unresolved, element, type, at, call}
@@ -1902,22 +1916,29 @@ defmodule SdmapSpring.Data do
     if calls == [], do: open, else: [{:calls, element, calls} | open]
   end
 
-  # Whether a method is Spring Data's own, called on a base interface of the
-  # application that leaves the entity open (`BaseRepo<E> extends
-  # JpaRepository<E, Long>`).
-  defp open_base?(java, owner, name) do
-    with %{attributes: %{"kind" => "interface"}} = class <- java.types[owner],
-         {data, nil} when data != nil <- repository_entity(java, class),
-         do: not declares?(java, class, name),
-         else: (_ -> false)
+  # What such a call does: a method of Spring Data, also called on a base interface of the
+  # application that leaves the entity open (`BaseRepo<E> extends JpaRepository<E, Long>`),
+  # or one that this interface declares and the base class of the repositories has.
+  defp open_types(ctx, {owner, name, descriptor}) do
+    with false <- data_interface?(owner),
+         %{attributes: %{"kind" => "interface"}} = class <- ctx.java.types[owner],
+         {data, nil} when data != nil <- repository_entity(ctx.java, class),
+         %{key: key} <- declaring(ctx.java, class, name <> descriptor) do
+      RepositoryBase.implemented(ctx.bases, key, RepositoryBase.method(name, descriptor))
+    else
+      spring when spring in [true, :none] -> List.wrap(kind(name))
+      _ -> []
+    end
   end
 
-  defp declares?(java, class, name) do
-    Enum.any?(Classes.hierarchy(java, class), fn type ->
+  # The type of the application that declares a method, a class or one above it, or
+  # `:none`.
+  defp declaring(java, class, signature) do
+    Enum.find(Classes.hierarchy(java, class), :none, fn type ->
       not data_interface?(type.key) and
         Enum.any?(
           Java.methods(java, type),
-          &(method_name(&1) == name and not is_map_key(&1.attributes, "inherited"))
+          &(Java.signature(&1) == signature and not is_map_key(&1.attributes, "inherited"))
         )
     end)
   end

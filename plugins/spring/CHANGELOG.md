@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What a method of the application's own base class of its repositories does is no longer lost:
+  also if a factory gives that class (`repositoryFactoryBeanClass`), and if a generic service
+  calls it on a base interface. `reads` and `writes` say which events of the entity it leads to
+  (`lifecycle`), so its listeners follow.
 - The call of what a `TransactionTemplate` runs says in which `transaction` it runs, with
   its propagation if the code sets another one than `required`.
 - A `@TransactionalEventListener` and an `@ApplicationModuleListener` say what they do without a
@@ -165,6 +169,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A class that wraps the base interface of the repositories (`@NoRepositoryBean`) does not
+  count as their code, which hid their methods.
+- Methods of a base class of repositories with the same name are told apart by the number of
+  their parameters.
 - The next listener hears what an `@ApplicationModuleListener` publishes. As the transaction of
   such a listener was not known, a chain of events ended after the first one, and the next had the
   wrong warning `unheard_event`.
