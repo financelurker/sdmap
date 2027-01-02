@@ -44,13 +44,19 @@ folder is a source of its own, such as `"path": "deps/phoenix"`.
 | `.ex` | Elixir | [`beam`](../beam/) |
 | `.erl` | Erlang | [`beam`](../beam/) |
 
+It also delivers the files that describe the project and its libraries:
+`mix.exs`, `mix.lock`, `rebar.config`, `rebar.lock`, `hex_metadata.config`
+and `*.app.src`. They name versions, packages and licenses.
+
 Files of any other kind, such as scripts and configuration, are not
 delivered, since no analyzer reads their source code. The folders `_build`, `deps` and
-`node_modules` and hidden ones are left out at any depth.
+`node_modules` and hidden ones are left out at any depth, except for the
+files that describe each library in `deps` and `_build/<profile>/lib`.
 
 No symbolic link is followed, so that nothing outside the folder is read.
 At most 10,000 files of at most 4 MiB each are read; what is left out is the
-warning `large_file` or `file_limit`.
+warning `large_file` or `file_limit`. The files that describe the project
+count first.
 
 ## License
 

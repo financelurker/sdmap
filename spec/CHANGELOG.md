@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `project` of the `artifact` of an OTP release: the project that builds it, its own applications and its
+  releases. Its libraries have `purl`, `licenses` and `defined_in`, and `depends_on` has the `scope`
+  `build`. They are optional.
 - `documentation` and `deprecated` of an element of code, for every language, from its source code.
 - BEAM elements have `parameter_names`, `parameters`, `returns`, the `type` of a field and whether it
   is `required`, and records that are tuples (`tuple: true`), if the source code of the release is

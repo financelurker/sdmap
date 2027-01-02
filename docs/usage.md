@@ -107,7 +107,9 @@ built from:
 
 The release says what runs. The source code adds what the compiler leaves
 out: names of parameters, types and descriptions, so that the map shows
-`place(order: Order.t(), opts)` instead of `place/2`. SDMap never runs it.
+`place(order: Order.t(), opts)` instead of `place/2`. `mix.exs`, `rebar.config`
+and the lock file add where each library comes from, its license and what
+only development needs. SDMap never runs any of it.
 Build the release from the source code as it is: where the two differ, the
 run warns and names how many functions do. See the
 [plugin's README](../plugins/sourcecode/README.md) for the details.

@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- With the files of Mix, Rebar or Hex in the source code of a release, its libraries have their package
+  (`purl`) and licenses, and the map has the libraries that only development or the build needs, in
+  the versions of the lock file. The artifact names the project's own applications, also of an umbrella,
+  and its releases. Warnings say where the versions differ (`other_version`), which libraries are not
+  known (`unknown_library`) and which file cannot be read (`unreadable_project_file`).
 - With the source code of the release (source type `source_code`), functions, callbacks and modules have
   the names of their parameters, types, descriptions and what is deprecated, structs the types of
   their fields, and Erlang modules the records that are tuples. A warning says where the release and

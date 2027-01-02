@@ -29,19 +29,30 @@ defmodule SdmapBeam.Source.ElixirFile do
   @doc "The modules of the text of a file."
   @spec read(String.t()) :: {:ok, [Source.unit()], []} | {:error, Source.reason()}
   def read(text) do
+    with {:ok, ast} <- parse(text) do
+      env = %{module: nil, aliases: %{}, branch: nil, depth: 0, targets: 32}
+      {_env, _unit, units} = walk(statements(ast), env, nil, [])
+      {:ok, units |> Enum.reverse() |> Enum.sort_by(& &1.line), []}
+    end
+  end
+
+  @doc """
+  The syntax tree of Elixir code, in which each name of the code, also that
+  of a variable or a call, is `{:atom, name}`.
+
+      iex> SdmapBeam.Source.ElixirFile.parse("[app: :shop]")
+      {:ok, [{{:atom, "app"}, {:atom, "shop"}}]}
+  """
+  @spec parse(String.t()) :: {:ok, term()} | {:error, Source.reason()}
+  def parse(text) do
     opts = [
       static_atoms_encoder: fn name, _meta -> {:ok, {:atom, name}} end,
       emit_warnings: false
     ]
 
     case Code.string_to_quoted(text, opts) do
-      {:ok, ast} ->
-        env = %{module: nil, aliases: %{}, branch: nil, depth: 0, targets: 32}
-        {_env, _unit, units} = walk(statements(ast), env, nil, [])
-        {:ok, units |> Enum.reverse() |> Enum.sort_by(& &1.line), []}
-
-      {:error, {meta, _message, _token}} ->
-        {:error, {:syntax, meta[:line]}}
+      {:ok, ast} -> {:ok, ast}
+      {:error, {meta, _message, _token}} -> {:error, {:syntax, meta[:line]}}
     end
   end
 

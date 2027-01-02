@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.Source.ElixirFile.parse/1` gives the syntax tree of Elixir code without creating atoms.
 - `SdmapBeam.Source.read/2` reads what a release does not keep from Elixir and Erlang source files: names of
   parameters, types, descriptions, what is deprecated, the types and required fields of structs, and
   the records of Erlang. It creates no atoms, expands no macro and runs nothing.
