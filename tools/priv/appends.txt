@@ -6,7 +6,6 @@
 # SdmapTools.Appends). The numbers may only go down.
 #
 # These grow with the input, but by files or warnings, not by elements.
-plugins/beam/lib/sdmap_beam_analyzer/connector.ex acc 1
 plugins/html/lib/sdmap_html_analyzer/analyzer.ex warnings 1
 plugins/maven/lib/sdmap_maven_analyzer/connector.ex acc 1
 sdk/lib/sdmap_sdk/ui.ex warnings 2

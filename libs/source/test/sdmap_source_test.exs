@@ -78,12 +78,16 @@ defmodule SdmapSourceTest do
   end
 
   property "the order of the functions does not matter" do
-    function = tuple({member_of(~w(a b c)), integer(0..2), integer(1..9)})
+    # Few names, so that the two lists share many; of equal ones the first counts.
+    functions =
+      {member_of(~w(a b c)), integer(0..2), integer(1..9)}
+      |> tuple()
+      |> list_of(max_length: 6)
+      |> map(&Enum.uniq_by(&1, fn {name, arity, _line} -> {name, arity} end))
 
     check all(
-            source <- uniq_list_of(function, max_length: 6, uniq_fun: fn {n, a, _} -> {n, a} end),
-            artifact <-
-              uniq_list_of(function, max_length: 6, uniq_fun: fn {n, a, _} -> {n, a} end),
+            source <- functions,
+            artifact <- functions,
             mixed_source <- shuffle(source),
             mixed_artifact <- shuffle(artifact)
           ) do

@@ -34,6 +34,8 @@ defmodule SdmapFiles.Zip do
 
   import Bitwise
 
+  alias SdmapFiles.EntryName
+
   @eocd_sig 0x06054B50
   @zip64_eocd_sig 0x06064B50
   @zip64_locator_sig 0x07064B50
@@ -271,7 +273,7 @@ defmodule SdmapFiles.Zip do
   defp problem(r, seen, limits) do
     cond do
       not String.valid?(r.name, :fast_ascii) -> {r.index, :invalid_name_encoding}
-      unsafe_name?(r.name) -> {r.index, :unsafe_name}
+      not EntryName.safe?(r.name) -> {r.index, :unsafe_name}
       String.ends_with?(r.name, "/") -> :directory
       MapSet.member?(seen, r.name) -> {r.name, :duplicate_name}
       true -> content_problem(r, limits)
@@ -290,11 +292,6 @@ defmodule SdmapFiles.Zip do
 
   defp bomb?(%{size: size, compressed_size: csize}, %{max_ratio: ratio}),
     do: size > @one_mib and size > csize * ratio
-
-  defp unsafe_name?(name) do
-    name == "" or String.starts_with?(name, "/") or String.contains?(name, ["\\", <<0>>]) or
-      ".." in String.split(name, "/")
-  end
 
   defp entry(r), do: Map.take(r, [:name, :method, :crc, :compressed_size, :size, :offset])
 

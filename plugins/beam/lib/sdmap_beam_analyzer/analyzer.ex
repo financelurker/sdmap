@@ -78,7 +78,19 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapBeam.{Atoms, Chunks, Code, Module, Term, TermText}
-  alias SdmapBeamAnalyzer.{Declared, Libraries, Otp, Project, Resources, Schemas, Sources, Texts}
+
+  alias SdmapBeamAnalyzer.{
+    Declared,
+    Delivery,
+    Libraries,
+    Otp,
+    Project,
+    Resources,
+    Schemas,
+    Sources,
+    Texts
+  }
+
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Options}
   alias SdmapSpec.Contract
 
@@ -188,6 +200,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     }
 
     {release, release_diags} = release_attributes(keys, ctx)
+    {name, delivery} = delivery(keys, ctx)
     {apps, app_diags} = applications(keys, ctx)
 
     named =
@@ -217,11 +230,11 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
     artifact =
       Element.new("artifact", ctx.source, "artifact",
-        name: release_name(release),
+        name: release_name(release) || name,
         layers: languages,
         attributes:
           if(@cookie in keys, do: Map.put(release, "cookie", @cookie), else: release)
-          |> Map.put("layout", "otp-release")
+          |> Map.merge(delivery)
           |> Map.merge(named.artifact)
       )
 
@@ -286,7 +299,19 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
   defp release_name(%{"release" => name, "version" => version}), do: name <> " " <> version
   defp release_name(%{"version" => version}), do: "release " <> version
-  defp release_name(_release), do: "release"
+  defp release_name(_release), do: nil
+
+  # What the connector says of a source that is no release folder: its name,
+  # and the attributes of the artifact.
+  defp delivery(keys, ctx) do
+    with true <- Delivery.key() in keys,
+         {:ok, json} <- ctx.read.(Delivery.key()),
+         {:ok, %{} = about} <- JSON.decode(json) do
+      {about["name"] || ctx.source, Map.take(about, ["layout", "sha256", "size"])}
+    else
+      _ -> {"release", %{"layout" => "otp-release"}}
+    end
+  end
 
   defp warning(ctx, code, message, key),
     do: Diagnostic.warning(code, message, %{"source" => ctx.source, "item" => key})
@@ -530,12 +555,23 @@ defmodule SdmapBeamAnalyzer.Analyzer do
      errors ++ code_errors ++ duplicates ++ unlisted}
   end
 
-  # The BEAM files of the protocols that the release runs, by file name.
+  # The BEAM files of the protocols that the release runs, by file name: those
+  # of its version, or in a folder _build those of the umbrella project or of
+  # its only project. Several projects each have protocols of their own.
   defp consolidated(keys, ctx) do
-    for key <- keys,
-        Path.dirname(key) == "releases/#{ctx.version}/consolidated",
-        into: %{},
-        do: {Path.basename(key), key}
+    folders =
+      keys
+      |> Enum.filter(&(Path.basename(Path.dirname(&1)) == "consolidated"))
+      |> Enum.group_by(&Path.dirname/1)
+
+    found =
+      folders["releases/#{ctx.version}/consolidated"] || folders["consolidated"] ||
+        case for {"lib/" <> _, files} <- folders, do: files do
+          [files] -> files
+          _ -> []
+        end
+
+    Map.new(found, &{Path.basename(&1), &1})
   end
 
   # The modules with their code and the path of their source in its project.

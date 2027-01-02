@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The connector `otp_release` reads other forms than a release folder, too: a release as `.tar.gz`, `.tar`
+  or ZIP archive, an escript, an `.ez` archive, and compiled applications without a release, such as
+  `_build/prod` or the folder of one application in it. The `layout` of the artifact says which one it is.
+  A program packed with Burrito or Bakeware and a package of Hex are errors that say what to name instead.
 - With the files of Mix, Rebar or Hex in the source code of a release, its libraries have their package
   (`purl`) and licenses, and the map has the libraries that only development or the build needs, in
   the versions of the lock file. The artifact names the project's own applications, also of an umbrella,

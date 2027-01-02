@@ -12,7 +12,7 @@ and never run.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmapSourceCode.Connector` | connector `source_code` | Delivers the source files of a project folder |
+| `SdmapSourceCode.Connector` | connector `source_code` | Delivers the source files of a project folder or of a package of Hex |
 
 ## Configuration
 
@@ -35,7 +35,9 @@ differ, the build warns. Mode `pinned` checks that the source code is still
 the same.
 
 Modules of a dependency get their names, types and descriptions, too, if its
-folder is a source of its own, such as `"path": "deps/phoenix"`.
+folder is a source of its own, such as `"path": "deps/phoenix"`. A package
+of Hex works as well, such as `"path": "phoenix-1.8.0.tar"`; it is read in
+memory, and links and paths that lead outside are left out with a warning.
 
 ## What it delivers
 

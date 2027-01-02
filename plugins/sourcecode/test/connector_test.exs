@@ -163,4 +163,63 @@ defmodule SdmapSourceCode.ConnectorTest do
     File.write!(Path.join(dir, "rebar.config"), "")
     assert {:ok, _} = Connector.detect(dir)
   end
+
+  describe "a package of Hex" do
+    defp tar(dir, files, opts) do
+      path = Path.join(dir, "#{System.unique_integer([:positive])}")
+      files = for {name, bytes} <- files, do: {String.to_charlist(name), bytes}
+      :ok = :erl_tar.create(String.to_charlist(path), files, opts)
+      File.read!(path)
+    end
+
+    test "delivers the files that the folder of the library has", %{tmp_dir: dir} do
+      files = %{
+        "lib/shop.ex" => "defmodule Shop do end",
+        "src/shop.app.src" => "{}.",
+        "mix.exs" => "mix",
+        "deps/x/lib/x.ex" => "",
+        "priv/a.txt" => "",
+        "lib/large.ex" => String.duplicate(" ", 4 * 1024 * 1024 + 1)
+      }
+
+      write(dir, Map.put(files, "hex_metadata.config", "meta"))
+
+      package = [
+        {"VERSION", "3"},
+        {"metadata.config", "meta"},
+        {"contents.tar.gz", tar(dir, files, [:compressed])}
+      ]
+
+      File.write!(Path.join(dir, "shop-1.0.0.tar"), tar(dir, package, []))
+
+      assert {:ok, folder} = Connector.acquire(source(dir))
+
+      assert {:ok, read} =
+               Connector.acquire(source(dir, options: %{"path" => "shop-1.0.0.tar"}))
+
+      assert keys(read) == ["hex_metadata.config", "lib/shop.ex", "mix.exs", "src/shop.app.src"]
+      assert Enum.map(read.items, & &1.revision) == Enum.map(folder.items, & &1.revision)
+      assert [%{code: :large_file}] = read.diagnostics
+      assert [%{content: {:binary, "meta"}, origin: "shop-1.0.0.tar"} | _] = read.items
+    end
+
+    test "is refused if it is broken, and its unsafe entries are left out", %{tmp_dir: dir} do
+      read = fn bytes ->
+        File.write!(Path.join(dir, "p.tar"), bytes)
+        Connector.acquire(source(dir, options: %{"path" => "p.tar"}))
+      end
+
+      assert {:error, %{code: :not_a_package}} = read.("text")
+      assert {:error, %{code: :not_a_package}} = read.(tar(dir, [{"mix.exs", ""}], []))
+      assert {:error, %{code: :not_a_package}} = read.(tar(dir, [{"contents.tar.gz", "x"}], []))
+
+      contents = tar(dir, [{"../a.ex", ""}, {"b.ex", ""}], [:compressed])
+
+      assert {:ok, %{diagnostics: [warning]} = acquisition} =
+               read.(tar(dir, [{"contents.tar.gz", contents}], []))
+
+      assert keys(acquisition) == ["b.ex"]
+      assert %{code: :archive_entry} = warning
+    end
+  end
 end
