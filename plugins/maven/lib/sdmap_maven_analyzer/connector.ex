@@ -148,7 +148,9 @@ defmodule SdmapMavenAnalyzer.Connector do
           problems(project, repository, loc) ++ unknown_profiles(project, asked, loc) ++ warnings
       }
 
-      check_revision(source, acquisition, loc)
+      with :ok <-
+             Connector.check_revision(source, Connector.revision(acquisition), "project", loc),
+           do: {:ok, acquisition}
     end
   end
 
@@ -209,7 +211,7 @@ defmodule SdmapMavenAnalyzer.Connector do
   ## Files
 
   defp read_pom(root, key) do
-    with {:ok, size} <- regular(root, key) do
+    with {:ok, size} <- Connector.regular_file(root, key) do
       if size > @max_pom_size, do: {:error, :too_large}, else: File.read(Path.join(root, key))
     end
   end
@@ -227,32 +229,10 @@ defmodule SdmapMavenAnalyzer.Connector do
     Path.join([String.replace(group, ".", "/"), artifact, version, "#{artifact}-#{version}.pom"])
   end
 
-  # The size of a regular file that no symbolic link below the root leads to.
-  defp regular(root, key) do
-    key
-    |> Path.split()
-    |> Enum.scan(&Path.join(&2, &1))
-    |> Enum.reduce_while({:error, :enoent}, fn path, _ ->
-      case File.lstat(Path.join(root, path)) do
-        {:ok, %File.Stat{type: :symlink}} -> {:halt, {:error, :symlink}}
-        {:ok, %File.Stat{type: :regular, size: size}} -> {:cont, {:ok, size}}
-        {:ok, _} -> {:cont, {:error, :not_a_file}}
-        error -> {:halt, error}
-      end
-    end)
-  end
-
   defp items(files, root, path, loc) do
     Enum.reduce_while(files, {:ok, []}, fn {key, file}, {:ok, acc} ->
-      case Connector.digest(Path.join(root, file)) do
-        {:ok, digest} ->
-          item = %Item{
-            key: key,
-            content: {:file, Path.join(root, file)},
-            origin: Path.join(path, file),
-            revision: "sha256:" <> digest
-          }
-
+      case Connector.file_item(Path.join(root, file), key, Path.join(path, file)) do
+        {:ok, item} ->
           {:cont, {:ok, acc ++ [item]}}
 
         {:error, reason} ->
@@ -318,7 +298,7 @@ defmodule SdmapMavenAnalyzer.Connector do
     extension = if module.packaging in ["war", "ear"], do: "." <> module.packaging, else: ".jar"
     file = module.final_name && Project.inside(module.directory, module.final_name <> extension)
 
-    if file not in [nil, :outside] and match?({:ok, _}, regular(root, file)),
+    if file not in [nil, :outside] and match?({:ok, _}, Connector.regular_file(root, file)),
       do: {file, []},
       else: root |> candidates(module, extension) |> only(module, loc)
   end
@@ -342,7 +322,9 @@ defmodule SdmapMavenAnalyzer.Connector do
         |> Enum.sort()
         |> Enum.take(@max_candidates)
         |> Enum.map(&Path.join(module.directory, &1))
-        |> Enum.filter(&(match?({:ok, _}, regular(root, &1)) and names?(root, &1, module)))
+        |> Enum.filter(
+          &(match?({:ok, _}, Connector.regular_file(root, &1)) and names?(root, &1, module))
+        )
 
       _ ->
         []
@@ -364,35 +346,4 @@ defmodule SdmapMavenAnalyzer.Connector do
   end
 
   defp names?(_root, _file, _module), do: false
-
-  ## Revision
-
-  defp check_revision(%{mode: :pinned, revision: pinned}, acquisition, loc) do
-    revision = revision(acquisition)
-
-    if pinned == revision,
-      do: {:ok, acquisition},
-      else:
-        {:error,
-         Diagnostic.error(
-           :revision_mismatch,
-           "the project does not match the pinned revision (it is #{revision})",
-           loc
-         )}
-  end
-
-  defp check_revision(_source, acquisition, _loc), do: {:ok, acquisition}
-
-  @doc "The revision of a project (see the module documentation)."
-  @spec revision(Acquisition.t()) :: String.t()
-  def revision(acquisition) do
-    parts = for p <- acquisition.parts, i <- p.items, do: {"#{p.name}/#{i.key}", i.revision}
-
-    lines =
-      for {key, "sha256:" <> digest} <-
-            Enum.sort(parts ++ Enum.map(acquisition.items, &{&1.key, &1.revision})),
-          do: [digest, " ", key, "\n"]
-
-    "sha256:" <> SdmapSpec.Id.digest(lines)
-  end
 end

@@ -100,7 +100,7 @@ defmodule SdmapMavenAnalyzer.ConnectorTest do
 
   test "checks the pinned revision, which covers the artifacts", %{tmp_dir: dir} do
     {:ok, acquisition} = Connector.acquire(source(dir))
-    pinned = source(dir, %{}, mode: :pinned, revision: Connector.revision(acquisition))
+    pinned = source(dir, %{}, mode: :pinned, revision: SdmapSdk.Connector.revision(acquisition))
     assert {:ok, ^acquisition} = Connector.acquire(pinned)
 
     write(dir, "api/target/api-1.jar", "changed")
@@ -147,7 +147,7 @@ defmodule SdmapMavenAnalyzer.ConnectorTest do
       item = Enum.find(acquisition.items, &(&1.key == "repository:org.x:base:2"))
       assert item.origin == "m2/org/x/base/2/base-2.pom"
 
-      pinned = source(dir, %{}, mode: :pinned, revision: Connector.revision(acquisition))
+      pinned = source(dir, %{}, mode: :pinned, revision: SdmapSdk.Connector.revision(acquisition))
       write_repository(dir, "org.x", "base", "2", "<packaging>pom</packaging><name>b</name>")
       assert {:error, %{code: :revision_mismatch}} = Connector.acquire(pinned)
     end

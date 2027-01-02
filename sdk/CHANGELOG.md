@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSdk.Connector.file_item/3`, `regular_file/2`, `revision/1` and `check_revision/4`: the
+  steps that connectors of files share, which are the item of a whole file, the size of a file
+  that no symbolic link leads to, the revision of several items, and the check of a pinned
+  revision.
 - An analyzer may add `transaction` to a `calls` link of another one (`"calls.transaction"`).
 - `ControlFlow.numbered/1`: the nodes that may run, each with the number by which edges,
   regions and values name it. The place in the list of `ControlFlow.nodes/1` is another one
