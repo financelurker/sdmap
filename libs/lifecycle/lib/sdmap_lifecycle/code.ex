@@ -68,7 +68,7 @@ defmodule SdmapLifecycle.Code do
 
         {state, last} ->
           {state, returned} =
-            Saving.access(state, access, value, 0, {"object", {plan.id, nil}}, model)
+            Saving.access(state, access, value, 0, {"object", {plan.method, nil}}, model)
 
           {state, if(returned == :unknown, do: last, else: returned)}
       end
@@ -86,7 +86,7 @@ defmodule SdmapLifecycle.Code do
   end
 
   def run(%{hinders: {reason, line}} = plan, _known, _loose, _model),
-    do: {{:open, {reason, {plan.id, line}}}, %{}}
+    do: {{:open, {reason, {plan.method, line}}}, %{}}
 
   def run(plan, known, loose, model) do
     nodes = Map.new(plan.nodes)
@@ -167,7 +167,7 @@ defmodule SdmapLifecycle.Code do
   defp at(accesses),
     do: for(a <- accesses, i <- a.nodes, do: {i, a}) |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
-  defp done(%{wide: {reason, line}}, ctx), do: {:open, {reason, {ctx.plan.id, line}}}
+  defp done(%{wide: {reason, line}}, ctx), do: {:open, {reason, {ctx.plan.method, line}}}
 
   defp done(walk, ctx) do
     states = for {_, state, _} <- walk.returns, do: state
@@ -232,7 +232,7 @@ defmodule SdmapLifecycle.Code do
   # lambda, an aspect or a callback. If that may change what the function
   # goes on with, the order counts, and the map does not tell it.
   defp beside(result, ctx) do
-    why = {"calls", {ctx.plan.id, nil}}
+    why = {"calls", {ctx.plan.method, nil}}
 
     loose =
       for step <- ctx.plan.rest, loose = ctx.loose[step], not Loose.none?(loose), do: loose
@@ -347,7 +347,7 @@ defmodule SdmapLifecycle.Code do
     nodes = for j <- inside, do: {j, ctx.nodes[j]}
 
     state = settled(state, i, loose, ctx)
-    now = in_block(loose, {reason, {ctx.plan.id, line}}, i, nodes, state, walk, ctx)
+    now = in_block(loose, {reason, {ctx.plan.method, line}}, i, nodes, state, walk, ctx)
     unknown = fn _parameter -> :unknown end
 
     walk =
@@ -386,7 +386,7 @@ defmodule SdmapLifecycle.Code do
 
   defp thrown(walk, {inside, {reason, line}}, loose, state, now, ctx) do
     at = Enum.find_value(inside, &(ctx.nodes[&1]["kind"] == "throw" && ctx.nodes[&1]["line"]))
-    place = {ctx.plan.id, at || line}
+    place = {ctx.plan.method, at || line}
     # Which of it comes before an exception, only a loop tells.
     unsaid = if reason == "loop", do: [], else: loose.accesses
     unstored = for {dataset, _} <- unsaid, into: now.unstored, do: {dataset, true}
@@ -712,7 +712,7 @@ defmodule SdmapLifecycle.Code do
     {state, value, walk}
   end
 
-  defp place(node, ctx), do: {ctx.plan.id, node["line"]}
+  defp place(node, ctx), do: {ctx.plan.method, node["line"]}
 
   defp read(value, state, walk, ctx) do
     case Value.read(value, walk.values, ctx.plan.class, ctx.model) do

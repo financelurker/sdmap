@@ -43,8 +43,9 @@ defmodule SdmapCore.Query.Dispatched do
 
   @doc """
   The links of the whole map, those that code follows only under a condition marked so,
-  the `calls` links with the object they are made on, and the dispatched ones with the
-  ids of the methods they may reach, which `targets` has. Links that are marked
+  the `calls` links with the object they are made on, the dispatched ones with the
+  ids of the methods they may reach, and the links of callbacks with what these run for the
+  class of the object, which `targets` has. Links that are marked
   already stay.
   """
   @spec mark([Link.t()], CallTargets.t()) :: [Link.t()]
@@ -53,16 +54,27 @@ defmodule SdmapCore.Query.Dispatched do
     certain = CallTargets.certain(targets)
     passing = CallTargets.passing(targets)
     conditional = CallTargets.conditional(targets)
-    given = targets |> CallTargets.given() |> given()
+    given = CallTargets.given(targets)
+    callbacks = given.callbacks
+    called = called(given)
 
     links
     |> Enum.map(fn
       %Link{type: "calls", attributes: a} = l when not is_map_key(a, @mark) ->
         at = {l.from, l.to}
-        a = a |> marked(@object, passing[at]) |> marked(@given, given[at])
+        a = a |> marked(@object, passing[at]) |> marked(@given, called[at])
         dispatched? = a["dispatch"] == true
         a = if dispatched?, do: marked(a, @mark, reached[at]), else: a
         %{l | attributes: if(dispatched?, do: marked(a, @certain, certain[at]), else: a)}
+
+      %Link{type: "intercepts", from: from, to: to, attributes: a} = l
+      when is_map_key(callbacks, {from, to}) ->
+        name = callbacks[{from, to}]
+
+        %{
+          l
+          | attributes: Map.put(a, @given, [{:callback, {from, to}, name, given.variants[name]}])
+        }
 
       l ->
         l
@@ -71,7 +83,7 @@ defmodule SdmapCore.Query.Dispatched do
   end
 
   # By the calling and the called method, the variants that each variant of the first calls.
-  defp given(%{variants: variants, calls: calls}) do
+  defp called(%{variants: variants, calls: calls}) do
     of = &(variants |> Map.get(&1, {&1}) |> elem(0))
 
     found =
@@ -171,14 +183,14 @@ defmodule SdmapCore.Query.Dispatched do
   @doc "As `apart/2`, with what methods do for the constants of a call alone."
   @spec given_apart([Element.t()], [Link.t()]) :: apart()
   def given_apart(elements, links) do
-    marks =
-      for %Link{attributes: %{@given => found}} <- links,
-          {from, to, called} <- found,
-          do: {from, to, called}
+    marks = for %Link{attributes: %{@given => found}} <- links, mark <- found, do: mark
+    {callbacks, marks} = Enum.split_with(marks, &match?({:callback, _, _, _}, &1))
+    calling = for {_, _, called} <- marks, {name, _, one} <- called, into: %{}, do: {name, one}
 
     given = %{
-      variants:
-        for({_, _, called} <- marks, {name, _, one} <- called, into: %{}, do: {name, one}),
+      variants: for({:callback, _, name, one} <- callbacks, into: calling, do: {name, one}),
+      callbacks: for({:callback, at, name, _} <- callbacks, into: %{}, do: {at, name}),
+      cut: [],
       calls:
         Enum.group_by(marks, &elem(&1, 0), fn {_, to, called} ->
           {to, Enum.map(called, fn {name, i, _} -> {name, i} end)}

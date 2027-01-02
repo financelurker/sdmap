@@ -591,6 +591,20 @@ defmodule SdmapCoreTest do
     assert Enum.all?(found, &(&1.severity == :warning and &1.message =~ "GET /long"))
   end
 
+  test "a method with other code for too many classes is named", %{tmp_dir: dir} do
+    plugins = plugins() ++ [SdmapCore.Test.Template]
+    analyzers = for type <- ~w(fake template), do: %{"type" => type}
+    config = write_config(dir, %{"analyzers" => analyzers})
+
+    {:ok, _} = SdmapCore.acquire(config, plugins, now: now())
+    assert {:ok, report} = SdmapCore.build(config, plugins)
+
+    assert [found] = for(%{code: :classes_not_followed} = d <- report.diagnostics, do: d)
+    run = Enum.find(report.map["elements"], &(&1["key"] == "Base#run"))
+    assert found.location["element"] == run["id"]
+    assert found.severity == :warning and found.message =~ "run runs other code"
+  end
+
   test "the map records every analyzer with its version and status", %{tmp_dir: dir} do
     config =
       write_config(dir, %{

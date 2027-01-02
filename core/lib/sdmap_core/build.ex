@@ -652,8 +652,7 @@ defmodule SdmapCore.Build do
     {elements, links, targets, index} =
       SdmapReach.CallTargets.settled(elements, links, by_id, shared?)
 
-    targets =
-      SdmapReach.CallTargets.with_given(targets, SdmapReach.Given.find(index, links))
+    targets = SdmapReach.CallTargets.with_given(targets, index, links)
 
     find = fn -> SdmapReach.Surely.conditional_links(elements, links) end
     conditional = Parallel.async(find, shared?)
@@ -665,7 +664,8 @@ defmodule SdmapCore.Build do
     with_errors = Parallel.await(errors)
     elements = Enum.map(elements, &Map.get(with_errors, &1.id, &1))
     targets = SdmapReach.CallTargets.with_conditional(targets, Parallel.await(conditional))
-    cut = Enum.map(cut, &cut(&1, by_id))
+    of_classes = SdmapReach.CallTargets.given(targets).cut
+    cut = Enum.map(cut, &cut(&1, by_id)) ++ Enum.map(of_classes, &too_many(by_id[&1]))
     elements = Gaps.put(elements, Enum.map(cut, &{&1, "core"}) ++ state.gaps)
     {elements, links, targets, shared?, state.diagnostics ++ cut}
   end
@@ -683,6 +683,15 @@ defmodule SdmapCore.Build do
       "#{SdmapSpec.Contract.shown_name(by_id[to])} runs too much code to follow each object there: " <>
         "it may show calls and data of other entries",
       %{"source" => by_id[from].source, "element" => to}
+    )
+  end
+
+  defp too_many(method) do
+    Diagnostic.warning(
+      :classes_not_followed,
+      "#{SdmapSpec.Contract.shown_name(method)} runs other code for too many classes to follow each: " <>
+        "it may show calls and data of other classes",
+      %{"source" => method.source, "element" => method.id}
     )
   end
 

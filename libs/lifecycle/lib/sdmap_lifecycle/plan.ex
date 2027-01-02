@@ -24,6 +24,7 @@ defmodule SdmapLifecycle.Plan do
 
   @enforce_keys [
     :id,
+    :method,
     :class,
     :nodes,
     :next,
@@ -60,6 +61,7 @@ defmodule SdmapLifecycle.Plan do
 
   @type t :: %__MODULE__{
           id: String.t(),
+          method: String.t(),
           class: String.t(),
           nodes: [{non_neg_integer(), map()}],
           next: %{non_neg_integer() => [map()]},
@@ -121,6 +123,8 @@ defmodule SdmapLifecycle.Plan do
 
     %__MODULE__{
       id: id,
+      # What the map names: a variant is not in it.
+      method: Map.get(model.methods, id, id),
       class: function.key |> String.split("#") |> hd(),
       nodes: nodes,
       next: next,

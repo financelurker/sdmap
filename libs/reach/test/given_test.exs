@@ -441,4 +441,184 @@ defmodule SdmapReach.GivenTest do
     pairs = Enum.zip([go | chain], chain ++ [close])
     {[class("A"), remove, close, go | chain], for({one, other} <- pairs, do: calls(one, other))}
   end
+
+  describe "the class of the object" do
+    # abstract class Base { void saved() { stored(); } void stored() { publish(); } }, and
+    # classes below it with a publish() of their own, or that of another one.
+    defp template(names, more \\ []) do
+      on_this = &call(&1, %{"dispatch" => true, "this" => true, "on" => @this})
+      saved = method("Base#saved", [on_this.("Base#stored")])
+      stored = method("Base#stored", [on_this.("Base#publish")])
+      abstract = %{method("Base#publish", []) | attributes: %{"access" => ["abstract"]}}
+      base = class("Base", %{"kind" => "class", "access" => ["abstract"]})
+
+      below =
+        for name <- names do
+          [class(name, %{"kind" => "class", "super" => "x.Base"}), method(name <> "#publish", [])]
+        end
+
+      inherits =
+        for {name, up} <- more, do: class(name, %{"kind" => "class", "super" => "x." <> up})
+
+      runs =
+        for name <- names ++ Enum.map(more, &elem(&1, 0)) do
+          made = %{"kind" => "create", "class" => "x.#{name}", "method" => key("#{name}#<init>")}
+          on = %{"dispatch" => true, "receiver" => "x.#{name}", "on" => %{"node" => 1}}
+          method("Run#{name}#run", [made, call("Base#saved", on)])
+        end
+
+      dispatched = &Link.new("calls", &1.id, &2.id, %{"dispatch" => true})
+      links = [dispatched.(saved, stored), dispatched.(stored, abstract)]
+      links = links ++ for m <- runs, do: dispatched.(m, saved)
+      links = links ++ for [_, m] <- below, do: Link.new("overrides", m.id, abstract.id)
+      classes = for m <- runs, do: %{class("x") | id: m.parent, key: hd(String.split(m.key, "#"))}
+
+      {[base, saved, stored, abstract | classes] ++ List.flatten(below) ++ inherits ++ runs,
+       links}
+    end
+
+    test "a method of a base class runs what the class of its object overrides" do
+      {elements, links} = template(~w(Order Item))
+      found = called(elements, links)
+
+      assert [saved] = found["RunOrder#run"]
+      assert [stored] = found[saved]
+      assert found[stored] == ["Order#publish"]
+      assert found["Base#stored"] == ["Base#publish"]
+    end
+
+    test "classes that run the same share a variant" do
+      {elements, links} = template(~w(Order Item), [{"Special", "Order"}])
+      found = called(elements, links)
+
+      assert found["RunSpecial#run"] == found["RunOrder#run"]
+      assert found["RunItem#run"] != found["RunOrder#run"]
+    end
+
+    test "a callback runs for the class of the entity" do
+      {elements, links} = template(~w(Order Item))
+      [saved] = for %{key: "x.Base#saved()V"} = m <- elements, do: m
+
+      links =
+        links ++ for name <- ~w(Order Item), do: Link.new("intercepts", saved.id, class(name).id)
+
+      targets = CallTargets.find(elements, links)
+      {_targets, elements, links, of} = CallTargets.apart(targets, elements, links)
+      runs = for %{type: "calls"} = l <- links, into: %{}, do: {l.from, l.to}
+      keys = Map.new(elements, &{&1.id, &1.key})
+
+      assert ["x.Item#publish()V", "x.Order#publish()V"] =
+               for(%{type: "intercepts", from: from} <- links, do: keys[runs[runs[from]]])
+               |> Enum.sort()
+
+      assert saved.id not in for(%{type: "intercepts", from: from} <- links, do: from)
+      assert map_size(of) == 4
+    end
+
+    test "a lambda of this runs what the class of its object overrides" do
+      {[base, saved | rest], links} = template(~w(Order Item))
+      on = %{"dispatch" => true, "this" => true, "on" => @this}
+      lambda = call("Base#stored", Map.put(on, "lambda", true))
+
+      runs = %{
+        "kind" => "call",
+        "method" => "java.util.List#forEach()V",
+        "from" => [%{"node" => 1}]
+      }
+
+      [stored] = for %{key: "x.Base#stored()V"} = m <- rest, do: m
+      over = method("Order#stored", [])
+      saved = %{method("Base#saved", [lambda, runs]) | id: saved.id}
+      links = [Link.new("overrides", over.id, stored.id) | links]
+      found = called([base, saved, over | rest], links)
+
+      assert [of_order] = found["RunOrder#run"]
+      assert found[of_order] == ["Order#stored"]
+      assert [of_item] = found["RunItem#run"]
+      assert ["Base#stored " <> _] = found[of_item]
+    end
+
+    test "the code does not get to a call that the class does not have" do
+      # if (this instanceof Audited) audited(); with a class that is not.
+      {elements, links} = template(~w(Order Item))
+      audited = class("Audited", %{"kind" => "interface"})
+      call = call("Audited#audited", %{"dispatch" => true, "this" => true, "on" => @this})
+      [old] = for %{key: "x.Base#saved()V"} = m <- elements, do: m
+      saved = %{method("Base#saved", [call]) | id: old.id}
+      named = %{method("Audited#audited", []) | attributes: %{"access" => ["abstract"]}}
+      runs = method("Order#audited", [])
+
+      order =
+        class("Order", %{"kind" => "class", "super" => "x.Base", "interfaces" => ["x.Audited"]})
+
+      rest = for e <- elements, e.key not in ["x.Base#saved()V", "x.Order"], do: e
+      dispatched = Link.new("calls", saved.id, named.id, %{"dispatch" => true})
+      links = for l <- links, l.from != saved.id, do: l
+      links = [dispatched, Link.new("implements", runs.id, named.id) | links]
+      found = called([saved, named, runs, audited, order | rest], links)
+
+      assert [of_order] = found["RunOrder#run"]
+      assert found[of_order] == ["Order#audited"]
+      assert ["Base#saved " <> _ = of_item] = found["RunItem#run"]
+      assert found[of_item] == nil
+    end
+
+    test "a call on a field runs what the class of the object has there" do
+      # abstract class Base { Store store; void saved() { store.put(); } }, where each class
+      # below hands a store of its own to super(…).
+      {elements, links} = template(~w(Order Item))
+      on = %{"dispatch" => true, "on" => %{"field" => "store", "of" => @this}}
+      [old] = for %{key: "x.Base#saved()V"} = m <- elements, do: m
+      saved = %{method("Base#saved", [call("Store#put", on)]) | id: old.id}
+      fields = [%{"name" => "store", "type" => "x.Store"}]
+      base = class("Base", %{"kind" => "class", "access" => ["abstract"], "fields" => fields})
+      store = class("Store", %{"kind" => "interface"})
+      put = %{method("Store#put", []) | attributes: %{"access" => ["abstract"]}}
+
+      stores =
+        for name <- ~w(OrderStore ItemStore) do
+          above = %{"kind" => "class", "interfaces" => ["x.Store"]}
+          [class(name, above), method(name <> "#put", [])]
+        end
+
+      injects =
+        for name <- ~w(Order Item) do
+          point = %{"field" => "store", "beans" => ["x.#{name}Store"]}
+          Link.new("injects", class(name).id, store.id, %{"points" => [point]})
+        end
+
+      puts = for [_, m] <- stores, do: Link.new("implements", m.id, put.id)
+      links = for l <- links, l.from != saved.id, do: l
+      dispatched = Link.new("calls", saved.id, put.id, %{"dispatch" => true})
+      rest = for e <- elements, e.key not in ["x.Base#saved()V", "x.Base"], do: e
+      elements = [saved, base, store, put | rest] ++ List.flatten(stores)
+      found = called(elements, [dispatched | links] ++ puts ++ injects)
+
+      assert [of_order] = found["RunOrder#run"]
+      assert found[of_order] == ["OrderStore#put"]
+      assert [of_item] = found["RunItem#run"]
+      assert found[of_item] == ["ItemStore#put"]
+    end
+
+    test "a method with too many classes stays as it is, and is named" do
+      names = &for(i <- 1..&1, do: "C#{i}")
+      {elements, links} = template(names.(64))
+      assert CallTargets.given(CallTargets.find(elements, links)).cut == []
+
+      {elements, links} = template(names.(65))
+      assert [id] = CallTargets.given(CallTargets.find(elements, links)).cut
+      assert id == Enum.find(elements, &(&1.key == "x.Base#saved()V")).id
+      found = called(elements, links)
+      assert [_] = for(i <- 1..65, found["RunC#{i}#run"] == ["Base#saved"], do: i)
+    end
+
+    test "grows with the calls" do
+      count = fn n ->
+        {elements, links} = template(for i <- 1..n, do: "C#{i}")
+        CallCount.total([Given], fn -> CallTargets.find(elements, links) end)
+      end
+
+      assert count.(60) < 2.1 * count.(30)
+    end
+  end
 end

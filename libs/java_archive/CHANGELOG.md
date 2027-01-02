@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapJavaArchive.ClassFile.declares/1`: the methods that a class file declares, without their
   code, and `SdmapJavaArchive.Hierarchy.new/4` with what library types declare, so that `handed/3`
-  gives only what a library may call.
+  gives only what a library may call. What serializes an object may call its `writeReplace`.
 - `SdmapJavaArchive.ClassFile.above/1`: what a class extends and implements whose file is broken
   behind that.
 - `SdmapJavaArchive.Quiet` tells which calls surely throw nothing.

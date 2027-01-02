@@ -763,6 +763,82 @@ defmodule SdmapReach.Dispatch do
     if length(found) == length(keys), do: found, else: []
   end
 
+  @doc false
+  # The methods with a call on a field of `this` for which a class below theirs has an injection
+  # point of its own, by id: what the call runs depends on the class of the object.
+  @spec filled_below(t()) :: [String.t()]
+  def filled_below(index) do
+    filled =
+      for {{id, "field", name}, _beans} <- index.points,
+          %{key: class} <- [index.by_id[id]],
+          above <- ancestors(index, class),
+          above != class,
+          into: MapSet.new(),
+          do: {above, name}
+
+    for {id, _} <- index.dispatching,
+        m = index.by_id[id],
+        class = owner_key(index, m),
+        Enum.any?(flow_nodes(m.attributes), &on_filled?(&1, class, filled)),
+        do: id
+  end
+
+  defp on_filled?(
+         %{"dispatch" => true, "on" => %{"field" => name, "of" => %{"this" => true}}},
+         class,
+         filled
+       ),
+       do: MapSet.member?(filled, {class, name})
+
+  defp on_filled?(_node, _class, _filled), do: false
+
+  @doc false
+  # What the dispatched calls of a method run for an object of exactly the class with this key, by
+  # the numbers of the nodes, where that is one method: of a call on the object itself, or on
+  # what its class has in a field. Where the beans there have no code for it, that is the
+  # called method. False where the class is not of the type that has the called method, so the
+  # code does not get there with such an object.
+  @spec run_by(t(), Element.t(), String.t()) :: %{non_neg_integer() => String.t() | false}
+  def run_by(index, %Element{} = m, class) do
+    for {%{"kind" => "call", "dispatch" => true, "method" => key} = node, i} <-
+          m.attributes |> flow_nodes() |> Enum.with_index(),
+        %Element{} = target <- [index.functions[key]],
+        [id] <- [run_by(index, m, class, target, node)],
+        into: %{},
+        do: {i, id}
+  end
+
+  defp run_by(index, _m, class, target, %{"this" => true}) do
+    case run_for(index, target, [class]) do
+      [{_class, %{id: id}}] -> [id]
+      [] -> if instance?(index, class, owner_key(index, target)) == false, do: [false], else: []
+    end
+  end
+
+  defp run_by(
+         index,
+         m,
+         class,
+         target,
+         %{"on" => %{"field" => _, "of" => %{"this" => true}}} = node
+       ) do
+    called = called_of(index, target)
+    {_refs, points} = origins_at(index, called, node, m, {class, receiver(index, target, node)})
+    beans = if named?(points), do: Enum.concat(points), else: []
+
+    case exact_targets(index, called, beans) do
+      [] ->
+        if beans != [] and Enum.all?(beans, &is_map_key(index.classes, &1)),
+          do: [target.id],
+          else: []
+
+      found ->
+        found |> Enum.map(fn {_class, %{id: id}} -> id end) |> Enum.uniq()
+    end
+  end
+
+  defp run_by(_index, _m, _class, _target, _node), do: []
+
   # The class of the object of a call on `this`: `this`, else the
   # caller's class.
   defp this_class(_index, %{"this" => true}, _caller, %Element{key: key}), do: key
@@ -1795,6 +1871,13 @@ defmodule SdmapReach.Dispatch do
       true -> nil
     end
   end
+
+  @doc false
+  # Whether an object of the type is one of exactly this class: it can have objects, and no class
+  # below it.
+  @spec only?(t(), String.t()) :: boolean()
+  def only?(index, class),
+    do: instantiable?(index.classes[class]) and Map.get(index.children, class, []) == []
 
   # The class and the classes above it.
   defp ancestors(index, key), do: ancestors(index, [key], MapSet.new([key]), 0)
