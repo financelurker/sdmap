@@ -55,7 +55,7 @@ defmodule SdmapCli do
   `js` (`SdmapJsAnalyzer`), `ui` (`SdmapUi`) and `jpa` (`SdmapJpa`), `java_io`, `java_http`, `java_jdbc`, `java_kafka`, `java_queue`, `java_external` and `java_cli` (`SdmapJavaIo`), `neo4j` (`SdmapNeo4j`), `reactor` (`SdmapReactor`), `grpc_java` and `grpc_fallback` (`SdmapGrpcJava`), `grpc_spring`
   (`SdmapGrpcSpring`), `lognet_grpc` (`SdmapLognetGrpc`), connector
   `otp_release` and analyzers `beam` (`SdmapBeamAnalyzer`) and `beam_io`
-  (`SdmapBeamIo`),
+  (`SdmapBeamIo`), connector `source_code` (`SdmapSourceCode`),
   connector and analyzer `maven` (`SdmapMavenAnalyzer`),
   connector and analyzer `npm` (`SdmapNpm`),
   connector and analyzer
@@ -102,6 +102,7 @@ defmodule SdmapCli do
         SdmapLognetGrpc.plugins() ++
         SdmapBeamAnalyzer.plugins() ++
         SdmapBeamIo.plugins() ++
+        SdmapSourceCode.plugins() ++
         SdmapMavenAnalyzer.plugins() ++
         SdmapNpm.plugins() ++
         SdmapMapReferences.plugins() ++

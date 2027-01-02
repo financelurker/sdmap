@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A function that is known by its arity has its parameters, types and result in its label if its source
+  code is known: `place(order: Order.t(), opts)` for `place/2`. `SdmapUml.Signature` has the parts of a
+  label: `name/1`, `parameters/1`, `typed/1` and `by_arity?/1`.
+- A label that goes on in another line keeps `()` beside its name.
 - A sequence of code says `no listener in the map` or `no provider in the map` at a contract that
   nothing in the map receives; it ended there without a word. `SdmapUml.Requests.unserved/2`
   says it for the calls of a method.

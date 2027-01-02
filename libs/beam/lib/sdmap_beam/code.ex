@@ -88,7 +88,10 @@ defmodule SdmapBeam.Code do
   them, such as the path of a file; such a control flow must not go into
   the map (see `SdmapBeam.ControlFlow`). `replace` gives texts of the
   literals that the control flow has others for
-  (`SdmapBeam.Literals.replace/2`).
+  (`SdmapBeam.Literals.replace/2`), and `names` the names of parameters
+  that conditions have instead of `arg1`: a function that gets the name,
+  arity and first line of a function of the file and returns a list, with
+  `nil` for a parameter without one.
   """
   @spec read(%{String.t() => binary()}, SdmapBeam.Atoms.t(), keyword()) ::
           {:ok, [function_code()]} | {:error, reason()}
@@ -109,7 +112,8 @@ defmodule SdmapBeam.Code do
       tables = if Keyword.get(opts, :texts), do: texts(tables, chunks), else: tables
       only = if list = Keyword.get(opts, :only), do: Map.new(list, &{&1, true})
       replace = Keyword.get(opts, :replace, %{})
-      tables = Map.merge(tables, %{chunks: chunks, only: only, replace: replace})
+      names = Keyword.get(opts, :names, fn _name, _arity, _line -> [] end)
+      tables = Map.merge(tables, %{chunks: chunks, only: only, replace: replace, names: names})
       flows(functions, tables, language)
     end
   end
@@ -193,6 +197,7 @@ defmodule SdmapBeam.Code do
     {chunks, tables} = Map.pop(tables, :chunks)
     {only, tables} = Map.pop(tables, :only)
     {replace, tables} = Map.pop(tables, :replace)
+    {names, tables} = Map.pop(tables, :names)
     literals = chunks |> literals() |> Literals.replace(replace)
 
     tables = Map.merge(tables, %{literals: literals, strings: Map.get(chunks, "StrT", "")})
@@ -203,7 +208,13 @@ defmodule SdmapBeam.Code do
 
       f, {:ok, acc} ->
         ctx =
-          Map.merge(tables, %{clause: f.clause, line: f.line, arity: f.arity, language: language})
+          Map.merge(tables, %{
+            clause: f.clause,
+            line: f.line,
+            arity: f.arity,
+            language: language,
+            names: f.name |> names.(f.arity, f.line) |> List.to_tuple()
+          })
 
         case SdmapBeam.ControlFlow.build(f.code, ctx) do
           {:ok, flow} ->

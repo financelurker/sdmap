@@ -18,8 +18,10 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       their library, and their functions and macros, exported or not, and
       the bodies of their anonymous functions are `function`s with their
       first lines. The unit of a struct or exception has its `fields`, in
-      the order of `defstruct`, each public and without a type, since a
-      release keeps no typespecs.
+      the order of `defstruct`, each public.
+    * What a release does not keep, such as the names of parameters, types
+      and descriptions, comes from its source code, if the snapshot has a
+      source of type `source_code` (`SdmapBeamAnalyzer.Declared`).
     * A unit `references` every other unit of the map whose module its
       code or its literals name, such as the module of a struct it builds
       or matches, or a module it calls, as a Java class references every
@@ -73,7 +75,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapBeam.{Atoms, Chunks, Code, Module, Term, TermText}
-  alias SdmapBeamAnalyzer.{Otp, Resources, Schemas, Sources, Texts}
+  alias SdmapBeamAnalyzer.{Declared, Otp, Resources, Schemas, Sources, Texts}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Options}
   alias SdmapSpec.Contract
 
@@ -149,22 +151,24 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     sources = for source <- input.sources, source.type == "otp_release", do: source
     control_flow? = Map.get(input.options, "control_flow", true)
 
+    {declared, unread} = if sources == [], do: {nil, []}, else: Declared.read(input)
+
     results =
       SdmapSdk.Analyzer.map_nested(input, sources, "releases", & &1.id, fn source, _input ->
-        release(source, fn key -> input.read.(source.id, key) end, control_flow?)
+        release(source, fn key -> input.read.(source.id, key) end, control_flow?, declared)
       end)
 
     {:ok,
      %Contribution{
        elements: Enum.flat_map(results, & &1.elements),
        links: Enum.flat_map(results, & &1.links),
-       diagnostics: Enum.flat_map(results, & &1.diagnostics)
+       diagnostics: unread ++ Enum.flat_map(results, & &1.diagnostics)
      }}
   end
 
   ## One release
 
-  defp release(source, read, control_flow?) do
+  defp release(source, read, control_flow?, declared) do
     keys = source.items |> Enum.map(& &1.key) |> Enum.sort()
 
     ctx = %{
@@ -176,14 +180,15 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
     {release, release_diags} = release_attributes(keys, ctx)
     {apps, app_diags} = applications(keys, ctx)
-    {modules, module_diags} = modules(keys, apps, Map.put(ctx, :version, release["version"]))
+    ctx = Map.merge(ctx, %{version: release["version"], index: declared})
+    {modules, declared, module_diags} = modules(keys, apps, ctx)
     {schemas, schema_diags} = Schemas.data_types(keys, apps, ctx.source, ctx.read)
     resources = Resources.files(Enum.sort_by(source.items, & &1.key), apps, ctx.source)
 
     reads_resource =
       Resources.links(for({app, module, _} <- modules, do: {app, module}), resources, ctx.source)
 
-    ctx = Map.put(ctx, :callbacks, callbacks(modules))
+    ctx = Map.merge(ctx, %{callbacks: callbacks(modules), declared: declared})
 
     units =
       Enum.map(modules, fn {app, module, code} -> module_elements(app, module, code, ctx) end)
@@ -220,7 +225,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
           app_diags ++
           module_diags ++
           truncated(code) ++
-          not_evaluated(modules, ctx) ++ schema_diags ++ no_applications(apps, ctx)
+          not_evaluated(modules, ctx) ++
+          source_code(units, ctx) ++ schema_diags ++ no_applications(apps, ctx)
     }
   end
 
@@ -479,7 +485,10 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       end)
       |> then(fn {kept, _seen, dups} -> {Enum.reverse(kept), Enum.reverse(dups)} end)
 
-    modules = with_code(modules, ctx)
+    declared =
+      Declared.units(ctx.index, for({app, _key, module} <- modules, do: {app.name, module}))
+
+    modules = with_code(modules, declared, ctx)
 
     unlisted =
       for {app, key, module, _code} <- modules,
@@ -495,7 +504,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     errors = for {:error, d} <- results, do: d
     code_errors = for {_app, _key, _module, {:error, d}} <- modules, do: d
 
-    {for({app, _key, module, code} <- modules, do: {app, module, code}),
+    {for({app, _key, module, code} <- modules, do: {app, module, code}), declared,
      errors ++ code_errors ++ duplicates ++ unlisted}
   end
 
@@ -508,14 +517,16 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   end
 
   # The modules with their code and the path of their source in its project.
-  defp with_code(modules, ctx) do
+  defp with_code(modules, declared, ctx) do
     built = Sources.built(for {app, _key, module} <- modules, do: {app.name, module})
 
     modules
-    |> Enum.map(fn {_app, _key, module} = m -> {m, Map.take(built, module.paths)} end)
-    |> SdmapSdk.Parallel.stream(fn {{app, key, module}, replace} ->
+    |> Enum.map(fn {_app, _key, module} = m ->
+      {m, [replace: Map.take(built, module.paths), names: Declared.names(declared[module.name])]}
+    end)
+    |> SdmapSdk.Parallel.stream(fn {{app, key, module}, opts} ->
       source_file = Sources.in_project(module.source_file, app.name)
-      {app, key, %{module | source_file: source_file}, code(module.language, key, replace, ctx)}
+      {app, key, %{module | source_file: source_file}, code(module.language, key, opts, ctx)}
     end)
     |> Enum.to_list()
   end
@@ -535,8 +546,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   end
 
   # The functions of a module's code, or a warning if it cannot be read.
-  defp code(language, key, replace, ctx) do
-    opts = [control_flow: if(ctx.control_flow, do: language), replace: replace]
+  defp code(language, key, opts, ctx) do
+    opts = [{:control_flow, if(ctx.control_flow, do: language)} | opts]
 
     with {:ok, binary} <- ctx.read.(key),
          {:ok, chunks} <- Chunks.read(binary),
@@ -575,6 +586,9 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   defp module_elements(app, module, code, ctx) do
     language = Atom.to_string(module.language)
     namespace = namespace_key(app, module.name)
+    source = ctx.declared[module.name]
+    functions = functions(module, code)
+    {declared, deviations} = compare(source, functions, module)
 
     unit =
       Element.new("unit", ctx.source, module.name,
@@ -586,8 +600,9 @@ defmodule SdmapBeamAnalyzer.Analyzer do
             %{
               "kind" => module.kind,
               "behaviours" => module.behaviours,
-              "fields" => for(f <- module.fields, do: %{"name" => f, "access" => ["public"]}),
-              "records" => Enum.map(module.records, &record/1),
+              "fields" => fields(module.fields, source),
+              "records" => Enum.map(module.records, &record/1) ++ tuples(source),
+              "documentation" => source[:documentation],
               "features" => module.features,
               "source_file" => module.source_file
             },
@@ -598,35 +613,9 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     exported = MapSet.new(module.functions, &{&1.name, &1.arity, &1.kind})
 
     functions =
-      for f <- functions(module, code) do
-        signature = "#{f.name}/#{f.arity}"
-
-        access =
-          cond do
-            f.kind == :anonymous -> ["private", "synthetic"]
-            {f.name, f.arity, f.kind} in exported -> ["public"]
-            true -> ["private"]
-          end
-
-        Element.new("function", ctx.source, module.name <> "#" <> signature,
-          name: display_name(f),
-          parent: unit.id,
-          layers: [language],
-          attributes:
-            Map.reject(
-              %{
-                "kind" => Atom.to_string(f.kind),
-                "name" => f.name,
-                "arity" => f.arity,
-                "access" => access,
-                "compile_time" => if(compile_time?(f), do: true),
-                "generated" => if(generated?(f, module), do: true),
-                "line" => f.line,
-                "control_flow" => control_flow(f[:control_flow], module, ctx)
-              },
-              fn {_k, v} -> v == nil end
-            )
-        )
+      for f <- functions do
+        described = Declared.attributes(declared[{f.kind, Declared.written(f.name), f.arity}])
+        function_element(f, described, module, unit, exported, ctx)
       end
 
     written = MapSet.new(functions, &{&1.attributes["name"], &1.attributes["arity"]})
@@ -634,23 +623,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     callbacks =
       for c <- Enum.uniq_by(module.callbacks, &{&1.name, &1.arity}),
           {c.name, c.arity} not in written do
-        Element.new("function", ctx.source, key(module.name, c.name, c.arity),
-          name: "#{c.name}/#{c.arity}",
-          parent: unit.id,
-          layers: [language],
-          attributes:
-            Map.reject(
-              %{
-                "kind" => "callback",
-                "name" => c.name,
-                "arity" => c.arity,
-                "access" => ["public"],
-                "optional" => c.optional,
-                "macro" => c.kind == :macro
-              },
-              fn {_k, v} -> v == false end
-            )
-        )
+        described = Declared.attributes(declared[{:callback, c.name, c.arity}])
+        callback_element(c, described, module, unit, ctx)
       end
 
     %{
@@ -661,8 +635,137 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       module: module.name,
       info: module,
       code: code,
+      source?: source != nil,
+      deviations: for(deviation <- deviations, do: {module.name, deviation}),
       elements: [unit | functions ++ callbacks]
     }
+  end
+
+  defp function_element(f, described, module, unit, exported, ctx) do
+    access =
+      cond do
+        f.kind == :anonymous -> ["private", "synthetic"]
+        {f.name, f.arity, f.kind} in exported -> ["public"]
+        true -> ["private"]
+      end
+
+    Element.new("function", ctx.source, "#{module.name}##{f.name}/#{f.arity}",
+      name: display_name(f),
+      parent: unit.id,
+      layers: unit.layers,
+      attributes:
+        Map.reject(
+          Map.merge(described, %{
+            "kind" => Atom.to_string(f.kind),
+            "name" => f.name,
+            "arity" => f.arity,
+            "access" => access,
+            "compile_time" => if(compile_time?(f), do: true),
+            "generated" => if(generated?(f, module), do: true),
+            "line" => f.line,
+            "control_flow" => control_flow(f[:control_flow], module, ctx)
+          }),
+          fn {_k, v} -> v == nil end
+        )
+    )
+  end
+
+  defp callback_element(c, described, module, unit, ctx) do
+    Element.new("function", ctx.source, key(module.name, c.name, c.arity),
+      name: "#{c.name}/#{c.arity}",
+      parent: unit.id,
+      layers: unit.layers,
+      attributes:
+        Map.reject(
+          Map.merge(described, %{
+            "kind" => "callback",
+            "name" => c.name,
+            "arity" => c.arity,
+            "access" => ["public"],
+            "optional" => c.optional,
+            "macro" => c.kind == :macro
+          }),
+          fn {_k, v} -> v in [nil, false] end
+        )
+    )
+  end
+
+  # The functions of the module in its source code, and where they differ.
+  # Those that macros write are in no source code.
+  defp compare(nil, _functions, _module), do: {%{}, []}
+
+  defp compare(source, functions, module) do
+    written =
+      for f <- functions,
+          f.kind != :anonymous,
+          not generated?(f, module),
+          do: %{f | name: Declared.written(f.name)}
+
+    callbacks =
+      for c <- module.callbacks, do: %{kind: :callback, name: c.name, arity: c.arity, line: nil}
+
+    SdmapSource.compare(source.functions, written ++ callbacks, &(&1 in source.written))
+  end
+
+  # The fields of the module's struct, with what its source code says.
+  defp fields(names, source) do
+    declared = if source, do: Map.new(source.fields, &{&1.name, &1}), else: %{}
+
+    for name <- names do
+      field = declared[name]
+
+      %{
+        "name" => name,
+        "access" => ["public"],
+        "type" => field && field.type,
+        "required" => if(field && field.required, do: true)
+      }
+      |> Map.reject(fn {_k, v} -> v == nil end)
+    end
+  end
+
+  # The records that are tuples, which only the source code knows.
+  defp tuples(nil), do: []
+
+  defp tuples(source) do
+    for record <- source.records,
+        do: %{
+          "name" => record.name,
+          "tuple" => true,
+          "fields" => Enum.map(record.fields, &tuple_field/1)
+        }
+  end
+
+  defp tuple_field(%{type: nil} = field), do: %{"name" => field.name}
+  defp tuple_field(field), do: %{"name" => field.name, "type" => field.type}
+
+  # What the source code lacks, and where it differs from the release.
+  defp source_code([], _ctx), do: []
+
+  defp source_code(_units, %{index: nil} = ctx) do
+    message =
+      "the map has no names of parameters, types and descriptions, which a release does not " <>
+        "keep: add its source code as a source of the type source_code"
+
+    [Diagnostic.warning(:no_source_code, message, %{"source" => ctx.source})]
+  end
+
+  defp source_code(units, ctx) do
+    own = for %{source?: true} = unit <- units, into: MapSet.new(), do: unit.application
+    # `@derive` writes an implementation of a protocol.
+    missing =
+      for u <- units,
+          u.application in own,
+          not u.source? and u.info.kind != "implementation",
+          do: u.module
+
+    Declared.warnings(Enum.flat_map(units, & &1.deviations), ctx.source) ++
+      for module <- Enum.take(missing, 1) do
+        message =
+          "#{length(missing)} modules of applications with source code are not in it, such as #{module}"
+
+        Diagnostic.warning(:module_not_in_source_code, message, %{"source" => ctx.source})
+      end
   end
 
   defp record(%{name: name, fields: fields, exported?: exported?}) do

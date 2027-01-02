@@ -30,6 +30,7 @@ describes it.
 | `SdmapBeam.Lines.items/1` | The lines of steps and functions in the module's own source, from the `Line` chunk |
 | `SdmapBeam.Opcodes.info/1` | The name of an instruction, and whether the analysis reads it |
 | `SdmapBeam.Records.read/2` | The native records of an Erlang module, from the `Recs` chunk |
+| `SdmapBeam.Source.read/2` | The modules of an Elixir or Erlang source file with what a BEAM file lacks: the names of parameters, the types of `@spec` and `-spec`, descriptions, what is deprecated, the types and required fields of a struct, and the records of Erlang. It parses declarations and expands no macro |
 | `SdmapBeam.Term.decode/1` | Erlang's external term format, as in the `Attr` chunk |
 | `SdmapBeam.Term.atoms/1` | The atoms a decoded term names |
 | `SdmapBeam.Term.texts/1` | The texts in a decoded term |

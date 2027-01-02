@@ -185,6 +185,34 @@ defmodule SdmapCliSetupTest do
     assert out =~ "note: source lib reads ../lib/sdmap/out/map.json"
   end
 
+  test "adds a release with the source code it was built from", %{tmp_dir: dir, config: config} do
+    root = folder(dir, "checkout")
+    release = Path.join(root, "_build/prod/rel/sample")
+    File.mkdir_p!(Path.dirname(release))
+    fixture = Path.expand("../../plugins/beam/test/fixtures/sample-release", __DIR__)
+    File.cp_r!(Path.join(fixture, "release"), release)
+    File.cp_r!(Path.join(fixture, "src/greeter/lib"), Path.join(root, "lib"))
+    File.write!(Path.join(root, "mix.exs"), "")
+
+    assert {0, out, ""} = run(["add", root])
+    assert out =~ "added project sample: #{root}"
+
+    assert %{
+             "sources" => [
+               %{
+                 "type" => "otp_release",
+                 "options" => %{"path" => "_build/prod/rel/sample"}
+               },
+               %{"type" => "source_code", "options" => %{"path" => "."}}
+             ]
+           } = read(Path.join(config, "projects/sample.json"))
+
+    assert {0, _, _} = run(["run", "sample"])
+    assert {0, out, _} = run(["query", "show", "Greeter.Store#save/2", "--map", "sample"])
+    assert out =~ "Writes the greeting of a name."
+    assert out =~ ~S(parameter_names = ["name","text"])
+  end
+
   test "takes sources from --source and the name from the folder", %{tmp_dir: dir, config: config} do
     root = folder(dir, "My App")
     File.cp!(@fixture, Path.join(root, "app.jar"))

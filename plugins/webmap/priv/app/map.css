@@ -41,7 +41,7 @@ body {
 .panel .pairs { color: #59636e; font-size: 12px; margin: 1px 0 4px; word-break: break-word; }
 .panel dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; }
 .panel dt { color: #59636e; }
-.panel dd { margin: 0; word-break: break-word; }
+.panel dd { margin: 0; word-break: break-word; white-space: pre-line; max-height: 24em; overflow: auto; }
 .panel ul { margin: 0; padding-left: 18px; }
 .panel .hint { color: #59636e; }
 /* The field that filters the panel's lists stays while they scroll. */

@@ -68,6 +68,28 @@ defmodule SdmapUml.SignatureTest do
     assert Signature.label(clinit) == "static initializer"
   end
 
+  test "a function that is known by its arity shows its parameters if it has any" do
+    place = fn attributes ->
+      method("Shop#place/2", "place/2", Map.merge(%{"name" => "place", "arity" => 2}, attributes))
+    end
+
+    typed = %{
+      "parameter_names" => ["order", "_"],
+      "parameters" => ["Shop.Order.t()", "keyword()"],
+      "returns" => "{:ok, Shop.Order.t()} | :error"
+    }
+
+    assert Signature.label(place.(%{})) == "place/2"
+    assert Signature.label(place.(%{"parameter_names" => ["order", "_"]})) == "place(order, _)"
+
+    assert Signature.label(place.(typed)) ==
+             "place(order: Order.t(), keyword()): {:ok, Order.t()} | :error"
+
+    assert Signature.name(place.(typed)) == "place"
+    assert Signature.typed(typed) == [{"order", "Shop.Order.t()"}, {"_", "keyword()"}]
+    refute Signature.by_arity?(%{"parameter_names" => ["order"], "name" => "place"})
+  end
+
   test "any other element keeps its name" do
     e = %Element{id: "c", type: "unit", key: "a.B", name: "B", source: "s"}
     assert Signature.label(e) == "B"

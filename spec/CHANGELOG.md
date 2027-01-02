@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `documentation` and `deprecated` of an element of code, for every language, from its source code.
+- BEAM elements have `parameter_names`, `parameters`, `returns`, the `type` of a field and whether it
+  is `required`, and records that are tuples (`tuple: true`), if the source code of the release is
+  known. They are optional.
 - BEAM elements: `generated` of a function that a macro wrote, `records` and `features` of an Erlang
   module, `optional_applications` of an application, `optional` on its `depends_on` link, and `cookie`
   of a release. They are optional.

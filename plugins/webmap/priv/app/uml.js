@@ -1349,7 +1349,7 @@
   // of them (12 by default), the last one cut with "…" if the text is
   // longer. A line ends at the last good break that keeps at least half
   // of it, as in the layout of the boxes (SdmapUml.Layout.Text.wrap/3):
-  // after ".", "$", "#", "/", "," or a space, or before "(" or a space;
+  // after ".", "$", "#", "/", "," or a space, or before "(" (but not "()") or a space;
   // then at a camelCase hump or after "_" or "-"; else at the limit.
   function wrap(text, cols, limit) {
     limit = limit || WRAP_LINES;
@@ -1384,13 +1384,13 @@
   }
 
   function breakAt(text, cols) {
-    var strong = function (a, b) { return ".$#/, ".indexOf(a) >= 0 || b === "(" || b === " "; };
+    var strong = function (a, b, c) { return ".$#/, ".indexOf(a) >= 0 || (b === "(" && c !== ")") || b === " "; };
     var weak = function (a, b) { return a === "_" || a === "-" || (/[a-z0-9]/.test(a) && /[A-Z]/.test(b)); };
     var tries = [[strong, true], [weak, true], [strong, false], [weak, false]];
     for (var k = 0; k < tries.length; k++) {
       for (var i = cols; i >= 1; i--) {
         if (tries[k][1] && 2 * i < cols) break;
-        if (tries[k][0](text.charAt(i - 1), text.charAt(i))) return i;
+        if (tries[k][0](text.charAt(i - 1), text.charAt(i), text.charAt(i + 1))) return i;
       }
     }
     return cols;

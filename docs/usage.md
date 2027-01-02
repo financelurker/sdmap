@@ -21,7 +21,7 @@ sdmap add
 
 `sdmap add` looks at what the folder holds: a Maven project (`pom.xml`),
 an Angular or Nx workspace (`angular.json`, `nx.json`), or a release built with `mix release` or `rebar3 release`
-(`_build/<environment>/rel/<name>`). It names the project after it
+(`_build/<environment>/rel/<name>`), with its source code. It names the project after it
 (`--name` picks another name) and writes its configuration to
 `~/.config/sdmap/projects/<name>.json`, with a web map as output:
 
@@ -94,6 +94,23 @@ npm, yarn or pnpm. Any other project with a `package.json` is added with
 `sdmap add --source npm:.`. Add `"configuration": "staging"` to the options
 for a build other than the default one. The code itself is not analyzed
 yet. See the [plugin's README](../plugins/npm/README.md) for the details.
+
+### An Elixir or Erlang project
+
+`sdmap add` notes the release and, as a second source, the source code it was
+built from:
+
+```json
+{"id": "otp_release", "type": "otp_release", "mode": "refreshed", "options": {"path": "_build/prod/rel/my_app"}},
+{"id": "source_code", "type": "source_code", "mode": "refreshed", "options": {"path": "."}}
+```
+
+The release says what runs. The source code adds what the compiler leaves
+out: names of parameters, types and descriptions, so that the map shows
+`place(order: Order.t(), opts)` instead of `place/2`. SDMap never runs it.
+Build the release from the source code as it is: where the two differ, the
+run warns and names how many functions do. See the
+[plugin's README](../plugins/sourcecode/README.md) for the details.
 
 ## Run
 

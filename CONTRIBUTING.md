@@ -50,6 +50,7 @@ lockfile, license and changelog, and is released on its own.
 | [`libs/cypher/`](libs/cypher/) | `sdmap_cypher` | Reader of Cypher queries: the labels, relationship types and procedures they use | AGPL-3.0-only |
 | [`libs/html/`](libs/html/) | `sdmap_html` | Tolerant HTML parser with source positions and limits, shared by plugins | AGPL-3.0-only |
 | [`libs/xml/`](libs/xml/) | `sdmap_xml` | Reader of untrusted XML documents into a tree (no entities, no external DTDs, limits), shared by plugins | AGPL-3.0-only |
+| [`libs/source/`](libs/source/) | `sdmap_source` | What source code adds to the functions of a compiled artifact, and where the two differ, shared by plugins | AGPL-3.0-only |
 | [`libs/yaml/`](libs/yaml/) | `sdmap_yaml` | Tolerant reader of the block mappings of YAML files with limits, shared by plugins | AGPL-3.0-only |
 | [`libs/maven/`](libs/maven/) | `sdmap_maven` | Reader of Maven POMs and of the modules, parents, properties, profiles and dependencies (resolved as Maven does it) of a project (never runs Maven), shared by plugins | AGPL-3.0-only |
 | [`libs/spel/`](libs/spel/) | `sdmap_spel` | Parser of the Spring Expression Language with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
@@ -77,6 +78,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/beam/`](plugins/beam/) | `sdmap_beam_analyzer` | Connector and analyzer for OTP releases (Elixir and Erlang) | AGPL-3.0-only |
 | [`plugins/beam_io/`](plugins/beam_io/) | `sdmap_beam_io` | Analyzer for the files that Elixir and Erlang code reads and writes, the environment variables it reads, and the commands and options of its command line | AGPL-3.0-only |
 | [`plugins/npm/`](plugins/npm/) | `sdmap_npm` | Connector and analyzer for JavaScript and TypeScript projects: the applications and libraries of a workspace and their packages | AGPL-3.0-only |
+| [`plugins/sourcecode/`](plugins/sourcecode/) | `sdmap_source_code` | Connector for the source files of a project, which add names, types and descriptions to what was built from them | AGPL-3.0-only |
 | [`plugins/maven/`](plugins/maven/) | `sdmap_maven_analyzer` | Connector and analyzer for Maven projects: the built artifact of every module, its dependencies with their licenses, and the profiles | AGPL-3.0-only |
 | [`plugins/webmap/`](plugins/webmap/) | `sdmap_webmap` | Offline web map output | AGPL-3.0-only |
 | [`plugins/mermaid/`](plugins/mermaid/) | `sdmap_mermaid` | UML diagrams and user interfaces as Mermaid text and Markdown | AGPL-3.0-only |

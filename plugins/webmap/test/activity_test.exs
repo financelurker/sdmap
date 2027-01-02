@@ -1536,6 +1536,23 @@ defmodule SdmapWebmap.ActivityTest do
     assert a["result"] == "Item"
   end
 
+  test "a function that is known by its arity shows its parameters by name" do
+    attributes = %{
+      "name" => "place",
+      "arity" => 2,
+      "parameter_names" => ["order", "opts"],
+      "parameters" => ["Shop.Sales.Order.t()", "keyword()"],
+      "returns" => "{:ok, Shop.Sales.Order.t()}"
+    }
+
+    a = Activity.build(method(straight([]), attributes), env(), 10)
+    assert a["params"] == ["order: Order.t()", "opts: keyword()"]
+    assert a["result"] == "{:ok, Order.t()}"
+
+    untyped = Map.drop(attributes, ["parameters", "returns"])
+    assert Activity.build(method(straight([]), untyped), env(), 10)["params"] == ["order", "opts"]
+  end
+
   test "a handler that catches several exceptions in the same nodes is one region, in Java's order" do
     flow = %{
       "nodes" => [

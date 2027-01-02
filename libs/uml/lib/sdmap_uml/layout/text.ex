@@ -85,7 +85,7 @@ defmodule SdmapUml.Layout.Text do
 
   A line ends at the last good break that keeps at least half of it,
   in this order: after `.`, `$`, `#`, `/`, `,` or a space, or before `(`
-  or a space; then at a camelCase hump or after `_` or `-`; else at the
+  (but not `()`) or a space; then at a camelCase hump or after `_` or `-`; else at the
   limit. Spaces at a break are left out.
 
       iex> SdmapUml.Layout.Text.wrap("com.example.OwnerService", 14)
@@ -93,6 +93,9 @@ defmodule SdmapUml.Layout.Text do
 
       iex> SdmapUml.Layout.Text.wrap("findOwnersByLastName", 12)
       {["findOwnersBy", "LastName"], nil}
+
+      iex> SdmapUml.Layout.Text.wrap("user: User.t()", 13)
+      {["user: User.", "t()"], nil}
 
       iex> SdmapUml.Layout.Text.wrap("abcdefgh", 3, limit: 2)
       {["abc", "de…"], "abcdefgh"}
@@ -151,7 +154,11 @@ defmodule SdmapUml.Layout.Text do
       end)
 
     n = Kernel.max(length(fitting), 1)
-    next = gs |> Enum.at(length(fitting), {"", 0}) |> elem(0)
+
+    next =
+      gs
+      |> Enum.slice(length(fitting), 2)
+      |> List.foldr("", fn {g, _}, next -> ahead(g, next) end)
 
     # Each place to break, last first: how many graphemes the line keeps,
     # the graphemes around the place and whether the line is at least half
@@ -160,13 +167,18 @@ defmodule SdmapUml.Layout.Text do
       fitting
       |> Enum.with_index()
       |> Enum.map_reduce(next, fn {{g, cols}, j}, after_g ->
-        {{n - j, g, after_g, 2 * cols >= max}, g}
+        {{n - j, g, after_g, 2 * cols >= max}, ahead(g, after_g)}
       end)
 
     Enum.find_value([{:strong, true}, {:weak, true}, {:strong, false}, {:weak, false}], n, fn
       {kind, half} -> find_break(candidates, kind, half)
     end)
   end
+
+  # What a line would begin with: a grapheme, or "()", which stays with the
+  # name before it.
+  defp ahead("(", ")"), do: "()"
+  defp ahead(g, _next), do: g
 
   defp find_break(candidates, kind, half) do
     Enum.find_value(candidates, fn {kept, before, next, keeps_half} ->

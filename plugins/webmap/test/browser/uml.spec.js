@@ -3353,8 +3353,10 @@ test.describe("otp-release", () => {
     await page.locator("#uml-results li").first().click();
     await settle(page);
     await expect(page.locator("#uml-panel h2")).toHaveText("Point");
-    await expect(page.locator("#uml-panel dt").first()).toHaveText("fields");
-    await expect(page.locator("#uml-panel dd").first()).toHaveText("x, y");
+    await expect(page.locator("#uml-panel dt").first()).toHaveText("documentation");
+    await expect(page.locator("#uml-panel dd").first()).toHaveText("A point.");
+    await expect(page.locator("#uml-panel dt").nth(1)).toHaveText("fields");
+    await expect(page.locator("#uml-panel dd").nth(1)).toHaveText("x, y");
     expect(errors).toEqual([]);
   });
 

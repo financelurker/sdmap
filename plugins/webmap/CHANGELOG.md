@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Functions of Elixir and Erlang show their parameters, types and result if the source code of the
+  release is known, and the panel shows descriptions with their line breaks.
+- A label that goes on in another line keeps `()` beside its name: `OrderService.` and `cancel()`.
 - A dependency without a scope says that it is optional, as one on an optional application of Erlang
   or Elixir is.
 - A sequence and an activity show a listener that waits for the transaction at the end of the
