@@ -12,6 +12,8 @@ defmodule SdmapNpm.Projects do
   runs end-to-end tests, is left out.
   """
 
+  import SdmapNpm.Json, only: [map: 1, text: 1]
+
   alias SdmapNpm.Json
 
   @typedoc """
@@ -288,10 +290,4 @@ defmodule SdmapNpm.Projects do
       folder -> folder
     end
   end
-
-  defp map(%{} = map), do: map
-  defp map(_), do: %{}
-
-  defp text(text) when is_binary(text), do: text
-  defp text(_), do: nil
 end

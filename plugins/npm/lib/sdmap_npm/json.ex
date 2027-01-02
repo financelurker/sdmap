@@ -35,6 +35,16 @@ defmodule SdmapNpm.Json do
     end
   end
 
+  @doc "The value, if it is an object, or else an empty one."
+  @spec map(term()) :: map()
+  def map(%{} = map), do: map
+  def map(_), do: %{}
+
+  @doc "The value, if it is a text."
+  @spec text(term()) :: String.t() | nil
+  def text(text) when is_binary(text), do: text
+  def text(_), do: nil
+
   defp relaxed(content) do
     limits = [max_bytes: byte_size(content), max_tokens: byte_size(content)]
 

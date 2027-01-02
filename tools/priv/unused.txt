@@ -4,7 +4,6 @@
 # Tests need them to check code of the product.
 SdmapCli.Help.options/1
 SdmapCli.View.project/3
-SdmapJs.parse_expression/2
 SdmapReach.Chains.of_calls/3
 SdmapReach.Dispatch.index/3
 SdmapSpec.ConfigValue.secret_words/0

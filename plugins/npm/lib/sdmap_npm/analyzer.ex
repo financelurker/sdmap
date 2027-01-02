@@ -24,6 +24,8 @@ defmodule SdmapNpm.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
+  import SdmapNpm.Json, only: [map: 1]
+
   alias SdmapNpm.{Connector, Json, Lock}
   alias SdmapSdk.Analyzer.Contribution
   alias SdmapSdk.{Diagnostic, Element, Link, Options}
@@ -381,7 +383,4 @@ defmodule SdmapNpm.Analyzer do
     {named, more} = names |> Enum.sort() |> Enum.split(@named)
     Enum.join(named, ", ") <> if(more == [], do: "", else: " and #{length(more)} more")
   end
-
-  defp map(%{} = map), do: map
-  defp map(_), do: %{}
 end

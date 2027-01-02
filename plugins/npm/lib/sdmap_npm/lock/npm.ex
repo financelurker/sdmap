@@ -4,6 +4,8 @@
 defmodule SdmapNpm.Lock.Npm do
   @moduledoc "Reads `package-lock.json` (see `SdmapNpm.Lock`)."
 
+  import SdmapNpm.Json, only: [map: 1, text: 1]
+
   alias SdmapNpm.Lock
 
   # Deeper places in node_modules are left out: each level is a lookup for
@@ -103,12 +105,6 @@ defmodule SdmapNpm.Lock.Npm do
       nil -> {text, nil}
     end
   end
-
-  defp map(%{} = map), do: map
-  defp map(_), do: %{}
-
-  defp text(text) when is_binary(text), do: text
-  defp text(_), do: nil
 
   @doc false
   @spec target(Lock.t(), Lock.key() | {:folder, String.t()}, String.t()) ::
