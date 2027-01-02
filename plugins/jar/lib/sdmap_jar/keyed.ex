@@ -243,12 +243,35 @@ defmodule SdmapJar.Keyed do
   """
   @spec only_kept([Element.t()], %{term() => %{map() => term()}}) ::
           MapSet.t({String.t(), term()})
-  def only_kept(_methods, picks) when picks == %{}, do: MapSet.new()
-
   def only_kept(methods, picks) do
+    functions =
+      for {at, entries} <- picks,
+          {_key, {:lambda, _signature, {c, n, descriptor}}} <- entries,
+          do: {at, "#{c}##{n}#{descriptor}"}
+
     flows =
       for %{attributes: %{"control_flow" => %{"nodes" => nodes}}} = m <- methods,
           do: {m.key, nodes}
+
+    made = made(flows, MapSet.new(functions, fn {{class, _name}, to} -> {class, to} end))
+    there = MapSet.new(made, &elem(&1, 0))
+    functions = for {{class, _name}, to} = one <- functions, {class, to} in there, do: one
+    kept = if functions == [], do: MapSet.new(), else: used(flows, functions)
+    for {at, by} <- made, at in kept, into: MapSet.new(), do: by
+  end
+
+  # The functions that constructors and initializers keep, with the class and the key of these.
+  defp made(flows, functions) do
+    for {key, nodes} <- flows,
+        [class, "<" <> _] <- [String.split(key, "#", parts: 2)],
+        %{"kept" => true, "method" => function} <- nodes,
+        {class, function} in functions,
+        do: {{class, function}, {key, function}}
+  end
+
+  # Those of `functions` whose field methods call on, and nothing hands on or returns.
+  defp used(flows, functions) do
+    asked = MapSet.new(functions, fn {{_class, name}, _function} -> name end)
 
     places =
       for {_key, nodes} <- flows,
@@ -256,22 +279,14 @@ defmodule SdmapJar.Keyed do
           node <- nodes,
           {value, how} <- uses(node),
           name <- names(value, at),
+          name in asked,
           into: MapSet.new(),
           do: {name, how}
 
-    kept =
-      for {{class, name}, entries} <- picks,
-          {name, :on} in places and {name, :given} not in places,
-          {_key, {:lambda, _signature, {c, n, descriptor}}} <- entries,
-          into: MapSet.new(),
-          do: {class, "#{c}##{n}#{descriptor}"}
-
-    for {key, nodes} <- flows,
-        [class, "<" <> _] <- [String.split(key, "#", parts: 2)],
-        %{"kept" => true, "method" => function} <- nodes,
-        {class, function} in kept,
+    for {{class, name}, function} <- functions,
+        {name, :on} in places and {name, :given} not in places,
         into: MapSet.new(),
-        do: {key, function}
+        do: {class, function}
   end
 
   defp uses(node) do

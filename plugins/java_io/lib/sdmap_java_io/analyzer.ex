@@ -524,14 +524,21 @@ defmodule SdmapJavaIo.Analyzer do
     end)
   end
 
+  # Only such a constructor is a reason to read the class file.
   defp parameter_value(app, class, methods, name) do
-    with {:ok, bytes} <- app.others.(class),
+    with true <- Enum.any?(methods, &sets_parameter?/1),
+         {:ok, bytes} <- app.others.(class),
          {:ok, parsed} <- ClassFile.parse(bytes, copies: true) do
       Enum.find_value(parsed.methods, &constructor_value(class, methods, &1, name))
     else
       _ -> nil
     end
   end
+
+  defp sets_parameter?({key, %{attributes: %{"parameter_annotations" => parameters}}}),
+    do: key =~ "#<init>(" and Enum.any?(parameters, &value_of_annotations(&1 || []))
+
+  defp sets_parameter?(_method), do: false
 
   defp constructor_value(class, methods, m, name) do
     with true <- m.name == "<init>",

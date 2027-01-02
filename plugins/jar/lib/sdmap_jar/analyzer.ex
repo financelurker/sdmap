@@ -559,8 +559,16 @@ defmodule SdmapJar.Analyzer do
     aop_files = Enum.flat_map(jars, &aop_files(&1, &1.prefix))
     opts = Keyword.put(opts, :join_points, aop_files != [])
 
-    {{parsed, {homes, unread}, package_infos, class_warnings, advice}, forget_parsed} =
-      opts[:apart].(fn -> classes(jars, opts, &report.(libraries + &1)) end)
+    # A map: what is left of a tuple to take out later keeps the process holding all of it, and
+    # so a copy of the classes that are forgotten.
+    {%{
+       classes: parsed,
+       homes: homes,
+       unread: unread,
+       packages: package_infos,
+       warnings: class_warnings,
+       advice: advice
+     }, forget_parsed} = opts[:apart].(fn -> classes(jars, opts, &report.(libraries + &1)) end)
 
     # Another source of the map may have more providers.
     services = if opts[:across], do: %{}, else: services(jars, parsed)
@@ -1050,7 +1058,14 @@ defmodule SdmapJar.Analyzer do
             attributes: Map.put(extended(bytes, entry), "unread", Atom.to_string(reason))
           }
 
-    {classes, {homes, unread}, package_infos, Enum.reverse(warnings), advice}
+    %{
+      classes: classes,
+      homes: homes,
+      unread: unread,
+      packages: package_infos,
+      warnings: Enum.reverse(warnings),
+      advice: advice
+    }
   end
 
   # What an unread class extends and implements, if its file tells that much.
@@ -1162,14 +1177,15 @@ defmodule SdmapJar.Analyzer do
   # forgotten when the analysis ends: elements still use parts of it.
   defp java(
          {jars, {homes, unread}},
-         {{classes, _} = parsed, services},
+         {{classes, forget}, services},
          package_infos,
          {bundled, libraries},
          {apart, workers, across?}
        ) do
     artifacts = Map.new(jars, &{&1.source.id, &1.artifact})
     locs = Map.new(jars, &{&1.source.id, &1.loc})
-    by_name = Map.new(classes ++ unread, &{&1.name, &1})
+    # Not the classes: what keeps them gets a copy of all once they are forgotten.
+    by_name = Map.new(classes ++ unread, &{&1.name, Map.take(&1, [:super, :interfaces])})
     above = above_unread(unread, by_name)
     {hierarchy, _} = apart.(fn -> Hierarchy.new(classes, Map.keys(bundled), above, libraries) end)
 
@@ -1177,9 +1193,9 @@ defmodule SdmapJar.Analyzer do
     packages = packages(classes ++ unread, homes, package_infos, artifacts)
     constants = enum_constants(classes)
 
-    {classes, resolved, method_calls, hierarchy, failures} =
+    {classes, resolved, method_calls, {hierarchy, overriding}, failures} =
       resolve_calls(
-        parsed,
+        {classes, forget},
         hierarchy,
         services,
         {complete?(jars, unread), across? != true, apart}
@@ -1202,12 +1218,10 @@ defmodule SdmapJar.Analyzer do
     class_elements =
       Map.new(class_elements, fn {name, e} -> {name, Injected.put_fields(e, injected)} end)
 
-    overriding = Hierarchy.overrides(hierarchy)
-
     {[method_calls, chains, lambdas, {kept, concurrent}], not_read} =
       [
         method_calls,
-        &chains(&1, hierarchy),
+        &chains(&1, overriding),
         &Lambdas.read(&1, hierarchy, overriding),
         &kept_and_concurrent(&1, hierarchy, overriding, injected)
       ]
@@ -1249,7 +1263,8 @@ defmodule SdmapJar.Analyzer do
           do: Link.new("calls", from.id, to.id, Map.put(attributes, "order", rank))
 
     warnings =
-      for {ref, {:ambiguous, candidates}} <- Enum.sort(resolved),
+      for {ref, {_, candidates}} <-
+            resolved |> Enum.filter(&match?({_, {:ambiguous, _}}, &1)) |> Enum.sort(),
           do: ambiguous_call(ref, candidates, locs[homes[elem(ref, 0)]] || hd(jars).loc)
 
     overrides =
@@ -1643,7 +1658,7 @@ defmodule SdmapJar.Analyzer do
   # Only a virtual call can reach a method of a library type that the
   # artifact overrides; any other call of one stays unresolved. An
   # inherited method then resolves to itself.
-  defp resolve_calls({classes, _} = parsed, hierarchy, services, {complete?, alone?, apart}) do
+  defp resolve_calls({classes, forget}, hierarchy, services, {complete?, alone?, apart}) do
     invocations =
       for class <- classes,
           method <- class.methods,
@@ -1664,28 +1679,31 @@ defmodule SdmapJar.Analyzer do
         result -> result
       end)
 
-    {{resolved, hierarchy}, _} =
-      apart.(fn -> {resolved, Hierarchy.inherit(hierarchy, inherited)} end)
+    {{resolved, hierarchy, overriding}, _} =
+      apart.(fn ->
+        hierarchy = Hierarchy.inherit(hierarchy, inherited)
+        {resolved, hierarchy, Hierarchy.overrides(hierarchy)}
+      end)
 
-    # Each step makes all classes anew, so the ones before go with it.
-    {classes, _, failures} =
+    # Each step makes all classes anew, so the ones before go with it. A map, as in `build/2`.
+    %{classes: classes, failures: failures} =
       Enum.reduce(
         [
           &(&1
             |> Switches.name()
             |> Fields.mark()
-            |> Endings.apply(resolved, hierarchy)
+            |> Endings.apply(resolved, hierarchy, overriding)
             |> Reflection.resolve(services)),
           &(&1
             |> Objects.mark(complete?)
-            |> Implied.mark(resolved, hierarchy)
-            |> Quiet.mark(resolved, hierarchy, alone?))
+            |> Implied.mark(resolved, hierarchy, overriding)
+            |> Quiet.mark(resolved, hierarchy, overriding, alone?))
         ],
-        Tuple.insert_at(parsed, 2, []),
-        fn step, {classes, forget, before} ->
+        %{classes: classes, forget: forget, failures: []},
+        fn step, %{classes: classes, forget: forget, failures: before} ->
           {{made, failures}, forget_made} = apart.(fn -> Unreadable.run(classes, step) end)
           forget.()
-          {made, forget_made, [failures | before]}
+          %{classes: made, forget: forget_made, failures: [failures | before]}
         end
       )
 
@@ -1698,7 +1716,8 @@ defmodule SdmapJar.Analyzer do
       end
     end
 
-    {classes, resolved, method_calls, hierarchy, failures |> Enum.reverse() |> Enum.concat()}
+    failures = failures |> Enum.reverse() |> Enum.concat()
+    {classes, resolved, method_calls, {hierarchy, overriding}, failures}
   end
 
   # The calls without those that a proxy takes (see
@@ -2020,9 +2039,14 @@ defmodule SdmapJar.Analyzer do
   defp external_elements(resolved, hierarchy, bundled) do
     external = Hierarchy.external(hierarchy)
 
-    for {_ref, {:ok, {class, _, _}}} <- resolved,
+    called =
+      for {_ref, {:ok, {class, _, _}}} <- resolved,
+          is_map_key(external, class),
+          uniq: true,
+          do: class
+
+    for class <- called,
         kind = external[class],
-        kind != nil,
         into: %{},
         do: {class, external_element(class, kind, bundled[class])}
   end
@@ -2160,16 +2184,13 @@ defmodule SdmapJar.Analyzer do
   # What the analyzer needs to tell whether a method returns `this`: the
   # methods of the own classes and, for each, the methods that override
   # or implement it.
-  defp chains(classes, hierarchy) do
+  defp chains(classes, overriding) do
     methods =
       for class <- classes, method <- class.methods, into: %{} do
         {{class.name, method.name, method.descriptor}, method}
       end
 
-    by =
-      Enum.group_by(Hierarchy.overrides(hierarchy), &elem(&1, 1), &elem(&1, 0))
-
-    %{methods: methods, overriders: by}
+    %{methods: methods, overriders: Enum.group_by(overriding, &elem(&1, 1), &elem(&1, 0))}
   end
 
   # Whether a method returns `this` (`:yes`), may return anything else

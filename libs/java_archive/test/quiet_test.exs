@@ -47,7 +47,7 @@ defmodule SdmapJavaArchive.QuietTest do
           into: %{},
           do: {ref, Hierarchy.resolve(hierarchy, ref)}
 
-    for c <- Quiet.mark(classes, resolved, hierarchy),
+    for c <- Quiet.mark(classes, resolved, hierarchy, Hierarchy.overrides(hierarchy)),
         m <- c.methods,
         m.control_flow != nil,
         %{"throws" => false, "method" => key} <- m.control_flow["nodes"],
@@ -122,7 +122,7 @@ defmodule SdmapJavaArchive.QuietTest do
       resolved = Map.new(refs, &{&1, {:ok, &1}})
 
       SdmapTest.CallCount.total([Quiet, Hierarchy, Enum, Map, MapSet], fn ->
-        Quiet.mark([code], resolved, hierarchy)
+        Quiet.mark([code], resolved, hierarchy, Hierarchy.overrides(hierarchy))
       end)
     end
 

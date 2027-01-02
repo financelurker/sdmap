@@ -88,6 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A class file is no longer read again for each field whose text is asked for, unless a constructor
+  has `@Value` at a parameter: SQL of large applications is found in half the time.
 - Links no longer carry `heuristic` for
   statements, requests, files and options that the code tells.
 - Reads and writes of files name the calls that make them (`nodes`).

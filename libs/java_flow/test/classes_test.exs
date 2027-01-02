@@ -39,6 +39,15 @@ defmodule SdmapJavaFlow.ClassesTest do
            }
   end
 
+  test "a method overrides those of the same signature further up", %{java: java} do
+    order = java.types["Order"]
+    assert Classes.declared(java, order, "go()V").key == "Order#go()V"
+    assert Classes.declared(java, order, "stop()V") == nil
+    assert Classes.declared(java, java.types["Paid"], "go()V") == nil
+    assert [%{key: "Base#go()V"}] = Classes.overridden(java, method(order))
+    assert Classes.overridden(java, method(java.types["Base"])) == []
+  end
+
   test "an object runs the nearest method with code in the map", %{java: java} do
     assert Classes.runs(java, "Paid", "go()V").key == "Order#go()V"
     assert Classes.runs(java, "Open", "go()V") == nil

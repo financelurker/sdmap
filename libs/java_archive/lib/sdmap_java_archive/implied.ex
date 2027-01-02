@@ -92,7 +92,8 @@ defmodule SdmapJavaArchive.Implied do
   @doc """
   The classes with the methods that Java runs at the nodes of their control
   flows, as `"implied"` (`t:implied/0`). `resolved` has what each reference
-  resolves to, as `SdmapJavaArchive.Hierarchy.resolve/2` gives it. Nodes
+  resolves to, as `SdmapJavaArchive.Hierarchy.resolve/2` gives it, `overriding` what
+  `SdmapJavaArchive.Hierarchy.overrides/1` gives. Nodes
   lose their `"cast"` (see `SdmapJavaArchive.ControlFlow`).
 
   A class that a library may call back has `:called_back`: its `types`, the super class and
@@ -101,9 +102,10 @@ defmodule SdmapJavaArchive.Implied do
   and its public `methods` with an effect that nothing in the source calls and that
   have no annotation, which would say who does.
   """
-  @spec mark([class], %{Hierarchy.ref() => term()}, Hierarchy.t()) :: [class]
+  @spec mark([class], %{Hierarchy.ref() => term()}, Hierarchy.t(), [Hierarchy.overriding()]) ::
+          [class]
         when class: %{:name => String.t(), :methods => [map()], optional(atom()) => term()}
-  def mark(classes, resolved, hierarchy) do
+  def mark(classes, resolved, hierarchy, overriding) do
     by_name = Map.new(classes, &{&1.name, &1})
     methods = for c <- classes, m <- c.methods, into: %{}, do: {{c.name, m.name, m.descriptor}, m}
 
@@ -121,7 +123,7 @@ defmodule SdmapJavaArchive.Implied do
     ran = classes |> Parallel.map(ctx, &ran/2) |> Enum.concat() |> Map.new()
     acts = for {ref, %{acts?: true}} <- ran, do: ref
     calls = for {from, %{calls: calls}} <- ran, to <- calls, do: {to, from}
-    callers = callers(calls ++ overrides(hierarchy))
+    callers = callers(calls ++ overrides(overriding))
     # The two differ for static initializers only (see `overrides/1`).
     acting = acts |> reaching(callers) |> Map.reject(&initializer?(elem(&1, 0)))
     starts = acts |> reaching(callers(calls)) |> Map.filter(&initializer?(elem(&1, 0)))
@@ -295,8 +297,8 @@ defmodule SdmapJavaArchive.Implied do
 
   # A call may run each method that overrides the one it names. For static
   # initializers this does not count: they work on objects that they make.
-  defp overrides(hierarchy),
-    do: for({over, base, _via, _kind} <- Hierarchy.overrides(hierarchy), do: {over, base})
+  defp overrides(overriding),
+    do: for({over, base, _via, _kind} <- overriding, do: {over, base})
 
   defp callers(calls), do: Enum.group_by(calls, &elem(&1, 0), &elem(&1, 1))
 

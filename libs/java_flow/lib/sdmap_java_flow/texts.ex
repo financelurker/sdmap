@@ -857,9 +857,9 @@ defmodule SdmapJavaFlow.Texts do
   # The method that a call names, declared in its class or further up.
   defp declared(ctx, {class, name, descriptor}) do
     with %Element{} = type <- ctx.java.types[class] do
-      Enum.find_value(Classes.hierarchy(ctx.java, type), fn t ->
-        Enum.find(Classes.methods(ctx.java, t), &(Classes.signature(&1) == name <> descriptor))
-      end)
+      ctx.java
+      |> Classes.hierarchy(type)
+      |> Enum.find_value(&Classes.declared(ctx.java, &1, name <> descriptor))
     end
   end
 

@@ -215,6 +215,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Classes that a step of the analysis replaces are no longer kept until it ends, and what several
+  steps ask is worked out once: large artifacts take less time and memory.
 - `or`, `orElseGet`, `orElseThrow` with a function and `ifPresentOrElse` of an `Optional` are operators of
   its `chain`. What they run is no longer only `possible`.
 - Code that SDMap fails on no longer empties the map. The method stays with its annotations and

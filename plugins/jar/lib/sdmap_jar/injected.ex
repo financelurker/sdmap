@@ -35,24 +35,28 @@ defmodule SdmapJar.Injected do
   def read(classes, elements, declared) do
     by_name = Map.new(classes, &{&1.name, &1})
     asked = for class <- classes, annotated?(class), do: class
+
+    java = %{
+      types: elements,
+      classes: elements,
+      others: [],
+      xml_beans: %{},
+      xml_ids: %{},
+      absent: MapSet.new()
+    }
+
+    # The methods of an annotation class only say with which values it stands for another.
+    none = Map.merge(java, SdmapJavaFlow.Classes.index_methods([]))
+    bean? = &(Stereotypes.of(none, &1) != [])
+
+    # Without a bean nothing is injected, whatever annotations the classes have.
+    asked = if Enum.any?(asked, &bean?.(elements[&1.name])), do: asked, else: []
     read = asked |> Enum.reduce(%{}, &with_above(&1.name, &2, by_name)) |> Map.values()
 
     methods = for class <- read, m <- class.methods, do: declared.(class, m)
-    types = Enum.map(asked, &elements[&1.name])
 
-    java =
-      methods
-      |> SdmapJavaFlow.Classes.index_methods()
-      |> Map.merge(%{
-        types: elements,
-        classes: elements,
-        others: [],
-        xml_beans: %{},
-        xml_ids: %{},
-        absent: MapSet.new()
-      })
-
-    Injection.beyond(java, types, &(Stereotypes.of(java, &1) != []))
+    java = Map.merge(java, SdmapJavaFlow.Classes.index_methods(methods))
+    Injection.beyond(java, Enum.map(asked, &elements[&1.name]), bean?)
   end
 
   defp annotated?(class) do

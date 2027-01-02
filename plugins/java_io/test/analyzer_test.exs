@@ -138,6 +138,32 @@ defmodule SdmapJavaIo.AnalyzerTest do
            ]
   end
 
+  test "a class file is read for a field only if a constructor has `@Value` at a parameter" do
+    test = self()
+
+    others = fn class ->
+      send(test, {:read, class.key})
+      {:error, :missing}
+    end
+
+    for {type, read?} <- [
+          {"org.Other", false},
+          {"org.springframework.beans.factory.annotation.Value", true}
+        ] do
+      class = Element.new("unit", "a", "Box")
+      annotations = [nil, [%{"type" => type, "values" => %{"value" => "${dir}"}}]]
+
+      made =
+        Element.new("function", "a", "Box#<init>(ILjava/lang/String;)V",
+          attributes: %{"parameter_annotations" => annotations}
+        )
+
+      app = %{classes: %{"Box" => %{class: class, methods: %{made.key => made}}}, others: others}
+      assert Analyzer.field_text(app, {"Box", "dir", "Ljava/lang/String;"}) == nil
+      if read?, do: assert_received({:read, "Box"}), else: refute_received({:read, _})
+    end
+  end
+
   test "a path passed as a parameter belongs to the caller that passes it", %{uses: u} do
     # archive(file) is called from archiveAll(name) with /data/export/orders/<name>.
     assert {"OrderExport#archiveAll", "writes", "file - /data/export/orders/"} in u

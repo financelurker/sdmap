@@ -47,48 +47,62 @@ defmodule SdmapJar.AcrossTest do
     assert two < 2.5 * one
   end
 
-  test "steps over all classes run apart, and what one replaces is forgotten" do
+  test "steps over all classes run apart" do
     input = inputs(modules(1))
-    test = self()
-
-    # Each call in a process of its own, as in a build.
-    apart = fn fun ->
-      result = fun |> Task.async() |> Task.await()
-
-      forget = fn ->
-        send(test, {:forgotten, result})
-        :ok
-      end
-
-      {result, forget}
-    end
 
     whole = [
       {SdmapJavaArchive.Hierarchy, :new, 4},
-      {SdmapJavaArchive.Endings, :apply, 3},
+      {SdmapJavaArchive.Endings, :apply, 4},
       {SdmapJavaArchive.Reflection, :resolve, 2},
       {SdmapJavaArchive.Objects, :mark, 2},
-      {SdmapJavaArchive.Implied, :mark, 3},
-      {SdmapJavaArchive.Quiet, :mark, 4},
+      {SdmapJavaArchive.Implied, :mark, 4},
+      {SdmapJavaArchive.Quiet, :mark, 5},
       {SdmapJar.Across, :join, 3}
     ]
 
-    {in_place, beside} = {callers(whole, input), callers(whole, %{input | apart: apart})}
+    {in_place, beside} = {callers(whole, input), callers(whole, %{input | apart: apart(self())})}
 
     # The two sources and the joining: with `apart`, none of the processes that
     # keep what is found goes through all classes.
     assert in_place.kept == Enum.sort(whole)
     assert beside.kept == []
     assert beside.result == in_place.result
-
-    # Of each source the parsed classes, then those of the first step.
-    assert [_, _, _, _] = forgotten = for({:forgotten, result} <- flushed(:forgotten), do: result)
-
-    assert [{[_ | _], _, _, _, _}, {[_ | _], _, _, _, _}] =
-             Enum.filter(forgotten, &(tuple_size(&1) == 5))
-
-    assert [{[_ | _], []}, {[_ | _], []}] = Enum.filter(forgotten, &(tuple_size(&1) == 2))
   end
+
+  test "what a step over all classes replaces is forgotten" do
+    handed = File.read!(Path.expand("fixtures/handed-app/handed-app.jar", __DIR__))
+    {:ok, _} = Analyzer.analyze(%{inputs([{"app", handed}]) | apart: apart(self())})
+
+    # The parsed classes, then those of the first step: the process has left what replaces
+    # them, which is as large, but not both.
+    assert [{:parsed, _, _}, {:first_step, _, _}] =
+             forgotten = for({:forgotten, one} <- flushed(:forgotten), do: one)
+
+    for {_shape, size, left} <- forgotten, do: assert(left < 1.2 * size)
+  end
+
+  # Runs each call in a process of its own, as a build does. Here the caller gets a copy of
+  # what it gives: once the caller has forgotten that, it must not hold it any longer.
+  defp apart(test) do
+    fn fun ->
+      result = fun |> Task.async() |> Task.await()
+      {shape, size} = {shape(result), :erts_debug.flat_size(result)}
+
+      forget = fn ->
+        :erlang.garbage_collect()
+        {_, memory} = Process.info(self(), :garbage_collection_info)
+        left = memory[:recent_size] + memory[:old_heap_size]
+        send(test, {:forgotten, {shape, size, left}})
+        :ok
+      end
+
+      {result, forget}
+    end
+  end
+
+  defp shape(%{classes: [_ | _]}), do: :parsed
+  defp shape({[%{methods: _} | _], []}), do: :first_step
+  defp shape(_other), do: :other
 
   # What the analysis finds, and which of `functions` the processes that
   # analyze a source or all of them call themselves.

@@ -54,14 +54,20 @@ defmodule SdmapJavaArchive.Quiet do
 
   @doc """
   The classes with `throws: false` at each such node. `resolved` has what each reference
-  resolves to, as `SdmapJavaArchive.Hierarchy.resolve/2` gives it. Without `alone?`, classes
+  resolves to, as `SdmapJavaArchive.Hierarchy.resolve/2` gives it, `overriding` what
+  `SdmapJavaArchive.Hierarchy.overrides/1` gives. Without `alone?`, classes
   of other sources may override the methods of these.
   """
-  @spec mark([ClassFile.t()], %{Hierarchy.ref() => term()}, Hierarchy.t(), boolean()) ::
-          [ClassFile.t()]
-  def mark(classes, resolved, hierarchy, alone? \\ true) do
+  @spec mark(
+          [ClassFile.t()],
+          %{Hierarchy.ref() => term()},
+          Hierarchy.t(),
+          [Hierarchy.overriding()],
+          boolean()
+        ) :: [ClassFile.t()]
+  def mark(classes, resolved, hierarchy, overriding, alone? \\ true) do
     targets = targets(resolved, hierarchy, alone?)
-    loud = loud(classes, targets, Hierarchy.overrides(hierarchy))
+    loud = loud(classes, targets, overriding)
     quiet? = fn key -> Enum.all?(runs(key, targets), &(&1 not in loud and &1 != :other)) end
 
     for class <- classes do
@@ -126,14 +132,27 @@ defmodule SdmapJavaArchive.Quiet do
           into: MapSet.new(),
           do: i
 
-    open = for {node, i} <- Enum.with_index(nodes), i not in caught, do: node
-    keys = for node <- open, calls?(node), uniq: true, do: node["method"]
-    called = Enum.flat_map(keys, &runs(&1, targets))
+    open =
+      if MapSet.size(caught) == 0,
+        do: nodes,
+        else: for({node, i} <- Enum.with_index(nodes), i not in caught, do: node)
 
-    if :other in called or Enum.any?(open, &throws?/1), do: :throws, else: called
+    if Enum.any?(open, &throws?/1), do: :throws, else: all_called(open, targets)
   end
 
   defp called(_flow, _targets), do: :throws
+
+  # One that may throw and is not in the classes settles it.
+  defp all_called(nodes, targets) do
+    keys = for node <- nodes, calls?(node), uniq: true, do: node["method"]
+
+    Enum.reduce_while(keys, [], fn key, called ->
+      case runs(key, targets) do
+        [:other] -> {:halt, :throws}
+        more -> {:cont, more ++ called}
+      end
+    end)
+  end
 
   defp throws?(%{"kind" => "throw"}), do: true
   # A call of which the class file does not tell the method, or an object without its constructor.
