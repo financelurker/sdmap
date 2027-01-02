@@ -10,7 +10,7 @@ defmodule SdmapCore.QueryWholeChainTest do
 
   alias SdmapCore.Query
   alias SdmapCore.Query.{Abstract, Aspects, Index, Steps, Ways}
-  alias SdmapReach.Flow
+  alias SdmapReach.{Flow, MethodRun}
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapSpec.Contract
 
@@ -169,6 +169,40 @@ defmodule SdmapCore.QueryWholeChainTest do
 
     assert calls2 < 2.3 * calls
   end
+
+  test "the code behind a call that may run one of several is read once, not for each way on" do
+    # Whichever of 2 and 3 runs, the code comes to 4. They also come there over 5, which
+    # calls many that only lead there again.
+    many = 30
+
+    calls =
+      [{0, 1}] ++
+        for(i <- 2..3, to <- [4, 5], do: {i, to}) ++
+        for(i <- 6..(5 + many), call <- [{5, i}, {i, 4}], do: call)
+
+    {elements, links} = map(5 + many, calls, [{4, "writes"}])
+    ids = for %{type: "function"} = e <- elements, into: %{}, do: {e.name, e.id}
+    units = for i <- [2, 3], do: Element.new("unit", "app", "C#{i}", name: "C#{i}")
+
+    elements =
+      Enum.map(elements, fn
+        %{name: "m1"} = port -> %{port | attributes: %{}}
+        %{name: "m2"} = method -> %{method | parent: hd(units).id}
+        %{name: "m3"} = method -> %{method | parent: List.last(units).id}
+        other -> other
+      end)
+
+    links = Enum.map(links, &if(&1.to == ids["m1"], do: dispatched(&1), else: &1))
+    links = for(i <- [2, 3], do: Link.new("implements", ids["m#{i}"], ids["m1"])) ++ links
+
+    index = Index.new(units ++ elements, links)
+
+    {steps, counts} = SdmapTest.CallCount.by_function(MethodRun, fn -> chain(index, []) end)
+    assert [_, %{element: %{name: "t4"}, condition: :always}] = steps
+    assert counts[{MethodRun, :read, 2}] <= map_size(ids)
+  end
+
+  defp dispatched(link), do: %{link | attributes: Map.put(link.attributes, "dispatch", true)}
 
   defp calls(key) do
     nodes = [%{"kind" => "initial"}, %{"kind" => "call", "method" => key}, %{"kind" => "final"}]

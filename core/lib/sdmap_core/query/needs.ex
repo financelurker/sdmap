@@ -38,7 +38,7 @@ defmodule SdmapCore.Query.Needs do
           ways: [way()],
           leads?: (String.t() -> boolean()),
           goes_on: (at() -> [way()]),
-          runs?: (at(), step :: term() -> boolean())
+          runs?: (step :: term() -> boolean())
         }
 
   @doc """
@@ -90,7 +90,7 @@ defmodule SdmapCore.Query.Needs do
 
   # Whether the code always comes to a method, whatever the calls run.
   defp always?(onward, start, graph) do
-    runs? = fn {from, ways} -> {from, Enum.filter(ways, &graph.runs?.(from, elem(&1, 2)))} end
+    runs? = fn {from, ways} -> {from, Enum.filter(ways, &graph.runs?.(elem(&1, 2)))} end
     needs = onward |> Map.new(runs?) |> needs(start)
     &(not (&1 |> then(fn use -> at(needs, use) end) |> Enum.any?(fn call -> open?(call) end)))
   end
