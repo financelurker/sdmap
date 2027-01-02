@@ -61,6 +61,7 @@ defmodule SdmapMermaid do
   @behaviour SdmapSdk.Output
 
   alias SdmapLifecycle.Report
+  alias SdmapSdk.Parallel
 
   @impl true
   def type, do: "mermaid"
@@ -107,18 +108,34 @@ defmodule SdmapMermaid do
     depth = Map.get(options, "sequence_depth", 1)
 
     with {:ok, views} <- views(input, options["views"]) do
-      single? = length(views) == 1
-
-      diagrams =
-        views
-        |> Enum.flat_map(&view_diagrams(input, &1, single?))
-        |> Enum.concat(SdmapUml.sequences(input.elements, input.links, depth, input.call_targets))
-        |> Enum.concat(SdmapMermaid.Ui.diagrams(input.elements, input.links))
-        |> Enum.map(&Map.put(&1, :file, file_name(&1)))
-
+      diagrams = input |> diagrams(views, depth) |> Enum.map(&Map.put(&1, :file, file_name(&1)))
       files = [{"across.json", across(diagrams)} | for(d <- diagrams, do: {d.file, d.text})]
       {:ok, [{"README.md", readme(input, diagrams)} | Enum.sort(files)]}
     end
+  end
+
+  # The diagrams of the views, the sequences and the user interfaces, drawn beside each
+  # other.
+  defp diagrams(input, views, depth) do
+    beside = &Parallel.async(&1, input.shared)
+
+    # What the diagrams of a view are built of needs nothing of the code.
+    views = for view <- views, do: {view, beside.(fn -> in_view(input, view) end)}
+    code = SdmapUml.Effects.code(input.elements, input.links, input.call_targets)
+    sequences = beside.(fn -> SdmapUml.sequences(input.elements, input.links, depth, code) end)
+
+    # Beans and other components that represent code list the contracts
+    # and public operations of that code, from the full map.
+    full = SdmapUml.Build.full(input.elements, input.links, code)
+    shown = for {view, shown} <- views, do: {view, Parallel.await(shown)}
+    single? = match?([_], views)
+
+    drawn =
+      for {view, shown} <- shown,
+          do: beside.(fn -> view_diagrams(view, shown, full, single?) end)
+
+    Enum.flat_map(drawn, &Parallel.await/1) ++
+      Parallel.await(sequences) ++ SdmapMermaid.Ui.diagrams(input.elements, input.links)
   end
 
   # The sequence diagrams by their entry element (`entries`), and of each
@@ -184,11 +201,9 @@ defmodule SdmapMermaid do
     end
   end
 
-  defp view_diagrams(input, view, single?) do
-    {elements, links} = SdmapUml.view(input.elements, input.links, view)
-    # Beans and other components that represent code list the contracts
-    # and public operations of that code, from the full map.
-    full = {input.elements, input.links, input.call_targets}
+  defp in_view(input, view), do: SdmapUml.view(input.elements, input.links, view)
+
+  defp view_diagrams(view, {elements, links}, full, single?) do
     diagrams = elements |> SdmapUml.diagrams(links, full) |> SdmapUml.mermaid()
 
     if single?,

@@ -39,6 +39,37 @@ defmodule SdmapUml.Effects do
           all: tuple()
         }
 
+  @typedoc """
+  What the diagrams of a map read of its code: the elements and links with what the methods
+  do for the constants of a call apart, `of` which methods that is, and what the calls run
+  (`SdmapReach.CallTargets.apart/3`); the elements by id; and the `facts`.
+  """
+  @type code :: %{
+          elements: [SdmapSdk.Element.t()],
+          links: [SdmapSdk.Link.t()],
+          by_id: %{String.t() => SdmapSdk.Element.t()},
+          targets: CallTargets.t(),
+          of: %{String.t() => String.t()},
+          facts: facts()
+        }
+
+  @doc "The `t:code/0` of a map; `targets` is what its calls run, if the caller has it."
+  @spec code([SdmapSdk.Element.t()], [SdmapSdk.Link.t()], CallTargets.t() | nil) :: code()
+  def code(elements, links, targets \\ nil) do
+    targets = targets || CallTargets.find(elements, links)
+    {targets, elements, links, of} = CallTargets.apart(targets, elements, links)
+    by_id = Map.new(elements, &{&1.id, &1})
+
+    %{
+      elements: elements,
+      links: links,
+      by_id: by_id,
+      targets: targets,
+      of: of,
+      facts: facts(elements, links, by_id, targets)
+    }
+  end
+
   @doc "The `t:facts/0` of a map; `targets` is what its calls run."
   @spec facts(
           [SdmapSdk.Element.t()],

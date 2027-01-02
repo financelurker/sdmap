@@ -629,15 +629,15 @@ defmodule SdmapUml.Build do
   defp full_context({%{} = context, uses}), do: Map.put(context, :effects, uses)
   defp full_context({elements, links}), do: full_context({elements, links, nil})
 
-  defp full_context({elements, links, targets}) do
-    context = context(elements, links)
-    targets = targets || CallTargets.find(elements, links)
-    {targets, elements, links, _of} = CallTargets.apart(targets, elements, links)
-    by_id = Map.new(elements, &{&1.id, &1})
-    facts = Effects.facts(elements, links, by_id, targets)
-    own = own_uses(facts.leaving, links, by_id)
-    [uses] = Effects.reached(facts, links, by_id, [own])
-    full_context({context, Map.put(uses, :interceptors, facts.interceptors)})
+  defp full_context({elements, links, targets}),
+    do: elements |> full(links, Effects.code(elements, links, targets)) |> full_context()
+
+  @doc "What `build/3` reads of the full map, for a caller that builds several views of it."
+  @spec full([SdmapSdk.Element.t()], [SdmapSdk.Link.t()], Effects.code()) :: {context(), uses()}
+  def full(elements, links, %{facts: facts} = code) do
+    own = own_uses(facts.leaving, code.links, code.by_id)
+    [uses] = Effects.reached(facts, code.links, code.by_id, [own])
+    {context(elements, links), Map.put(uses, :interceptors, facts.interceptors)}
   end
 
   @doc """

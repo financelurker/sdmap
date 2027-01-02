@@ -114,6 +114,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapUml.Effects.code/3` and `SdmapUml.Build.full/3` give what the diagrams of a map read of
+  its code, once for all diagrams. `SdmapUml.sequences/4` takes the former instead of what the
+  calls run.
 - `SdmapUml.Layout.Arranged.keeping/3` has large packages laid out beside each other, on all
   cores.
 - `SdmapUml.Layout` arranges diagrams whose boxes and labels have the same sizes and whose

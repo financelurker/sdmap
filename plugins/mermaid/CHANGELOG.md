@@ -62,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The diagrams of the views and the sequences are drawn on all cores, and what they read of
+  the code is computed once for all of them.
 - Sequence diagrams leave out what a method does not do for the constants that a call gives it.
 - `README.md` puts more than 5 lines of `accesses` or `values of <field>` that differ only in the entry
   together: one line with the first 3 entries, how many more there are and the command that
