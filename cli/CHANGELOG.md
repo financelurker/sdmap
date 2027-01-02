@@ -57,7 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   clients to the code that answers them.
 - The analyzer `java_kafka`: queries and diagrams follow messages of Kafka's own clients
   from `KafkaProducer.send` to the code that works with what `KafkaConsumer.poll` gives.
-- `query chain`, `impact` and `path` take `--notes`, which lists each note of the analysis.
+- `query chain`, `impact` and `path` take `--verbose`, which lists the notes of the analysis.
+  Without it, they and the sequence diagram only say how many there are.
 - The analyzer `java_queue`: queries and diagrams lead on from the code that puts an object into
   a queue of `java.util.concurrent` to the thread that takes it out.
 - The CLI bundles the analyzer `java_external`: every output names the calls of
@@ -167,6 +168,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query impact` says once what several requests, messages or written data lead to: behind
+  the others stands `as behind … above` (in JSON, `same`).
 - `query chain --view code` follows the same code as `query impact` and the diagrams: also
   hidden implementations of an interface and hidden listeners, and no longer methods that a
   call cannot reach. It shows the data that code reads, and puts what private code does where

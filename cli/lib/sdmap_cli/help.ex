@@ -281,9 +281,9 @@ defmodule SdmapCli.Help do
         {"--details",
          "`impact`: also the methods each item comes through (`via`), its id and its key, " <>
            "in double quotes, to copy into other queries"},
-        {"--notes",
-         "`chain`, `impact`, `path`: each note of the analysis; without it, the calls of " <>
-           "libraries whose effects are not known are one line. JSON always has each"},
+        {"--verbose",
+         "`chain`, `impact`, `path`: list the notes of the analysis; without it, one line says " <>
+           "how many there are. JSON always has each"},
         {"--no-cross",
          "`chain`, `impact`, `path`, `similar`: stay in the map of `ELEMENT`; without it, a " <>
            "flow goes on in the other maps where a contract it leaves through is offered, " <>

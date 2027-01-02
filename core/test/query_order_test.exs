@@ -636,6 +636,47 @@ defmodule SdmapCore.QueryOrderTest do
     assert Enum.map(again.via, & &1.name) == ["m4"]
   end
 
+  test "impact: what several contracts lead to alike stands behind the first of them" do
+    # m0 writes t0 and publishes e0 and e1; m1 hears e0 and m3 e1, both call m4, which writes t0
+    # and publishes e0.
+    code = %{
+      steps: [
+        [write: 0, publish: 0, publish: 1],
+        [call: 4],
+        [],
+        [call: 4],
+        [write: 0, publish: 0]
+      ],
+      listeners: [[1], [3]],
+      implementers: [[3], [4]],
+      proven: false,
+      advice: [nil, nil, nil]
+    }
+
+    {elements, links} = code_map(code)
+    {:ok, r} = Query.impact(elements, links, "GET /start", [])
+
+    assert [%{through: %{name: "e1"}, as: %{name: "e0"}, before: 3}] = r.same
+
+    assert for(x <- r.repeated, do: {x.element.name, x.through.name}) ==
+             [{"t0", "e0"}, {"e0", "e0"}]
+
+    assert {:ok, ^r} = Query.impact(Enum.reverse(elements), Enum.reverse(links), "GET /start", [])
+  end
+
+  # What is repeated behind each contract, also where the answer only says behind which other
+  # one the same stands.
+  defp repeated(r) do
+    placed = Map.new(r.downstream, &{{&1.link.type, &1.element.id}, &1.through && &1.through.id})
+
+    r.repeated ++
+      for %{through: %{id: id} = through, as: as} <- r.same,
+          e <- r.downstream ++ r.repeated,
+          e.through != nil and e.through.id == as.id,
+          placed[{e.link.type, e.element.id}] != id,
+          do: %{e | through: through}
+  end
+
   property "impact gives each effect as a search of every way does" do
     check all(code <- code(), unit? <- boolean(), max_runs: 300) do
       {elements, links} = code_map(code)
@@ -687,7 +728,8 @@ defmodule SdmapCore.QueryOrderTest do
           {effect, "e" <> e, methods, not (sent? and List.keymember?(sure, effect, 0))}
         end
 
-      assert r.repeated
+      assert r
+             |> repeated()
              |> Enum.map(fn x ->
                methods = x.via |> Enum.map(& &1.name) |> Enum.sort()
                {"#{x.link.type} #{x.element.name}", x.through.name, methods, x.possible}
@@ -696,7 +738,7 @@ defmodule SdmapCore.QueryOrderTest do
 
       assert Enum.map(r.repeated, & &1.before) == Enum.sort(Enum.map(r.repeated, & &1.before))
 
-      for %{later: later, through: %{name: event}} = x <- r.repeated do
+      for %{later: later, through: %{name: event}} = x <- repeated(r) do
         effect = "#{x.link.type} #{x.element.name}"
 
         now? = {effect, event, true} in now or {effect, event, not x.possible} in now

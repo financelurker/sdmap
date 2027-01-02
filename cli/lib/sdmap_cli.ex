@@ -310,9 +310,9 @@ defmodule SdmapCli do
 
   # A running server (of the user, or of the configuration of --config)
   # answers; otherwise the command runs here. Options that only make sense
-  # here (--no-cache, --verbose) skip the server.
+  # here (--no-cache, and --verbose but for a query, whose notes it lists) skip the server.
   defp served_or(args, config, run_here) do
-    if Enum.any?(args, &(&1 in ["--no-cache", "--verbose"])) do
+    if "--no-cache" in args or ("--verbose" in args and hd(args) != "query") do
       run_here.()
     else
       case SdmapCli.Server.forward(args, config) do

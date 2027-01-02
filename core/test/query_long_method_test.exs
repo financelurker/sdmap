@@ -304,7 +304,9 @@ defmodule SdmapCore.QueryLongMethodTest do
         {:ok, r} = ask.()
 
         assert length(r.downstream) == queues
-        assert length(r.repeated) == queues * queues
+        # Each of the listeners sends to all channels: that stands once.
+        assert length(r.repeated) == queues
+        assert length(r.same) == queues - 1
         assert [%{name: "gap"}] = r.gaps
         SdmapTest.CallCount.total([Impact, SdmapCore.Query.Ways], ask)
       end

@@ -124,8 +124,12 @@ defmodule SdmapCliAspectsTest do
     assert show.("function:check()") =~ ~r/^note +«class» AuditAspect: #{gap}/m
     refute show.("unit:AuditAspect") =~ "diagnostics ="
 
-    impact = query.(["impact", "GET /orders/{id}"])
-    assert impact =~ "## notes of the analysis\n\n- «class» AuditAspect: #{gap}"
+    for command <- ["impact", "chain"] do
+      assert query.([command, "GET /orders/{id}"]) =~
+               "1 note of the analysis, show it with --verbose"
+
+      assert query.([command, "GET /orders/{id}", "--verbose"]) =~ "«class» AuditAspect: #{gap}"
+    end
 
     assert [%{"notes" => [%{"element" => %{"name" => "AuditAspect"}, "diagnostics" => [d]}]}] =
              JSON.decode!(query.(["impact", "GET /orders/{id}", "--format", "json"]))["results"]
@@ -136,14 +140,19 @@ defmodule SdmapCliAspectsTest do
   test "sequence diagrams have the advice that intercepts a call as a step there", %{
     config: config
   } do
-    for view <- [[], ["--view", "code"]] do
+    views = [
+      {[], "1 note of the analysis, show it with sdmap query chain --verbose"},
+      {["--view", "code"], "deep has the pointcut"}
+    ]
+
+    for {view, note} <- views do
       args = ["diagram", "sequence", "GET /orders/{id}"] ++ view ++ ["--config", config]
       assert {0, out, _} = run(args)
       lines = out |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
       assert Enum.any?(lines, &(&1 =~ ~r/failed.* #183; if the call fails$/))
       refute Enum.any?(lines, &(&1 =~ "rect"))
       # What the analysis could not tell of the aspect, once.
-      assert Enum.count(lines, &(&1 =~ "deep has the pointcut")) == 1
+      assert Enum.count(lines, &(&1 =~ note)) == 1
     end
   end
 

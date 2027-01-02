@@ -615,6 +615,7 @@ defmodule SdmapCliTest do
     ~w(entries --technology java --limit 5),
     ~w(entries --technology java --exported --format json --limit 2),
     ["chain", "GET /owners/{id}"],
+    ["chain", "GET /owners/{id}", "--verbose"],
     ["chain", "GET /owners/{id}", "--view", "code"],
     ["chain", "GET /api/owners", "--depth", "2", "--format", "json"],
     ~w(views),
@@ -1398,7 +1399,7 @@ defmodule SdmapCliTest do
              participant p1 as OwnerController
              p0->>p1: GET /owners/#123;id#125;
              Note over p1: OwnerService.welcome#40;id: long#41;: String
-             Note over p0: OwnerService.lambda#36;welcome#36;0: line 24: calls #96;Greeter.greet#96; #40;io.sdmap.greeting#41;#59; the effects are not known
+             Note over p0: 1 note of the analysis, show it with sdmap query chain --verbose
            """
 
     assert {2, "", "error: --view must be one of augmented, code\n"} =
@@ -1629,6 +1630,7 @@ defmodule SdmapCliTest do
         [
           ["query", "entries"],
           ["query", "show", "nope"],
+          ["query", "chain", "GET /owners/{id}", "--verbose"],
           ["diagram", "sequence", "GET /owners/{id}"],
           ["diagram", "sequence", "GET /owners/{id}", "--view", "code", "--depth", "2"],
           ["diagram", "sequence", "nope", "--depth", "3"],
