@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSdk.Catalog`: reads a catalog of constructs, and tells what of the code the map leaves
+  out, once for each construct.
 - `SdmapSdk.ClassName.last/1` and `within/2`: the name of a class without its package, and within
   one. `short/1` also leaves out the file or library before a `::`, as in
   `src/app/owner.ts::Owner`.

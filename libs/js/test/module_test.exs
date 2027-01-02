@@ -6,6 +6,7 @@ defmodule SdmapJs.ModuleTest do
 
   alias SdmapJs.Module
 
+  doctest SdmapJs.Constructs
   doctest SdmapJs.Json
   doctest SdmapJs.Module
   doctest SdmapJs.Outline

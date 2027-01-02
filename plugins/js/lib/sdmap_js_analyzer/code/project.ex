@@ -10,7 +10,7 @@ defmodule SdmapJsAnalyzer.Code.Project do
   A file that nothing leads to is not parsed.
   """
 
-  alias SdmapJs.{Module, Outline, Resolver}
+  alias SdmapJs.{Constructs, Module, Outline, Resolver}
   alias SdmapSdk.Parallel
 
   @enforce_keys [:files, :unreached, :tables]
@@ -19,7 +19,8 @@ defmodule SdmapJsAnalyzer.Code.Project do
   @typedoc """
   A file: what it declares, its imports, and what each of them names
   (`targets`, by the name of the file as written). `invalid` says why it
-  could not be parsed. `missing` are the imports that name no file, with
+  could not be parsed. `keeps` says whether an import that it does not use
+  stays in the code that runs. `missing` are the imports that name no file, with
   their lines.
   """
   @type file :: %{
@@ -27,6 +28,8 @@ defmodule SdmapJsAnalyzer.Code.Project do
           module: Module.t(),
           targets: %{String.t() => Resolver.target()},
           missing: [{String.t(), pos_integer()}],
+          keeps: boolean(),
+          constructs: %{Constructs.construct() => {pos_integer(), non_neg_integer()}},
           invalid: {String.t(), pos_integer()} | nil
         }
 
@@ -73,15 +76,17 @@ defmodule SdmapJsAnalyzer.Code.Project do
   @doc """
   Reads the code of `parts`. `homes` names for each file the id of the part that
   holds it, and `read` gives the content of a file. `packages` are the
-  packages of the project itself (see `SdmapJs.Resolver`).
+  packages of the project itself, and `internal` the names that each
+  `package.json` has for its own code (see `SdmapJs.Resolver`).
   """
   @spec read(
           [part()],
           %{String.t() => String.t()},
           %{String.t() => Resolver.package()},
+          [{String.t(), map()}],
           (String.t() -> {:ok, binary()} | {:error, term()})
         ) :: t()
-  def read(parts, homes, packages, read) do
+  def read(parts, homes, packages, internal, read) do
     paths = MapSet.new(Map.keys(homes))
 
     resolvers =
@@ -90,6 +95,7 @@ defmodule SdmapJsAnalyzer.Code.Project do
           tsconfig: part.tsconfig,
           read: read,
           packages: packages,
+          internal: internal,
           replaced: part.replaced
         ]
 
@@ -158,6 +164,8 @@ defmodule SdmapJsAnalyzer.Code.Project do
         module: module,
         targets: targets,
         missing: missing,
+        keeps: Resolver.keeps_unused?(resolver),
+        constructs: Constructs.count(tree, module),
         invalid: nil
       }
     else
@@ -171,7 +179,15 @@ defmodule SdmapJsAnalyzer.Code.Project do
   end
 
   defp unread(why),
-    do: %{outline: nil, module: @empty, targets: %{}, missing: [], invalid: why}
+    do: %{
+      outline: nil,
+      module: @empty,
+      targets: %{},
+      missing: [],
+      keeps: false,
+      constructs: %{},
+      invalid: why
+    }
 
   @doc """
   Where a name is declared that an import of `target` takes: the file and the

@@ -195,7 +195,9 @@ defmodule SdmapNpm.Projects do
 
     main =
       [options["browser"], options["main"], options["server"], map(options["ssr"])["entry"]] ++
-        List.wrap(options["polyfills"]) ++ List.wrap(options["exports"])
+        List.wrap(options["polyfills"]) ++
+        scripts(options["scripts"]) ++
+        List.wrap(options["exports"])
 
     %{
       name: name,
@@ -210,6 +212,14 @@ defmodule SdmapNpm.Projects do
       tsconfig: if(path = text(options["tsConfig"]), do: placed(path, root)),
       replaced: replaced(options["fileReplacements"], root)
     }
+  end
+
+  # What the page loads besides the application. Those of packages are not in the project.
+  defp scripts(list) do
+    for script <- List.wrap(list),
+        path = text(script) || text(map(script)["input"]),
+        "node_modules" not in Path.split(path),
+        do: path
   end
 
   # Polyfills may also be packages, such as `zone.js`.

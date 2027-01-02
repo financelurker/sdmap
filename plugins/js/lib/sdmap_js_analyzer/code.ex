@@ -19,13 +19,15 @@ defmodule SdmapJsAnalyzer.Code do
   that the artifact of the workspace has.
 
   The code is parsed and never runs. Functions within functions are not in
-  the map yet. It has no options.
+  the map yet. Of each construct that the map leaves out so far, the artifact
+  says how often the code has it (see `SdmapJsAnalyzer.Code.Gaps`). It has no
+  options.
   """
 
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJs.Json
-  alias SdmapJsAnalyzer.Code.{Elements, Project}
+  alias SdmapJsAnalyzer.Code.{Elements, Gaps, Project}
   alias SdmapSdk.Analyzer.Contribution
   alias SdmapSdk.{Diagnostic, Enrichment, Link, Options, Ui}
 
@@ -124,8 +126,8 @@ defmodule SdmapJsAnalyzer.Code do
         }
       end
 
-    project = Project.read(parts, homes, packages(owners, read), read)
-    {notes, diagnostics} = notes(project, home)
+    project = Project.read(parts, homes, packages(owners, read), internal(owners, read), read)
+    {notes, diagnostics} = notes(project, home, read)
 
     {Elements.elements(project, home), Elements.references(project, home), notes, diagnostics,
      used(project, home)}
@@ -144,14 +146,24 @@ defmodule SdmapJsAnalyzer.Code do
            %{root: Map.get(npm, "root", ""), object: object, main: List.first(npm["main"] || [])}}
   end
 
+  # The names that start with `#`, which a package.json has for the code around it.
+  defp internal(owners, read) do
+    for {_, _, %{"package" => path}} <- owners,
+        {:ok, content} <- [read.(path)],
+        {:ok, %{"imports" => %{} = imports}} <- [Json.object(content)],
+        uniq: true,
+        do: {path |> Path.dirname() |> String.replace(~r/\A\.\z/, ""), imports}
+  end
+
   ## What is not known
 
-  defp notes(project, home) do
+  defp notes(project, home, read) do
     files = Enum.sort(project.files)
 
     missing =
       for {path, file} <- files, {source, line} <- file.missing do
-        {home.(path), note("unresolved_import", source, path, line)}
+        {home.(path),
+         note("unresolved_import", "no file found for the import #{source}", path, line)}
       end
 
     invalid =
@@ -160,13 +172,14 @@ defmodule SdmapJsAnalyzer.Code do
 
     unreached =
       for {artifact, paths} <- Enum.group_by(project.unreached, &elem(home.(&1), 1)),
-          do: {{nil, artifact}, note("unreached_files", list(paths), nil, nil)}
+          do:
+            {{nil, artifact}, note("unreached_files", "nothing imports #{list(paths)}", nil, nil)}
 
     unread = MapSet.new(invalid, fn {{_, artifact}, _} -> artifact end)
 
     enrichments =
       for {artifact, notes} <-
-            (missing ++ invalid ++ unreached)
+            (missing ++ invalid ++ unreached ++ gaps(project, home, read))
             |> Enum.group_by(fn {{_, artifact}, _} -> artifact end, &elem(&1, 1))
             |> Enum.sort() do
         attributes = %{"diagnostics" => Ui.diagnostics(notes)}
@@ -190,6 +203,15 @@ defmodule SdmapJsAnalyzer.Code do
       end
 
     {enrichments, warnings}
+  end
+
+  # What the code holds and no analyzer evaluates.
+  defp gaps(project, home, read) do
+    catalog = Gaps.read()
+
+    for {artifact, files} <- Enum.group_by(project.files, &elem(home.(elem(&1, 0)), 1)),
+        gap <- Gaps.diagnostics(catalog, files, read, type()),
+        do: {{nil, artifact}, gap}
   end
 
   defp note(code, detail, path, line) do

@@ -18,3 +18,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   yarn and pnpm, each with its code, or the code in the source maps of a build.
 - Analyzer `npm`: an artifact for each of them that says how it is built, and the packages it
   needs in the versions of the lock file.
+- The code of an application starts with the `scripts` of its page too.

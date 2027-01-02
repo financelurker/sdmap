@@ -237,3 +237,53 @@ defmodule SdmapJsAnalyzer.TestHelper do
     end
   end
 end
+
+defmodule SdmapJsAnalyzer.CodeHelper do
+  @moduledoc false
+
+  # Gives files to the analyzer `js_code` as the `npm` connector and analyzer would.
+
+  import ExUnit.Assertions
+
+  alias SdmapJsAnalyzer.Code
+  alias SdmapSdk.Analyzer.{Input, SnapshotSource}
+  alias SdmapSdk.Element
+
+  def artifact(source, npm, attributes \\ %{}),
+    do: Element.new("artifact", source, "artifact", attributes: Map.put(attributes, "npm", npm))
+
+  def input(files, elements, links \\ []) do
+    sources =
+      for {id, files} <- Enum.sort(files) do
+        items =
+          for {key, text} <- files,
+              do: %{key: key, sha256: text, size: 0, origin: key, revision: "1"}
+
+        %SnapshotSource{id: id, type: "npm", mode: :refreshed, items: items}
+      end
+
+    read = fn source, key ->
+      if text = files[source][key], do: {:ok, text}, else: {:error, :unknown_item}
+    end
+
+    %Input{sources: sources, read: read, elements: elements, links: links, options: %{}}
+  end
+
+  def analyze(input) do
+    assert Code.applies?(input)
+    {:ok, found} = Code.analyze(input)
+    assert Enum.uniq_by(found.elements, & &1.id) == found.elements
+    found
+  end
+
+  def keys(found, type), do: for(%{type: ^type} = e <- found.elements, do: e.key) |> Enum.sort()
+  def element(found, key), do: Enum.find(found.elements, &(&1.key == key))
+
+  def references(found) do
+    keys = Map.new(found.elements, &{&1.id, &1.key |> Path.basename()})
+
+    for %{type: "references"} = l <- found.links,
+        into: %{},
+        do: {{keys[l.from], keys[l.to]}, l.attributes}
+  end
+end

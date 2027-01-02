@@ -4,7 +4,7 @@
 defmodule SdmapJs.Scope do
   @moduledoc """
   Which names code takes from around it: those that it uses and does not
-  declare itself.
+  declare itself, and where.
   """
 
   alias SdmapJs.{Module, Node}
@@ -43,26 +43,47 @@ defmodule SdmapJs.Scope do
     {code |> Map.keys() |> Enum.sort(), (Map.keys(types) -- Map.keys(code)) |> Enum.sort()}
   end
 
+  @doc """
+  The names that a whole file uses and does not declare, so those that it
+  imports and those that are always there: how often each occurs, as code or
+  as a type, and the offset of the first place.
+
+      iex> {:ok, tree} = SdmapJs.parse_program("import {a} from 'b'; let c = a(); fetch(c, a)")
+      iex> SdmapJs.Scope.outside(tree)
+      %{"a" => {2, 29}, "fetch" => {1, 34}}
+  """
+  @spec outside(Node.t()) :: %{String.t() => {pos_integer(), non_neg_integer()}}
+  def outside(%Node{kind: :statements, children: statements}) do
+    {names, types} = declared(statements)
+    {code, types} = walk(statements, {put(%{}, names), put(%{}, names ++ types)}, {%{}, %{}})
+    Map.merge(code, types, fn _, {n, at}, {m, other} -> {n + m, min(at, other)} end)
+  end
+
   defp walk([], _bound, found), do: found
   defp walk([nil | rest], bound, found), do: walk(rest, bound, found)
   defp walk([node | rest], bound, found), do: walk(rest, bound, visit(node, bound, found))
 
-  defp visit(%Node{kind: :identifier, value: name}, {code, _}, found), do: code(name, code, found)
+  defp visit(%Node{kind: :identifier, value: name} = node, {code, _}, found),
+    do: code(name, node.offset, code, found)
 
   defp visit(%Node{kind: :jsx_element, value: name} = node, {code, _} = bound, found) do
     # Small letters name an element of HTML.
-    found = if component?(name), do: code(first(name), code, found), else: found
+    found = if component?(name), do: code(first(name), node.offset, code, found), else: found
     parts(node, bound, found)
   end
 
   defp visit(%Node{kind: :type_query, value: name} = node, {code, _} = bound, found) do
-    found = if is_map_key(code, first(name)), do: found, else: type(first(name), %{}, found)
+    found =
+      if is_map_key(code, first(name)),
+        do: found,
+        else: type(first(name), node.offset, %{}, found)
+
     parts(node, bound, found)
   end
 
   defp visit(%Node{kind: :type_reference, value: name} = node, {_, types} = bound, found)
        when is_binary(name),
-       do: parts(node, bound, type(first(name), types, found))
+       do: parts(node, bound, type(first(name), node.offset, types, found))
 
   # The name of a property is not used, unless it stands for the value too.
   defp visit(%Node{kind: :property, value: :init, children: [_ | values]}, bound, found),
@@ -85,7 +106,9 @@ defmodule SdmapJs.Scope do
     for %Node{children: [heir | _], types: inner} <- heirs, reduce: found do
       found ->
         found =
-          if name = SdmapJs.Tree.path(heir), do: type(first(name), types, found), else: found
+          if name = SdmapJs.Tree.path(heir),
+            do: type(first(name), heir.offset, types, found),
+            else: found
 
         walk(inner, {%{}, types}, found)
     end
@@ -152,11 +175,14 @@ defmodule SdmapJs.Scope do
 
   defp put(map, names), do: for(name <- names, is_binary(name), into: map, do: {name, true})
 
-  defp code(name, bound, {code, types}),
-    do: if(is_map_key(bound, name), do: {code, types}, else: {Map.put(code, name, true), types})
+  defp code(name, at, bound, {code, types}),
+    do: if(is_map_key(bound, name), do: {code, types}, else: {count(code, name, at), types})
 
-  defp type(name, bound, {code, types}),
-    do: if(is_map_key(bound, name), do: {code, types}, else: {code, Map.put(types, name, true)})
+  defp type(name, at, bound, {code, types}),
+    do: if(is_map_key(bound, name), do: {code, types}, else: {code, count(types, name, at)})
+
+  defp count(found, name, at),
+    do: Map.update(found, name, {1, at}, fn {n, first} -> {n + 1, min(at, first)} end)
 
   defp component?(name),
     do: is_binary(name) and (name =~ ~r/\A[^a-z]/ or String.contains?(name, "."))

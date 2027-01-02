@@ -52,7 +52,7 @@ defmodule SdmapJsAnalyzer.MixProject do
     [
       licenses: ["AGPL-3.0-only"],
       links: %{"GitHub" => @source_url},
-      files: ~w(lib mix.exs README.md CHANGELOG.md LICENSES)
+      files: ~w(lib priv/catalog mix.exs README.md CHANGELOG.md LICENSES)
     ]
   end
 
