@@ -82,7 +82,9 @@ defmodule SdmapJavaFlow.Changes do
     * `settles` which argument the called method takes over;
     * `uses` what kind of use the call of a method is for the object that it is
       called on (`:on`) and for those that it is given (`:given`), any terms;
-    * `loads` what a use of this kind loads if the field of the class holds the object.
+    * `loads` what a use of this kind loads if the field of the class holds the object;
+    * `built_in` whether a framework added the method to its class, so that what it sets is no
+      change of the code that calls it.
   """
   @type knowledge :: %{
           source: (String.t() ->
@@ -94,7 +96,8 @@ defmodule SdmapJavaFlow.Changes do
           collection: (String.t(), String.t(), :add | :remove -> [{term(), boolean()}]),
           settles: (String.t() -> non_neg_integer() | nil),
           uses: (String.t() -> [{:on | :given, term()}]),
-          loads: (String.t(), String.t(), term() -> [term()])
+          loads: (String.t(), String.t(), term() -> [term()]),
+          built_in: (Element.t() -> boolean())
         }
 
   @typedoc """
@@ -339,12 +342,14 @@ defmodule SdmapJavaFlow.Changes do
     ]
 
     settled = settled(method, found.settles)
+    built_in? = ctx.built_in.(method)
 
     %{
       returns: found.returns,
       changes:
         for(
           {root, c} <- summary(method, found.changes),
+          not built_in? or match?({kind, _} when kind in [:uses, :loads], c.meaning),
           do: {root, narrower(c.takes, takes[root], ctx), c}
         ),
       settles: settled,

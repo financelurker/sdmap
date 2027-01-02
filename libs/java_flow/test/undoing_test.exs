@@ -15,7 +15,8 @@ defmodule SdmapJavaFlow.UndoingTest do
     begin: @manager <> "getTransaction(LD;)LS;",
     commit: @manager <> "commit(LS;)V",
     rollback: @manager <> "rollback(LS;)V",
-    mark: "org.springframework.transaction.TransactionStatus#setRollbackOnly()V"
+    mark: "org.springframework.transaction.TransactionStatus#setRollbackOnly()V",
+    savepoint: "java.sql.Connection#rollback(Ljava/sql/Savepoint;)V"
   }
 
   # A flow of steps, each `{name, the steps it goes on to}`; `save` writes.
@@ -53,6 +54,28 @@ defmodule SdmapJavaFlow.UndoingTest do
              [:undone, nil]
   end
 
+  test "nothing is stored where the code rolls back on every way" do
+    assert places(save: [1], mark: [2], return: []) == [:lost]
+    assert places(begin: [1], save: [2], rollback: [3], return: []) == [:lost]
+    # Also where an exception comes first, as with `finally`.
+    steps = [save: [1], x: [2], mark: [3], return: [], mark: [5], throw: []]
+    assert places(steps, [%{"nodes" => [0, 1], "handler" => 4}]) == [:lost]
+    caught = [save: [1, 2], throw: [], mark: [3], return: []]
+    assert places(caught, [%{"nodes" => [0, 1], "handler" => 2}]) == [:lost]
+  end
+
+  test "a write may be stored where only some ways roll back, or only a part" do
+    assert places(save: [1, 2], mark: [2], return: []) == [:undone]
+    # The handler goes on without a rollback.
+    steps = [save: [1], mark: [2], return: [], x: [2]]
+    assert places(steps, [%{"nodes" => [0], "handler" => 3}]) == [:undone]
+    # What the code throws may not roll back.
+    assert places(save: [1, 3], mark: [2], return: [], throw: []) == [:undone]
+    # A commit comes first.
+    assert places(begin: [1], save: [2], commit: [3], mark: [4], return: []) == [:open]
+    assert places(save: [1], savepoint: [2], return: []) == [:undone]
+  end
+
   test "an exception or an error answer undoes it before the code commits" do
     throws = [begin: [1], save: [2, 3], throw: [], commit: [4], return: []]
     assert places(throws) == [:unless_error]
@@ -86,7 +109,7 @@ defmodule SdmapJavaFlow.UndoingTest do
       steps = [{:begin, [1]} | saves] ++ [rollback: [n + 2], return: []]
 
       CallCount.total([Undoing, SdmapReach.Origins, Enum, Map, :lists, :maps], fn ->
-        assert places(steps) |> Enum.uniq() == [:undone]
+        assert places(steps) |> Enum.uniq() == [:lost]
       end)
     end
 

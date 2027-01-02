@@ -523,6 +523,13 @@ defmodule SdmapSpring.TransactionsTest do
   test "a rollback in a method that is called undoes what its caller wrote" do
     assert %{"a" => "possible"} = stored(a: [@begin, :save, :undo], undo: [@rollback])
     assert stored(a: [@begin, :save, @commit, :undo], undo: [@rollback]) == %{}
+    # It tells that there is a transaction, a mark does not.
+    assert stored(a: [:b, @rollback], b: [:save]) == %{
+             "b" => "possible",
+             {"a", "b"} => "possible"
+           }
+
+    assert stored(a: [:b, @undo], b: [:save]) == %{}
     # Code of the map may end with an exception before the commit.
     assert %{"a" => "unless_error"} =
              stored(a: [@begin, :save, :check, @commit], check: [:if, :throw])

@@ -169,6 +169,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Code that only reads an entity no longer updates its table where EclipseLink or Hibernate added
+  methods to the class that set a field when they load it. A method of the application with such a
+  name still does.
+- Nor does code that sets a field of an embedded object that is not stored (`transient`,
+  `@Transient`), such as a value that a getter computes once.
+- A change of a loaded entity is no longer a write where the code rolls its transaction back on
+  every way, such as with `setRollbackOnly()` in a `finally`.
 - An `@Async` listener publishes what it returns only if that is a `CompletableFuture`, as Spring
   gets no other value of it.
 - A class that wraps the base interface of the repositories (`@NoRepositoryBean`) does not

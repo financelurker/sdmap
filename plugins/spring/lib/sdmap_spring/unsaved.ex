@@ -31,7 +31,9 @@ defmodule SdmapSpring.Unsaved do
   passed, or if its callers run in one. If only some do, if the
   method detaches entities (`detach`, `clear`, `evict`), or if it always ends
   with an exception (a rollback), or if the code may roll the transaction back
-  itself (`setRollbackOnly`), the write has `runs: possible`.
+  itself (`setRollbackOnly`), the write has `runs: possible`. If the code does so on every way,
+  nothing is written. Nor is it where a method that the provider of JPA added to the class sets a
+  field that it loads (`SdmapJavaArchive.Enhanced`).
 
   In an HTTP request, Spring Boot keeps the loaded entities until its end
   (`spring.jpa.open-in-view`, on by default). So the next transaction that
@@ -63,6 +65,7 @@ defmodule SdmapSpring.Unsaved do
   beans.
   """
 
+  alias SdmapJavaArchive.Enhanced
   alias SdmapJavaFlow.{Changes, Classes, Types}
   alias SdmapReach.CalleesFirst
   alias SdmapSdk.{ControlFlow, Diagnostic, Element, Link}
@@ -126,7 +129,7 @@ defmodule SdmapSpring.Unsaved do
 
     changes =
       for change <- changes,
-          states = Transactions.of(transactions, change.method),
+          states = Transactions.at(transactions, change.method, change.node),
           do: {change, runs(states, change, change.node in later[change.method.id])}
 
     tables = stored.tables
@@ -250,6 +253,7 @@ defmodule SdmapSpring.Unsaved do
           do: {{class.key, a["field"]}, a}
 
     tables = Enum.group_by(fields, fn {{class, _}, _} -> class end, &elem(&1, 1))
+    parts = parts(java, Map.keys(tables))
 
     %{
       fields: Enum.group_by(fields, &elem(&1, 0), &elem(&1, 1)),
@@ -257,7 +261,8 @@ defmodule SdmapSpring.Unsaved do
       associations: associations,
       lazy: lazy(java, associations),
       keys: keys(java, maps),
-      parts: parts(java, Map.keys(tables)),
+      parts: parts,
+      left_out: left_out(java, parts, maps),
       tables: Map.new(tables, fn {class, tables} -> {class, Enum.uniq(tables)} end),
       entities: Map.keys(tables)
     }
@@ -316,12 +321,36 @@ defmodule SdmapSpring.Unsaved do
         do: key
   end
 
+  # Their fields that are not stored, such as a value that a getter computes once.
+  # Where JPA reads the getters, it may store the value of a `transient` field.
+  defp left_out(java, parts, maps) do
+    mapped =
+      for {entity, _, %{"fields" => fields}} <- maps,
+          %{"field" => path} <- fields,
+          {classes, %{"name" => name}} <-
+            List.wrap(field_at(java, entity.key, String.split(path, "."))),
+          class <- classes,
+          into: MapSet.new(),
+          do: {class, name}
+
+    for name <- parts,
+        part = java.types[name],
+        part != nil,
+        field <- part.attributes["fields"] || [],
+        "transient" in (field["access"] || []) or
+          Enum.any?(field["annotations"] || [], &(&1["type"] =~ ~r/\.persistence\.Transient$/)),
+        {name, field["name"]} not in mapped,
+        into: MapSet.new(),
+        do: {name, field["name"]}
+  end
+
   defp field(stored, class, field) do
     cond do
       tables = stored.fields[{class, field}] ->
         [change(class, tables, "update")]
 
-      class in stored.parts and not is_map_key(stored.tables, class) ->
+      class in stored.parts and not is_map_key(stored.tables, class) and
+          {class, field} not in stored.left_out ->
         :open
 
       true ->
@@ -352,13 +381,20 @@ defmodule SdmapSpring.Unsaved do
   ## Which calls load and store entities
 
   defp knowledge(java, stored, repositories, settings) do
+    built_in =
+      for {_, class} <- java.types,
+          m <- Enhanced.loading(class, Classes.methods(java, class)),
+          into: MapSet.new(),
+          do: m.id
+
     %{
       source: &source(java, repositories, settings, &1),
       field: &field(stored, &1, &2),
       collection: &collection(stored, &1, &2, &3),
       settles: &settles(java, repositories, &1),
       uses: &uses(java, stored, &1),
-      loads: &loads(stored, &1, &2, &3)
+      loads: &loads(stored, &1, &2, &3),
+      built_in: &(&1.id in built_in)
     }
   end
 
