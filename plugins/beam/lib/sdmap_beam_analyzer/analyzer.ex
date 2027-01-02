@@ -22,6 +22,9 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     * What a release does not keep, such as the names of parameters, types
       and descriptions, comes from its source code, if the snapshot has a
       source of type `source_code` (`SdmapBeamAnalyzer.Declared`).
+    * The project files there say where each library comes from, under
+      which licenses, and which further ones only development needs
+      (`SdmapBeamAnalyzer.Libraries`).
     * A unit `references` every other unit of the map whose module its
       code or its literals name, such as the module of a struct it builds
       or matches, or a module it calls, as a Java class references every
@@ -75,7 +78,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapBeam.{Atoms, Chunks, Code, Module, Term, TermText}
-  alias SdmapBeamAnalyzer.{Declared, Otp, Resources, Schemas, Sources, Texts}
+  alias SdmapBeamAnalyzer.{Declared, Libraries, Otp, Project, Resources, Schemas, Sources, Texts}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Options}
   alias SdmapSpec.Contract
 
@@ -152,23 +155,29 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     control_flow? = Map.get(input.options, "control_flow", true)
 
     {declared, unread} = if sources == [], do: {nil, []}, else: Declared.read(input)
+    {project, unknown} = Project.read(input)
 
     results =
       SdmapSdk.Analyzer.map_nested(input, sources, "releases", & &1.id, fn source, _input ->
-        release(source, fn key -> input.read.(source.id, key) end, control_flow?, declared)
+        release(
+          source,
+          fn key -> input.read.(source.id, key) end,
+          control_flow?,
+          {declared, project}
+        )
       end)
 
     {:ok,
      %Contribution{
        elements: Enum.flat_map(results, & &1.elements),
        links: Enum.flat_map(results, & &1.links),
-       diagnostics: unread ++ Enum.flat_map(results, & &1.diagnostics)
+       diagnostics: unread ++ unknown ++ Enum.flat_map(results, & &1.diagnostics)
      }}
   end
 
   ## One release
 
-  defp release(source, read, control_flow?, declared) do
+  defp release(source, read, control_flow?, {declared, project}) do
     keys = source.items |> Enum.map(& &1.key) |> Enum.sort()
 
     ctx = %{
@@ -180,6 +189,15 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
     {release, release_diags} = release_attributes(keys, ctx)
     {apps, app_diags} = applications(keys, ctx)
+
+    named =
+      Libraries.add(apps, project, %{
+        source: ctx.source,
+        artifact: ctx.artifact,
+        release: release["release"]
+      })
+
+    apps = named.apps
     ctx = Map.merge(ctx, %{version: release["version"], index: declared})
     {modules, declared, module_diags} = modules(keys, apps, ctx)
     {schemas, schema_diags} = Schemas.data_types(keys, apps, ctx.source, ctx.read)
@@ -204,6 +222,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
         attributes:
           if(@cookie in keys, do: Map.put(release, "cookie", @cookie), else: release)
           |> Map.put("layout", "otp-release")
+          |> Map.merge(named.artifact)
       )
 
     components = components(units, ctx)
@@ -213,16 +232,19 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       elements:
         [artifact] ++
           Enum.map(apps, & &1.element) ++
+          named.elements ++
           namespaces ++
           code ++ Enum.map(components, &elem(&1, 0)) ++ api ++ schemas ++ resources,
       links:
         depends_on(apps) ++
+          named.links ++
           calls(units, code, ctx) ++
           implements(units, code) ++
           references(units) ++ Enum.map(components, &elem(&1, 1)) ++ exposes ++ reads_resource,
       diagnostics:
         release_diags ++
           app_diags ++
+          named.diagnostics ++
           module_diags ++
           truncated(code) ++
           not_evaluated(modules, ctx) ++

@@ -39,18 +39,37 @@ defmodule SdmapSourceCode.ConnectorTest do
       "lib/shop.ex" => "",
       "apps/web/lib/w.ex" => "",
       "mix.exs" => "",
+      "mix.lock" => "",
+      "src/shop.app.src" => "",
       "config/prod.exs" => "",
       "priv/key.pem" => "",
       "_build/prod/lib/x/lib/x.ex" => "",
+      "_build/default/lib/meck/hex_metadata.config" => "",
       "deps/jason/lib/jason.ex" => "",
+      "deps/jason/mix.exs" => "",
+      "deps/jason/test/app/mix.exs" => "",
+      "deps/meck/src/meck.app.src" => "",
       "apps/web/assets/node_modules/y/y.ex" => "",
       ".elixir_ls/z.ex" => ""
     })
 
     assert {:ok, acquisition} = Connector.acquire(source(dir))
-    assert keys(acquisition) == ["apps/web/lib/w.ex", "lib/shop.ex", "lib/shop/a.ex", "src/b.erl"]
+
+    assert keys(acquisition) == [
+             "_build/default/lib/meck/hex_metadata.config",
+             "apps/web/lib/w.ex",
+             "deps/jason/mix.exs",
+             "deps/meck/src/meck.app.src",
+             "lib/shop.ex",
+             "lib/shop/a.ex",
+             "mix.exs",
+             "mix.lock",
+             "src/b.erl",
+             "src/shop.app.src"
+           ]
+
     assert acquisition.diagnostics == []
-    erl = List.last(acquisition.items)
+    erl = Enum.find(acquisition.items, &(&1.key == "src/b.erl"))
     assert erl.origin == "app/src/b.erl"
     digest = :crypto.hash(:sha256, "-module(b).") |> Base.encode16(case: :lower)
     assert erl.revision == "sha256:" <> digest
@@ -64,6 +83,9 @@ defmodule SdmapSourceCode.ConnectorTest do
     File.ln_s!(Path.join(dir, "outside/o.ex"), Path.join(dir, "app/lib/o.ex"))
     # A folder in itself does not run forever.
     File.ln_s!(".", Path.join(dir, "app/lib/loop"))
+    File.write!(Path.join(dir, "outside/mix.exs"), "")
+    File.mkdir_p!(Path.join(dir, "app/deps"))
+    File.ln_s!(Path.join(dir, "outside"), Path.join(dir, "app/deps/linked"))
 
     assert {:ok, acquisition} = Connector.acquire(source(dir))
     assert keys(acquisition) == ["lib/a.ex"]
@@ -94,10 +116,14 @@ defmodule SdmapSourceCode.ConnectorTest do
       File.write!(Path.join(dir, "app/f#{name}.ex"), "")
     end
 
+    # What describes the project comes first.
+    File.write!(Path.join(dir, "app/mix.lock"), "")
+
     assert {:ok, acquisition} = Connector.acquire(source(dir))
     assert length(acquisition.items) == 10_000
+    assert List.last(acquisition.items).key == "mix.lock"
     assert [%{code: :file_limit, message: message}] = acquisition.diagnostics
-    assert message == "f10001.ex and the 1 files after it are beyond the first 10000; left out"
+    assert message == "f10000.ex and the 2 files after it are beyond the first 10000; left out"
   end
 
   test "checks the pinned revision", %{tmp_dir: dir} do

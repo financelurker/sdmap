@@ -37,7 +37,12 @@ defmodule SdmapBeamAnalyzer.Declared do
 
       sources ->
         results =
-          for(source <- sources, item <- source.items, do: {source.id, item.key})
+          for(
+            source <- sources,
+            item <- source.items,
+            Path.extname(item.key) in [".ex", ".erl"],
+            do: {source.id, item.key}
+          )
           |> Enum.sort()
           |> SdmapSdk.Parallel.stream(&file(&1, input.read))
           |> Enum.to_list()

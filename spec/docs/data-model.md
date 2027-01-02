@@ -1001,8 +1001,8 @@ with an upper case letter is written with a leading `:`, such as
 
 | Type | Key | Attributes |
 |---|---|---|
-| `artifact` | `artifact` | `layout: "otp-release"`, `release` (its name) and `version` (from `releases/<version>/<name>.rel`), `erts_version` (from `releases/start_erl.data`), `cookie` (the path of the file with the secret that the nodes of a cluster share, if the release has one; the file is never opened); `sha256` and `size` if it is read from an archive |
-| `library` | `path:` and the path of the application's folder in the release, such as `path:lib/sdmap_core-0.1.0` | `path`, `application`, `version`, `description` (from the `.app` file), `applications` (the applications it needs, from `applications` and `included_applications`, sorted), `optional_applications` (those of them that it also runs without, sorted), `otp: true` for an application that Erlang/OTP or Elixir ships, such as `kernel` or `logger`; layer `libraries` |
+| `artifact` | `artifact` | `layout: "otp-release"`, `release` (its name) and `version` (from `releases/<version>/<name>.rel`), `erts_version` (from `releases/start_erl.data`), `project` (see [Project of a release](#project-of-a-release)), `cookie` (the path of the file with the secret that the nodes of a cluster share, if the release has one; the file is never opened); `sha256` and `size` if it is read from an archive |
+| `library` | `path:` and the path of the application's folder in the release, such as `path:lib/sdmap_core-0.1.0` | `path`, `application`, `version`, `description` (from the `.app` file), `applications` (the applications it needs, from `applications` and `included_applications`, sorted), `optional_applications` (those of them that it also runs without, sorted), `purl`, `licenses` and `defined_in` from the project, `otp: true` for an application that Erlang/OTP or Elixir ships, such as `kernel` or `logger`; layer `libraries` |
 | `namespace` | the application, `/`, and the module name up to its last `.`, such as `sdmap_core/SdmapCore.Query`; `(default namespace)` after the `/` for a module name without `.` | none |
 | `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `fields` (of a `struct` or `exception`, see below), `records` (the native records it defines, see below), `documentation` (from the source code), `features` (the features of Erlang that were enabled when it was compiled, such as `maybe_expr`, sorted), `source_file` (the path of its source file in its project, from the `Line` chunk, where that records it) |
 | `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function`, `macro`, `anonymous` or `callback`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`; `["private", "synthetic"]` for the body of an anonymous function, as for the body of a Java lambda), `line` (its first line, from the `Line` and `Code` chunks; for a function that an Elixir macro adds, the line that uses the macro); `compile_time: true` for a function that only the compiler or Mix runs (a macro, a hook such as `__before_compile__/1` or `__mix_recompile__?/0`, and the anonymous functions in them), not the release; `generated: true` for a function that a macro wrote and not the source of the module (see below); for a callback `optional: true` if the behaviour declares it optional and `macro: true` for a macro callback; from the source code `parameter_names`, `parameters`, `returns`, `documentation` and `deprecated` (see below) |
@@ -1165,6 +1165,40 @@ An `application` that a `library` needs is also a `depends_on` link from
 it to the `library` of that application, if the release holds it. Erlang/OTP
 and Elixir's own applications are `library` elements without
 namespaces, units and functions.
+
+#### Project of a release
+
+If the files of Mix, Rebar or Hex in the source code of the release are
+known, they say what the release does not. They are read as text; none is
+run.
+
+The attribute `project` of the `artifact` has `defined_in` (the `mix.exs`
+or `rebar.config` that builds the release), `applications` (those of the
+release that are the project's own, sorted) and `releases` (the names of
+all releases that it defines, if it names any, sorted). The `library` of an
+own application has `defined_in`, too.
+
+A `library` has its `licenses`, as its package, its `mix.exs` or its
+`.app.src` file names them, and its `purl`: `pkg:hex/…` for a package of
+Hex, `pkg:github/…` or `pkg:bitbucket/…` for a revision of a repository
+there, and `pkg:generic/…` with the address as `vcs_url` for one elsewhere.
+Both are left out if they are known only for another version than that in
+the release. The `version` is always that of the release.
+
+What the project needs and the release does not contain is a `library` with
+`bundled: false`, the `version` of the lock file and its purl as key
+(`pkg:generic/` with its name and version if the repository of the package
+is not known, and then without the attribute `purl`). It has `development: true` if
+only development needs it, such as a test runner.
+
+An own application has a `depends_on` link to each such library that its
+project names, and the artifact to those that the project names for all its
+applications. The `scope` is `runtime`, `development` (for other
+environments than `prod`) or `build` (`runtime: false` in `mix.exs`: the
+application does not start it); it is left out if the project computes it.
+A `library` has such a link with the scope `runtime` to each of them that it
+needs in turn, if the lock file says so, with `optional: true` if it also
+works without it.
 
 Files and environment variables that functions use through the standard
 library are contracts of the release, as for Java: a file or folder that

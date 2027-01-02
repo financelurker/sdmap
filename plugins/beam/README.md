@@ -79,8 +79,24 @@ the `type` of the fields of a struct and whether they are `required`, and
 the records of Erlang that are tuples. Conditions name the parameters, too,
 instead of `arg1`. The source code never adds an element, a link or a step.
 
+The files of Mix, Rebar and Hex there say which applications are the
+project's own, where each library comes from (`purl`) and under which
+`licenses`. Libraries that the project needs but the release does not
+contain, such as those of its tests, are in the map with `bundled: false`.
+The files are read as text and never run:
+
+- A value that `mix.exs` computes, such as a version from another file, is
+  not known. Libraries named in a branch count on every way.
+- `rebar.config.script` is not read.
+- Where a library comes from a folder outside the project (`path:`), only
+  the release says that it is there.
+- Licenses of libraries are known only if `deps` or `_build` holds them.
+
 | Warning | Meaning |
 |---|---|
+| `other_version` | The project names another version of an application than the release has |
+| `unknown_library` | The project names libraries that are neither in the release nor in a lock file |
+| `unreadable_project_file` | A file of the project cannot be parsed |
 | `no_source_code` | The map has no source code of the release |
 | `module_not_in_source_code` | The source code has some modules of an application, but not this one |
 | `source_code_moved`, `not_in_source_code`, `not_in_release` | Functions are at another line in the source code, or only one of the two has them: the source code may be that of another release |

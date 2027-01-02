@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The map of an Elixir or Erlang release says where its libraries come from, under which licenses, and
+  which further ones only development needs, if its source code is known.
 - The connector and analyzer `npm` are part of SDMap: `sdmap add` finds an Angular or Nx
   workspace, and the map shows its applications and libraries with the packages they need.
 - Connector `source_code`: with the source code of an Elixir or Erlang release, the map has the names of
