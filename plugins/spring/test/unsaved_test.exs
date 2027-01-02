@@ -189,29 +189,196 @@ defmodule SdmapSpring.UnsavedTest do
   end
 
   test "a change is only possible where the code may roll the transaction back" do
+    assert %{"ChangeService#setter" => {"orders", ["update"], nil, _}} = deferred()
+
+    assert %{"ChangeService#setter" => {"orders", ["update"], "possible", _}} =
+             deferred(rolled_back(["setter"]))
+  end
+
+  test "what the code may roll back is a change only in a transaction that writes" do
+    writes = %{}
+    reads = %{"readOnly" => true}
+
+    # `sometimes` changes an order, the two others call it: it may roll back itself, or they.
+    for marking <- [["sometimes"], ["callsSometimes", "alsoCallsSometimes"]] do
+      runs = fn one, other ->
+        settings = %{"callsSometimes" => one, "alsoCallsSometimes" => other}
+
+        for marked <- [[], marking],
+            do:
+              marked |> rolled_back(settings) |> deferred() |> Map.get("ChangeService#sometimes")
+      end
+
+      assert runs.(reads, reads) == [nil, nil]
+      assert [{_, _, nil, _}, {_, _, "possible", _}] = runs.(writes, writes)
+      assert [{_, _, "possible", _}, {_, _, "possible", _}] = runs.(reads, writes)
+      # Without a known transaction, there is none to roll back.
+      assert runs.(nil, nil) == [nil, nil]
+    end
+  end
+
+  # The application where these methods of its `ChangeService` may roll back the transaction
+  # round them between their start and the first step, and with these settings of `@Transactional`.
+  defp rolled_back(methods, settings \\ %{}) do
     input = callbacks_app()
     undo = "org.springframework.transaction.TransactionStatus#setRollbackOnly()V"
 
-    # Between the start of the method and its first step.
-    rolled_back = fn %{"nodes" => nodes, "edges" => edges} = flow ->
+    mark = fn %{"nodes" => nodes, "edges" => edges} = flow ->
       at = length(nodes)
       steps = [%{"from" => 0, "to" => at}, %{"from" => at, "to" => 1}]
       nodes = nodes ++ [%{"kind" => "call", "method" => undo}]
       %{flow | "nodes" => nodes, "edges" => edges ++ steps}
     end
 
+    set = fn values ->
+      type = "org.springframework.transaction.annotation.Transactional"
+      if values, do: [%{"type" => type, "values" => values}], else: []
+    end
+
     elements =
       for e <- input.elements do
-        if e.type == "function" and String.contains?(e.key, "ChangeService#setter("),
-          do: update_in(e.attributes["control_flow"], rolled_back),
+        name = e.key && e.key |> name() |> String.replace_prefix("io.sdmap.cb.ChangeService#", "")
+        e = if name in methods, do: update_in(e.attributes["control_flow"], mark), else: e
+
+        if is_map_key(settings, name),
+          do: put_in(e.attributes["annotations"], set.(settings[name])),
           else: e
       end
 
-    assert %{"ChangeService#setter" => {"orders", ["update"], nil, _}} = deferred(input)
-
-    assert %{"ChangeService#setter" => {"orders", ["update"], "possible", _}} =
-             deferred(%{input | elements: elements})
+    %{input | elements: elements}
   end
+
+  test "a change is none where the code rolls the transaction back on every way" do
+    input = callbacks_app()
+    undo = "org.springframework.transaction.TransactionStatus#setRollbackOnly()V"
+
+    # Before each `return`.
+    rolled_back = fn %{"nodes" => nodes} = flow ->
+      at = length(nodes)
+      returns = for {%{"kind" => "return"}, i} <- Enum.with_index(nodes), do: i
+
+      edges =
+        for e <- flow["edges"], do: if(e["to"] in returns, do: %{e | "to" => at}, else: e)
+
+      nodes = nodes ++ [%{"kind" => "call", "method" => undo}]
+
+      %{
+        flow
+        | "nodes" => nodes,
+          "edges" => edges ++ for(i <- returns, do: %{"from" => at, "to" => i})
+      }
+    end
+
+    for name <- ["ChangeService#setter", "ChangeService#lambda$inTemplate$1"] do
+      elements =
+        for e <- input.elements do
+          if e.type == "function" and String.contains?(e.key, name <> "("),
+            do: update_in(e.attributes["control_flow"], rolled_back),
+            else: e
+        end
+
+      assert is_map_key(deferred(input), name)
+      refute is_map_key(deferred(%{input | elements: elements}), name)
+    end
+  end
+
+  @added "#_persistence_get_status("
+
+  test "what the provider of JPA adds to a class to load a field changes nothing" do
+    change = fn interface, line? ->
+      input = callbacks_app()
+
+      elements =
+        for e <- renamed(input.elements) do
+          case e do
+            %{type: "unit"} ->
+              put_in(e.attributes["interfaces"], [interface])
+
+            %{attributes: %{"control_flow" => %{"nodes" => _}}} ->
+              if line? or not String.contains?(e.key, @added),
+                do: e,
+                else: update_in(e.attributes["control_flow"]["nodes"], &without_lines/1)
+
+            _ ->
+              e
+          end
+        end
+
+      deferred(%{input | elements: elements})["ChangeService#setter"]
+    end
+
+    woven = "org.eclipse.persistence.internal.weaving.PersistenceWeaved"
+    assert change.(woven, false) == nil
+    # Code of the application with such a name, or a class that no provider changed.
+    assert {"orders", ["update"], nil, _} = change.(woven, true)
+    assert {"orders", ["update"], nil, _} = change.("x.Other", false)
+  end
+
+  test "a field of an embedded object that is not stored changes nothing" do
+    change = fn field, more ->
+      input = callbacks_app()
+      order = Enum.find(input.elements, &(&1.type == "unit" and &1.name == "Order"))
+      part = "x.Part"
+      fields = [Map.merge(%{"name" => "cached", "type" => "int"}, field)]
+      attributes = Map.merge(order.attributes, %{"super" => nil, "fields" => fields})
+      unit = %{order | id: "part", key: part, name: "Part", attributes: attributes}
+
+      # `status.cached = …` in the setter.
+      of = %{"field" => "status", "in" => order.key, "of" => %{"this" => true}}
+      cached = %{"class" => part, "field" => "cached", "of" => of}
+      status = Map.merge(of, %{"kind" => "write", "class" => order.key})
+
+      writes = fn
+        %{"kind" => "write"} = node -> Map.merge(node, cached)
+        %{"kind" => "return"} when more == :other -> status
+        node -> node
+      end
+
+      held = &if(&1["name"] == "status", do: %{&1 | "type" => part}, else: &1)
+
+      elements =
+        for e <- input.elements do
+          cond do
+            e.id == order.id ->
+              update_in(e.attributes["fields"], &Enum.map(&1, held))
+
+            String.contains?(e.key || "", "Order#setStatus(") ->
+              update_in(e.attributes["control_flow"]["nodes"], &Enum.map(&1, writes))
+
+            true ->
+              e
+          end
+        end
+
+      # JPA reads the getter of `cached`.
+      links =
+        for l <- input.links do
+          if more == :mapped and l.type == "maps" and l.from == order.id,
+            do: update_in(l.attributes["fields"], &[%{"field" => "status.cached"} | &1]),
+            else: l
+        end
+
+      deferred(%{input | elements: [unit | elements], links: links})["ChangeService#setter"]
+    end
+
+    transient = %{"access" => ["private", "transient"]}
+    assert {"orders", ["update"], nil, _} = change.(%{"access" => ["private"]}, nil)
+    assert change.(transient, nil) == nil
+    assert change.(%{"annotations" => [%{"type" => "jakarta.persistence.Transient"}]}, nil) == nil
+    assert {"orders", ["update"], nil, _} = change.(transient, :mapped)
+    assert {"orders", ["update"], nil, _} = change.(transient, :other)
+  end
+
+  defp without_lines(nodes), do: Enum.map(nodes, &Map.delete(&1, "line"))
+
+  # The elements with the setter of the status under the name of a method that a provider adds.
+  defp renamed(%Element{} = e),
+    do: %{e | key: renamed(e.key), name: renamed(e.name), attributes: renamed(e.attributes)}
+
+  defp renamed(%{} = map), do: Map.new(map, fn {k, v} -> {k, renamed(v)} end)
+  defp renamed(list) when is_list(list), do: Enum.map(list, &renamed/1)
+  defp renamed(text) when is_binary(text), do: String.replace(text, "#setStatus(", @added)
+  defp renamed(other), do: other
 
   test "of several accesses, only what happens on every way is sure" do
     node = fn kind -> %{"kind" => kind} end

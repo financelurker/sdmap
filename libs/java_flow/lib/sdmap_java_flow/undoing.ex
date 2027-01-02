@@ -23,11 +23,11 @@ defmodule SdmapJavaFlow.Undoing do
   @type step :: Transactions.step() | :throws
 
   @typedoc """
-  What becomes of a write in an open transaction: it may be `:undone` though the method
-  returns, or only where an exception or an error answer follows (`:unless_error`), or
-  neither (`:open`).
+  What becomes of a write in an open transaction: it is `:lost`, as the whole transaction is
+  rolled back on every way, it may be `:undone` though the method returns, or only where an
+  exception or an error answer follows (`:unless_error`), or neither (`:open`).
   """
-  @type place :: :undone | :unless_error | :open
+  @type place :: :lost | :undone | :unless_error | :open
   @type places :: %{non_neg_integer() => place()}
 
   @doc "What the code of a method does with a transaction itself, by the node."
@@ -48,7 +48,7 @@ defmodule SdmapJavaFlow.Undoing do
     found = Map.values(if nodes, do: Map.take(places, nodes), else: places)
 
     cond do
-      :undone in found -> "possible"
+      :lost in found or :undone in found -> "possible"
       :unless_error in found -> "unless_error"
       true -> nil
     end
@@ -80,15 +80,28 @@ defmodule SdmapJavaFlow.Undoing do
     rolled = for {i, step} <- steps, step in [:undoes, :marks], is_map_key(returning, i), do: i
     marked = after_steps(edges, Map.take(steps, rolled), :marks)
     undone = rolled |> before(back) |> Map.merge(Origins.leading(marked, forward))
-    lost = before(for({i, n} <- nodes, fails?(n, steps[i]), do: i), back)
+    kept = if undone == %{}, do: %{}, else: kept(nodes, steps, back, Map.new(thrown(flow)))
+    failed = before(for({i, n} <- nodes, fails?(n, steps[i]), do: i), back)
 
-    for {i, true} <- Origins.leading(started, forward), into: %{} do
-      cond do
-        is_map_key(undone, i) -> {i, :undone}
-        is_map_key(lost, i) -> {i, :unless_error}
-        true -> {i, :open}
-      end
-    end
+    for {i, true} <- Origins.leading(started, forward),
+        into: %{},
+        do: {i, place(is_map_key(undone, i), is_map_key(kept, i), is_map_key(failed, i))}
+  end
+
+  defp place(true = _undone?, false = _kept?, _failed?), do: :lost
+  defp place(true, true, _failed?), do: :undone
+  defp place(false, _kept?, true), do: :unless_error
+  defp place(false, _kept?, false), do: :open
+
+  # The nodes from which the code may get to the end of the transaction without rolling all of
+  # it back. An exception that the code neither throws itself nor catches does that as well.
+  defp kept(nodes, steps, back, caught) do
+    at = Map.new(nodes)
+    dooms? = &(steps[&1] == :undoes or (steps[&1] == :marks and Transactions.whole?(at[&1])))
+    leaves? = &(&2["kind"] == "return" or (&2["kind"] == "throw" and not is_map_key(caught, &1)))
+    ends = for {i, n} <- nodes, steps[i] == :ends or leaves?.(i, n), do: i
+    back = Map.new(back, fn {to, from} -> {to, Enum.reject(from, dooms?)} end)
+    Origins.leading(ends, back)
   end
 
   # An exception leaves the transaction as it was before the node.

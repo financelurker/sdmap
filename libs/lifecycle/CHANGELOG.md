@@ -61,6 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- What a handler saves of a record that it has deleted, before it throws on, was missing with all
+  that ran after it, and so it was in a function with more values than are told apart.
 - What an entry needs and no entry brings is "possibly no entry in the map …" where some of what
   the map describes was not read.
 - A write stays though an error follows also where the code catches the error, logs it and

@@ -51,4 +51,14 @@ defmodule SdmapJavaArchive.Transactions do
   end
 
   def step(_node), do: nil
+
+  @doc """
+  Whether a call that marks a transaction does so with all of it, not only with what follows a
+  savepoint.
+
+      iex> SdmapJavaArchive.Transactions.whole?(%{"method" => "java.sql.Connection#rollback(Ljava/sql/Savepoint;)V"})
+      false
+  """
+  @spec whole?(map()) :: boolean()
+  def whole?(%{"method" => key}), do: key =~ ~r/#(setRollbackOnly|markRollbackOnly)\(/
 end

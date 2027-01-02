@@ -34,7 +34,8 @@ defmodule SdmapJavaFlow.ChangesTest do
         class, "customer", :object -> [{class, "customer"}]
         class, "lines", :elements -> [{class, "lines"}]
         _class, _field, _kind -> []
-      end
+      end,
+      built_in: &String.contains?(&1.key, "#_added_")
     }
   end
 
@@ -101,6 +102,22 @@ defmodule SdmapJavaFlow.ChangesTest do
     run = method("p.A#run()V", [call(@load), call(pay.key, %{"from" => [at(0)]})])
 
     assert changes([pay, run]) == [{"p.A#run", 1, @status, false}]
+  end
+
+  test "what a method sets that a framework added is no change, but what it calls is loaded" do
+    this = %{"this" => true}
+    use = call("p.X#use()V", %{"on" => held("customer", this)})
+    read = &method("p.Order#_#{&1}_text()V", [set(this), use])
+    run = &method("p.A#run()V", [call(@load), call(&1.key, %{"on" => at(0)})])
+
+    added = read.("added")
+
+    assert changes([added, run.(added)]) == [
+             {"p.A#run", 1, {:loads, {"p.Order", "customer"}}, false}
+           ]
+
+    own = read.("own")
+    assert {"p.A#run", 1, @status, true} in changes([own, run.(own)])
   end
 
   test "nodes keep their number if others before them never run" do

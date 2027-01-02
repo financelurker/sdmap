@@ -110,6 +110,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaFlow.Changes.find/3` asks the analyzer which methods a framework added to a class
+  (`built_in`). What they set is no change of the code that calls them.
+- `SdmapJavaFlow.Undoing.places/2` tells where a transaction is rolled back on every way (`:lost`).
 - The methods that a call without code may run are looked up below its class. Each call looked
   through all classes, which took most of the time of `java_jdbc` on large JARs. The result is
   the same.

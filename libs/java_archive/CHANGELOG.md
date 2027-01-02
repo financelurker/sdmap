@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Enhanced.loading/2` finds the methods that EclipseLink and Hibernate add to the
+  classes of entities to load their fields, by the interface of the class, the name and missing
+  line numbers.
+- `SdmapJavaArchive.Transactions.whole?/1` tells whether a call marks all of a transaction to be
+  rolled back.
 - `SdmapJavaArchive.ClassFile.declares/1`: the methods that a class file declares, without their
   code, and `SdmapJavaArchive.Hierarchy.new/4` with what library types declare, so that `handed/3`
   gives only what a library may call. What serializes an object may call its `writeReplace`.

@@ -158,6 +158,7 @@ defmodule SdmapSpring.EventPhases do
   defp end_of(state, transactions, method, i) do
     cond do
       Transactions.fails?(transactions, method, i) -> :rollback
+      state == :lost -> :maybe
       state == :undone or not Undoing.returns?(method.attributes["control_flow"], i) -> :maybe
       state == :committing -> :committing
       true -> :commit

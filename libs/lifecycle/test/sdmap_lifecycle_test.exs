@@ -1073,6 +1073,15 @@ defmodule SdmapLifecycleTest do
     assert %{"runs" => "possible", "reason" => "catch"} = write
   end
 
+  test "what a handler saves of a record that it has deleted counts, also before it throws on" do
+    main = [{:find, :a}, {:try, [{:set, :a, "NEW"}], [:delete_id, {:call, :store, :a}]}, :throw]
+    {usage, _} = TestMap.usage(%{main: main, store: [{:set, :given, "NEW"}, {:save, :given}]})
+
+    writes = usage["accesses"] -- [Map.put(access(["read"]), "runs", "possible")]
+    assert [["create", "update"], ["delete"]] = for(w <- writes, do: w["operations"])
+    assert Enum.all?(writes, &match?(%{"reason" => "rejected", "stays" => _}, &1))
+  end
+
   test "an object that a called function may save has the values that its caller gave it" do
     save = [{:save, :given}]
 
