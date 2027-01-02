@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
+import org.apache.openjpa.enhance.PersistenceCapable;
+import org.apache.openjpa.enhance.StateManager;
 
 /** One class registers code with another, which runs it later. */
 class Posted {
@@ -104,6 +106,60 @@ class Posted {
 
   static class Changes implements PropertyChangeListener {
     public void propertyChange(PropertyChangeEvent event) {}
+  }
+
+  /** Registers each object at a field of its own, and names it to a library in a setter. */
+  abstract static class Row implements PropertyChangeListener, PersistenceCapable {
+    protected final PropertyChangeSupport changes = new PropertyChangeSupport(this);
+    protected StateManager state;
+
+    static void watch(Row row) {
+      row.changes.addPropertyChangeListener(row);
+    }
+
+    static void name(Row row, String name) {
+      row.state.settingStringField(row, 0, name);
+    }
+
+    void changed() {
+      changes.firePropertyChange("a", 1, 2);
+    }
+
+    boolean dirty() {
+      return state.isDirty();
+    }
+  }
+
+  static class Order extends Row {
+    Order() {
+      watch(this);
+      name(this, "order");
+    }
+
+    void placed() {
+      changes.firePropertyChange("placed", 1, 2);
+    }
+
+    public void propertyChange(PropertyChangeEvent event) {}
+
+    public void pcReplaceField(int field) {}
+  }
+
+  static class Rush extends Order {
+    void hurried() {
+      changes.firePropertyChange("hurried", 1, 2);
+    }
+  }
+
+  static class Invoice extends Row {
+    Invoice() {
+      watch(this);
+      name(this, "invoice");
+    }
+
+    public void propertyChange(PropertyChangeEvent event) {}
+
+    public void pcReplaceField(int field) {}
   }
 
   private final Queue<Consumer<String>> ready = new ArrayDeque<>();

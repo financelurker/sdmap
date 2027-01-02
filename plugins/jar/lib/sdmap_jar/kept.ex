@@ -39,7 +39,9 @@ defmodule SdmapJar.Kept do
   `new Thread(this::work)`, `ThreadLocal.withInitial(() -> load())` or
   `changes.addPropertyChangeListener(new Audit())`. If it is in a field,
   that field has the code as `:held`: a call on the object may run it
-  (`held/3`), and nothing tells which one does.
+  (`held/3`), and nothing tells which one does. If the field is one of the object that
+  registers (`changes.addPropertyChangeListener(this)`), only code of its class, of those
+  that extend it and of those above can reach it there.
 
   The parameters that a method calls (`parameter_calls/3`), or passes on to
   a library, tell what a caller runs that passes an object there.
@@ -71,7 +73,7 @@ defmodule SdmapJar.Kept do
   key where all keys are known (`picks`), as `SdmapJar.Keyed` has them.
   """
   @type t :: %{
-          fields: %{{String.t(), String.t()} => [entry()]},
+          fields: %{{String.t(), String.t() | {:below, String.t()}} => [entry()]},
           returns: %{String.t() => [entry() | {:field, {String.t(), String.t()}}]},
           parameters: %{{String.t(), non_neg_integer()} => [use()]},
           injected: %{{String.t(), non_neg_integer()} => [entry()]},
@@ -101,7 +103,7 @@ defmodule SdmapJar.Kept do
 
   @adders ~w(add addAll addFirst addLast offer push put putAll putIfAbsent set)
   # Calls by whose names an object of a library takes code to run it later.
-  @registers ~r/^(add|bind|install|listen|on|register|set|subscribe|with)/
+  @registers ~r/^(add|bind|install|listen|on|register|set|subscribe|with)(?![a-z])/
   @collections ~w(java.lang.Iterable java.util.Collection java.util.List java.util.Set
                   java.util.Queue java.util.Deque)
   # What code of a library calls on the elements of a collection to run them.
@@ -140,7 +142,7 @@ defmodule SdmapJar.Kept do
     way =
       way(stores, passing, held_captures(captures, direct), Passed.called(hierarchy, overriding))
 
-    arrived = &arrived(Passed.arriving(&1, way), stores)
+    arrived = &arrived(Passed.arriving(&1, way), stores, hierarchy)
 
     {in_lambdas, in_fields} = arrived.(given ++ (grouped[:passed] || []))
     on_parameters = {grouped[:calls] || [], grouped[:given] || [], passing}
@@ -207,17 +209,34 @@ defmodule SdmapJar.Kept do
   end
 
   # What arrives at the parameters of lambdas, and in the fields that parameters go to.
-  defp arrived(found, stores) do
+  defp arrived(found, stores, hierarchy) do
     {in_fields, in_lambdas} = Enum.split_with(found, &is_map_key(stores, elem(&1, 0)))
 
     kept =
       for {at, entry} <- in_fields,
           {field, how} <- stores[at],
           entry <- as(entry, how),
+          field <- kept_at(field, how, entry, hierarchy),
           do: {field, entry}
 
     {in_lambdas, kept}
   end
+
+  # An object in a field of its own is met there only by code of its class, of one that
+  # extends it, and of the classes above: these have it `:below`. So an object of one of
+  # many classes that share the field is no answer for the others.
+  defp kept_at({declaring, name} = field, {:own, _type}, {:object, class, _how}, hierarchy) do
+    above = Hierarchy.super_classes(hierarchy, class)
+
+    if declaring in above do
+      up = Enum.take_while(above, &(&1 != declaring))
+      [{class, name}, {declaring, {:below, name}} | Enum.map(up, &{&1, {:below, name}})]
+    else
+      [field]
+    end
+  end
+
+  defp kept_at(field, _how, _entry, _hierarchy), do: [field]
 
   # What the methods take from fields and pass to another method, or a lambda gets of
   # it: `for (Runnable task : tasks) pool.execute(() -> task.run())`.
@@ -452,8 +471,11 @@ defmodule SdmapJar.Kept do
           _ -> false
         end),
         into: MapSet.new(),
-        do: at
+        do: read_as(at)
   end
+
+  defp read_as({class, {:below, name}}), do: {class, name}
+  defp read_as(at), do: at
 
   defp by_key(pairs) do
     (pairs || [])
@@ -729,14 +751,19 @@ defmodule SdmapJar.Kept do
   defp returned(entry, _kept, how), do: if(how?(entry, how), do: [entry], else: [])
 
   # A field that the class has, or inherits.
-  defp in_fields(place, {class, name}, how) do
-    for class <- [class | Hierarchy.super_classes(place.hierarchy, class)],
-        entry <- in_field(place.kept, {class, name}, how),
-        do: entry
+  defp in_fields(place, {class, name} = field, how) do
+    above =
+      for class <- Hierarchy.super_classes(place.hierarchy, class),
+          entry <- there(place.kept, {class, name}, how),
+          do: entry
+
+    in_field(place.kept, field, how) ++ above
   end
 
-  defp in_field(kept, field, how),
-    do: kept.fields |> Map.get(field, []) |> Enum.filter(&how?(&1, how))
+  defp in_field(kept, {class, name} = field, how),
+    do: there(kept, field, how) ++ there(kept, {class, {:below, name}}, how)
+
+  defp there(kept, at, how), do: kept.fields |> Map.get(at, []) |> Enum.filter(&how?(&1, how))
 
   # A call on a collection reaches none of its elements.
   defp how?({:object, _class, {:held, _type}}, _asked), do: true
@@ -854,7 +881,12 @@ defmodule SdmapJar.Kept do
 
       for fact <- Enum.flat_map(from, &stored(&1, field, ctx)), do: added(fact)
     else
-      for {value, type} <- typed(node), fact <- registered(value, type, field, ctx), do: fact
+      own = node["on"]["of"]
+
+      for {value, type} <- typed(node),
+          how = {if(value == own, do: :own, else: :held), type},
+          fact <- registered(value, how, field, ctx),
+          do: fact
     end
   end
 
@@ -881,12 +913,12 @@ defmodule SdmapJar.Kept do
     end
   end
 
-  defp registered(%{"parameter" => n}, type, field, ctx),
-    do: [{:stores, {ctx.own, n}, {field, {:held, type}}}]
+  defp registered(%{"parameter" => n}, how, field, ctx),
+    do: [{:stores, {ctx.own, n}, {field, how}}]
 
-  defp registered(value, type, field, ctx) do
+  defp registered(value, how, field, ctx) do
     for entry <- made(value, ctx, @max_depth),
-        held <- as(entry, {:held, type}),
+        held <- as(entry, how),
         do: {:kept, field, held}
   end
 
@@ -894,6 +926,7 @@ defmodule SdmapJar.Kept do
   # object in it holds, which it got as a parameter of a type.
   defp as(entry, :itself), do: [entry]
   defp as(entry, :element), do: [element(entry)]
+  defp as(entry, {:own, type}), do: as(entry, {:held, type})
   defp as({:lambda, _signature, target}, {:held, _type}), do: [{:held, target}]
 
   defp as({:object, class, :itself}, {:held, _type} = held),

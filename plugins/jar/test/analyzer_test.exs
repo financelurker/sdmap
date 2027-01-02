@@ -1947,6 +1947,25 @@ defmodule SdmapJar.AnalyzerTest do
       assert callers == [posted <> "#register()V"]
     end
 
+    test "an object at a field of its own is called by code of its class, above and below" do
+      c = handed_app()
+      posted = "io.sdmap.handed.Posted$"
+
+      told = fn method ->
+        for {to, _} <- calls_of(c, posted <> method),
+            to =~ ~r/#(propertyChange|pcReplaceField)/,
+            uniq: true,
+            do: to |> String.replace_prefix(posted, "") |> String.replace(~r/#.*/, "")
+      end
+
+      assert Enum.sort(told.("Row#changed()V")) == ["Invoice", "Order"]
+      assert told.("Order#placed()V") == ["Order"]
+      assert told.("Rush#hurried()V") == ["Order"]
+
+      # `settingStringField` registers nothing.
+      assert told.("Row#dirty()Z") == []
+    end
+
     test "an executor runs a task that a field or parameter holds, and its own code around it" do
       c = handed_app()
       pools = "io.sdmap.handed.Pools"
