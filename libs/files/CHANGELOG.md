@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapFiles.Zip` reads ZIP archives within limits. It was part of `sdmap_java_archive` until now, so that
+  archives of other languages are read the same way.
+
 - `SdmapFiles.media_type/1`: the media type of a resource file by its
   extension, the table the `spring` analyzer used until now, so that the
   `beam` analyzer gives the same types.

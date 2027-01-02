@@ -21,6 +21,7 @@ defmodule SdmapFiles do
       elements a name in the classpath reads.
     * `media_type/1` gives the `media_type` of a resource file by the
       extension of its path.
+    * `SdmapFiles.Zip` reads the entries of a ZIP archive.
 
   Everything here is a pure function of its arguments.
   """
