@@ -64,7 +64,7 @@ defmodule SdmapJavaFlow do
   executed. `SdmapJavaFlow.Texts` does the same for texts.
   """
 
-  alias SdmapJavaArchive.Descriptor
+  alias SdmapJavaArchive.{Descriptor, Hierarchy}
   alias SdmapJavaFlow.Classes
   alias SdmapReach.Dominators
   alias SdmapSdk.{ClassName, ControlFlow, Element}
@@ -118,7 +118,7 @@ defmodule SdmapJavaFlow do
   the `wrappers`: classes whose objects stand for the argument of their
   constructor at the given position (from 0), whether `lambdas` count
   as objects, the classes `below` each one that objects are of, the index of all
-  `types_below` each one (`SdmapJavaFlow.Classes.below/2`), and whether a class is `unread?`.
+  `types_below` each one (`SdmapJavaFlow.Classes.below/2`), and the types above the `unread` ones.
   """
   @type context :: %{
           java: Classes.t(),
@@ -128,7 +128,7 @@ defmodule SdmapJavaFlow do
           lambdas: boolean(),
           below: %{String.t() => [String.t()]},
           types_below: Classes.below(),
-          unread?: boolean()
+          unread: Hierarchy.unread()
         }
 
   @typedoc """
@@ -163,7 +163,7 @@ defmodule SdmapJavaFlow do
       lambdas: false,
       below: Classes.concrete(java, :all),
       types_below: Classes.index_below(java),
-      unread?: Classes.unread?(java)
+      unread: Classes.unread(java)
     }
   end
 
@@ -1029,7 +1029,8 @@ defmodule SdmapJavaFlow do
     below = Map.get(ctx.below, owner, [])
     run = &Classes.runs(ctx.java, &1, signature, :all)
 
-    ctx.unread? or match?([_, _ | _], Enum.take(below, @max_below + 1) |> Enum.uniq_by(run)) or
+    Hierarchy.more_below?(ctx.unread, owner, ctx.java.types) or
+      match?([_, _ | _], Enum.take(below, @max_below + 1) |> Enum.uniq_by(run)) or
       length(below) > @max_below
   end
 

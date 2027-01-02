@@ -32,6 +32,7 @@ defmodule SdmapJar.MixProject do
       {:sdmap_sdk, sdmap_dep("sdk", "~> 0.0.0-dev")},
       {:sdmap_java_archive, sdmap_dep("libs/java_archive", "~> 0.0.0-dev")},
       {:sdmap_java_flow, sdmap_dep("libs/java_flow", "~> 0.0.0-dev")},
+      {:sdmap_reach, sdmap_dep("libs/reach", "~> 0.0.0-dev")},
       {:sdmap_aspectj, sdmap_dep("libs/aspectj", "~> 0.0.0-dev")},
       {:sdmap_files, sdmap_dep("libs/files", "~> 0.0.0-dev")},
       {:sdmap_sql, sdmap_dep("libs/sql", "~> 0.0.0-dev")},

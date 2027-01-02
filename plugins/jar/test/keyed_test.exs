@@ -35,10 +35,11 @@ defmodule SdmapJar.KeyedTest do
     constants = %{"a.One#name()V" => %{"constant" => "\"one\""}}
     known = &Keyed.known(keyed, %{}, constants, Hierarchy.new([port, one], [], &1))
 
-    assert known.(true) == %{
-             "field" => %{%{"constant" => "\"one\""} => {:object, "a.One", :element}}
-           }
-
-    assert known.(false) == %{}
+    all = %{"field" => %{%{"constant" => "\"one\""} => {:object, "a.One", :element}}}
+    assert known.(nil) == all
+    assert known.(:any) == %{}
+    # A class that could not be read only counts where it may be below the type.
+    assert known.(MapSet.new(["java.lang.Object", "a.Port"])) == %{}
+    assert known.(MapSet.new(["java.lang.Object", "lib.Other"])) == all
   end
 end

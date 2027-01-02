@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapJavaArchive.ClassFile.above/1`: what a class extends and implements whose file is broken
   behind that.
 - `SdmapJavaArchive.Quiet` tells which calls surely throw nothing.
-- `SdmapJavaArchive.Hierarchy.whole?/1`: whether all classes could be read.
+- `SdmapJavaArchive.Hierarchy.more_below?/2`: whether a class that could not be read may be below
+  a type. Only then a call on the type may run a method that is not known.
 - `Unreadable` runs a step over all classes so that code it fails on costs only the control
   flow of that method: it finds the method and cuts it. Timeouts and a lack of memory still end the step.
 - `SdmapJavaArchive.Concurrent.one_thread?/1`: whether code makes an executor with one thread.

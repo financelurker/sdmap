@@ -1175,7 +1175,8 @@ defmodule SdmapJar.Analyzer do
     artifacts = Map.new(jars, &{&1.source.id, &1.artifact})
     locs = Map.new(jars, &{&1.source.id, &1.loc})
     by_name = Map.new(classes ++ unread, &{&1.name, &1})
-    {hierarchy, _} = apart.(fn -> Hierarchy.new(classes, Map.keys(bundled), unread == []) end)
+    above = above_unread(unread, by_name)
+    {hierarchy, _} = apart.(fn -> Hierarchy.new(classes, Map.keys(bundled), above) end)
 
     homes = Map.merge(homes, Map.new(unread, &{&1.name, &1.source}))
     packages = packages(classes ++ unread, homes, package_infos, artifacts)
@@ -1880,6 +1881,18 @@ defmodule SdmapJar.Analyzer do
 
   defp package_key(""), do: "(default package)"
   defp package_key(pkg), do: pkg
+
+  # The types that the classes which could not be read are below.
+  defp above_unread(unread, by_name) do
+    unread
+    |> Enum.map(&Element.new("unit", &1.source, &1.name, attributes: &1.attributes))
+    |> SdmapReach.Unread.below(fn name ->
+      case by_name[name] do
+        %{super: super, interfaces: interfaces} -> [super | interfaces]
+        _ -> []
+      end
+    end)
+  end
 
   # A class whose file cannot be read: the map has its name, why the rest is missing, and what
   # it extends, if known.

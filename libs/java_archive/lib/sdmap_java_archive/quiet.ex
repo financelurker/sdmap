@@ -60,7 +60,7 @@ defmodule SdmapJavaArchive.Quiet do
   @spec mark([ClassFile.t()], %{Hierarchy.ref() => term()}, Hierarchy.t(), boolean()) ::
           [ClassFile.t()]
   def mark(classes, resolved, hierarchy, alone? \\ true) do
-    targets = targets(resolved, hierarchy, alone? and Hierarchy.whole?(hierarchy))
+    targets = targets(resolved, hierarchy, alone?)
     loud = loud(classes, targets, Hierarchy.overrides(hierarchy))
     quiet? = fn key -> Enum.all?(runs(key, targets), &(&1 not in loud and &1 != :other)) end
 
@@ -159,9 +159,10 @@ defmodule SdmapJavaArchive.Quiet do
   end
 
   # The method that each reference names, unless a class that is not known may override it.
-  defp targets(resolved, hierarchy, all?) do
-    for {ref, {:ok, target}} <- resolved,
-        all? or not Hierarchy.overridable?(hierarchy, target),
+  defp targets(resolved, hierarchy, alone?) do
+    for {{type, _, _} = ref, {:ok, target}} <- resolved,
+        (alone? and not Hierarchy.more_below?(hierarchy, type)) or
+          not Hierarchy.overridable?(hierarchy, target),
         into: %{},
         do: {key(ref), key(target)}
   end

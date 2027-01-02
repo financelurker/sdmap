@@ -14,8 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `SdmapJavaFlow.Classes.unread?/1`: whether a class of the application could not be read. Another
-  class may then implement what a call names, so its result is not certain.
+- `SdmapJavaFlow.Classes.unread/1`: the types above the classes of the application that could not
+  be read. Such a class may implement what a call names, so the result of the call is not
+  certain. Where the class cannot be below the called type, it stays certain.
 - `SdmapJavaFlow.Injection.beyond/3` gives the beans in the maps that Spring injects by their
   names (`keyed`).
 - `SdmapJavaFlow.Together` tells which JARs of a map may run in one JVM.

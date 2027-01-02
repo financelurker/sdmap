@@ -78,8 +78,14 @@ defmodule SdmapJavaArchive.Hierarchy do
             classes: %{String.t() => map()},
             methods: %{ref() => map()},
             external: %{String.t() => String.t()},
-            whole?: boolean()
+            unread: unread()
           }
+
+  @typedoc """
+  The types above the classes that could not be read, and whether one of them is of a library.
+  `:any` if not all of these types are known, `nil` if all classes were read.
+  """
+  @type unread :: {MapSet.t(String.t()), boolean()} | :any | nil
 
   @doc """
   The hierarchy of the given classes. Classes are keyed by name; the last
@@ -89,11 +95,11 @@ defmodule SdmapJavaArchive.Hierarchy do
   to exist elsewhere (such as in a bundled library). Of these, the ones
   that a class extends or implements directly are **external** types: a
   call that names one of them is inherited (see `resolve/2`), so that the
-  methods that implement it are found. With `whole?` false, there are more classes, which
-  could not be read.
+  methods that implement it are found. `above` are the types above the classes that could not be
+  read: `:any` if not all are known, `nil` if there is no such class.
   """
-  @spec new([ClassFile.t()], [String.t()], boolean()) :: t()
-  def new(classes, external \\ [], whole? \\ true) do
+  @spec new([ClassFile.t()], [String.t()], MapSet.t(String.t()) | :any | nil) :: t()
+  def new(classes, external \\ [], above \\ nil) do
     by_name = Map.new(classes, &{&1.name, declared(&1)})
 
     methods =
@@ -112,7 +118,7 @@ defmodule SdmapJavaArchive.Hierarchy do
           into: %{},
           do: {type, kind}
 
-    %{classes: by_name, methods: methods, external: external, whole?: whole?}
+    %{classes: by_name, methods: methods, external: external, unread: unread(above, by_name)}
   end
 
   # What a class and its methods declare, without their code: the hierarchy
@@ -299,9 +305,28 @@ defmodule SdmapJavaArchive.Hierarchy do
     end
   end
 
-  @doc "Whether the classes are all that there are (see `new/3`)."
-  @spec whole?(t()) :: boolean()
-  def whole?(hierarchy), do: hierarchy.whole?
+  @doc "What `more_below?/3` asks, of the types above the classes that could not be read (see `new/3`)."
+  @spec unread(MapSet.t(String.t()) | :any | nil, %{String.t() => term()}) :: unread()
+  def unread(%MapSet{} = above, known) do
+    {above, Enum.any?(above, &(&1 != "java.lang.Object" and not is_map_key(known, &1)))}
+  end
+
+  def unread(above, _known), do: above
+
+  @doc """
+  Whether a class that could not be read may be below the type. What is above the types of a
+  library is not known: a class below one of them may be below any other that is not `known`.
+  """
+  @spec more_below?(unread(), String.t(), %{String.t() => term()}) :: boolean()
+  def more_below?(nil, _type, _known), do: false
+  def more_below?(:any, _type, _known), do: true
+
+  def more_below?({above, library?}, type, known),
+    do: MapSet.member?(above, type) or (library? and not is_map_key(known, type))
+
+  @doc "The same, of a type and the classes of the hierarchy."
+  @spec more_below?(t(), String.t()) :: boolean()
+  def more_below?(hierarchy, type), do: more_below?(hierarchy.unread, type, hierarchy.classes)
 
   @doc "The classes that may have objects, by each of the `types` that these objects have."
   @spec objects(t(), Enumerable.t(String.t())) :: %{String.t() => [String.t()]}

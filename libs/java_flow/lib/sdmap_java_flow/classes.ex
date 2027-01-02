@@ -7,6 +7,8 @@ defmodule SdmapJavaFlow.Classes do
   them, with their super types.
   """
 
+  alias SdmapJavaArchive.Hierarchy
+  alias SdmapReach.Unread
   alias SdmapSdk.Element
 
   @typedoc """
@@ -447,12 +449,24 @@ defmodule SdmapJavaFlow.Classes do
 
   def objects(_java, _class, _origin, _signature, _in_fields, _above), do: nil
 
-  @doc "Whether a class of the application could not be read, so that there may be more of anything."
-  @spec unread?(t()) :: boolean()
-  def unread?(java) do
+  @doc """
+  The types above the classes of the application that could not be read, which
+  `SdmapJavaArchive.Hierarchy.more_below?/3` asks.
+  """
+  @spec unread(t()) :: Hierarchy.unread()
+  def unread(java) do
     java
     |> Map.get(:classes, java.types)
-    |> Enum.any?(fn {_key, class} -> is_map_key(class.attributes, "unread") end)
+    |> Map.values()
+    |> Unread.below(&above(java, &1))
+    |> Hierarchy.unread(java.types)
+  end
+
+  defp above(java, key) do
+    case java.types[key] do
+      nil -> []
+      type -> parents(type)
+    end
   end
 
   @typedoc "What `below/2` reads: the classes that name each one as what they extend or implement."
