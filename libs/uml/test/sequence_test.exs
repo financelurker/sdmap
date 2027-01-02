@@ -881,8 +881,10 @@ defmodule SdmapUml.SequenceTest do
     assert messages(d.text) == [
              "p0->>p1: go#40;#41;",
              "p1-)p2: Placed",
+             "Note right of p2: no listener in the map",
              "p1->>p3: reserve#40;#41;",
-             "p1-)p4: Billed"
+             "p1-)p4: Billed",
+             "Note right of p4: no listener in the map"
            ]
   end
 
@@ -891,7 +893,9 @@ defmodule SdmapUml.SequenceTest do
       "p0->>p1: go#40;#41;",
       "p1->>p2: reserve#40;#41;",
       "p1-)p3: Billed",
-      "p1-)p4: Placed"
+      "Note right of p3: no listener in the map",
+      "p1-)p4: Placed",
+      "Note right of p4: no listener in the map"
     ]
 
     for {flow?, lines?} <- [{false, true}, {true, false}, {false, false}] do

@@ -1241,7 +1241,7 @@ defmodule SdmapWebmap.Uml do
   # receives, [the shown methods that handle it, each as a call], and
   # where one of them may not get it, unless the message says so, or gets it later or
   # under a condition, the mark of each that says so, else `nil`; the numbers of its contracts if it has no handler;
-  # whether it sends a message; and whether nothing comes back (see
+  # whether it sends a message; whether nothing comes back; and then what says so (see
   # `request_tail/5`)]. A
   # getter or setter of a class that no component represents (such as a
   # message) stays on the caller's lifeline.
@@ -1917,7 +1917,7 @@ defmodule SdmapWebmap.Uml do
           if(Enum.any?(marks, &(&1 != "")), do: marks),
           contracts,
           Enum.all?(links, &one_way?(&1, env)),
-          {env.numbers, order, ends}
+          {env.numbers, order, ends, SdmapUml.Requests.unserved(links, env.requests)}
         )
     ]
   end
@@ -1995,18 +1995,19 @@ defmodule SdmapWebmap.Uml do
 
   # Where one of the handlers may not get the request; with none in the map,
   # the numbers of its contracts, by which the page finds where it goes on in other
-  # maps (`uml/across.json`); whether it sends a message; and whether nothing comes
-  # back; the listeners of an event by when they run (`listeners/4`), else whether several
+  # maps (`uml/across.json`); whether it sends a message; whether nothing comes
+  # back; and with none in the map what says so, else the listeners of an event
+  # by when they run (`listeners/4`), else whether several
   # run one after another in a known order; and which wait
   # for the end of the transaction (`without_end/2`), each or 0. What is empty
   # at the end is left out if the map has a handler.
-  defp request_tail([], _possible, contracts, unanswered?, {numbers, _order, _ends}) do
+  defp request_tail([], _possible, contracts, unanswered?, {numbers, _order, _ends, none}) do
     message? = Enum.any?(contracts, &(&1.type == "channel"))
     contracts = Enum.sort_by(contracts, &{&1.name, &1.id})
-    [nil, for(c <- contracts, n = numbers[c.id], do: n), message?, unanswered?]
+    [nil, for(c <- contracts, n = numbers[c.id], do: n), message?, unanswered?, none]
   end
 
-  defp request_tail(handlers, possible, contracts, unanswered?, {_numbers, order, ends}) do
+  defp request_tail(handlers, possible, contracts, unanswered?, {_numbers, order, ends, _none}) do
     message? = Enum.any?(contracts, &(&1.type == "channel"))
     tail = [possible, [], message?, unanswered?]
 

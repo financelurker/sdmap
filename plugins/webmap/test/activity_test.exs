@@ -2794,7 +2794,7 @@ defmodule SdmapWebmap.ActivityTest do
                nil,
                _,
                _,
-               [_, _, nil, [21]]
+               [_, _, nil, [21], "no provider in the map"]
              ],
              _
            ] =

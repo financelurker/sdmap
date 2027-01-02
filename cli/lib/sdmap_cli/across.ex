@@ -111,7 +111,8 @@ defmodule SdmapCli.Across do
   it), with the diagrams of the other maps that it goes on in
   (`→ one of:` where several maps offer a request, `→ each of:` where
   several hear a message, `(possible)` where they only may meet), or `(no
-  provider among the maps)`, possibly if some of them was not read in full
+  provider among the maps)`, for a message `(no listener among the maps)`, possibly if
+  some of them was not read in full
   (`unread?`). `pairs` are those of `both/1`, `diagrams`
   the folder and the diagrams (`across.json`) of each map's Mermaid output
   by its map. Written beside the folder, as `<folder>.across.md`, so that
@@ -121,8 +122,7 @@ defmodule SdmapCli.Across do
           iodata() | nil
   def mermaid(name, pairs, diagrams, unread?) do
     with {dir, %{"sequences" => sequences}} <- diagrams[name] do
-      none = Words.about_all("no provider among the maps", unread?)
-      sections = sections(sequences, {name, none}, pairs, dir, diagrams)
+      sections = sections(sequences, {name, unread?}, pairs, dir, diagrams)
 
       [
         "# ",
@@ -148,7 +148,7 @@ defmodule SdmapCli.Across do
   # A contract that a flow crosses: where it goes on, if it leaves the map.
   defp leaf(
          [id, technology, contract, concept, open, happens],
-         {name, none},
+         {name, unread?},
          pairs,
          dir,
          diagrams
@@ -163,7 +163,7 @@ defmodule SdmapCli.Across do
 
     case Map.get(pairs, {name, id}, []) do
       [] when open ->
-        ["- ", label, " (", none, ")\n"]
+        ["- ", label, " (", unserved(concept, unread?), ")\n"]
 
       [] ->
         []
@@ -180,6 +180,9 @@ defmodule SdmapCli.Across do
         ]
     end
   end
+
+  defp unserved("message", unread?), do: Words.unserved("publishes", unread?, "among the maps")
+  defp unserved(_concept, unread?), do: Words.unserved("requests", unread?, "among the maps")
 
   # The map a flow goes on in and its diagrams that start where it does.
   defp onward_text(onward, dir, diagrams) do

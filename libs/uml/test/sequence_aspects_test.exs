@@ -310,6 +310,7 @@ defmodule SdmapUml.SequenceAspectsTest do
              "p1->>p2: «aspect» interceptCall#40;#41;",
              "p1->>p3: «aspect» count#40;#41;",
              "p1->>p4: Orders/Get",
+             "Note right of p4: no provider in the map",
              "end"
            ]
 

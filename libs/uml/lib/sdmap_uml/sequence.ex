@@ -23,7 +23,8 @@ defmodule SdmapUml.Sequence do
   sending returns, such as a Spring event listener); the message to the
   channel is synchronous if any of its listeners is. Contracts are
   lifelines of their own. A listener that does not run just as the message comes
-  says when it does: `(after commit)`, `(possible, if #order.paid)`. What the
+  says when it does: `(after commit)`, `(possible, if #order.paid)`. Where nothing in the map
+  receives it, a note says so. What the
   framework sends once the method is over (`phase`) comes behind its steps,
   in `opt if it fails` if only then. Code that serves a contract and is no method, such as
   a routine of a database, is a lifeline of its own. What a method reads, writes or
@@ -198,6 +199,7 @@ defmodule SdmapUml.Sequence do
               required(:synchronous) => MapSet.t(String.t()),
               required(:calls) => [call()],
               optional(:frames) => [frame()],
+              optional(:unserved) => String.t() | nil,
               optional(:delivered) => true,
               optional(:often) => Transaction.often()
             }
@@ -326,7 +328,8 @@ defmodule SdmapUml.Sequence do
   those that may not receive it (`possible`), when those run that do not
   just as the message comes (`received`), the links of those that wait for the end of the
   sender's transaction (`waits`), the transactions that the others come with (`within`), whether the framework sends it
-  because the method failed (`fails`), the
+  because the method failed (`fails`), the type of the link if no code of the map receives
+  what it sends (`unserved`), the
   clients the calls go through (`clients` of the links, sorted), the
   applications in which the method uses another contract instead
   (`others`, see `SdmapReach.others/2`), and where the use stands in the
@@ -348,6 +351,7 @@ defmodule SdmapUml.Sequence do
               waits: %{String.t() => SdmapSdk.Link.t()},
               within: %{String.t() => :none | nil},
               fails: boolean(),
+              unserved: String.t() | nil,
               clients: [String.t()],
               others: [String.t()],
               at: non_neg_integer(),
@@ -605,11 +609,15 @@ defmodule SdmapUml.Sequence do
       waits: of_each(offerers, &(Transaction.end_of(&1) && Transaction.heard(&1, contract.id))),
       within: for({l, m, _} <- offerers, into: %{}, do: {m.id, Transaction.entered(l)}),
       event: use.type == "publishes",
+      unserved: unserved_by(use, offerers),
       any_order: Transaction.order(Enum.map(offerers, &elem(&1, 0))) == :any,
       fails: Order.after_method(use) == "after_throwing",
       possible: for({_, m, true} <- offerers, into: MapSet.new(), do: m.id)
     }
   end
+
+  defp unserved_by(%{type: type}, []) when type in ["publishes", "requests"], do: type
+  defp unserved_by(_use, _offerers), do: nil
 
   defp of_each(offerers, value),
     do: for({l, m, _} <- offerers, said = value.(l), into: %{}, do: {m.id, said})
@@ -1238,6 +1246,7 @@ defmodule SdmapUml.Sequence do
         async: use.async,
         synchronous: use.synchronous,
         event: use.event,
+        unserved: use.unserved,
         any_order: use.any_order,
         fails: use.fails,
         within: use.within,
@@ -1718,8 +1727,9 @@ defmodule SdmapUml.Sequence do
       lifelines([first | around(entry_frames, classes(tree, by_id), &classes(&1, by_id))])
 
     ids = lifelines |> Enum.with_index() |> Map.new(fn {c, i} -> {c, "p#{i + 1}"} end)
-    none = Words.about_all("no implementation in the map", Map.get(entry, :unread, false))
-    ids = Map.put(ids, :no_implementation, none)
+    unread? = Map.get(entry, :unread, false)
+    none = Words.about_all("no implementation in the map", unread?)
+    ids = Map.merge(ids, %{no_implementation: none, unread: unread?})
     by_id = told_apart(by_id, lifelines)
 
     mark = Aspects.mark(runs, Map.get(entry, :received, []))
@@ -1962,7 +1972,8 @@ defmodule SdmapUml.Sequence do
             else: []
 
         inner =
-          [line | above(use, ids[contract.id])] ++ order ++ handled(use, contract, ids, by_id)
+          [line | above(use, ids[contract.id])] ++
+            order ++ unserved(use, ids) ++ handled(use, contract, ids, by_id)
 
         lines = frame_lines(Map.get(use, :frames, []), ids[from], contract.id, ids, by_id, inner)
         if use.fails, do: ["  opt if it fails"] ++ Frames.indent(lines) ++ ["  end"], else: lines
@@ -1985,6 +1996,12 @@ defmodule SdmapUml.Sequence do
         frame_lines(Map.get(call, :frames, []), ids[from], to, ids, by_id, inner)
     end)
   end
+
+  defp unserved(%{unserved: type} = use, ids)
+       when is_binary(type) and not is_map_key(use, :above),
+       do: ["  Note right of #{ids[use.contract.id]}: #{Words.unserved(type, ids.unread)}"]
+
+  defp unserved(_use, _ids), do: []
 
   defp above(%{above: true}, at), do: ["  Note right of #{at}: as above"]
   defp above(_call, _at), do: []

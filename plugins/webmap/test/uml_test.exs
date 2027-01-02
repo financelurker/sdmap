@@ -1281,10 +1281,11 @@ defmodule SdmapWebmap.UmlTest do
                nil,
                [contract_n],
                false,
-               false
+               false,
+               "no provider in the map"
              ],
              [_, _],
-             ["request", _, "", [], nil, [event_n], true, true]
+             ["request", _, "", [], nil, [event_n], true, true, "no listener in the map"]
            ] = elements["#{number.(run)}"]["calls"]
 
     assert contract_n == number.(contract)

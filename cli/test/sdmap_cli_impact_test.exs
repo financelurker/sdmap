@@ -80,6 +80,56 @@ defmodule SdmapCliImpactTest do
     assert Enum.any?(several, fn {_, content} -> content =~ ~s("usage":) end)
   end
 
+  test "every output says the same of where a flow ends", context do
+    dir = Path.join(Path.dirname(context.config), "ends")
+    File.mkdir_p!(dir)
+    File.cp!(@fixture, Path.join(dir, "app.jar"))
+    config = context.config |> File.read!() |> JSON.decode!()
+
+    outputs = [
+      %{"type" => "webmap", "path" => "webmap"},
+      %{"type" => "mermaid", "path" => "mermaid", "options" => %{"sequence_depth" => 5}}
+    ]
+
+    path = Path.join(dir, "sdmap.json")
+    File.write!(path, JSON.encode!(%{config | "outputs" => outputs}))
+    {0, _, _} = run(["acquire", "--config", path])
+    {0, _, _} = run(["build", "--config", path])
+
+    method = String.replace_prefix(@service, "function:", "")
+
+    for args <- [
+          ["query", "impact", @service],
+          ["query", "chain", @service],
+          ["query", "chain", @service, "--view", "code"],
+          ["diagram", "sequence", method, "--depth", "5"],
+          ["diagram", "sequence", method, "--view", "code", "--depth", "5"]
+        ] do
+      {0, text, _} = run(args ++ ["--config", path])
+      assert text =~ "no listener in the map"
+      # In the abstract diagram, the name of the participant says it.
+      assert text =~ "no provider in the map" or text =~ "outside the map"
+    end
+
+    for folder <- ["webmap", "mermaid"] do
+      files = Path.wildcard(Path.join(dir, folder <> "/**/*.{js,md}"))
+
+      text =
+        files |> Enum.reject(&(Path.basename(&1) == "uml.js")) |> Enum.map_join(&File.read!/1)
+
+      assert text =~ "no listener in the map"
+      assert text =~ "no provider in the map"
+    end
+
+    {0, json, _} =
+      run(["query", "chain", @service, "--view", "code", "--format", "json", "--config", path])
+
+    ends =
+      for %{"end" => "no_provider"} = s <- JSON.decode!(json)["results"], do: s["element"]["name"]
+
+    assert ends == ["orders.rejected", "POST /payments"]
+  end
+
   test "every output says of a table that only SQL names it, and its schema if need be",
        context do
     dir = Path.join(Path.dirname(context.config), "known-from")

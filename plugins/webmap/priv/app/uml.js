@@ -309,8 +309,7 @@
     Object.keys(d).forEach(function (k) {
       var a = d[k];
       if (m && !a.__keyed) { keyStructures(m, a); a.__keyed = true; }
-      var own = m || data.name, count = a.nodes.length, none = aboutAll("no provider", own);
-      a.nodes.forEach(function (nd) { if (nd[2]) nd[2] = nd[2].replace(" → no provider in the map", " → " + none + " in the map"); });
+      var own = m || data.name, count = a.nodes.length;
       if (!across || a.__crossed) return;
       a.__crossed = true;
       for (var i = 0; i < count; i++) {
@@ -326,7 +325,7 @@
         }
         var to = crossTargets(own, nd);
         if (!to) continue;
-        var text = (nd[2] || "").replace(/ → (possibly )?no provider in the map/, "");
+        var text = (nd[2] || "").replace(" → " + nd[6][4], "");
         if (to.length === 1) {
           nd.cross = to[0];
           nd[2] = text + " → " + crossLabel(to[0]);
@@ -1543,7 +1542,7 @@
           if (!hs.length) {
             var to = crossOf(here, c[5] || []);
             if (to) crossSteps(c[1], c[2], to, c[6], null, c[7]);
-            else push({ kind: "note", to: own, text: c[1] + " → " + aboutAll("no provider in the map", here) });
+            else push({ kind: "note", to: own, text: c[1] + " → " + c[8] });
             continue;
           }
           var sent = function (h, to, beside) {

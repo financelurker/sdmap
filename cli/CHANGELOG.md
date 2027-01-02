@@ -605,6 +605,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `query chain` says `no listener in the map` of a message that nothing receives, and the Mermaid
+  diagrams across maps `no listener among the maps`. They said `no provider`, which holds
+  for a request only.
+- `query chain --view code` and `diagram sequence --view code` say where a flow ends as nothing in
+  the map receives the request or the message (`end` in JSON). They ended without a word.
 - A call of an interface with one implementation is shown as possible where a class that could not
   be read may implement it too.
 - Queries and diagrams say "possibly no provider in the map", and so for listeners, publishers

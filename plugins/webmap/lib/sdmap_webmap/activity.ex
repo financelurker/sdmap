@@ -60,7 +60,8 @@ defmodule SdmapWebmap.Activity do
       contracts and the messages they carry as effects; a gRPC call
       shows only its messages, not its contract. Where several
       methods may handle it, it is a decision with a branch for each;
-      where the map has none, the action says "no provider in the map".
+      where the map has none, the action says "no provider in the map", or
+      "no listener in the map" for a message.
       A call of its fluent chain is part of it, and a field read on the
       same line whose type is the class of the call (the stub, the
       `RestTemplate`) is its input. Links found by a heuristic add
@@ -1919,8 +1920,8 @@ defmodule SdmapWebmap.Activity do
   # A call that makes requests or publishes (`links`, see
   # `SdmapUml.Requests`): an action "contract → handler" that targets the
   # handler's method, with the contracts and their messages as effects; a
-  # decision with a branch for each where several may handle it; "no
-  # provider in the map" where nothing in the map does.
+  # decision with a branch for each where several may handle it; where
+  # nothing in the map does, how the flow ends (`SdmapUml.Requests.unserved/2`).
   defp request(line, links, env) do
     contract = contract_label(links, env)
     effects = links |> Enum.map(&asked(&1, env)) |> Enum.reduce(@none, &both/2)
@@ -1949,8 +1950,8 @@ defmodule SdmapWebmap.Activity do
 
         leaves = for c <- contracts, n = ask(env, {:number, c.id}), uniq: true, do: n
 
-        {:request, line, contract <> " → no provider in the map" <> mark, {:leaves, leaves},
-         effects}
+        none = ask(env, {:unserved, links})
+        {:request, line, contract <> " → " <> none <> mark, {:leaves, leaves, none}, effects}
 
       [handler] ->
         request.(handler)
@@ -4114,11 +4115,11 @@ defmodule SdmapWebmap.Activity do
     ["creation", line, title, nil, ins, outs, creation_json(parts, env)]
   end
 
-  defp calling_json({:request, line, label, {:leaves, contracts}, effects}, ins, outs, env) do
+  defp calling_json({:request, line, label, {:leaves, contracts, none}, effects}, ins, outs, env) do
     ["action", line, label, nil, ins, outs, [file, effects]] =
       calling_json({:request, line, label, nil, effects}, ins, outs, env)
 
-    ["action", line, label, nil, ins, outs, [file, effects, nil, contracts]]
+    ["action", line, label, nil, ins, outs, [file, effects, nil, contracts, none]]
   end
 
   defp calling_json({:request, line, label, n, effects}, ins, outs, env) do

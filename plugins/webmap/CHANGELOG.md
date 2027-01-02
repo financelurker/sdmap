@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An activity and a sequence say `no listener in the map` of a message that nothing receives.
+  They said `no provider in the map`.
 - A call of an interface with one implementation is shown as possible where a class that could not
   be read may implement it too.
 - The web map says "possibly no provider in the map", and so for implementations, entries and

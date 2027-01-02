@@ -287,16 +287,13 @@ defmodule SdmapCli.Query.Impact do
     [line | detail_lines(e, indent <> "  ", st)] ++ onward
   end
 
-  defp unreceived(e, %{across: nil} = st), do: missing(e.link.type, "in the map", st)
+  defp unreceived(e, %{across: nil} = st), do: Words.unserved(e.link.type, st.unread)
 
   defp unreceived(e, st) do
     if Map.has_key?(st.across.onward, e.element.id),
       do: nil,
-      else: missing(e.link.type, "among the maps", st)
+      else: Words.unserved(e.link.type, st.unread, "among the maps")
   end
-
-  defp missing("publishes", where, st), do: Words.about_all("no listener " <> where, st.unread)
-  defp missing(_type, where, st), do: Words.about_all("no provider " <> where, st.unread)
 
   # Where the flow goes on in other maps from the contract of `e`: each
   # map, with the effects there indented under it. Several maps that offer

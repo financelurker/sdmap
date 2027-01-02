@@ -54,7 +54,8 @@ defmodule SdmapUml.Requests do
           by_key: %{String.t() => Element.t()},
           builders: SdmapUml.Prepare.builders(),
           roots: MapSet.t(String.t()),
-          reach: SdmapReach.access()
+          reach: SdmapReach.access(),
+          unread: boolean()
         }
 
   @typedoc """
@@ -88,7 +89,8 @@ defmodule SdmapUml.Requests do
       by_key: for(e <- sorted, e.type in ["unit", "function"], into: %{}, do: {e.key, e}),
       builders: SdmapUml.Prepare.builders(elements),
       roots: for(%{type: "namespace", key: k} <- sorted, into: MapSet.new(), do: root(k)),
-      reach: SdmapReach.access(elements, links)
+      reach: SdmapReach.access(elements, links),
+      unread: Words.unread?(elements)
     }
   end
 
@@ -206,6 +208,13 @@ defmodule SdmapUml.Requests do
         else: Enum.sort_by(handlers, fn {code, possible, _} -> {possible, code.key, code.id} end)
 
     Enum.uniq_by(handlers, fn {code, _, _} -> code.id end)
+  end
+
+  @doc "What an output says where nothing handles what `links` lead to (`handlers/2`)."
+  @spec unserved([Link.t()], t()) :: String.t()
+  def unserved(links, index) do
+    type = if Enum.all?(links, &(&1.type == "publishes")), do: "publishes", else: "requests"
+    Words.unserved(type, index.unread)
   end
 
   @doc """

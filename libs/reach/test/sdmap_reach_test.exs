@@ -125,6 +125,15 @@ defmodule SdmapReachTest do
     assert SdmapReach.offerers(call, SdmapReach.access(elements, [])) == []
   end
 
+  test "where no code receives it, a message has no listener and a request no provider" do
+    said = &SdmapReach.Words.unserved/2
+    assert said.("publishes", false) == "no listener in the map"
+    assert said.("requests", true) == "possibly no provider in the map"
+
+    assert SdmapReach.Words.unserved("publishes", false, "among the maps") ==
+             "no listener among the maps"
+  end
+
   test "access/2 reads the same contracts and matches as an index would" do
     {elements, links, call, _handler, _legacy} = map()
     access = SdmapReach.access(elements, links)

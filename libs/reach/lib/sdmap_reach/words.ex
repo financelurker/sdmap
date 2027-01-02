@@ -30,6 +30,17 @@ defmodule SdmapReach.Words do
   def about_all(text, unread?), do: if(unread?, do: "possibly " <> text, else: text)
 
   @doc """
+  What an output says where a flow ends, as no code receives what a link of `type` sends
+  (`requests` or `publishes`): a message has no listener and a request no provider, `where`
+  the output looked for one. Only possible if some of it was not read (`unread?/1`).
+  """
+  @spec unserved(String.t(), boolean(), String.t()) :: String.t()
+  def unserved(type, unread?, where \\ "in the map") do
+    receiver = if type == "publishes", do: "listener", else: "provider"
+    about_all("no #{receiver} #{where}", unread?)
+  end
+
+  @doc """
   A condition of a block in words, for the `nodes` of its flow: what has to
   hold, such as `a() or b()`, with `…` for what is more than
   #{@words} decisions. `nil` if the condition has too many decisions.
