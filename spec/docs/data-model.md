@@ -927,7 +927,7 @@ build. Its attribute `npm` says what it is and how it is built:
 
 | Field | Meaning |
 |---|---|
-| `kind` | `application` or `library` |
+| `kind` | `application`, `library` or `workspace` |
 | `root`, `source_root` | its folder and the folder of its code in the project; left out for the root folder |
 | `package` | the `package.json` that names its packages |
 | `defined_in` | the file that says how it is built, such as `angular.json` |
@@ -939,10 +939,16 @@ build. Its attribute `npm` says what it is and how it is built:
 Paths are relative to the folder of the project. Fields without a value
 are left out.
 
+If the source has several projects, the source itself has an `artifact` of
+the `kind` `workspace`. It holds the libraries of all of them, each once,
+since one lock file says what is installed for all. If there is only one
+project, its artifact holds them.
+
 The artifact has a `depends_on` link to each package that its
 `package.json` asks for: to the artifact of that project of the same
-source, or else to a `library` in the version of the lock file. A
-`library` has such a link to each package that it gets in turn. The link
+source, or else to a `library` in the version of the lock file. The
+workspace has such links for a `package.json` that is not that of one
+project, such as the one in the root folder. A `library` has such a link to each package that it gets in turn. The link
 has a `scope`: `runtime` (`dependencies`), `peer` (`peerDependencies`) or
 `development` (`devDependencies`); between libraries it is always
 `runtime`. It has `optional: true` if the package also works without it.

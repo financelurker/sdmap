@@ -144,7 +144,50 @@ defmodule SdmapNpm.AnalyzerTest do
       "yarn.lock" => "# yarn lockfile v1\n"
     })
 
-    assert links(analyze(dir)) == %{{"a", "b 1.0.0"} => %{"scope" => "runtime"}}
+    found = analyze(dir)
+    assert links(found) == %{{"a", "b 1.0.0"} => %{"scope" => "runtime"}}
+    assert named(found)["root"].attributes["npm"]["kind"] == "workspace"
+  end
+
+  test "the workspace holds each package once, and what the root asks for", %{tmp_dir: dir} do
+    project = &%{"name" => &1, "dependencies" => %{"rxjs" => "^7.0.0"}}
+
+    shop(dir, %{
+      "angular.json" => %{},
+      "packages/a/package.json" => project.("a"),
+      "packages/b/package.json" => project.("b")
+    })
+
+    found = analyze(dir)
+
+    assert for(%{type: "library"} = e <- found.elements, do: {e.name, e.source}) |> Enum.sort() ==
+             for(
+               name <- ["karma 6.4.0", "rxjs 7.8.2", "tslib 1.0.0", "tslib 2.8.1"],
+               do: {name, "app"}
+             )
+
+    assert %{
+             {"a", "rxjs 7.8.2"} => %{"scope" => "runtime"},
+             {"b", "rxjs 7.8.2"} => %{"scope" => "runtime"},
+             {"shop 1.2.0", "karma 6.4.0"} => %{"scope" => "development"}
+           } = links(found)
+  end
+
+  test "the workspace holds the packages also if the root is one of the projects", %{tmp_dir: dir} do
+    shop(dir, %{
+      "angular.json" => %{
+        "projects" => %{
+          "shop" => Map.put(@build, "root", ""),
+          "web" => Map.put(@build, "root", "w")
+        }
+      },
+      "w/package.json" => %{"name" => "web"}
+    })
+
+    found = analyze(dir)
+    sources = for %{type: "library"} = e <- found.elements, uniq: true, do: e.source
+    assert sources == ["app"]
+    assert length(links(found) |> Map.keys()) == 5
   end
 
   test "does not guess which project needs what of a shared package.json", %{tmp_dir: dir} do
@@ -156,7 +199,13 @@ defmodule SdmapNpm.AnalyzerTest do
     shop(dir, %{"angular.json" => %{"projects" => projects}})
     found = analyze(dir)
 
-    assert found.links == []
+    # The workspace asks for them.
+    assert found.links != []
+    workspace = named(found)["shop 1.2.0"]
+    assert workspace.attributes["npm"]["kind"] == "workspace"
+    apps = for e <- found.elements, e.type == "artifact", e != workspace, do: e.id
+    assert length(apps) == 2
+    refute Enum.any?(found.links, &(&1.from in apps))
     assert [%{code: :shared_packages, message: message}] = found.diagnostics
     assert message =~ "admin, web"
   end

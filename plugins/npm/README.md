@@ -34,7 +34,8 @@ file. The project needs neither to be built nor installed:
   or `workspace.json` of older versions) and of workspaces of npm, yarn and
   pnpm. Each becomes the source `<source>/<name>`, such as `shop/web`. A
   name with other characters than a source may have, such as `@shop/ui`,
-  gets a digest. A folder without any of these files is one project.
+  gets a digest. Several projects share an artifact for the workspace, which
+  holds their packages, each once. A folder without any of these files is one project.
 - **How it is built**: the configuration, the files where the build starts
   and those that it replaces, such as `environment.ts` (see the
   [data model](../../spec/docs/data-model.md#attributes-of-npm-projects)).

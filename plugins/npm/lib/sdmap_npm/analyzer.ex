@@ -15,8 +15,12 @@ defmodule SdmapNpm.Analyzer do
   `development: true`. All have `bundled: false`: the sources do not hold
   them. Whether the build puts one into its result depends on the code.
 
-  A `package.json` that several projects share does not say which of them
-  needs which package. They then get no links from it, and a warning.
+  If the source has several projects, an artifact of its own (`kind`
+  `workspace`) holds all libraries, each once, since one lock file says
+  what is installed for all of them. It also `depends_on` what a
+  `package.json` asks for that is not that of one project: several projects
+  that share one do not say which of them needs which package. They then get
+  no links from it, and a warning.
 
   The names of the scripts in `package.json` are kept, not their commands:
   those may hold secrets, and they never run.
@@ -85,42 +89,69 @@ defmodule SdmapNpm.Analyzer do
          {:ok, %{"projects" => projects}} <- JSON.decode(json) do
       keys = MapSet.new(source.items, & &1.key)
       {lock, problems} = lock(source, keys, input)
-      paths = projects |> Enum.map(& &1["package"]) |> Enum.uniq()
+      paths = ["package.json" | Enum.map(projects, & &1["package"])] |> Enum.uniq()
       packages = for path <- paths, into: %{}, do: {path, package(source, keys, path, input)}
-      users = Enum.group_by(projects, & &1["package"])
+      workspace = workspace(source, projects, packages["package.json"])
+      {askers, shared} = askers(source, projects, workspace)
 
       context = %{
-        source: source.id,
         lock: lock,
+        packages: packages,
+        # The artifact that holds the libraries, and its part.
+        home: home(source, workspace, askers),
         folders: Map.new(projects, &{&1["root"], artifact_id(source, &1)}),
         names:
-          Map.new(
-            for(
-              p <- projects,
-              own?(p),
-              name = packages[p["package"]]["name"],
-              do: {name, artifact_id(source, p)}
-            )
+          for(
+            p <- projects,
+            own?(p),
+            name = packages[p["package"]]["name"],
+            into: %{},
+            do: {name, artifact_id(source, p)}
           )
       }
 
-      {told, shared} =
-        projects
-        |> Enum.reject(&(&1["package"] == nil))
-        |> Enum.split_with(&(own?(&1) or length(users[&1["package"]]) == 1))
-
-      for(p <- projects, do: artifact(source, p, packages[p["package"]])) ++
-        Enum.flat_map(
-          told,
-          &dependencies(&1, packages[&1["package"]], artifact_id(source, &1), context)
-        ) ++
-        shared(shared, source) ++ problems
+      List.wrap(workspace) ++
+        for(p <- projects, do: artifact(source, p, packages[p["package"]])) ++
+        dependencies(askers, context) ++ shared(shared, source) ++ problems
     else
       _ ->
         message = "the item #{Connector.projects_key()} cannot be read"
         [Diagnostic.warning(:invalid_project, message, %{"source" => source.id})]
     end
   end
+
+  # A single project of the root package.json needs no workspace around it,
+  # and the result of a build has no package.json.
+  defp workspace(_source, [%{"package" => package}], _) when package in ["package.json", nil],
+    do: nil
+
+  defp workspace(source, _projects, package) do
+    version = version(package["version"])
+    name = if is_binary(package["name"]), do: package["name"], else: source.id
+
+    npm = %{"kind" => "workspace", "package" => "package.json", "scripts" => scripts(package)}
+
+    Element.new("artifact", source.id, "artifact",
+      name: Enum.join([name | List.wrap(version)], " "),
+      attributes: present(%{"version" => version, "npm" => present(npm)})
+    )
+  end
+
+  # Who asks for the packages of each package.json, as {file, artifact, part},
+  # and the projects that share one.
+  defp askers(source, projects, workspace) do
+    projects = Enum.reject(projects, &(&1["package"] == nil))
+    users = Enum.frequencies_by(projects, & &1["package"])
+    {told, shared} = Enum.split_with(projects, &(own?(&1) or users[&1["package"]] == 1))
+    own = for p <- told, do: {p["package"], artifact_id(source, p), part(source, p)}
+    files = Enum.uniq(["package.json" | Enum.map(shared, & &1["package"])])
+    left = files -- Enum.map(told, & &1["package"])
+    {own ++ for(%Element{id: id} <- [workspace], file <- left, do: {file, id, source.id}), shared}
+  end
+
+  defp home(source, %Element{id: id}, _askers), do: {id, source.id}
+  defp home(_source, nil, [{_, artifact, part}]), do: {artifact, part}
+  defp home(_source, nil, []), do: nil
 
   defp lock(source, keys, input) do
     with file when file != nil <- Enum.find(Lock.files(), &(&1 in keys)),
@@ -183,30 +214,36 @@ defmodule SdmapNpm.Analyzer do
   end
 
   defp attribute(project, package) do
-    scripts =
-      if own?(project), do: package["scripts"] |> map() |> Map.keys() |> Enum.sort(), else: []
-
     project
     |> Map.take(~w(kind root source_root package defined_in configuration main index tsconfig))
     |> Map.put(
       "replaced",
       for({file, by} <- Enum.sort(project["replaced"]), do: %{"file" => file, "by" => by})
     )
-    |> Map.put("scripts", scripts)
+    |> Map.put("scripts", if(own?(project), do: scripts(package), else: []))
     |> present()
   end
+
+  defp scripts(package), do: package["scripts"] |> map() |> Map.keys() |> Enum.sort()
 
   defp present(map), do: Map.reject(map, fn {_, value} -> value in [nil, [], ""] end)
 
   ## Packages
 
-  defp dependencies(project, package, artifact, context) do
-    from = {:folder, project["package"] |> Path.dirname() |> String.replace_prefix(".", "")}
-    parent = %{part: context.source <> "/" <> project["part"], artifact: artifact}
-
+  defp dependencies(askers, context) do
     found =
-      for {name, range, scope, optional?} <- asked(package),
-          do: {name, scope, optional?, target(context, from, name, range)}
+      for {file, artifact, part} <- askers,
+          folder = {:folder, file |> Path.dirname() |> String.replace_prefix(".", "")},
+          {name, range, scope, optional?} <- asked(context.packages[file]),
+          do: %{
+            name: name,
+            scope: scope,
+            optional?: optional?,
+            to: target(context, folder, name, range),
+            from: artifact,
+            file: file,
+            part: part
+          }
 
     {names, missing, used} = packages(found, context.lock)
     places = Enum.group_by(Map.keys(names), &names[&1])
@@ -214,7 +251,7 @@ defmodule SdmapNpm.Analyzer do
     libraries =
       for {name, _} <- missing |> Map.merge(places) |> Enum.sort(), into: %{} do
         keys = Enum.sort(places[name] || [])
-        {name, library(name, context.lock.packages, keys, name in used, parent)}
+        {name, library(name, context.lock.packages, keys, name in used, context.home)}
       end
 
     id = fn
@@ -224,27 +261,27 @@ defmodule SdmapNpm.Analyzer do
     end
 
     direct =
-      for {name, scope, optional?, to} <- found,
-          to = id.(to, name),
-          do: {{artifact, to}, scope, optional?}
+      for one <- found,
+          to = id.(one.to, one.name),
+          do: {{one.from, to}, one.scope, one.optional?}
 
     Map.values(libraries) ++
-      links(direct ++ inner(names, id, context)) ++
-      unknown(Map.keys(missing), project, parent, context)
+      links(direct ++ inner(names, id, context)) ++ unknown(found, context)
   end
 
-  # The name and version of each place in the lock file that the project
-  # needs, the packages that the file does not know (they still are
+  # The name and version of each place in the lock file that the projects
+  # need, the packages that the file does not know (they still are
   # libraries, without a version), and those that not only development needs.
   defp packages(found, lock) do
-    {development, shipped} =
-      Enum.split_with(found, fn {_, scope, _, _} -> scope == "development" end)
-
-    keys = fn found -> for {_, _, _, {:package, key}} <- found, do: key end
+    {development, shipped} = Enum.split_with(found, &(&1.scope == "development"))
+    keys = fn found -> for %{to: {:package, key}} <- found, do: key end
     run = reached(keys.(shipped), lock, %{})
     all = reached(keys.(development), lock, run)
     names = Map.new(all, fn {key, _} -> {key, name(lock.packages[key])} end)
-    unknown = fn found -> for {name, _, false, nil} <- found, into: %{}, do: {{name, nil}, []} end
+
+    unknown = fn found ->
+      for one <- found, unknown?(one), into: %{}, do: {{one.name, nil}, []}
+    end
 
     used = for({key, _} <- run, do: names[key]) ++ Map.keys(unknown.(shipped))
     {names, unknown.(found), MapSet.new(used)}
@@ -311,12 +348,12 @@ defmodule SdmapNpm.Analyzer do
   # Several places may hold the same package in the same version.
   defp name(package), do: {package.name, version(package.version)}
 
-  defp library({name, version}, packages, keys, used?, parent) do
+  defp library({name, version}, packages, keys, used?, {artifact, part}) do
     license = Enum.find_value(keys, &packages[&1].license)
 
-    Element.new("library", parent.part, purl(name, version),
+    Element.new("library", part, purl(name, version),
       name: Enum.join([name | List.wrap(version)], " "),
-      parent: parent.artifact,
+      parent: artifact,
       layers: ["libraries"],
       attributes:
         present(%{
@@ -359,14 +396,18 @@ defmodule SdmapNpm.Analyzer do
 
   ## Warnings
 
-  # Without a lock file, the connector has said so once.
-  defp unknown([], _project, _parent, _context), do: []
-  defp unknown(_, _project, _parent, %{lock: @no_lock}), do: []
+  defp unknown?(one), do: one.to == nil and not one.optional?
 
-  defp unknown(names, project, parent, _context) do
-    names = list(for {name, _} <- names, do: name)
-    message = "the lock file does not say which version #{project["package"]} gets of #{names}"
-    [Diagnostic.warning(:unknown_version, message, %{"source" => parent.part})]
+  # Without a lock file, the connector has said so once.
+  defp unknown(_found, %{lock: @no_lock}), do: []
+
+  defp unknown(found, _context) do
+    missing = found |> Enum.filter(&unknown?/1) |> Enum.group_by(&{&1.file, &1.part}, & &1.name)
+
+    for {{file, part}, names} <- Enum.sort(missing) do
+      message = "the lock file does not say which version #{file} gets of #{list(names)}"
+      Diagnostic.warning(:unknown_version, message, %{"source" => part})
+    end
   end
 
   defp shared([], _source), do: []
