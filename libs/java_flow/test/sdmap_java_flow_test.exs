@@ -248,6 +248,9 @@ defmodule SdmapJavaFlowTest do
 
     assert sites(elements, made) == [{"A#made()V", 3, "Placed", true}]
     assert sites(elements, loaded) == [{"A#loaded()V", 3, "Paid", true}]
+    # Another class, which could not be read, may implement it, too.
+    lost = Element.new("unit", "app", @p <> "Lost", attributes: %{"unread" => "not_a_class_file"})
+    assert sites([lost | elements], loaded) == [{"A#loaded()V", 3, "Paid", false}]
 
     # Two classes below return different objects: each may be it.
     more = elements ++ [method(two, "make()Ljava/lang/Object;", [create("Sent"), returns(at(0))])]

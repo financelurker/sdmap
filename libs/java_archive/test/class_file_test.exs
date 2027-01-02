@@ -717,7 +717,9 @@ defmodule SdmapJavaArchive.ClassFileTest do
   test "decodes modified UTF-8 surrogate pairs and rejects broken ones" do
     # U+1F600 as two 3-byte surrogates.
     assert ModifiedUtf8.decode(<<0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80>>) == {:ok, "😀"}
-    assert ModifiedUtf8.decode(<<0xED, 0xA0, 0xBD>>) == {:error, :invalid_modified_utf8}
+    # Half of a pair, which a text of Java may have.
+    assert ModifiedUtf8.decode(<<0xED, 0xA0, 0xBD, ?a>>) == {:ok, "\uFFFDa"}
+    assert ModifiedUtf8.decode(<<0xED, 0xB8, 0x80>>) == {:ok, "\uFFFD"}
     assert ModifiedUtf8.decode(<<0>>) == {:error, :invalid_modified_utf8}
   end
 

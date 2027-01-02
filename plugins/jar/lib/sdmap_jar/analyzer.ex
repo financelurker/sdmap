@@ -428,7 +428,7 @@ defmodule SdmapJar.Analyzer do
 
     with {:ok, item} <- fetch_item(source),
          {:ok, bytes} <- read.(source.id, "artifact"),
-         {:ok, entries, problems} <- Zip.open(bytes, limits, loc) do
+         {:ok, entries, problems} <- entries(bytes, limits, loc, item) do
       jar = %{
         source: source,
         item: item,
@@ -440,8 +440,24 @@ defmodule SdmapJar.Analyzer do
 
       with_libraries(jar, Enum.map(problems, &entry_problem(&1, loc)), opts)
     else
-      {:error, %Diagnostic{} = d} -> %{elements: [], links: [], diagnostics: [d]}
+      {:error, %Diagnostic{} = d} ->
+        %{elements: [], links: [], diagnostics: [d]}
+
+      {:unread, %Diagnostic{} = d, item} ->
+        attributes = %{
+          "sha256" => item.sha256,
+          "size" => item.size,
+          "unread" => to_string(d.code)
+        }
+
+        opts = [name: artifact_name(item, %{}), attributes: compact(attributes)]
+        artifact = Element.new("artifact", source.id, "artifact", opts)
+        %{elements: [artifact], links: [], diagnostics: [d]}
     end
+  end
+
+  defp entries(bytes, limits, loc, item) do
+    with {:error, diagnostic} <- Zip.open(bytes, limits, loc), do: {:unread, diagnostic, item}
   end
 
   defp fetch_item(source) do
@@ -532,7 +548,7 @@ defmodule SdmapJar.Analyzer do
     aop_files = Enum.flat_map(jars, &aop_files(&1, &1.prefix))
     opts = Keyword.put(opts, :join_points, aop_files != [])
 
-    {{parsed, homes, package_infos, class_warnings, advice}, forget_parsed} =
+    {{parsed, {homes, unread}, package_infos, class_warnings, advice}, forget_parsed} =
       opts[:apart].(fn -> classes(jars, opts, &report.(libraries + &1)) end)
 
     # Another source of the map may have more providers.
@@ -548,7 +564,7 @@ defmodule SdmapJar.Analyzer do
 
     {java_elements, links, call_warnings, resolved} =
       java(
-        {jars, homes},
+        {jars, {homes, unread}},
         {{parsed, forget_parsed}, services},
         package_infos,
         bundled,
@@ -567,6 +583,7 @@ defmodule SdmapJar.Analyzer do
         do: java_elements,
         else: Enum.map(java_elements, &Woven.without_places/1)
 
+    incomplete = MapSet.new(unread, & &1.source)
     own_classes = Enum.group_by(classes, &homes[&1.name])
     own_elements = Enum.group_by(java_elements, & &1.source)
 
@@ -580,7 +597,8 @@ defmodule SdmapJar.Analyzer do
 
         {resources, warnings} = Parallel.await(found)
 
-        {[artifact | jar.libraries] ++ java ++ api ++ resources, links, warnings}
+        {[incomplete(artifact, incomplete) | jar.libraries] ++ java ++ api ++ resources, links,
+         warnings}
       end)
       |> unzip3()
 
@@ -592,6 +610,13 @@ defmodule SdmapJar.Analyzer do
           class_warnings ++ call_warnings ++ load_time_warnings ++ resource_warnings,
       across: if(opts[:across], do: across(jars, resolved))
     }
+  end
+
+  # The artifact, which says that some of its classes could not be read.
+  defp incomplete(artifact, incomplete) do
+    if artifact.source in incomplete,
+      do: %{artifact | attributes: Map.put(artifact.attributes, "unread", "incomplete")},
+      else: artifact
   end
 
   defp unzip3(lists) do
@@ -674,9 +699,9 @@ defmodule SdmapJar.Analyzer do
     end
   end
 
-  # Whether the JARs are an application with all that runs with it.
-  defp complete?([%{artifact: %{attributes: %{"layout" => layout}}} | _]),
-    do: layout in ~w(spring-boot war ear)
+  # Whether the JARs are an application with all that runs with it, and all of it could be read.
+  defp complete?([%{artifact: %{attributes: %{"layout" => layout}}} | _], unread),
+    do: unread == [] and layout in ~w(spring-boot war ear)
 
   defp ear_entry?(name),
     do:
@@ -924,7 +949,9 @@ defmodule SdmapJar.Analyzer do
 
       {Map.put(lib, :classes, library_classes(entries)), []}
     else
-      {:error, reason} -> {base, [entry_problem({entry.name, reason}, jar.loc)]}
+      {:error, reason} ->
+        {put_in(base.attrs["unread"], Atom.to_string(reason)),
+         [entry_problem({entry.name, reason}, jar.loc)]}
     end
   end
 
@@ -1008,7 +1035,13 @@ defmodule SdmapJar.Analyzer do
     homes = Map.new(own, fn {source, class} -> {class.name, source} end)
     classes = own |> Enum.map(&elem(&1, 1)) |> Enum.sort_by(& &1.name)
     {classes, advice} = woven(hd(jars).source.id, classes, entries, opts)
-    {classes, homes, package_infos, Enum.reverse(warnings), advice}
+
+    unread =
+      for {{:error, reason}, {_bytes, _e, path, loc}} <- parsed,
+          Path.basename(path) != "package-info.class",
+          do: %{source: loc["source"], name: class_name(path), reason: Atom.to_string(reason)}
+
+    {classes, {homes, unread}, package_infos, Enum.reverse(warnings), advice}
   end
 
   defp class_name(path),
@@ -1110,18 +1143,24 @@ defmodule SdmapJar.Analyzer do
 
   # What `apart` gives (see `SdmapSdk.Analyzer.Input`) and nothing here forgets is
   # forgotten when the analysis ends: elements still use parts of it.
-  defp java({jars, homes}, {{classes, _} = parsed, services}, package_infos, bundled, context) do
-    {apart, workers} = context
+  defp java(
+         {jars, {homes, unread}},
+         {{classes, _} = parsed, services},
+         package_infos,
+         bundled,
+         {apart, workers}
+       ) do
     artifacts = Map.new(jars, &{&1.source.id, &1.artifact})
     locs = Map.new(jars, &{&1.source.id, &1.loc})
-    by_name = Map.new(classes, &{&1.name, &1})
-    {hierarchy, _} = apart.(fn -> Hierarchy.new(classes, Map.keys(bundled)) end)
+    by_name = Map.new(classes ++ unread, &{&1.name, &1})
+    {hierarchy, _} = apart.(fn -> Hierarchy.new(classes, Map.keys(bundled), unread == []) end)
 
-    packages = packages(classes, homes, package_infos, artifacts)
+    homes = Map.merge(homes, Map.new(unread, &{&1.name, &1.source}))
+    packages = packages(classes ++ unread, homes, package_infos, artifacts)
     constants = enum_constants(classes)
 
     {classes, resolved, method_calls, hierarchy, failures} =
-      resolve_calls(parsed, hierarchy, services, {complete?(jars), apart})
+      resolve_calls(parsed, hierarchy, services, {complete?(jars, unread), apart})
 
     class_elements =
       Map.new(
@@ -1130,7 +1169,10 @@ defmodule SdmapJar.Analyzer do
       )
 
     class_elements =
-      Map.merge(class_elements, external_elements(resolved, hierarchy, bundled))
+      unread
+      |> Map.new(&{&1.name, unread_element(&1, by_name, {homes, packages})})
+      |> Map.merge(class_elements)
+      |> Map.merge(external_elements(resolved, hierarchy, bundled))
 
     injected = Injected.read(classes, class_elements, &declared_element(&1, &2, class_elements))
 
@@ -1139,7 +1181,7 @@ defmodule SdmapJar.Analyzer do
 
     overriding = Hierarchy.overrides(hierarchy)
 
-    {[method_calls, chains, lambdas, {kept, concurrent}], unread} =
+    {[method_calls, chains, lambdas, {kept, concurrent}], not_read} =
       [
         method_calls,
         &chains(&1, hierarchy),
@@ -1148,8 +1190,8 @@ defmodule SdmapJar.Analyzer do
       ]
       |> read_apart(classes, apart)
 
-    failures = parsed_again(classes) ++ failures ++ unread
-    classes = Unreadable.without(classes, unread)
+    failures = parsed_again(classes) ++ failures ++ not_read
+    classes = Unreadable.without(classes, not_read)
     code = {resolved, method_calls, hierarchy, lambdas}
 
     {own_methods, gained, lambda_ranks, ranked, in_methods} =
@@ -1809,17 +1851,33 @@ defmodule SdmapJar.Analyzer do
   defp package_key(""), do: "(default package)"
   defp package_key(pkg), do: pkg
 
-  defp class_element(source, class, by_name, {homes, packages}, constants) do
-    {parent, name} =
-      case outer_class(class.name, by_name) do
-        nil ->
-          {packages[{source, package_of(class.name)}].id,
-           class.name |> String.split(".") |> List.last()}
+  # A class whose file cannot be read: the map has its name, and why the rest is missing.
+  defp unread_element(%{source: source, name: key, reason: reason}, by_name, places) do
+    {parent, name} = place_of(source, key, by_name, places)
 
-        outer ->
-          {SdmapSpec.Id.element_id("unit", homes[outer], outer),
-           constants[class.name] || String.replace_prefix(class.name, outer <> "$", "")}
-      end
+    Element.new("unit", source, key,
+      name: name,
+      parent: parent,
+      layers: ["java"],
+      attributes: %{"unread" => reason}
+    )
+  end
+
+  # The element that a class is in, and its name there.
+  defp place_of(source, name, by_name, {homes, packages}) do
+    case outer_class(name, by_name) do
+      nil ->
+        {packages[{source, package_of(name)}].id, name |> String.split(".") |> List.last()}
+
+      outer ->
+        {SdmapSpec.Id.element_id("unit", homes[outer], outer),
+         String.replace_prefix(name, outer <> "$", "")}
+    end
+  end
+
+  defp class_element(source, class, by_name, places, constants) do
+    {parent, name} = place_of(source, class.name, by_name, places)
+    name = constants[class.name] || name
 
     Element.new("unit", source, class.name,
       name: name,

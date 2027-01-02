@@ -396,7 +396,9 @@ defmodule SdmapJar.Keyed do
       for class <- Map.get(objects, type, []),
           do: {given(hierarchy, class, signature, constants), {:object, class, :element}}
 
-    if Enum.all?(all, &(container?(&1) or match?({:object, _, :element}, &1))), do: unique(found)
+    if Hierarchy.whole?(hierarchy) and
+         Enum.all?(all, &(container?(&1) or match?({:object, _, :element}, &1))),
+       do: unique(found)
   end
 
   defp known_in(keyed, all, _context) do

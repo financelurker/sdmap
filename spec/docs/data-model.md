@@ -1573,6 +1573,23 @@ run, such as a failing analyzer, are reported apart from the map. A later
 analyzer may add diagnostics to an element that an earlier one
 found; they are joined with those it has, without repeats.
 
+### What could not be read
+
+An element whose content an analyzer could not read stays in the map with
+its name, and has the attribute `unread`: why, as a code matching
+`^[a-z][a-z0-9_]*$`, such as `malformed_class_file`. It is optional and there
+for an `artifact`, a `library` and a `unit`. An artifact that was read, but
+not each of its units, has `unread: incomplete`.
+
+More than that element is unknown then: the unit may listen to an event,
+implement an interface or call a method. So with an unread unit, nothing
+about the whole application holds for certain: not that nobody receives a
+message, and not that an interface has a single implementation. A reader
+that says so takes it as possible. It finds out at the artifact, without
+looking at each unit. A method whose code alone could not be read has
+`truncated` in its `control_flow` instead. The problem is also reported for
+the run, apart from the map.
+
 ### Layers
 
 Layers group elements and links by technical concern, so that a viewer can

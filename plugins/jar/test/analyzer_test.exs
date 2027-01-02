@@ -1188,7 +1188,7 @@ defmodule SdmapJar.AnalyzerTest do
     assert length(calls) <= 101
   end
 
-  test "skips a broken class file with a warning and keeps the rest" do
+  test "a class file that cannot be read keeps its name, and the map the rest" do
     jar = fixture()
     {:ok, entries, _} = SdmapJavaArchive.Zip.entries(jar)
 
@@ -1210,7 +1210,12 @@ defmodule SdmapJar.AnalyzerTest do
            ] = c.diagnostics
 
     assert Enum.any?(c.elements, &(&1.key == "io.sdmap.sample.owner.OwnerService"))
-    refute Enum.any?(c.elements, &(&1.key == "io.sdmap.sample.owner.OwnerApi"))
+    by_key = Map.new(c.elements, &{&1.key, &1})
+    unread = by_key["io.sdmap.sample.owner.OwnerApi"]
+    assert unread.attributes == %{"unread" => "not_a_class_file"}
+    assert unread.parent == by_key["io.sdmap.sample.owner.OwnerService"].parent
+    # What tells of all classes asks the artifact.
+    assert by_key["artifact"].attributes["unread"] == "incomplete"
   end
 
   test "names a method whose control flow is cut" do
@@ -1260,7 +1265,7 @@ defmodule SdmapJar.AnalyzerTest do
 
   test "reports an unreadable JAR as an error of its source only" do
     {:ok, c} = Analyzer.analyze(input("not a jar"))
-    assert c.elements == []
+    assert [%{type: "artifact", attributes: %{"unread" => "invalid_jar"}}] = c.elements
     assert [%{severity: :error, code: :invalid_jar}] = c.diagnostics
   end
 

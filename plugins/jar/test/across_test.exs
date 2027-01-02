@@ -64,7 +64,7 @@ defmodule SdmapJar.AcrossTest do
     end
 
     whole = [
-      {SdmapJavaArchive.Hierarchy, :new, 2},
+      {SdmapJavaArchive.Hierarchy, :new, 3},
       {SdmapJavaArchive.Endings, :apply, 3},
       {SdmapJavaArchive.Reflection, :resolve, 2},
       {SdmapJavaArchive.Objects, :mark, 2},

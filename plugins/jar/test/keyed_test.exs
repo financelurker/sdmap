@@ -5,6 +5,7 @@ defmodule SdmapJar.KeyedTest do
   use ExUnit.Case, async: true
 
   alias SdmapJar.Keyed
+  alias SdmapJavaArchive.Hierarchy
 
   test "an entry of a map of which nothing is known leaves the others" do
     key = %{"constant" => "\"a\""}
@@ -23,5 +24,21 @@ defmodule SdmapJar.KeyedTest do
     made = fn value -> [value] end
     facts = Keyed.facts(nodes, [], "a.A#<init>()V", made, fn _ -> nil end)
     assert {:keyed, {"a.A", "all"}, {key, value}} in facts
+  end
+
+  test "the objects by what each says it is for are all only if each class could be read" do
+    name = %{name: "name", descriptor: "()V", access: ["public"]}
+    class = %{kind: "class", access: [], super: "java.lang.Object", interfaces: [], methods: []}
+    port = %{class | kind: "interface"} |> Map.put(:name, "a.Port")
+    one = Map.merge(class, %{name: "a.One", interfaces: ["a.Port"], methods: [name]})
+    keyed = %{"field" => [{{:by, "a.Port", "name()V"}, nil}]}
+    constants = %{"a.One#name()V" => %{"constant" => "\"one\""}}
+    known = &Keyed.known(keyed, %{}, constants, Hierarchy.new([port, one], [], &1))
+
+    assert known.(true) == %{
+             "field" => %{%{"constant" => "\"one\""} => {:object, "a.One", :element}}
+           }
+
+    assert known.(false) == %{}
   end
 end

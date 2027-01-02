@@ -83,12 +83,13 @@ defmodule SdmapJavaIo.External do
     {:ok, %Contribution{enrichments: enrichments}}
   end
 
-  # The names of all classes of the map, and the ids of the source's own.
+  # The names of the classes whose code the map has, and the ids of the source's own.
   defp classes(input) do
     units = Enum.filter(input.elements, &(&1.type == "unit"))
 
     %{
-      names: MapSet.new(units, & &1.key),
+      names:
+        for(u <- units, not is_map_key(u.attributes, "unread"), into: MapSet.new(), do: u.key),
       own: for(u <- units, not is_map_key(u.attributes, "origin"), into: MapSet.new(), do: u.id)
     }
   end

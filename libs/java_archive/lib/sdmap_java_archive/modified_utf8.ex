@@ -7,7 +7,8 @@ defmodule SdmapJavaArchive.ModifiedUtf8 do
 
   Modified UTF-8 writes U+0000 as two bytes (`C0 80`) and characters outside
   the Basic Multilingual Plane as two encoded UTF-16 surrogates of three
-  bytes each. Unpaired surrogates and malformed bytes are errors.
+  bytes each. An unpaired surrogate, which a text of Java may have and UTF-8 cannot, becomes
+  the replacement character U+FFFD. Malformed bytes are errors.
   """
 
   import Bitwise
@@ -28,14 +29,7 @@ defmodule SdmapJavaArchive.ModifiedUtf8 do
   defp ascii?(<<b, rest::binary>>) when b in 1..0x7F, do: ascii?(rest)
   defp ascii?(_), do: false
 
-  defp decode_units(<<>>, acc) do
-    units = acc |> Enum.reverse() |> Enum.map(&<<&1::16>>) |> IO.iodata_to_binary()
-
-    case :unicode.characters_to_binary(units, {:utf16, :big}, :utf8) do
-      string when is_binary(string) -> {:ok, string}
-      _ -> {:error, :invalid_modified_utf8}
-    end
-  end
+  defp decode_units(<<>>, acc), do: {:ok, acc |> characters([]) |> List.to_string()}
 
   defp decode_units(<<b, rest::binary>>, acc) when b in 1..0x7F, do: decode_units(rest, [b | acc])
 
@@ -46,4 +40,14 @@ defmodule SdmapJavaArchive.ModifiedUtf8 do
     do: decode_units(rest, [x <<< 12 ||| y <<< 6 ||| z | acc])
 
   defp decode_units(_bytes, _acc), do: {:error, :invalid_modified_utf8}
+
+  # The characters of the units, which come in reverse.
+  defp characters([low, high | rest], acc) when low in 0xDC00..0xDFFF and high in 0xD800..0xDBFF,
+    do: characters(rest, [0x10000 + ((high &&& 0x3FF) <<< 10) + (low &&& 0x3FF) | acc])
+
+  defp characters([unit | rest], acc) when unit in 0xD800..0xDFFF,
+    do: characters(rest, [0xFFFD | acc])
+
+  defp characters([unit | rest], acc), do: characters(rest, [unit | acc])
+  defp characters([], acc), do: acc
 end

@@ -560,7 +560,11 @@ defmodule SdmapSpring.Analyzer do
       stored(results, input, calls, elements, base, groups)
 
     diagnostics = Enum.flat_map(results, & &1.diagnostics)
-    all_known? = not Enum.any?(diagnostics, &(&1.code == :unresolved_event_type))
+
+    all_known? =
+      not Enum.any?(diagnostics, &(&1.code == :unresolved_event_type)) and
+        not Enum.any?(input.elements, &is_map_key(&1.attributes, "unread"))
+
     {links, unheard} = EventPhases.settled(found, input, base, transactions, all_known?)
     {unstored, stored_links} = Enum.split_with(stored_links, &(&1.type == "listens"))
     links = unstored(links, unstored)

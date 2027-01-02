@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Hierarchy.whole?/1`: whether all classes could be read.
 - `Unreadable` runs a step over all classes so that code it fails on costs only the control
   flow of that method: it finds the method and cuts it. Timeouts and a lack of memory still end the step.
 - `SdmapJavaArchive.Concurrent.one_thread?/1`: whether code makes an executor with one thread.
@@ -149,6 +150,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A class is read also if a text in it has half of a surrogate pair, such as the ranges of
+  characters in `CharMatcher` of Guava. It was skipped.
 - An operator of `SdmapJavaArchive.Chains` may do something else with each of its arguments.
 - A class that overrides `toString` or `getMessage` of a type of a library, with an effect, no
   longer ends the analysis.

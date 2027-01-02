@@ -291,6 +291,7 @@
         "ui": {"$ref": "#/$defs/ui"},
         "embedded_code": {"$ref": "#/$defs/embedded_code"},
         "diagnostics": {"$ref": "#/$defs/diagnostics"},
+        "unread": {"$ref": "#/$defs/word"},
         "graph": {"$ref": "#/$defs/graph"},
         "aspect": {
           "type": "object",

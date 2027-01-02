@@ -77,7 +77,8 @@ defmodule SdmapJavaArchive.Hierarchy do
   @opaque t :: %{
             classes: %{String.t() => map()},
             methods: %{ref() => map()},
-            external: %{String.t() => String.t()}
+            external: %{String.t() => String.t()},
+            whole?: boolean()
           }
 
   @doc """
@@ -88,10 +89,11 @@ defmodule SdmapJavaArchive.Hierarchy do
   to exist elsewhere (such as in a bundled library). Of these, the ones
   that a class extends or implements directly are **external** types: a
   call that names one of them is inherited (see `resolve/2`), so that the
-  methods that implement it are found.
+  methods that implement it are found. With `whole?` false, there are more classes, which
+  could not be read.
   """
-  @spec new([ClassFile.t()], [String.t()]) :: t()
-  def new(classes, external \\ []) do
+  @spec new([ClassFile.t()], [String.t()], boolean()) :: t()
+  def new(classes, external \\ [], whole? \\ true) do
     by_name = Map.new(classes, &{&1.name, declared(&1)})
 
     methods =
@@ -110,7 +112,7 @@ defmodule SdmapJavaArchive.Hierarchy do
           into: %{},
           do: {type, kind}
 
-    %{classes: by_name, methods: methods, external: external}
+    %{classes: by_name, methods: methods, external: external, whole?: whole?}
   end
 
   # What a class and its methods declare, without their code: the hierarchy
@@ -296,6 +298,10 @@ defmodule SdmapJavaArchive.Hierarchy do
       true -> :maybe
     end
   end
+
+  @doc "Whether the classes are all that there are (see `new/3`)."
+  @spec whole?(t()) :: boolean()
+  def whole?(hierarchy), do: hierarchy.whole?
 
   @doc "The classes that may have objects, by each of the `types` that these objects have."
   @spec objects(t(), Enumerable.t(String.t())) :: %{String.t() => [String.t()]}
