@@ -3,8 +3,8 @@
 
 defmodule SdmapCli.Growth.Apps do
   @moduledoc """
-  Java applications of any size for `check.exs`, one function per shape. A
-  shape gives its sources for a size n, as `{class, code}` pairs; twice the
+  Applications of any size for `check.exs`, most of them in Java, one function per shape.
+  A shape gives its sources for a size n, as `{class, code}` pairs; twice the
   size is an application that is twice as large and otherwise alike.
 
   Whoever reads a new annotation or technology adds it to a shape, or adds
@@ -44,6 +44,7 @@ defmodule SdmapCli.Growth.Apps do
       clients: {50, 100},
       security: {50, 100},
       grpc: {20, 40},
+      npm: {100, 200},
       split: {:web, {40, 80}},
       split: {:queries, {100, 200}},
       split: {:security, {50, 100}},
@@ -59,6 +60,33 @@ defmodule SdmapCli.Growth.Apps do
   def build({:split, shape}, n, dir) do
     build(shape, n, dir)
     split(dir)
+  end
+
+  # A workspace of n applications, each with a package of its own that needs another one.
+  def build(:npm, n, dir) do
+    write = fn path, content ->
+      path = Path.join(dir, path)
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, JSON.encode!(content))
+    end
+
+    package = &%{"version" => "1.0.0", "dependencies" => %{"p#{rem(&1, n) + 1}" => "1"}}
+    packages = for i <- 1..n, into: %{}, do: {"node_modules/p#{i}", package.(i)}
+    target = %{"options" => %{"main" => "src/main.ts"}}
+
+    projects =
+      for i <- 1..n, into: %{} do
+        write.("apps/a#{i}/package.json", package.(i))
+        write.("apps/a#{i}/src/main.ts", "")
+        {"a#{i}", %{"root" => "apps/a#{i}", "architect" => %{"build" => target}}}
+      end
+
+    write.("package.json", %{"name" => "growth"})
+    write.("package-lock.json", %{"lockfileVersion" => 3, "packages" => packages})
+    write.("angular.json", %{"projects" => projects})
+    options = %{"path" => "."}
+    source = %{"id" => "app", "type" => "npm", "mode" => "refreshed", "options" => options}
+    config(dir, "npm", [source])
   end
 
   def build(shape, n, dir) do
@@ -78,16 +106,17 @@ defmodule SdmapCli.Growth.Apps do
     run!("javac", javac)
     run!("jar", ["--create", "--file", Path.join(dir, "app.jar"), "-C", classes, packaged(shape)])
 
-    config(dir, to_string(shape), ["app"])
+    config(dir, to_string(shape), jars(["app"]))
   end
 
-  defp config(dir, name, jars) do
-    sources =
-      for id <- jars do
-        options = %{"path" => id <> ".jar"}
-        %{"id" => id, "type" => "jar", "mode" => "refreshed", "options" => options}
-      end
+  defp jars(names) do
+    for id <- names do
+      options = %{"path" => id <> ".jar"}
+      %{"id" => id, "type" => "jar", "mode" => "refreshed", "options" => options}
+    end
+  end
 
+  defp config(dir, name, sources) do
     File.write!(
       Path.join(dir, "sdmap.json"),
       JSON.encode!(%{
@@ -123,7 +152,7 @@ defmodule SdmapCli.Growth.Apps do
     libraries = [broker | libraries]
     rest = for {name, content} <- rest, do: {~c"BOOT-INF/classes/" ++ name, content}
     File.write!(app, zip(libraries ++ rest))
-    config(dir, "split", ["app" | Map.keys(jars)])
+    config(dir, "split", jars(["app" | Map.keys(jars)]))
   end
 
   defp zip(files) do

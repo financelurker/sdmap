@@ -101,6 +101,28 @@ defmodule SdmapCliSetupTest do
     assert File.ls!(root) |> Enum.sort() == ~w(pom.xml src)
   end
 
+  test "adds an Angular workspace and shows its applications and packages", %{tmp_dir: dir} do
+    root = folder(dir, "shop")
+    project = %{"root" => "", "architect" => %{"build" => %{}}}
+
+    for {file, content} <- %{
+          "angular.json" => %{"projects" => %{"web" => project}},
+          "package.json" => %{"name" => "shop", "dependencies" => %{"rxjs" => "^7.0.0"}},
+          "package-lock.json" => %{
+            "lockfileVersion" => 3,
+            "packages" => %{"node_modules/rxjs" => %{"version" => "7.8.1"}}
+          }
+        },
+        do: File.write!(Path.join(root, file), JSON.encode!(content))
+
+    File.cd!(root)
+    assert {0, out, ""} = run(["add"])
+    assert out =~ "source npm: npm ."
+    assert {0, _, _} = run(["run", "shop"])
+    assert {0, found, _} = run(["query", "find", "rxjs"])
+    assert found =~ "pkg:npm/rxjs@7.8.1"
+  end
+
   test "takes over sdmap.json without the old default paths", %{tmp_dir: dir, config: config} do
     root = folder(dir, "app")
     File.cp!(@fixture, Path.join(root, "app.jar"))

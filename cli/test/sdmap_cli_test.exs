@@ -200,6 +200,7 @@ defmodule SdmapCliTest do
              {"lognet_grpc", "not_applicable"},
              {"maven", "not_applicable"},
              {"neo4j", "not_applicable"},
+             {"npm", "not_applicable"},
              {"reactor", "not_applicable"},
              {"sdmap", "not_applicable"},
              {"spring", "ran"},

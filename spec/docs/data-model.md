@@ -156,7 +156,7 @@ strings, as are integers beyond the range of attribute values.
 | Type | Key | Attributes |
 |---|---|---|
 | `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest), `containers` |
-| `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `bundled: false`, without `path`, `sha256` and `size`, if the artifact needs the library but does not contain it; `licenses`, as its POM names them, each with a `name`, a `url` or both; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
+| `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `bundled: false`, without `path`, `sha256` and `size`, if the artifact needs the library but does not contain it; `development: true` if only development needs it; `licenses`, as its POM or the lock file of npm names them, each with a `name`, a `url` or both; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `namespace` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`, and `objects`, `injected` and `holds` where known, see below), `stored_as` |
 | `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `injected`, `control_flow`, `steps`, `errors`, `inherited` |
@@ -916,6 +916,53 @@ the `scope` it has there, as Maven resolves it for the module: of several
 versions only the one that Maven chooses. What another module of the
 project needs is linked at that module's artifact, and also at its
 `library` if the artifact contains it.
+
+### Attributes of npm projects
+
+Each application and each library that a JavaScript or TypeScript project
+builds, such as the projects of an Angular or Nx workspace, is an
+`artifact` of a source of its own, a [part](snapshots.md) of the project's
+source. The map is made from its sources, not from the result of the
+build. Its attribute `npm` says what it is and how it is built:
+
+| Field | Meaning |
+|---|---|
+| `kind` | `application`, `library` or `workspace` |
+| `root`, `source_root` | its folder and the folder of its code in the project; left out for the root folder |
+| `package` | the `package.json` that names its packages |
+| `defined_in` | the file that says how it is built, such as `angular.json` |
+| `configuration` | the configuration of the build that the map describes, if there is one |
+| `main`, `index`, `tsconfig` | the files where the build starts |
+| `replaced` | the files that the build takes instead of others, each with `file` and `by` |
+| `scripts` | the scripts in its own `package.json`, each name with its command |
+
+Paths are relative to the folder of the project. Fields without a value
+are left out.
+
+If the source has several projects, the source itself has an `artifact` of
+the `kind` `workspace`. It holds the libraries of all of them, each once,
+since one lock file says what is installed for all. If there is only one
+project, its artifact holds them.
+
+The artifact has a `depends_on` link to each package that its
+`package.json` asks for: to the artifact of that project of the same
+source, or else to a `library` in the version of the lock file. The
+workspace has such links for a `package.json` that is not that of one
+project, such as the one in the root folder. A `library` has such a link to each package that it gets in turn. The link
+has a `scope`: `runtime` (`dependencies`), `peer` (`peerDependencies`) or
+`development` (`devDependencies`); between libraries it is always
+`runtime`. It has `optional: true` if the package also works without it.
+
+A `library` of npm has its `purl` (`pkg:npm/…`) as key, its `version`, and
+its `licenses` where the lock file names them. One that only development
+needs has `development: true`. All have `bundled: false`: the sources need
+the library but do not contain it. Whether the build puts it into its
+result depends on what the code uses, and the map does not say. A library without a `version` is one that
+the lock file does not know.
+
+If several projects share one `package.json`, it does not say which of them
+needs which package. They then have no such links from it, and a warning
+says so.
 
 ### Attributes of BEAM elements
 
@@ -1752,7 +1799,7 @@ follow the code otherwise leave it out.
 | `includes` | `screen` or `area` → shared `area` that it shows, such as the navigation bar of a layout (structural); attribute `conditional: true` if it is shown only under a condition; never in a circle |
 | `leads_to` | `interaction` → `screen` or `area` that a human is on after it ends with one of the `outcomes` (structural); see [Flow](#flow) |
 | `binds` | `config_property` → `config_source` that the framework can bind the key from |
-| `depends_on` | `artifact` or `library` → `artifact` or `library` that it needs, such as an OTP application → an application named in its `applications`, or a Maven module → [its dependencies](#attributes-of-maven-modules) (structural, not a realization) |
+| `depends_on` | `artifact` or `library` → `artifact` or `library` that it needs, such as an OTP application → an application named in its `applications`, a Maven module → [its dependencies](#attributes-of-maven-modules), or an npm project → [its packages](#attributes-of-npm-projects) (structural, not a realization) |
 | `overrides` | function → function with code that it overrides (see [Overriding and implementing](#overriding-and-implementing)) |
 | `implements` | function → function without code that it implements, such as an abstract or interface method, also as the body of a lambda (`lambda: true`; see [Overriding and implementing](#overriding-and-implementing)) |
 | `maps` | `unit` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization); attribute `fields` (see [Attributes of JPA elements](#attributes-of-jpa-elements)) |

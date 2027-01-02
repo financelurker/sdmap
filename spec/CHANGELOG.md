@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - BEAM elements: `generated` of a function that a macro wrote, `records` and `features` of an Erlang
   module, `optional_applications` of an application, `optional` on its `depends_on` link, and `cookie`
   of a release. They are optional.
+- The attribute `npm` of an `artifact`: how an application or library of a JavaScript or
+  TypeScript project is built. It is optional.
+- `development: true` of a `library`: only development needs it, such as a test runner. It is
+  optional.
 - `super` and `interfaces` of an unread `unit`, if known: what it may be an implementation of.
 - `transaction` on the `calls` link of a lambda: the code runs it in a transaction that it begins
   for it, with these settings (`transactionTemplate.execute(…)`). It is optional.

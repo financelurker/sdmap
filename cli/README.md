@@ -840,7 +840,9 @@ error: the JAR does not match the pinned revision (it is sha256:…) [revision_m
 | Connector | `otp_release` | [`sdmap_beam_analyzer`](../plugins/beam/) |
 | Analyzer | `beam` | [`sdmap_beam_analyzer`](../plugins/beam/) |
 | Connector | `maven` | [`sdmap_maven_analyzer`](../plugins/maven/) |
+| Connector | `npm` | [`sdmap_npm`](../plugins/npm/) |
 | Analyzer | `maven` | [`sdmap_maven_analyzer`](../plugins/maven/) |
+| Analyzer | `npm` | [`sdmap_npm`](../plugins/npm/) |
 | Connector | `sdmap` | [`sdmap`](../plugins/map_references/) |
 | Analyzer | `sdmap` | [`sdmap`](../plugins/map_references/) |
 | Inferencer | `similarity` | [`sdmap_similarity`](../plugins/similarity/) |

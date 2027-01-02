@@ -57,6 +57,7 @@ defmodule SdmapCli.MixProject do
       {:sdmap_beam_analyzer, sdmap_dep("plugins/beam", "~> 0.0.0-dev")},
       {:sdmap_beam_io, sdmap_dep("plugins/beam_io", "~> 0.0.0-dev")},
       {:sdmap_maven_analyzer, sdmap_dep("plugins/maven", "~> 0.0.0-dev")},
+      {:sdmap_npm, sdmap_dep("plugins/npm", "~> 0.0.0-dev")},
       {:sdmap_webmap, sdmap_dep("plugins/webmap", "~> 0.0.0-dev")},
       {:sdmap_mermaid, sdmap_dep("plugins/mermaid", "~> 0.0.0-dev")},
       {:sdmap_json, sdmap_dep("plugins/json", "~> 0.0.0-dev")},
