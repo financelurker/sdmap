@@ -609,11 +609,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The option `--no-cache` of `build`, `run` and `diagram`. The cache is keyed by the content of the
+  snapshot, the configuration and the code of SDMap, so it never gives an older result. To
+  analyze in any case, such as to measure the time, remove the folder of the cache.
 - The release no longer carries Leaflet's license
   (`BSD-2-Clause-Leaflet.txt`): the web map no longer bundles Leaflet.
 
 ### Fixed
 
+- A release built in a checkout no longer carries the files that Dialyzer keeps there.
 - `query chain` and `diagram sequence` show what a repository reads when a method saves an object
   with it, as `query impact` already did.
 - `query chain` says `no listener in the map` of a message that nothing receives, and the Mermaid

@@ -178,11 +178,8 @@ defmodule SdmapCore.Build do
         }
 
   @doc """
-  Runs the build. Option `cache: false` analyzes the snapshot even if the
-  map cache has it, and replaces the cached entry; it also renders every
-  output, even one that `SdmapCore.OutputCache` would keep. Option `progress`
-  is a function that gets each `t:event/0` as the build goes; the result
-  does not depend on it. Option `project`
+  Runs the build. Option `progress` is a function that gets each `t:event/0`
+  as the build goes; the result does not depend on it. Option `project`
   (see `t:SdmapCore.QueryStore.project/0`) also writes the query index of the
   map and its views into the cache, unless it is there already.
   """
@@ -190,14 +187,13 @@ defmodule SdmapCore.Build do
   def run(config, plugins, opts \\ []) do
     with :ok <- Plugins.check(plugins, config, [:outputs]),
          {:ok, built} <- map(config, plugins, opts) do
-      use_cache = Keyword.get(opts, :cache, true) != false
       # Once checked, only the rest of the document is read: the outputs and the
       # query index read the elements and links themselves.
       {built, shared} =
         share_built(%{built | map: Map.drop(built.map, ["elements", "links"])}, plugins)
 
       {{written, kept, output_diagnostics}, store_diagnostics} =
-        outputs_and_store(config, plugins, built, shared, use_cache, opts)
+        outputs_and_store(config, plugins, built, shared, opts)
 
       Logger.info(
         "build finished: #{length(built.elements)} elements, #{length(built.links)} links, " <>
@@ -217,9 +213,8 @@ defmodule SdmapCore.Build do
   @doc """
   Steps 1 to 4 of the build: the map, without rendering any output. For
   callers that need the map itself, such as a command that writes a single
-  diagram; the result is the same as in `run/3`. Takes the option `cache`
-  as `run/3` does, and also `cache: :only`: then the map comes only from
-  the cache, and a miss is the error `no_map`; nothing is analyzed. Option
+  diagram; the result is the same as in `run/3`. With `cache: :only`, the map
+  comes only from the cache, and a miss is the error `no_map`; nothing is analyzed. Option
   `code` is passed on to `SdmapCore.MapCache.key/4`, `progress` as in
   `run/3`.
   """
@@ -371,12 +366,8 @@ defmodule SdmapCore.Build do
     code = Keyword.get_lazy(opts, :code, fn -> MapCache.code(plugins) end)
     key = cache_key(config, manifest, plugins, code: code)
     progress(opts).({:cache, :keyed})
-    read? = Keyword.get(opts, :cache, true)
 
-    {fetched, warnings} =
-      if read?,
-        do: fetch_cached(config.cache_dir, key),
-        else: {:miss, []}
+    {fetched, warnings} = fetch_cached(config.cache_dir, key)
 
     case fetched do
       {:ok, analysis} ->
@@ -386,7 +377,7 @@ defmodule SdmapCore.Build do
 
       :miss ->
         progress(opts).({:cache, :miss})
-        parts = KeptParts.open(config.cache_dir, code, read?)
+        parts = KeptParts.open(config.cache_dir, code)
         analysis = analyze_snapshot(config, plugins, manifest, sources, {progress(opts), parts})
         KeptParts.finish(parts)
         {:ok, analysis, {:analyzed, key}, warnings}
@@ -1346,13 +1337,13 @@ defmodule SdmapCore.Build do
   # The outputs and the query index read the map at the same time, if it
   # is shared, so that no task copies it; a larger map is read by one after
   # another in this process.
-  defp outputs_and_store(config, plugins, built, nil, use_cache, opts) do
-    outputs = render_outputs(config, plugins, {:own, built}, use_cache, progress(opts))
+  defp outputs_and_store(config, plugins, built, nil, opts) do
+    outputs = render_outputs(config, plugins, {:own, built}, progress(opts))
     put_view_names(config, built)
     {outputs, put_store(config, built, false, opts)}
   end
 
-  defp outputs_and_store(config, plugins, built, shared, use_cache, opts) do
+  defp outputs_and_store(config, plugins, built, shared, opts) do
     # This process only waits from here on, so it would never let go of its
     # own copy of the map.
     :erlang.garbage_collect()
@@ -1364,7 +1355,7 @@ defmodule SdmapCore.Build do
         put_store(config, :persistent_term.get(shared), true, opts)
       end)
 
-    outputs = render_outputs(config, plugins, {:shared, shared}, use_cache, progress(opts))
+    outputs = render_outputs(config, plugins, {:shared, shared}, progress(opts))
     put_view_names(config, built)
     {outputs, Task.await(store, :infinity)}
   end
@@ -1376,10 +1367,10 @@ defmodule SdmapCore.Build do
   # outputs render at the same time, else in turn; they are written one
   # after another in the configured order, so directories are replaced as
   # if they rendered in turn.
-  defp render_outputs(config, plugins, shared, use_cache, progress) do
+  defp render_outputs(config, plugins, shared, progress) do
     progress.({:outputs, length(config.outputs)})
 
-    prepare = &prepare_output(&1, config, plugins, shared, use_cache, progress)
+    prepare = &prepare_output(&1, config, plugins, shared, progress)
 
     results =
       case shared do
@@ -1401,7 +1392,7 @@ defmodule SdmapCore.Build do
      for({:kept, dir} <- results, do: dir), for({:error, ds} <- results, d <- ds, do: d)}
   end
 
-  defp prepare_output(output, config, plugins, shared, use_cache, progress) do
+  defp prepare_output(output, config, plugins, shared, progress) do
     built =
       case shared do
         {:shared, key} -> Map.put(:persistent_term.get(key), :shared, true)
@@ -1414,26 +1405,25 @@ defmodule SdmapCore.Build do
     progress.({:output, output.dir, :started})
 
     prepared =
-      case check_output(config, output, keys, use_cache) do
+      case check_output(config, output, keys) do
         :fresh ->
           Logger.info("output #{output.type} unchanged, kept #{output.dir}")
           {:kept, output.dir}
 
         {:sources, files} ->
           with :render <- update_sources(config, output, module, built, keys, files),
-               do: render_output(config, output, module, built, {keys, use_cache}, loc, progress)
+               do: render_output(config, output, module, built, keys, loc, progress)
 
         :stale ->
-          render_output(config, output, module, built, {keys, use_cache}, loc, progress)
+          render_output(config, output, module, built, keys, loc, progress)
       end
 
     {output, prepared}
   end
 
-  defp check_output(_config, _output, keys, use_cache) when keys == nil or not use_cache,
-    do: :stale
+  defp check_output(_config, _output, nil), do: :stale
 
-  defp check_output(config, output, keys, _use_cache),
+  defp check_output(config, output, keys),
     do: OutputCache.check(config.cache_dir, output.pointer, keys, output.dir)
 
   # The files of an output that name the snapshots of the sources, as the
@@ -1493,7 +1483,7 @@ defmodule SdmapCore.Build do
   defp output_keys(config, output, built, module),
     do: OutputCache.keys(config, output, built.key, built.map, module)
 
-  defp render_output(config, output, module, built, {keys, use_cache}, loc, progress) do
+  defp render_output(config, output, module, built, keys, loc, progress) do
     if keys, do: OutputCache.delete(config.cache_dir, output.pointer)
 
     input = %{output_input(config, built) | progress: output_report(output, progress)}
@@ -1501,7 +1491,7 @@ defmodule SdmapCore.Build do
 
     result =
       if keys != nil and function_exported?(module, :render_after, 3) do
-        state = if use_cache, do: OutputCache.state(config.cache_dir, output.pointer, keys)
+        state = OutputCache.state(config.cache_dir, output.pointer, keys)
         render_after(module, input, output.options, state, loc)
       else
         call_output(input, &module.render(&1, output.options), loc)

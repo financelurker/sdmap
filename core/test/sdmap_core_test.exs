@@ -217,7 +217,8 @@ defmodule SdmapCoreTest do
 
     assert in_turn(kept, [one, two]) == [kept: one, kept: two]
 
-    {:ok, quiet} = SdmapCore.build(config, plugins(), cache: false)
+    File.rm_rf!(Path.join(dir, "sdmap/cache"))
+    {:ok, quiet} = SdmapCore.build(config, plugins())
     assert first.map == second.map
     assert quiet.map == first.map
     assert tree(Path.join(dir, "out")) == outputs

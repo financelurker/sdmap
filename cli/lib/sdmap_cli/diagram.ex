@@ -247,26 +247,19 @@ defmodule SdmapCli.Diagram do
   end
 
   defp run_diagram(kind, entry, opts, plugins) do
-    direct = fn -> execute(kind, entry, opts, direct(plugins, opts)) end
-
-    if Keyword.get(opts, :no_cache, false) do
-      direct.()
-    else
-      SdmapCli.Store.answer(
-        Keyword.fetch!(opts, :config),
-        plugins,
-        fn store -> execute(kind, entry, opts, served(%{map: store, stale: false})) end,
-        direct
-      )
-    end
+    SdmapCli.Store.answer(
+      Keyword.fetch!(opts, :config),
+      plugins,
+      fn store -> execute(kind, entry, opts, served(%{map: store, stale: false})) end,
+      fn -> execute(kind, entry, opts, direct(plugins, opts)) end
+    )
   end
 
   # The table of a structure and its partners, from the whole map.
   defp similar(entry, opts, plugins) do
     config_path = Keyword.fetch!(opts, :config)
-    cache = [cache: not Keyword.get(opts, :no_cache, false)]
 
-    case SdmapCore.build_map(config_path, plugins, cache) do
+    case SdmapCore.build_map(config_path, plugins) do
       {:ok, _config, built} ->
         code = if Enum.any?(built.diagnostics, &(&1.severity == :error)), do: 1, else: 0
 
@@ -341,10 +334,9 @@ defmodule SdmapCli.Diagram do
   @spec direct([module()], keyword()) :: source()
   def direct(plugins, opts) do
     config_path = Keyword.fetch!(opts, :config)
-    cache = [cache: not Keyword.get(opts, :no_cache, false)]
 
     fn ->
-      with {:ok, config, built} <- SdmapCore.build_map(config_path, plugins, cache) do
+      with {:ok, config, built} <- SdmapCore.build_map(config_path, plugins) do
         %{elements: elements, links: links} = built
 
         {:ok,

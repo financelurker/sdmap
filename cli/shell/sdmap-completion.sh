@@ -28,11 +28,8 @@
 # The commands of sdmap; a test checks that they match the CLI.
 _SDMAP_COMMANDS="init add ls acquire build run clean open query diagram server diagnose update version help"
 
-# The options of acquire.
+# The options of acquire, build and run.
 _SDMAP_OPTIONS="--all --config --verbose --details --help"
-
-# The options of build and run.
-_SDMAP_BUILD_OPTIONS="--all --config --verbose --details --no-cache --help"
 
 # The options of clean.
 _SDMAP_CLEAN_OPTIONS="--all --config --help"
@@ -46,7 +43,7 @@ _SDMAP_INIT_OPTIONS="--engine --help"
 _SDMAP_ADD_OPTIONS="--name --source --help"
 
 # The options of diagram sequence and structure.
-_SDMAP_DIAGRAM_OPTIONS="--map --config --verbose --no-cache --depth --view --structures --similar --no-cross --help"
+_SDMAP_DIAGRAM_OPTIONS="--map --config --verbose --depth --view --structures --similar --no-cross --help"
 
 # The options of query (each subcommand takes a part of them).
 _SDMAP_QUERY_OPTIONS="--map --config --format --view --limit --type --technology --exported --direction --depth --color --details --verbose --no-cross --from-map --to-map --help"
@@ -459,8 +456,7 @@ _sdmap_complete() {
   elif [[ "$cur" == -* ]]; then
     case "$command" in
       "") mapfile -t COMPREPLY < <(compgen -W "--config --help" -- "$cur") ;;
-      acquire) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_OPTIONS" -- "$cur") ;;
-      build | run) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_BUILD_OPTIONS" -- "$cur") ;;
+      acquire | build | run) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_OPTIONS" -- "$cur") ;;
       clean) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_CLEAN_OPTIONS" -- "$cur") ;;
       ls) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_LS_OPTIONS" -- "$cur") ;;
       open) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_OPEN_OPTIONS" -- "$cur") ;;

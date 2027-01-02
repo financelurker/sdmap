@@ -71,6 +71,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapCore.build/3` and `build_map/3` no longer take `cache: false`. Without the folder of the
+  cache, they analyze again and render every output.
 - `SdmapCore.Query.impact/4` lists what the code makes right behind several contracts alike only
   behind the first of them, and names the others in `same`.
 - `SdmapCore.Query.chain/4` without abstractions shows the stored data that code reads, and takes

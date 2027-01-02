@@ -47,8 +47,9 @@ defmodule SdmapCore.MapCacheTest do
     assert second.diagnostics == first.diagnostics
     assert tree(Path.join(dir, "out")) == outputs
 
-    # cache: false analyzes again, which now fails to read the snapshot.
-    assert {:ok, third} = SdmapCore.build(path, plugins(), cache: false)
+    # Without it, the build analyzes again, which now fails to read the snapshot.
+    File.rm_rf!(Path.join(dir, "sdmap/cache"))
+    assert {:ok, third} = SdmapCore.build(path, plugins())
     assert Enum.any?(third.diagnostics, &(&1.severity == :error))
   end
 
@@ -78,7 +79,8 @@ defmodule SdmapCore.MapCacheTest do
     {elements, links, _analyzers, [], [], _diagnostics, targets} =
       :erlang.binary_to_term(body, [:safe])
 
-    {:ok, _config, map} = SdmapCore.build_map(path, plugins(), cache: false)
+    File.rm_rf!(Path.join(dir, "sdmap/cache"))
+    {:ok, _config, map} = SdmapCore.build_map(path, plugins())
     assert targets == map.call_targets
     assert Enum.map(elements, &SdmapSdk.Element.to_json/1) == built.map["elements"]
     assert Enum.map(links, &SdmapSdk.Link.to_json/1) == built.map["links"]

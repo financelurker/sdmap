@@ -85,8 +85,9 @@ defmodule SdmapCore.OutputCacheTest do
     assert second.map == first.map
     assert tree(Path.join(dir, "out")) == outputs
 
-    # cache: false renders every output.
-    assert {:ok, third} = SdmapCore.build(path, plugins(), cache: false)
+    # Without the cache, every output is rendered.
+    File.rm_rf!(Path.join(dir, "sdmap/cache"))
+    assert {:ok, third} = SdmapCore.build(path, plugins())
     assert third.kept == []
     assert tree(Path.join(dir, "out")) == outputs
   end
@@ -160,7 +161,8 @@ defmodule SdmapCore.OutputCacheTest do
       output = %{"type" => "updating", "path" => "out/one", "options" => %{"update" => update}}
       path = write_config(dir, %{"outputs" => [output]})
       {:ok, _} = SdmapCore.acquire(path, plugins, now: now())
-      {:ok, _} = SdmapCore.build(path, plugins, cache: false)
+      File.rm_rf!(Path.join(dir, "sdmap/cache"))
+      {:ok, _} = SdmapCore.build(path, plugins)
       for file <- Map.keys(tree(one)), do: File.touch!(Path.join(one, file), 0)
 
       {:ok, _} = SdmapCore.acquire(path, plugins, now: fn -> ~U[2026-12-14 10:00:00Z] end)
@@ -185,7 +187,8 @@ defmodule SdmapCore.OutputCacheTest do
 
       # The next build keeps them, and they are what a whole rendering gives.
       assert {:ok, %{kept: [^one]}} = SdmapCore.build(path, plugins)
-      {:ok, _} = SdmapCore.build(path, plugins, cache: false)
+      File.rm_rf!(Path.join(dir, "sdmap/cache"))
+      {:ok, _} = SdmapCore.build(path, plugins)
       assert tree(one) == updated
     end
   end
@@ -209,35 +212,36 @@ defmodule SdmapCore.OutputCacheTest do
     plugins = [Keeping | plugins()]
     out = Path.join(dir, "out/one")
 
-    build = fn items, options, opts ->
+    build = fn items, options ->
       source = %{"id" => "a", "type" => "fake", "mode" => "refreshed"}
       sources = [Map.put(source, "options", %{"items" => Map.new(items, &{&1, ""})})]
       output = %{"type" => "keeping", "path" => "out/one", "options" => options}
       path = write_config(dir, %{"sources" => sources, "outputs" => [output]})
       {:ok, _} = SdmapCore.acquire(path, plugins, now: now())
-      assert {:ok, %{outputs: [^out]}} = SdmapCore.build(path, plugins, opts)
+      assert {:ok, %{outputs: [^out]}} = SdmapCore.build(path, plugins)
       assert_received {:state, state}
       {state, tree(out)}
     end
 
-    assert {nil, first} = build.(["p.Q"], %{}, [])
+    assert {nil, first} = build.(["p.Q"], %{})
     File.write!(Path.join(out, "stray.txt"), "x")
-    assert {"[" <> _ = names, ^first} = build.(["p.Q"], %{}, [])
-    assert {^names, changed} = build.(["p.Q", "p.R"], %{}, [])
+    assert {"[" <> _ = names, ^first} = build.(["p.Q"], %{})
+    assert {^names, changed} = build.(["p.Q", "p.R"], %{})
     assert changed != first
 
     # Without the cache, nothing of it is read.
-    assert {nil, ^changed} = build.(["p.Q", "p.R"], %{}, cache: false)
+    File.rm_rf!(Path.join(dir, "sdmap/cache"))
+    assert {nil, ^changed} = build.(["p.Q", "p.R"], %{})
     # Another state is not that of the last build.
     [file] = Path.wildcard(Path.join(dir, "sdmap/cache/output-*.state"))
     File.write!(file, File.read!(file) <> "x")
     File.write!(Path.join(out, "stray.txt"), "x")
-    assert {nil, ^changed} = build.(["p.Q", "p.R"], %{}, [])
+    assert {nil, ^changed} = build.(["p.Q", "p.R"], %{})
 
     # One that fails with its state is asked again without.
-    assert {nil, _} = build.(["p.Q", "p.R"], %{"fails" => true}, [])
+    assert {nil, _} = build.(["p.Q", "p.R"], %{"fails" => true})
     File.write!(Path.join(out, "stray.txt"), "x")
-    assert {_state, ^changed} = build.(["p.Q", "p.R"], %{"fails" => true}, [])
+    assert {_state, ^changed} = build.(["p.Q", "p.R"], %{"fails" => true})
     assert_received {:state, nil}
   end
 

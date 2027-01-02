@@ -107,7 +107,8 @@ defmodule SdmapCore.KeptPartsTest do
     assert [_, _] = parts(dir)
     assert [_] = parts(dir) -- first
 
-    fresh = build(dir, "three", cache: false)
+    File.rm_rf!(Path.join(dir, "sdmap/cache"))
+    fresh = build(dir, "three")
     assert made(fresh) == ["a", "b"]
     assert fresh.map == changed.map
   end
