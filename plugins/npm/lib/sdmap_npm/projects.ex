@@ -125,7 +125,7 @@ defmodule SdmapNpm.Projects do
         options =
           Enum.reduce(
             configuration,
-            Map.merge(implied(build, root, definition), map(build["options"])),
+            Map.merge(implied(builder(build), root, definition, context), map(build["options"])),
             &merge(&2, build["configurations"][&1])
           )
 
@@ -139,18 +139,45 @@ defmodule SdmapNpm.Projects do
     end
   end
 
-  # The files where the build of Angular 20 and later starts if the options name none.
-  # Before, they had to.
-  @angular ~r/(@angular\/build|@angular-devkit\/build-angular|@nx\/angular):application\z/
+  defp builder(build), do: text(build["builder"] || build["executor"]) || ""
 
-  defp implied(build, root, definition) do
-    if (text(build["builder"] || build["executor"]) || "") =~ @angular do
+  # The files where a build starts that its options do not name: that of
+  # an application since Angular 20, before they had to, and that of a library
+  # since Angular 22, which its package.json names.
+  @application ~r/(@angular\/build|@angular-devkit\/build-angular|@nx\/angular):application\z/
+
+  defp implied("@angular/build:library", root, _definition, context) do
+    package = map(context.packages[clean(Path.join(root, "package.json"))])
+    %{"exports" => for(path <- exported(package["exports"]), do: clean(Path.join(root, path)))}
+  end
+
+  defp implied(builder, root, definition, _context) do
+    if builder =~ @application do
       folder = text(definition["sourceRoot"]) || Path.join(root, "src")
       %{"browser" => Path.join(folder, "main.ts"), "index" => Path.join(folder, "index.html")}
     else
       %{}
     end
   end
+
+  # The files for `.` and for paths below it. Without such keys, the whole
+  # value is for `.`; of several conditions, the build takes `default`.
+  defp exported(%{} = exports) do
+    if Enum.any?(exports, fn {key, _} -> String.starts_with?(key, ".") end),
+      do: exports |> Enum.sort() |> Enum.flat_map(&(&1 |> elem(1) |> exported_file())),
+      else: exported_file(exports)
+  end
+
+  defp exported(exports), do: exported_file(exports)
+
+  defp exported_file(path) when is_binary(path),
+    do: if(path =~ ~r/(?<!\.d)\.m?ts\z/, do: [path], else: [])
+
+  defp exported_file([_ | _] = paths),
+    do: paths |> Enum.flat_map(&exported_file/1) |> Enum.take(1)
+
+  defp exported_file(%{"default" => path}), do: exported_file(path)
+  defp exported_file(_), do: []
 
   defp merge(options, %{} = more), do: Map.merge(options, more)
   defp merge(options, _), do: options
@@ -167,7 +194,8 @@ defmodule SdmapNpm.Projects do
     options = Map.merge(options, packaged(options, root, context))
 
     main =
-      [options["browser"], options["main"], options["server"]] ++ List.wrap(options["polyfills"])
+      [options["browser"], options["main"], options["server"], map(options["ssr"])["entry"]] ++
+        List.wrap(options["polyfills"]) ++ List.wrap(options["exports"])
 
     %{
       name: name,

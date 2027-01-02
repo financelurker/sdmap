@@ -132,7 +132,12 @@ defmodule SdmapNpm.ConnectorTest do
          %{"index" => "src/index.html", "main" => "src/main.ts", "polyfills" => ["zone.js"]}},
         {17, "@angular-devkit/build-angular:application",
          %{"index" => "src/index.html", "browser" => "src/main.ts", "polyfills" => ["zone.js"]}},
-        {22, "@angular/build:application", %{"browser" => "src/main.ts"}},
+        {22, "@angular/build:application",
+         %{
+           "browser" => "src/main.ts",
+           "server" => "src/main.ts",
+           "ssr" => %{"entry" => "src/main.ts"}
+         }},
         {22, "@angular/build:application", %{}}
       ] do
     test "knows where the build of Angular #{version} starts: #{map_size(options)} options",
@@ -155,6 +160,35 @@ defmodule SdmapNpm.ConnectorTest do
       assert [%{"main" => ["src/main.ts"], "index" => "src/index.html"}] =
                projects(acquisition)
     end
+  end
+
+  test "knows where the build of a library of Angular 22 starts", %{tmp_dir: dir} do
+    build = %{"builder" => "@angular/build:library", "options" => %{}}
+    project = %{"projectType" => "library", "root" => "ui", "architect" => %{"build" => build}}
+
+    main = fn exports ->
+      write(dir, %{
+        "package.json" => %{},
+        "angular.json" => %{"projects" => %{"ui" => project}},
+        "ui/package.json" => %{"name" => "ui", "exports" => exports}
+      })
+
+      {:ok, acquisition} = acquire(dir)
+      [project] = projects(acquisition)
+      project["main"]
+    end
+
+    assert main.("./src/public-api.ts") == ["ui/src/public-api.ts"]
+    assert main.(%{"types" => "./a.d.ts", "default" => "./a.ts"}) == ["ui/a.ts"]
+
+    assert main.(%{
+             "." => ["./a.ts", "./b.ts"],
+             "./testing" => %{"default" => "./testing/index.mts"},
+             "./theme" => "./theme.scss",
+             "./types" => "./types.d.ts"
+           }) == ["ui/a.ts", "ui/testing/index.mts"]
+
+    assert main.(7) == []
   end
 
   test "reads the projects of an Nx workspace", %{tmp_dir: dir} do
