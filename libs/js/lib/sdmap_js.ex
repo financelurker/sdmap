@@ -3,19 +3,18 @@
 
 defmodule SdmapJs do
   @moduledoc """
-  A parser for JavaScript expressions and simple statement lists, with
-  source positions and limits: enough to read the code of an HTML event
-  handler, such as `onclick="return confirmDelete(this.dataset.id)"`.
-  It is not a parser of whole ECMAScript programs.
+  A parser for JavaScript and TypeScript, with source positions and limits.
 
-  `parse_expression/2` reads one expression, `parse_statements/2` a list
-  of statements as in a handler: expression statements, `return`, `var`,
-  `let` and `const` with plain names, and empty statements, separated by
-  `;` or line breaks. Control flow (`if`, loops, `try`, blocks),
-  `function` and `class`, arrow functions with a block body, methods in
-  object literals, destructuring and tagged templates are reported as
-  `:unsupported_syntax`, with the keyword or construct as detail.
-  `SdmapJs.Tree` walks a tree and names what a call calls.
+  `parse_program/2` reads a whole file: every construct of ECMAScript and
+  TypeScript, decorators and JSX included. `parse_statements/2` and
+  `parse_expression/2` read a piece of a script, such as the code of an
+  HTML event handler, `onclick="return confirmDelete(this.dataset.id)"`.
+  `SdmapJs.Node` describes the tree; `SdmapJs.Tree` walks it and names what
+  a call calls.
+
+  It reads what is valid and is no check of it: what the grammar allows but
+  a later rule of the language forbids, such as two variables of one name,
+  is read as it stands.
 
   It only parses: the code is never run. The input is untrusted; limits on
   its size, its nesting and the number of its tokens keep hostile input in
@@ -26,7 +25,8 @@ defmodule SdmapJs do
   columns in code points (see `position/2`).
   """
 
-  alias SdmapJs.{Diagnostic, Lexer, Node, Parser}
+  alias SdmapJs.{Cursor, Declared, Diagnostic, Lexer, Node}
+  alias SdmapJs.Parser.{Expressions, Statements}
 
   @typedoc """
   Options:
@@ -40,7 +40,12 @@ defmodule SdmapJs do
           | {:max_depth, pos_integer()}
           | {:max_tokens, non_neg_integer()}
 
+  @typedoc "What a file is, see `parse_program/2`."
+  @type program_option ::
+          {:language, :javascript | :typescript} | {:jsx, boolean()} | {:module, boolean() | nil}
+
   @defaults [max_bytes: 64 * 1024, max_depth: 128, max_tokens: 10_000]
+  @program [max_bytes: 16 * 1024 * 1024, max_depth: 1000, max_tokens: 5_000_000]
 
   @doc """
   Parses one expression.
@@ -55,7 +60,7 @@ defmodule SdmapJs do
   """
   @spec parse_expression(binary(), [option()]) :: {:ok, Node.t()} | {:error, Diagnostic.t()}
   def parse_expression(text, opts \\ []) when is_binary(text) and is_list(opts),
-    do: run(text, opts, &Parser.expression/2)
+    do: run(text, Keyword.merge(@defaults, opts), true, &Expressions.sequence/2)
 
   @doc """
   Parses a list of statements, such as the code of an event handler. An
@@ -65,20 +70,56 @@ defmodule SdmapJs do
       iex> Enum.map(node.children, & &1.kind)
       [:expression_statement, :return]
 
-      iex> {:error, d} = SdmapJs.parse_statements("if (a) b()")
-      iex> {d.code, d.detail}
-      {:unsupported_syntax, "if"}
+      iex> {:error, d} = SdmapJs.parse_statements("if (a b()")
+      iex> {d.code, d.offset}
+      {:unexpected_token, 6}
   """
   @spec parse_statements(binary(), [option()]) :: {:ok, Node.t()} | {:error, Diagnostic.t()}
   def parse_statements(text, opts \\ []) when is_binary(text) and is_list(opts),
-    do: run(text, opts, &Parser.statements/2)
+    do: run(text, Keyword.merge(@defaults, opts), true, &statements/2)
+
+  @doc """
+  Parses a whole file of JavaScript or TypeScript, as a `:statements` node.
+
+  Besides the limits, which are wider here (16 MiB, 5 million tokens, a
+  nesting of 1000), the options say what the file is:
+
+    * `:language`: `:javascript` (the default) or `:typescript`
+    * `:jsx`: whether elements of JSX may stand in it (`false`); in TypeScript,
+      `<T>value` is then no type assertion
+    * `:module`: whether it is a module (`true`) or a script (`false`), which
+      only matters for `await` outside of functions and for the comments `<!--`
+      and `-->`. Without it, the file is read as a module, or else as a script.
+
+      iex> {:ok, node} = SdmapJs.parse_program("export class Owner { name: string }", language: :typescript)
+      iex> [class] = node.children
+      iex> {class.kind, class.value, class.modifiers}
+      {:class, "Owner", ["export"]}
+  """
+  @spec parse_program(binary(), [option() | program_option()]) ::
+          {:ok, Node.t()} | {:error, Diagnostic.t()}
+  def parse_program(text, opts \\ []) when is_binary(text) and is_list(opts) do
+    opts = @program |> Keyword.merge(opts) |> Keyword.put(:from, Lexer.start(text))
+
+    case opts[:module] do
+      nil ->
+        with {:error, %{code: code} = error} when code != :limit_exceeded <-
+               run(text, opts, false, &statements/2),
+             {:error, _} <- run(text, opts, true, &statements/2),
+             do: {:error, error}
+
+      module? ->
+        run(text, opts, not module?, &statements/2)
+    end
+  end
 
   @doc ~S"""
   The names of the functions that a script declares at its top level, in
   order: `function name(…)`, `async function name(…)`, and `var`, `let`
   or `const name =` a function or an arrow function. It only splits the
-  script into tokens, so it reads whole programs; functions declared
-  inside blocks or other functions do not count.
+  script into tokens, so it also reads scripts in page templates, which
+  may hold the syntax of a template language; functions declared inside
+  blocks or other functions do not count.
 
       iex> SdmapJs.declared_functions("function a() { function b() {} }\nconst c = (x) => x; let d = 1")
       {:ok, ["a", "c"]}
@@ -86,74 +127,43 @@ defmodule SdmapJs do
   @spec declared_functions(binary(), [option()]) ::
           {:ok, [String.t()]} | {:error, Diagnostic.t()}
   def declared_functions(text, opts \\ []) when is_binary(text) and is_list(opts),
-    do: run(text, opts, fn tokens, _depth -> declared(tokens, 0, true, []) end)
+    do: read(text, Keyword.merge(@defaults, opts), true, &{:ok, Declared.names(&1)})
 
-  # Walks the tokens with the depth of brackets and whether a statement
-  # starts here (at the start, after `;`, after a block, on a new line).
-  defp declared([{:eof, _, _, _, _} | _], _depth, _start, acc),
-    do: acc |> Enum.reverse() |> Enum.uniq()
+  # Parses with the context of a script or a module.
+  defp run(text, opts, script?, parse) do
+    context = %{
+      ts: opts[:language] == :typescript,
+      jsx: Keyword.get(opts, :jsx, false),
+      await: not script?,
+      yield: false,
+      in: true,
+      then: false,
+      decorator: false,
+      extends: true,
+      depth: 0,
+      max_depth: opts[:max_depth]
+    }
 
-  defp declared([{_, _, _, _, true} | _] = tokens, 0, false, acc),
-    do: declared(tokens, 0, true, acc)
-
-  defp declared([{:identifier, "async", _, _, _} | rest], 0, true, acc),
-    do: declared(rest, 0, true, acc)
-
-  defp declared(
-         [{:keyword, "function", _, _, _}, {:identifier, name, _, _, _} | rest],
-         0,
-         true,
-         acc
-       ),
-       do: declared(rest, 0, false, [name | acc])
-
-  defp declared(
-         [{kind, k, _, _, _}, {:identifier, name, _, _, _}, {:punct, "=", _, _, _} | rest],
-         0,
-         true,
-         acc
-       )
-       when (kind == :keyword and k in ["var", "const"]) or (kind == :identifier and k == "let") do
-    declared(rest, 0, false, if(function_value?(rest), do: [name | acc], else: acc))
+    read(text, opts, script?, fn cursor ->
+      Cursor.attempts(fn -> cursor |> parse.(context) |> finished() end)
+    end)
   end
 
-  defp declared([{:punct, p, _, _, _} | rest], depth, _start, acc) when p in ["{", "(", "["],
-    do: declared(rest, depth + 1, false, acc)
+  defp finished({node, %{type: :eof}}), do: {:ok, node}
+  defp finished({_node, rest}), do: Cursor.unexpected(rest)
 
-  defp declared([{:punct, p, _, _, _} | rest], depth, _start, acc) when p in ["}", ")", "]"] do
-    depth = max(depth - 1, 0)
-    declared(rest, depth, depth == 0 and p == "}", acc)
-  end
-
-  defp declared([{:punct, ";", _, _, _} | rest], depth, _start, acc),
-    do: declared(rest, depth, depth == 0, acc)
-
-  defp declared([_ | rest], depth, _start, acc), do: declared(rest, depth, false, acc)
-
-  defp function_value?([{:keyword, "function", _, _, _} | _]), do: true
-  defp function_value?([{:identifier, "async", _, _, _} | _]), do: true
-  defp function_value?([{:identifier, _, _, _, _}, {:punct, "=>", _, _, _} | _]), do: true
-  defp function_value?([{:punct, "(", _, _, _} | rest]), do: arrow?(rest, 1)
-  defp function_value?(_tokens), do: false
-
-  # Whether the parentheses that open before `tokens` close before `=>`.
-  defp arrow?([{:punct, "(", _, _, _} | rest], depth), do: arrow?(rest, depth + 1)
-  defp arrow?([{:punct, ")", _, _, _} | rest], 1), do: match?([{:punct, "=>", _, _, _} | _], rest)
-  defp arrow?([{:punct, ")", _, _, _} | rest], depth), do: arrow?(rest, depth - 1)
-  defp arrow?([{:eof, _, _, _, _} | _], _depth), do: false
-  defp arrow?([_ | rest], depth), do: arrow?(rest, depth)
-
-  defp run(text, opts, parse) do
-    opts = Keyword.merge(@defaults, opts)
-
-    if byte_size(text) > opts[:max_bytes] do
-      {:error, diagnostic(text, :limit_exceeded, 0, "max_bytes")}
-    else
-      tokens = Lexer.tokens(text, opts[:max_tokens])
-      {:ok, parse.(tokens, opts[:max_depth])}
-    end
+  defp read(text, opts, script?, fun) do
+    if byte_size(text) > opts[:max_bytes],
+      do: {:error, diagnostic(text, :limit_exceeded, 0, "max_bytes")},
+      else: text |> Cursor.new(opts[:from] || 0, opts[:max_tokens], script?) |> fun.()
   catch
     {:js, code, at, detail} -> {:error, diagnostic(text, code, at, detail)}
+  end
+
+  defp statements(cursor, context) do
+    {list, rest} = Statements.program(cursor, context)
+    at = if list == [], do: rest.last, else: hd(list).offset
+    {%Node{kind: :statements, offset: at, length: rest.last - at, children: list}, rest}
   end
 
   @doc ~S"""

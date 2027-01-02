@@ -14,14 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJs.parse_program/2`: reads whole files of JavaScript and TypeScript
+  with every construct of both languages, decorators and JSX included.
+  `SdmapJs.Node` has `types` and `modifiers` for what TypeScript adds.
 - `SdmapJs.declared_functions/2`: the names of the functions that a script
-  declares at its top level, read from its tokens only, so that whole
-  programs can be read without parsing them.
+  declares at its top level, read from its tokens only, so that scripts in
+  page templates can be read.
 - `SdmapJs.parse_expression/2` and `SdmapJs.parse_statements/2`: a parser for
-  JavaScript expressions and the simple statement lists of event
-  handlers, with byte offsets for every node and diagnostics with line
-  and column. It parses and never runs code; what it does not read is
-  `unsupported_syntax`.
+  pieces of JavaScript, such as the code of event handlers, with byte
+  offsets for every node and diagnostics with line and column. It parses
+  and never runs code.
 - `SdmapJs.Tree`: dotted names of chains, callees, arguments and constant
   strings.
 - Limits for input size, nesting depth and tokens.

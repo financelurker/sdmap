@@ -57,7 +57,7 @@ b")).value == "ab"
     test "unterminated strings, templates, comments and regular expressions" do
       assert error(~S("abc)) == {:unterminated_string, 0, nil}
       assert error("'a\nb'") == {:unterminated_string, 0, nil}
-      assert {:unterminated_template, _, nil} = error("`a${b")
+      assert error("`a${b") == {:unexpected_end, 5, nil}
       assert error("`abc") == {:unterminated_template, 0, nil}
 
       assert error("a /* b") == {:unterminated_comment, 2, nil}
@@ -200,24 +200,13 @@ b")).value == "ab"
     end
 
     test "arrow functions with an expression body" do
-      assert {:arrow, [{:identifier, "x"}, {:binary, "*", _}]} = shape(expr!("x => x * 2"))
+      assert {:arrow, [{:parameter, "x", []}, {:binary, "*", _}]} = shape(expr!("x => x * 2"))
 
-      assert {:arrow, [{:identifier, "a"}, {:default, _}, {:rest, _}, _]} =
+      assert {:arrow, [{_, "a", []}, {_, "b", [{:number, "1"}]}, {:parameter, "c", []}, _]} =
                shape(expr!("(a, b = 1, ...c) => a"))
 
       assert {:arrow, [_]} = shape(expr!("() => 0"))
       assert {:call, [_, {:arrow, _}]} = shape(expr!("list.map(i => i.id)"))
-    end
-
-    test "constructs it does not read" do
-      assert error("() => { x }") == {:unsupported_syntax, 6, "arrow_block"}
-      assert error("function () {}") == {:unsupported_syntax, 0, "function"}
-      assert error("class A {}") == {:unsupported_syntax, 0, "class"}
-      assert error("({a() {}})") == {:unsupported_syntax, 3, "method"}
-      assert error("({get a() {}})") == {:unsupported_syntax, 2, "method"}
-      assert error("([a]) => a") == {:unsupported_syntax, 1, "pattern"}
-      assert error("tag`x`") == {:unsupported_syntax, 3, "tagged_template"}
-      assert error("new.target") == {:unsupported_syntax, 3, "new.target"}
     end
 
     test "syntax errors name the token, never its text" do
@@ -270,22 +259,6 @@ b")).value == "ab"
                statements!("let x = 1; const y = 2")
 
       assert [{:expression_statement, [{:identifier, "let"}]}] = statements!("let")
-    end
-
-    test "control flow and blocks are not read" do
-      for {code, detail} <- [
-            {"if (a) b()", "if"},
-            {"for (;;) {}", "for"},
-            {"while (a) {}", "while"},
-            {"try {} catch (e) {}", "try"},
-            {"throw e", "throw"},
-            {"function f() {}", "function"},
-            {"{ a() }", "block"}
-          ] do
-        assert {:unsupported_syntax, _, ^detail} = error(code, :parse_statements)
-      end
-
-      assert {:unsupported_syntax, 4, "pattern"} = error("var {a} = b", :parse_statements)
     end
 
     test "two statements on a line need a semicolon" do
@@ -351,6 +324,12 @@ b")).value == "ab"
              {:ok, ["load", "save", "remove", "show", "confirmDelete"]}
 
     assert {:ok, []} = SdmapJs.declared_functions("")
+
+    # A page template's own syntax, regular expressions and templates do not get in the way.
+    template =
+      "var id = [[${owner.id}]];\nvar q = a / 2, r = /[}]'/, t = `${ {a: '}'} }{`;\nfunction save() {}"
+
+    assert SdmapJs.declared_functions(template) == {:ok, ["save"]}
 
     assert {:error, %{code: :unterminated_string}} =
              SdmapJs.declared_functions("function a() { 'b }")

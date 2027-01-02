@@ -1,0 +1,80 @@
+89+428 statements
+  89+312 declaration "const"
+    95+305 declarator "page"
+      106+292 jsx_element "Layout.Main"
+        :
+          119+5 type_reference "Owner"
+        126+25 jsx_attribute "title"
+          132+19 string "Owners &amp; pets"
+        152+8 jsx_attribute "size"
+          157+3 jsx_expression
+            158+1 number "2"
+        161+4 jsx_attribute "open"
+        166+10 spread
+          170+5 identifier "props"
+        177+12 jsx_attribute "data-x"
+          184+5 string "a\"b"
+        190+14 jsx_attribute "xlink:href"
+          201+3 string "#"
+        205+15 jsx_text "\n    Text with "
+        220+6 jsx_expression
+          221+4 identifier "name"
+        226+5 jsx_text " and "
+        231+15 jsx_expression
+        246+10 jsx_text " \"quotes\" "
+        256+10 jsx_expression
+          257+8 spread
+            260+5 identifier "items"
+        266+5 jsx_text "\n    "
+        271+6 jsx_element "br"
+        277+5 jsx_text "\n    "
+        282+5 jsx_element
+        287+5 jsx_text "\n    "
+        292+61 jsx_expression
+          293+59 call
+            293+10 member "map"
+              293+6 identifier "owners"
+            304+47 arrow
+              305+5 parameter "owner"
+              315+36 jsx_element "li"
+                319+14 jsx_attribute "key"
+                  323+10 jsx_expression
+                    324+8 member "id"
+                      324+5 identifier "owner"
+                334+12 jsx_expression
+                  335+10 member "name"
+                    335+5 identifier "owner"
+        353+5 jsx_text "\n    "
+        358+23 jsx_element "Icon"
+          364+14 jsx_attribute "label"
+            370+8 jsx_element "b"
+              373+1 jsx_text "x"
+        381+3 jsx_text "\n  "
+  402+91 declaration "const"
+    408+23 declarator "arrow"
+      416+15 arrow
+        :
+          417+1 type_parameter "T"
+        421+4 parameter "x"
+          :
+            424+1 type_reference "T"
+        430+1 identifier "x"
+    433+59 declarator "extended"
+      444+48 arrow
+        :
+          445+16 type_parameter "T"
+            455+6 keyword_type "object"
+        463+4 parameter "x"
+          :
+            466+1 type_reference "T"
+        472+20 jsx_element "p"
+          475+13 jsx_expression
+            476+11 as "as"
+              :
+                481+6 keyword_type "string"
+              476+1 identifier "x"
+  494+23 declaration "const"
+    500+16 declarator "compared"
+      511+5 binary "<"
+        511+1 identifier "a"
+        515+1 identifier "b"

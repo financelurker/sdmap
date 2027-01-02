@@ -4,7 +4,6 @@
 # Tests need them to check code of the product.
 SdmapCli.Help.options/1
 SdmapCli.View.project/3
-SdmapJs.Parser.expression/2
 SdmapJs.parse_expression/2
 SdmapReach.Chains.of_calls/3
 SdmapReach.Dispatch.index/3
@@ -29,3 +28,7 @@ SdmapCli.Release.license_files/0
 # Called by a name that is only known when it runs.
 SdmapCli.Project.locations/1
 SdmapCli.Project.project_locations/2
+
+# The analyzer of TypeScript sources calls them, which comes next.
+SdmapJs.Lexer.start/1
+SdmapJs.parse_program/2
