@@ -141,7 +141,7 @@ defmodule SdmapCliSplitTest do
     )
 
     {:ok, _} = SdmapCore.acquire(config, SdmapCli.plugins())
-    {:ok, _config, map} = SdmapCore.build_map(config, SdmapCli.plugins(), cache: false)
+    {:ok, _config, map} = SdmapCore.build_map(config, SdmapCli.plugins())
 
     # A method that a class only inherits is one of the class if the other JAR has it.
     ends =

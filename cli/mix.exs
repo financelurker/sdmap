@@ -89,6 +89,9 @@ defmodule SdmapCli.MixProject do
     File.cp!("rel/sdmap", Path.join(bin, "sdmap"))
     File.chmod!(Path.join(bin, "sdmap"), 0o755)
 
+    # What Dialyzer keeps in a checkout (`plt_local_path`).
+    for plts <- Path.wildcard(Path.join(release.path, "lib/*/priv/plts")), do: File.rm_rf!(plts)
+
     licenses = Path.join(release.path, "LICENSES")
     File.rm_rf!(licenses)
     File.mkdir_p!(licenses)

@@ -310,9 +310,9 @@ defmodule SdmapCli do
 
   # A running server (of the user, or of the configuration of --config)
   # answers; otherwise the command runs here. Options that only make sense
-  # here (--no-cache, and --verbose but for a query, whose notes it lists) skip the server.
+  # here (--verbose, but for a query, whose notes it lists) skip the server.
   defp served_or(args, config, run_here) do
-    if "--no-cache" in args or ("--verbose" in args and hd(args) != "query") do
+    if "--verbose" in args and hd(args) != "query" do
       run_here.()
     else
       case SdmapCli.Server.forward(args, config) do
@@ -382,8 +382,7 @@ defmodule SdmapCli do
 
   @doc false
   # The options each command accepts, for OptionParser. A test checks that
-  # the help lists exactly these. acquire, build, run and version share one
-  # parser, which rejects --no-cache for acquire.
+  # the help lists exactly these. acquire, build, run and version share one parser.
   @spec strict(String.t()) :: keyword()
   def strict("diagram"),
     do: [
@@ -391,7 +390,6 @@ defmodule SdmapCli do
       map: [:string, :keep],
       verbose: :boolean,
       depth: :integer,
-      no_cache: :boolean,
       view: :string,
       structures: :boolean,
       similar: :boolean,
@@ -416,11 +414,8 @@ defmodule SdmapCli do
   def strict("add"), do: [name: :string, source: :keep]
   def strict("init"), do: [engine: :string]
 
-  def strict("acquire"),
+  def strict(_acquire_build_or_run),
     do: [config: :string, all: :boolean, verbose: :boolean, details: :boolean]
-
-  def strict(_build_or_run),
-    do: [config: :string, all: :boolean, verbose: :boolean, details: :boolean, no_cache: :boolean]
 
   defp diagram_sequence(entry, opts) do
     depth = Keyword.get(opts, :depth, 1)
@@ -570,12 +565,7 @@ defmodule SdmapCli do
 
   defp parse(args) do
     case OptionParser.parse(args, strict: strict("build")) do
-      {opts, ["acquire" | names], []} ->
-        if opts[:no_cache],
-          do: {:error, "unknown option --no-cache"},
-          else: {:ok, "acquire", [{:names, names} | opts]}
-
-      {opts, [command | names], []} when command in ["build", "run"] ->
+      {opts, [command | names], []} when command in ["acquire", "build", "run"] ->
         {:ok, command, [{:names, names} | opts]}
 
       {_opts, ["version"], []} ->
@@ -678,13 +668,13 @@ defmodule SdmapCli do
   defp command("acquire", opts), do: steps(opts, &acquire(&1, config_path(opts)))
 
   defp command("build", opts),
-    do: opts |> steps(&build(&1, config_path(opts), opts)) |> update_server(opts)
+    do: opts |> steps(&build(&1, config_path(opts))) |> update_server(opts)
 
   defp command("run", opts) do
     steps(opts, fn steps ->
       case acquire(steps, config_path(opts)) do
         2 -> 2
-        code -> max(code, build(steps, config_path(opts), opts))
+        code -> max(code, build(steps, config_path(opts)))
       end
     end)
     |> update_server(opts)
@@ -759,8 +749,6 @@ defmodule SdmapCli do
       else: SdmapCli.Across.alone(config_path(opts))
   end
 
-  defp cache_option(opts), do: [cache: not Keyword.get(opts, :no_cache, false)]
-
   # acquire, build and run report step by step on standard error (see
   # SdmapCli.Steps); progress only in a terminal and without --verbose.
   defp steps(opts, fun) do
@@ -780,10 +768,8 @@ defmodule SdmapCli do
     Steps.acquired(steps, result, config)
   end
 
-  defp build(steps, config, opts) do
-    build_opts =
-      cache_option(opts) ++
-        [project: &SdmapCli.View.project_with_shadows/3, progress: Steps.progress(steps)]
+  defp build(steps, config) do
+    build_opts = [project: &SdmapCli.View.project_with_shadows/3, progress: Steps.progress(steps)]
 
     :ok = Steps.building(steps)
     Steps.built(steps, SdmapCore.build(config, plugins(), build_opts))

@@ -124,15 +124,9 @@ defmodule SdmapCliNamesTest do
     {:ok, %{diagnostics: []}} = SdmapCore.build(path, @plugins)
 
     ask = fn args, opts ->
-      # The same with and without the index.
-      [answer, answer] =
-        for more <- [[], [no_cache: true]] do
-          {:ok, query} = SdmapCli.Query.check([config: path, view: "code"] ++ opts ++ more, args)
-          {0, out, err} = SdmapCli.Query.execute(query, SdmapCli.Query.direct(@plugins))
-          {IO.iodata_to_binary(out), IO.iodata_to_binary(err)}
-        end
-
-      answer
+      {:ok, query} = SdmapCli.Query.check([config: path, view: "code"] ++ opts, args)
+      {0, out, err} = SdmapCli.Query.execute(query, SdmapCli.Query.direct(@plugins))
+      {IO.iodata_to_binary(out), IO.iodata_to_binary(err)}
     end
 
     %{ask: ask}

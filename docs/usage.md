@@ -286,7 +286,7 @@ applications in one map, only those whose JAR has changed (with the JARs that on
 they bundle) are analyzed again class by class; the cache holds what the others gave.
 The same holds for what Spring does in them, unless the map also has a JAR that is
 neither a complete application nor in one of them: it may run with each of them.
-`--no-cache` analyzes again in any case.
+To analyze again in any case, such as to measure the time, remove the folder of the cache.
 
 The cache holds the whole map, unfiltered, so treat it like the snapshot: it
 ignores itself in Git (through its own `.gitignore`) and must not be

@@ -177,6 +177,8 @@ end
 defmodule SdmapCliFramesTest do
   use ExUnit.Case, async: true
 
+  alias SdmapCli.Diagram
+
   @plugins [SdmapCliFramesTest.Connector, SdmapCliFramesTest.Analyzer, SdmapJson, SdmapWebmap]
 
   setup %{tmp_dir: dir} do
@@ -201,14 +203,11 @@ defmodule SdmapCliFramesTest do
 
   # The lines of the sequence of a method, the same with and without the index.
   defp sequence(path, method) do
-    [served, direct] =
-      for more <- [[], [no_cache: true]] do
-        opts = [config: path, view: "code"] ++ more
-        {0, out, _} = SdmapCli.Diagram.run("sequence", method, opts, @plugins)
-        IO.iodata_to_binary(out)
-      end
-
-    assert served == direct
+    opts = [config: path, view: "code"]
+    {0, served, _} = Diagram.run("sequence", method, opts, @plugins)
+    {0, direct, _} = Diagram.execute("sequence", method, opts, Diagram.direct(@plugins, opts))
+    served = IO.iodata_to_binary(served)
+    assert served == IO.iodata_to_binary(direct)
     served |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
   end
 

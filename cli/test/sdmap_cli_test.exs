@@ -41,6 +41,13 @@ defmodule SdmapCliTest do
     path
   end
 
+  # A diagram drawn from the map itself, not from the query index.
+  defp from_map(kind, entry, config) do
+    source = SdmapCli.Diagram.direct(SdmapCli.plugins(), config: config)
+    {code, out, err} = SdmapCli.Diagram.execute(kind, entry, [config: config], source)
+    {code, IO.iodata_to_binary(out), IO.iodata_to_binary(err)}
+  end
+
   defp run(args) do
     parent = self()
 
@@ -146,7 +153,7 @@ defmodule SdmapCliTest do
     written = File.read!(Path.join(dir, "sdmap/json/map.json"))
 
     # Built again, the map comes from the cache and the outputs stay as they
-    # are; --no-cache analyzes and writes them.
+    # are; without the cache, the build analyzes and writes them.
     assert {0, "", err} = run(["build", "--config", config])
     assert err =~ ~r/^      Reused cached map in \d+\.\d s \(snapshot unchanged\)$/m
 
@@ -155,7 +162,8 @@ defmodule SdmapCliTest do
 
     refute err =~ "Wrote"
     assert File.read!(Path.join(dir, "sdmap/json/map.json")) == written
-    assert {0, "", err} = run(["build", "--no-cache", "--config", config])
+    File.rm_rf!(Path.join(dir, "sdmap/cache"))
+    assert {0, "", err} = run(["build", "--config", config])
     assert err =~ ~r/^    Analyzed \d+ analyzers in /m
     refute err =~ "unchanged"
 
@@ -374,7 +382,8 @@ defmodule SdmapCliTest do
 
     {0, "", _} = run(["run", "--config", path])
     first = tree(Path.join(dir, "sdmap/mermaid"))
-    {0, "", _} = run(["build", "--no-cache", "--config", path])
+    File.rm_rf!(Path.join(dir, "sdmap/cache"))
+    {0, "", _} = run(["build", "--config", path])
     assert tree(Path.join(dir, "sdmap/mermaid")) == first
 
     map = JSON.decode!(File.read!(Path.join(dir, "sdmap/json/map.json")))
@@ -431,7 +440,8 @@ defmodule SdmapCliTest do
 
     {0, "", _} = run(["run", "--config", path])
     first = tree(Path.join(dir, "sdmap/mermaid"))
-    {0, "", _} = run(["build", "--no-cache", "--config", path])
+    File.rm_rf!(Path.join(dir, "sdmap/cache"))
+    {0, "", _} = run(["build", "--config", path])
     assert tree(Path.join(dir, "sdmap/mermaid")) == first
 
     map = JSON.decode!(File.read!(Path.join(dir, "sdmap/json/map.json")))
@@ -527,14 +537,15 @@ defmodule SdmapCliTest do
     assert Enum.sort(written) == ["json/map.json", "map/uml/map.js", "mermaid/README.md"]
     second = outputs.()
     assert second != first
-    {0, _, _} = run(["build", "--config", config, "--no-cache"])
+    File.rm_rf!(Path.join(dir, "sdmap/cache"))
+    {0, _, _} = run(["build", "--config", config])
     assert outputs.() == second
   end
 
   test "a build from the map cache gives the same output as an analysis", %{tmp_dir: dir} do
     config = setup_project(dir)
     {0, _, _} = run(["acquire", "--config", config])
-    {0, "", _} = run(["build", "--config", config, "--no-cache"])
+    {0, "", _} = run(["build", "--config", config])
     outputs = for out <- ~w(map mermaid json), do: tree(Path.join(dir, "sdmap/" <> out))
 
     {0, sequence, ""} =
@@ -560,10 +571,9 @@ defmodule SdmapCliTest do
                config
              ])
 
-    assert {1, _, err} = run(["build", "--config", config, "--no-cache"])
+    File.rm_rf!(Path.join(dir, "sdmap/cache"))
+    assert {1, _, err} = run(["build", "--config", config])
     assert err =~ "error[corrupt_snapshot]"
-    assert {2, _, err} = run(["acquire", "--no-cache", "--config", config])
-    assert err =~ "unknown option --no-cache"
   end
 
   test "clean removes the outputs, the cache and the snapshot, nothing else", %{
@@ -1445,8 +1455,7 @@ defmodule SdmapCliTest do
                "  GET /api/owners\n  GET /api/ping\n  GET /owners/{id}\n" <>
                "  POST /api/owners/archive\n  CleanupJob.run\n"
 
-    assert {2, "", ^err} =
-             run(["diagram", "sequence", "nope", "--no-cache", "--config", config])
+    assert {2, "", ^err} = from_map("sequence", "nope", config)
 
     # With --structures, Markdown: the sequence, then each data structure once.
     assert {0, markdown, ""} = run(args ++ ["--depth", "3", "--structures"])
@@ -1482,8 +1491,7 @@ defmodule SdmapCliTest do
     assert service =~ ~s(class s0["OwnerService"] {\n    -repository : OwnerRepository\n)
     assert service =~ ~s(  s0 --> "1" s1 : repository\n  s1 --> "0..*" s2 : owners\n)
 
-    assert {0, ^service, ""} =
-             run(["diagram", "structure", "OwnerService", "--no-cache", "--config", config])
+    assert {0, ^service, ""} = from_map("structure", "OwnerService", config)
 
     assert {2, "", "error: no method, class or data type \"nope\" in the map [unknown_element]\n"} =
              run(["diagram", "structure", "nope", "--config", config])

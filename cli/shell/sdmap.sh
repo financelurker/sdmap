@@ -323,7 +323,7 @@ _sdmap_builds() {
 
 # Whether the server of the user may answer this command line: query,
 # diagram and server, without --config (which has a server of its own) and
-# without --no-cache or, but for a query, --verbose, which need a run here.
+# without --verbose but for a query, which needs a run here.
 _sdmap_servable() {
   case "${1:-}" in
     query | diagram | server) ;;
@@ -332,7 +332,7 @@ _sdmap_servable() {
   local arg
   for arg in "$@"; do
     case "$arg" in
-      --config | --config=* | --no-cache | -h | --help) return 1 ;;
+      --config | --config=* | -h | --help) return 1 ;;
       --verbose) [ "$1" = query ] || return 1 ;;
     esac
   done

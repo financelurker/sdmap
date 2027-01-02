@@ -182,9 +182,8 @@ map cache (`cache` in the configuration, default `sdmap/cache`) and reuse it
 while the snapshot, the configuration and SDMap itself are unchanged: then
 the JARs are not analyzed again, and the result is the same. A refreshed
 acquire of an unchanged JAR keeps the cache valid, because only the
-retrieval time changes. `--no-cache` analyzes in any case and replaces the
-cached map. With `--verbose`, the log says whether the cache was used and
-how long each analyzer and each step of a cache hit took. A map is checked
+retrieval time changes. With `--verbose`, the log says whether the cache was
+used and how long each analyzer and each step of a cache hit took. A map is checked
 against the specification before it is cached; a cache hit checks only the
 SHA-256 the cache file carries, not every element again; the file is in
 Erlang's external term format and is never loaded as code. A cache file that
@@ -209,8 +208,7 @@ files, it is not rendered again: the build reports it as
 changed, removed or added by hand renders the output again. Reading an
 unchanged source again (`run`, `acquire`) gives a new snapshot of the same
 content: then only the files that name the snapshot are written, such as
-`map.json`, and the others stay as they are. `--no-cache` renders every
-output.
+`map.json`, and the others stay as they are.
 
 `clean` removes what SDMap wrote: every output directory that carries SDMap's
 marker file `.sdmap-output` (one without it is reported as `[not_removed]`
@@ -708,7 +706,7 @@ maps
 
 While it runs, `query` (but for `query similar` and `query family`) and `diagram`
 go to the server; the answers are the same bytes as without it. Without a
-server, or with `--no-cache` or `--verbose`, the command runs as before.
+server, or with `--verbose` for a diagram, the command runs as before.
 `--config FILE` has a server of its own for the map of that file:
 `sdmap server start --config FILE` starts it, and commands with the same
 `--config` go to it. The server reads the map only from the cache.

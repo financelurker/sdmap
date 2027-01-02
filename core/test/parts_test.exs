@@ -79,6 +79,7 @@ defmodule SdmapCore.PartsTest do
     built = &:persistent_term.get({SdmapCore.Build, :built, &1}, nil)
 
     for abort? <- [false, true] do
+      File.rm_rf!(Path.join(dir, "sdmap/cache"))
       test = self()
 
       seen = fn
@@ -91,9 +92,7 @@ defmodule SdmapCore.PartsTest do
       end
 
       build = fn ->
-        catch_throw(
-          throw(SdmapCore.build(config, plugins() ++ @plugins, progress: seen, cache: false))
-        )
+        catch_throw(throw(SdmapCore.build(config, plugins() ++ @plugins, progress: seen)))
         |> then(&send(test, {:result, &1, found.(self()), built.(self())}))
       end
 

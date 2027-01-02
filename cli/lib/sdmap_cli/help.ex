@@ -43,7 +43,6 @@ defmodule SdmapCli.Help do
   @map_config {"--config FILE", "A configuration file instead of named maps"}
   @all {"--all", "All maps"}
   @verbose {"--verbose", "Log what happens, such as whether the map cache was used"}
-  @no_cache {"--no-cache", "Analyze in any case and replace the cached map"}
   @details {"--details",
             "Show each source and analyzer, full class names and where each warning comes from"}
   @help {"-h, --help", "Print this help"}
@@ -125,10 +124,9 @@ defmodule SdmapCli.Help do
         @map_config,
         {"--verbose", "Log whether the map cache was used and how long each analyzer took"},
         @details,
-        @no_cache,
         @help
       ],
-      examples: ["sdmap build shop", "sdmap build shop --no-cache --verbose"]
+      examples: ["sdmap build shop", "sdmap build shop --verbose"]
     },
     "run" => %{
       summary: "Acquire, then build",
@@ -143,7 +141,7 @@ defmodule SdmapCli.Help do
           "that disappears at the end. Standard output stays empty.",
         @maps_about
       ],
-      options: [@all, @map_config, @verbose, @details, @no_cache, @help],
+      options: [@all, @map_config, @verbose, @details, @help],
       examples: ["sdmap run shop", "sdmap run shop billing", "sdmap run --all"]
     },
     "clean" => %{
@@ -369,7 +367,6 @@ defmodule SdmapCli.Help do
         @map_option,
         @one_config,
         @verbose,
-        @no_cache,
         @help
       ],
       examples: [

@@ -117,7 +117,8 @@ defmodule SdmapCore.IsolatedTest do
       assert written["lines/elements.txt"] =~ "unit x.Y"
       refute Enum.any?(written, fn {path, _} -> path =~ "failing" end)
 
-      assert {:ok, again} = SdmapCore.build(config, plugins, cache: false)
+      File.rm_rf!(Path.join(dir, "sdmap/cache"))
+      assert {:ok, again} = SdmapCore.build(config, plugins)
       assert again.diagnostics == report.diagnostics
       assert tree(Path.join(dir, "out")) == written
     end

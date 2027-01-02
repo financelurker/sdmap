@@ -84,7 +84,8 @@ defmodule SdmapCliDispatchTest do
     File.write!(all, JSON.encode!(config))
 
     # A build that analyzes, then one that has the map from the cache.
-    assert indexed(["build", "--no-cache", "--config", all]) == 1
+    File.rm_rf!(Path.join(Path.dirname(path), "sdmap/cache"))
+    assert indexed(["build", "--config", all]) == 1
     File.rm_rf!(Path.join(Path.dirname(path), "webmap"))
     assert indexed(["build", "--config", all]) == 0
   end
@@ -124,7 +125,10 @@ defmodule SdmapCliDispatchTest do
     diagram = output(["diagram", "sequence", entry | code])
 
     # Read from the query index, and from the map without it.
-    assert output(["diagram", "sequence", entry, "--no-cache" | code]) == diagram
+    opts = [view: "code", config: drawn]
+    source = SdmapCli.Diagram.direct(SdmapCli.plugins(), opts)
+    {0, direct, _} = SdmapCli.Diagram.execute("sequence", entry, opts, source)
+    assert IO.iodata_to_binary(direct) == diagram
 
     mermaid = Path.wildcard(Path.join(Path.dirname(path), "mermaid/diagrams/*.mmd"))
     assert Enum.any?(mermaid, &(File.read!(&1) == diagram))

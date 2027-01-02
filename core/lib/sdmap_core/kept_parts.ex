@@ -26,18 +26,16 @@ defmodule SdmapCore.KeptParts do
 
   @file_name ~r/\Apart-[0-9a-f]{64}\.bin(\.\d+\.tmp)?\z/
 
-  @opaque t :: %{dir: Path.t(), code: String.t(), read?: boolean(), used: :ets.table()}
+  @opaque t :: %{dir: Path.t(), code: String.t(), used: :ets.table()}
 
   @doc """
-  The parts in the cache in `dir`, for the code of SDMap `code`. With
-  `read?` false, each part is made again, and replaces the one there is.
+  The parts in the cache in `dir`, for the code of SDMap `code`.
   """
-  @spec open(Path.t(), [[String.t()]], boolean()) :: t()
-  def open(dir, code, read?) do
+  @spec open(Path.t(), [[String.t()]]) :: t()
+  def open(dir, code) do
     %{
       dir: dir,
       code: digest(CanonicalJson.encode!(code)),
-      read?: read?,
       used: :ets.new(:sdmap_kept_parts, [:set, :public])
     }
   end
@@ -51,7 +49,7 @@ defmodule SdmapCore.KeptParts do
     name = file_name(parts, type, key)
     :ets.insert(parts.used, {name, nil})
 
-    case if(parts.read?, do: read(Path.join(parts.dir, name)), else: :miss) do
+    case read(Path.join(parts.dir, name)) do
       {:ok, part} ->
         part
 
