@@ -1,6 +1,80 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
+defmodule SdmapWebmap.LineageTest.Constants do
+  @moduledoc false
+
+  alias SdmapSdk.{Element, Link}
+
+  # drop() { finish(true); } keep() { finish(false); } finish(b) { if (b) remove(); else save(); }
+  # where remove() and save() write `tables` tables each.
+  def app(tables) do
+    named = Map.new(~w(remove save), &{&1, method(&1)})
+    operations = Map.new(~w(POST DELETE), &{&1, contract("operation", &1, "http")})
+
+    written =
+      for name <- ~w(removed saved), i <- 1..tables, into: %{} do
+        {"#{name}#{i}", contract("dataset", "#{name}#{i}", "sql")}
+      end
+
+    given = &%{"tests" => %{"parameter" => 0}, &1 => [%{"constant" => "0"}]}
+
+    branches =
+      flow([%{"kind" => "decision"}, call("remove", %{}), call("save", %{})], [
+        %{"from" => 0, "to" => 1},
+        %{"from" => 1, "to" => 2, "guard" => "true", "given" => given.("not_in")},
+        %{"from" => 1, "to" => 3, "guard" => "false", "given" => given.("in")},
+        %{"from" => 2, "to" => 4},
+        %{"from" => 3, "to" => 4}
+      ])
+
+    callers =
+      for {name, value} <- [{"drop", "1"}, {"keep", "0"}], into: %{} do
+        calls = [call("finish", %{"from" => [%{"constant" => value}]})]
+        {name, method(name, flow(calls, for(i <- 1..2, do: %{"from" => i - 1, "to" => i})))}
+      end
+
+    named =
+      named
+      |> Map.merge(operations)
+      |> Map.merge(written)
+      |> Map.merge(callers)
+      |> Map.put("finish", method("finish", branches))
+
+    links =
+      [
+        {"exposes", "drop", "DELETE"},
+        {"exposes", "keep", "POST"},
+        {"calls", "drop", "finish"},
+        {"calls", "keep", "finish"},
+        {"calls", "finish", "remove"},
+        {"calls", "finish", "save"}
+      ] ++
+        for {method, name} <- [{"remove", "removed"}, {"save", "saved"}],
+            i <- 1..tables,
+            do: {"writes", method, "#{name}#{i}"}
+
+    links = for {type, from, to} <- links, do: Link.new(type, named[from].id, named[to].id)
+    %{elements: Map.values(named), links: links, named: named}
+  end
+
+  defp method(key, flow \\ nil) do
+    method = Element.new("function", "s", key, name: key <> "()")
+    if flow, do: %{method | attributes: %{"control_flow" => flow}}, else: method
+  end
+
+  defp contract(type, key, tech),
+    do:
+      Element.new(type, "s", key, name: key, attributes: %{"contract" => %{"technology" => tech}})
+
+  defp call(key, more), do: Map.merge(%{"kind" => "call", "method" => key}, more)
+
+  defp flow(nodes, edges),
+    do: %{"nodes" => [%{"kind" => "initial"} | nodes] ++ [%{"kind" => "final"}], "edges" => edges}
+end
+
 defmodule SdmapWebmap.LineageTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -8,6 +82,7 @@ defmodule SdmapWebmap.LineageTest do
   alias SdmapReach.CallTargets
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapWebmap.Lineage
+  alias SdmapWebmap.LineageTest.Constants
 
   defp flows(elements, links),
     do: Lineage.flows(elements, links, CallTargets.find(elements, links))
@@ -82,53 +157,13 @@ defmodule SdmapWebmap.LineageTest do
   end
 
   test "an entry leads to what the constants that it gives decide" do
-    # drop() { finish(true); } keep() { finish(false); } finish(b) { if (b) remove(); else save(); }
-    [removed, saved] = for name <- ~w(removed saved), do: contract("dataset", name, "sql")
-    [post, delete] = for name <- ~w(POST DELETE), do: contract("operation", name, "http")
-    [remove, save] = for name <- ~w(remove save), do: method(name)
-
-    flow = fn nodes, edges ->
-      %{"nodes" => [%{"kind" => "initial"} | nodes] ++ [%{"kind" => "final"}], "edges" => edges}
-    end
-
-    given = &%{"tests" => %{"parameter" => 0}, &1 => [%{"constant" => "0"}]}
-    call = fn key, more -> Map.merge(%{"kind" => "call", "method" => key}, more) end
-
-    branches =
-      flow.([%{"kind" => "decision"}, call.("remove", %{}), call.("save", %{})], [
-        %{"from" => 0, "to" => 1},
-        %{"from" => 1, "to" => 2, "guard" => "true", "given" => given.("not_in")},
-        %{"from" => 1, "to" => 3, "guard" => "false", "given" => given.("in")},
-        %{"from" => 2, "to" => 4},
-        %{"from" => 3, "to" => 4}
-      ])
-
-    with_flow = &%{method(&1) | attributes: %{"control_flow" => &2}}
-    finish = with_flow.("finish", branches)
-
-    [drop, keep] =
-      for {name, value} <- [{"drop", "1"}, {"keep", "0"}] do
-        calls = [call.("finish", %{"from" => [%{"constant" => value}]})]
-        with_flow.(name, flow.(calls, for(i <- 1..2, do: %{"from" => i - 1, "to" => i})))
-      end
-
-    links = [
-      Link.new("exposes", drop.id, delete.id),
-      Link.new("exposes", keep.id, post.id),
-      Link.new("calls", drop.id, finish.id),
-      Link.new("calls", keep.id, finish.id),
-      Link.new("calls", finish.id, remove.id),
-      Link.new("calls", finish.id, save.id),
-      Link.new("writes", remove.id, removed.id),
-      Link.new("writes", save.id, saved.id)
-    ]
-
-    elements = [post, delete, removed, saved, remove, save, finish, drop, keep]
+    %{elements: elements, links: links, named: named} = Constants.app(1)
+    %{"drop" => drop, "keep" => keep, "finish" => finish} = named
     flows = flows(elements, links)
 
     for {table, entry, caller, called} <- [
-          {removed, delete, drop, remove},
-          {saved, post, keep, save}
+          {named["removed1"], named["DELETE"], drop, named["remove"]},
+          {named["saved1"], named["POST"], keep, named["save"]}
         ] do
       assert [item] = flows[table.id].produced
       assert {item.entry, item.method} == {entry.id, called.id}
@@ -436,5 +471,28 @@ defmodule SdmapWebmap.LineageTest do
       ls = links |> Enum.zip(b) |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
       assert flows(es, ls) == expected
     end
+  end
+end
+
+defmodule SdmapWebmap.LineageGrowthTest do
+  use ExUnit.Case, async: false
+
+  alias SdmapReach.CallTargets
+  alias SdmapWebmap.Lineage
+  alias SdmapWebmap.LineageTest.Constants
+
+  # Filling a set is one call, however large it is: each table has one with its own
+  # items, but the methods with constants are collected once for all.
+  test "a table collects only its own items" do
+    [n, twice] =
+      for tables <- [20, 40] do
+        %{elements: elements, links: links} = Constants.app(tables)
+        flows = fn -> Lineage.flows(elements, links, CallTargets.find(elements, links)) end
+        {_flows, calls} = SdmapTest.CallCount.by_function([MapSet], flows)
+        calls[{MapSet, :new, 1}]
+      end
+
+    # 20 more tables for each of the two methods.
+    assert twice - n == 40
   end
 end

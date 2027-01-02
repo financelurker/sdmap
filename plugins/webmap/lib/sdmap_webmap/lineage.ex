@@ -125,6 +125,8 @@ defmodule SdmapWebmap.Lineage do
         origins -> Map.put_new_lazy(origins, at, fn -> Origins.find(chains, at, @most) end)
       end
 
+    of = {of, of |> Map.values() |> MapSet.new()}
+
     uses
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {id, list} -> {id, flow(list, origins, served, by_id, of)} end)
@@ -162,10 +164,11 @@ defmodule SdmapWebmap.Lineage do
   end
 
   # The items with the methods in place of what they do for the constants of a call (`of`, see
-  # `SdmapReach.CallTargets.apart/3`): no entry leads to one only if none leads to any of these.
-  defp of_methods(items, of) when of == %{}, do: items
+  # `SdmapReach.CallTargets.apart/3`, with the methods): no entry leads to one only if none
+  # leads to any of these.
+  defp of_methods(items, {of, _several}) when of == %{}, do: items
 
-  defp of_methods(items, of) do
+  defp of_methods(items, {of, several}) do
     itself = &Map.get(of, &1, &1)
 
     items =
@@ -178,8 +181,6 @@ defmodule SdmapWebmap.Lineage do
       for {produce, %{entry: entry} = item} when entry != nil <- items,
           into: MapSet.new(),
           do: {produce, item.link, item.method}
-
-    several = of |> Map.values() |> MapSet.new()
 
     items
     |> Enum.reject(fn {produce, item} ->
