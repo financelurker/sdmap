@@ -15,6 +15,7 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
   alias SdmapSpec.CanonicalJson
 
   @golden Path.expand("golden/sample-release.jsonl", __DIR__)
+  @versions Path.expand("../../../libs/beam/test/fixtures/versions", __DIR__)
 
   defp canonical(contribution) do
     elements = contribution.elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1)
@@ -323,6 +324,74 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
   end
 
   defp nodes(function), do: function.attributes["control_flow"]["nodes"]
+
+  test "tells native records and the functions that macros write" do
+    figures = File.read!(Path.join(@versions, "otp-29/figures.beam"))
+    orders = File.read!(Path.join(@versions, "elixir-1.16-24/Elixir.Orders.beam"))
+
+    files =
+      Map.merge(files(release()), %{
+        "lib/counter-0.2.0/ebin/figures.beam" => figures,
+        "lib/greeter-0.1.0/ebin/Elixir.Orders.beam" => orders
+      })
+
+    {:ok, c} = Analyzer.analyze(input(files))
+
+    assert %{"features" => ["maybe_expr"], "records" => [circle, box]} =
+             by_key(c, "unit", "figures").attributes
+
+    assert circle == %{
+             "name" => "circle",
+             "access" => ["public"],
+             "fields" => [
+               %{"name" => "radius", "access" => ["public"]},
+               %{"name" => "name", "access" => ["public"]}
+             ]
+           }
+
+    assert %{"name" => "box", "access" => ["private"]} = box
+
+    generated = fn module ->
+      for %{type: "function", key: key} = f <- c.elements,
+          String.starts_with?(key, module <> "#"),
+          f.attributes["generated"],
+          do: f.name
+    end
+
+    assert Enum.sort(generated.("Orders")) ==
+             ~w(__struct__/0 __struct__/1 child_spec/1 code_change/3 handle_call/3 handle_cast/2
+                handle_info/2 terminate/2)
+
+    assert generated.("figures") == []
+
+    # `fun.(x)` in place/2 and safe/1.
+    assert ("the map lacks calls of a function that is a value, such as fun.(x): " <>
+              "2 in 2 functions, such as Orders#place/2") in Enum.map(c.diagnostics, & &1.message)
+  end
+
+  test "tells optional applications, and that there is a cookie" do
+    app = "lib/greeter-0.1.0/ebin/greeter.app"
+    files = files(release())
+
+    optional =
+      String.replace(
+        files[app],
+        "{applications",
+        "{optional_applications, [counter, absent]}, {applications"
+      )
+
+    {:ok, c} =
+      Analyzer.analyze(input(Map.merge(files, %{app => optional, "releases/COOKIE" => ""})))
+
+    greeter = by_key(c, "library", "path:lib/greeter-0.1.0")
+    counter = by_key(c, "library", "path:lib/counter-0.2.0")
+    assert greeter.attributes["optional_applications"] == ["absent", "counter"]
+
+    assert [%{"optional" => true}] =
+             for(%{type: "depends_on"} = l <- c.links, l.to == counter.id, do: l.attributes)
+
+    assert by_key(c, "artifact", "artifact").attributes["cookie"] == "releases/COOKIE"
+  end
 
   test "reads a protocol as the release runs it" do
     name = "Elixir.Greeter.Size.beam"

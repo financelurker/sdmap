@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.Opcodes` says of each of the 191 instructions of Erlang/OTP 29 whether the analysis
+  reads it, whether it has no effect, or what the map lacks. `SdmapBeam.Code.read/3` counts the
+  latter for each function (`unread`) and says whether a macro wrote it (`generated?`).
+- `SdmapBeam.Records` reads the native records that Erlang/OTP 29 added, and the control flow reads
+  the instructions that test, read and build them (`#circle{} = Arg1`, `Arg1#circle.radius`).
+- `SdmapBeam.Module` has the `records` of a module and the `features` of Erlang it was compiled with.
 - `SdmapBeam.Module` reads the files that Elixir's `@external_resource`
   names (`external_resources`), such as files of `priv/` that a module
   embeds when it is compiled.
@@ -126,6 +132,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A part of a binary whose size a variable holds has no size in a condition (`<<…, _/binary>>`). It had
+  the number of the register. The rest of a binary, as compilers before Erlang/OTP 26 match it, had
+  one too.
+- `order.id` in a module that Elixir 1.16 compiled is a field, as for later versions, and no longer also
+  a call of a function `id/0`.
 - `SdmapBeam.Lines` tells the lines of a module's own source from those of the
   files its macros come from: `items/1` gives both the line of a step and that
   of a function, and `source/1` names the source. `SdmapBeam.Module` has the

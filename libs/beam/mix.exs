@@ -19,6 +19,7 @@ defmodule SdmapBeam.MixProject do
       package: package(),
       docs: docs(),
       source_url: @source_url,
+      test_ignore_filters: [~r{^test/fixtures/}],
       dialyzer: [plt_local_path: "priv/plts", plt_core_path: "priv/plts"]
     ]
   end

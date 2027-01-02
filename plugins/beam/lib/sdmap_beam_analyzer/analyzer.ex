@@ -62,6 +62,9 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       `@external_resource` `reads_resource` it, with `compile_time: true`
       (`SdmapBeamAnalyzer.Resources`).
 
+  What code does and the analysis does not read yet (`SdmapBeam.Opcodes`)
+  is counted in a warning.
+
   A file that cannot be read is reported as a warning and left out; the
   rest of the release is still analyzed. A module whose code cannot be
   read keeps its exported functions, without lines and calls.
@@ -73,6 +76,21 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   alias SdmapBeamAnalyzer.{Otp, Resources, Schemas, Sources, Texts}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Options}
   alias SdmapSpec.Contract
+
+  @cookie "releases/COOKIE"
+
+  # The functions that `defstruct`, `defprotocol` and `defimpl` write.
+  @written [{"__struct__", 0}, {"__struct__", 1}, {"__protocol__", 1}, {"__impl__", 1}]
+
+  @not_evaluated %{
+    binary: "how binaries are built by comprehensions and by compilers before Erlang/OTP 25",
+    binary_pattern: "binary patterns with UTF, floats or the rest of a binary",
+    fun_call: "calls of a function that is a value, such as fun.(x)",
+    on_load: "the code that runs when a module is loaded",
+    receive_marker: "which request a receive waits for the answer of",
+    retired: "what instructions do that Erlang/OTP 24 and later do not load",
+    tuple: "changes of a tuple or record"
+  }
 
   @impl true
   def type, do: "beam"
@@ -178,7 +196,9 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       Element.new("artifact", ctx.source, "artifact",
         name: release_name(release),
         layers: languages,
-        attributes: Map.put(release, "layout", "otp-release")
+        attributes:
+          if(@cookie in keys, do: Map.put(release, "cookie", @cookie), else: release)
+          |> Map.put("layout", "otp-release")
       )
 
     components = components(units, ctx)
@@ -198,7 +218,9 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       diagnostics:
         release_diags ++
           app_diags ++
-          module_diags ++ truncated(code) ++ schema_diags ++ no_applications(apps, ctx)
+          module_diags ++
+          truncated(code) ++
+          not_evaluated(modules, ctx) ++ schema_diags ++ no_applications(apps, ctx)
     }
   end
 
@@ -208,6 +230,28 @@ defmodule SdmapBeamAnalyzer.Analyzer do
         :truncated_control_flow,
         "#{f.key}: too many steps, its control flow has only the first #{length(nodes)}",
         %{"source" => f.source, "element" => f.id}
+      )
+    end
+  end
+
+  # One warning for each thing that code does and the analysis does not
+  # read yet (`SdmapBeam.Opcodes`): how often, and where first.
+  defp not_evaluated(modules, ctx) do
+    found =
+      for {_app, module, {:ok, code}} <- modules,
+          function <- code,
+          {construct, n} <- function.unread,
+          do: {construct, n, key(module.name, function.name, function.arity)}
+
+    for {construct, places} <- found |> Enum.group_by(&elem(&1, 0)) |> Enum.sort() do
+      count = places |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+      first = places |> Enum.map(&elem(&1, 2)) |> Enum.min()
+
+      Diagnostic.warning(
+        :not_evaluated,
+        "the map lacks #{@not_evaluated[construct]}: #{count} in #{length(places)} functions, " <>
+          "such as #{first}",
+        %{"source" => ctx.source}
       )
     end
   end
@@ -326,6 +370,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       needs =
         Enum.uniq(atoms_of(props["applications"]) ++ atoms_of(props["included_applications"]))
 
+      optional = atoms_of(props["optional_applications"])
+
       otp? = Otp.app?(name)
 
       attributes =
@@ -336,6 +382,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
             "version" => version,
             "description" => text_of(props["description"]),
             "applications" => Enum.sort(needs),
+            "optional_applications" => Enum.sort(optional),
             "otp" => if(otp?, do: true),
             "shown_in" => if(otp?, do: "Erlang/OTP and Elixir")
           },
@@ -356,6 +403,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
          dir: dir,
          otp?: otp?,
          needs: needs,
+         optional: optional,
          modules: atoms_of(props["modules"]),
          element: element
        }}
@@ -380,7 +428,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     by_name = Map.new(apps, &{&1.name, &1.element.id})
 
     for app <- apps, need <- app.needs, to = by_name[need], to != nil, to != app.element.id do
-      Link.new("depends_on", app.element.id, to, %{})
+      attributes = if need in app.optional, do: %{"optional" => true}, else: %{}
+      Link.new("depends_on", app.element.id, to, attributes)
     end
   end
 
@@ -538,6 +587,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
               "kind" => module.kind,
               "behaviours" => module.behaviours,
               "fields" => for(f <- module.fields, do: %{"name" => f, "access" => ["public"]}),
+              "records" => Enum.map(module.records, &record/1),
+              "features" => module.features,
               "source_file" => module.source_file
             },
             fn {_k, v} -> v in [nil, []] end
@@ -569,6 +620,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
                 "arity" => f.arity,
                 "access" => access,
                 "compile_time" => if(compile_time?(f), do: true),
+                "generated" => if(generated?(f, module), do: true),
                 "line" => f.line,
                 "control_flow" => control_flow(f[:control_flow], module, ctx)
               },
@@ -613,6 +665,25 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     }
   end
 
+  defp record(%{name: name, fields: fields, exported?: exported?}) do
+    access = [if(exported?, do: "public", else: "private")]
+    fields = for f <- fields, do: %{"name" => f, "access" => access}
+    %{"name" => name, "access" => access, "fields" => fields}
+  end
+
+  # Whether a macro wrote the function, and not the module's own source:
+  # its code is of the file of a macro, or `defstruct`, `defprotocol` or
+  # `defimpl` always write it.
+  defp generated?(%{kind: :anonymous}, _module), do: false
+  defp generated?(%{generated?: true}, _module), do: true
+
+  defp generated?(%{name: name, arity: arity}, %{language: :elixir, kind: kind}) do
+    {name, arity} in @written or
+      (kind == "protocol" and {name, arity} in [{"impl_for", 1}, {"impl_for!", 1}])
+  end
+
+  defp generated?(_function, _module), do: false
+
   # The functions and macros of a module as written in the source, each
   # with its first line: from its code, or its exported ones without
   # lines if the code cannot be read.
@@ -620,7 +691,14 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     for %{name: name, arity: arity, line: line} = f <- code,
         element?(name, arity),
         {name, arity, kind} <- [written(name, arity)] do
-      %{name: name, arity: arity, kind: kind, line: line, control_flow: f[:control_flow]}
+      %{
+        name: name,
+        arity: arity,
+        kind: kind,
+        line: line,
+        generated?: f.generated?,
+        control_flow: f[:control_flow]
+      }
     end
     |> Enum.uniq_by(&{&1.name, &1.arity, &1.kind})
     |> Enum.sort_by(&{&1.name, &1.arity, &1.kind})

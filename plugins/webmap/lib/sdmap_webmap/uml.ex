@@ -1193,9 +1193,9 @@ defmodule SdmapWebmap.Uml do
 
   # The type of a link, of a dependency also its scope and when it holds, and
   # whether what it stands for happens later.
-  defp link_label(%{type: "depends_on", attributes: %{"scope" => scope} = attributes}) do
+  defp link_label(%{type: "depends_on", attributes: attributes}) when attributes != %{} do
     notes =
-      [scope] ++
+      List.wrap(attributes["scope"]) ++
         if(attributes["optional"], do: ["optional"], else: []) ++
         for(profile <- attributes["profiles"] || [], do: "only with profile " <> profile)
 

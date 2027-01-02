@@ -20,209 +20,12 @@ defmodule SdmapBeam.Code do
   register before it in the same block. Calls of a function value and of
   built-in functions are not listed.
 
-  The number of operands of each opcode is that of Erlang/OTP 29 (opcodes
-  1 to #{191}), taken from `lib/compiler/src/genop.tab` of Erlang/OTP
-  (https://github.com/erlang/otp, Apache-2.0); a file that uses a later
-  opcode is reported as `{:unknown_opcode, n}`.
+  `SdmapBeam.Opcodes` has the instructions; a file that uses a later one
+  is reported as `{:unknown_opcode, n}`. What a function does that the
+  analysis does not read yet is counted in its `unread`.
   """
 
-  alias SdmapBeam.{Compact, Lines, Literals}
-
-  # Operands per opcode, from opcode 1 on; derived from genop.tab of
-  # Erlang/OTP 29 (Apache-2.0).
-  @arities {
-    1,
-    3,
-    0,
-    2,
-    3,
-    2,
-    2,
-    3,
-    2,
-    4,
-    5,
-    2,
-    3,
-    2,
-    3,
-    2,
-    1,
-    1,
-    0,
-    0,
-    0,
-    0,
-    2,
-    1,
-    1,
-    2,
-    4,
-    4,
-    4,
-    4,
-    4,
-    4,
-    4,
-    4,
-    4,
-    4,
-    4,
-    3,
-    3,
-    3,
-    3,
-    3,
-    3,
-    3,
-    2,
-    2,
-    2,
-    2,
-    2,
-    2,
-    2,
-    2,
-    2,
-    2,
-    2,
-    2,
-    2,
-    3,
-    3,
-    3,
-    1,
-    2,
-    1,
-    2,
-    3,
-    3,
-    3,
-    3,
-    3,
-    2,
-    1,
-    1,
-    0,
-    1,
-    1,
-    3,
-    2,
-    2,
-    2,
-    5,
-    5,
-    5,
-    4,
-    2,
-    1,
-    1,
-    2,
-    2,
-    5,
-    5,
-    5,
-    2,
-    1,
-    0,
-    1,
-    2,
-    2,
-    4,
-    4,
-    4,
-    4,
-    3,
-    1,
-    2,
-    1,
-    1,
-    1,
-    2,
-    6,
-    3,
-    5,
-    1,
-    2,
-    2,
-    3,
-    5,
-    7,
-    7,
-    7,
-    5,
-    3,
-    2,
-    2,
-    5,
-    6,
-    2,
-    2,
-    2,
-    2,
-    1,
-    3,
-    4,
-    0,
-    8,
-    6,
-    2,
-    6,
-    5,
-    4,
-    5,
-    4,
-    5,
-    4,
-    3,
-    3,
-    3,
-    3,
-    3,
-    0,
-    1,
-    1,
-    7,
-    1,
-    5,
-    5,
-    2,
-    3,
-    3,
-    4,
-    0,
-    0,
-    2,
-    2,
-    2,
-    3,
-    4,
-    3,
-    2,
-    2,
-    4,
-    3,
-    1,
-    2,
-    1,
-    1,
-    1,
-    6,
-    3,
-    0,
-    1,
-    5,
-    3,
-    2,
-    4,
-    6,
-    2,
-    4,
-    3,
-    6,
-    3,
-    5
-  }
+  alias SdmapBeam.{Compact, Lines, Literals, Opcodes}
 
   @label 1
   @func_info 2
@@ -254,15 +57,20 @@ defmodule SdmapBeam.Code do
 
   @typedoc """
   A function: its name and arity as in the file, its first line (`nil`
-  if the file records none) and its calls in the order of the code, each
-  as often as the code makes it, and its `control_flow` if asked for.
+  if the file records none), whether an Elixir macro wrote it
+  (`generated?`, known where its first line is one of the macro's file),
+  its calls in the order of the code, each as often as the code makes it,
+  how often it does what the analysis does not read yet (`unread`), and
+  its `control_flow` if asked for.
   """
   @type function_code :: %{
           optional(:control_flow) => map(),
           name: String.t(),
           arity: non_neg_integer(),
           line: pos_integer() | nil,
-          calls: [call()]
+          generated?: boolean(),
+          calls: [call()],
+          unread: %{Opcodes.construct() => pos_integer()}
         }
 
   @typedoc "Why the code of a module cannot be read."
@@ -294,7 +102,7 @@ defmodule SdmapBeam.Code do
          {:ok, imports} <- imports(chunks, atoms),
          {:ok, funs} <- funs(chunks),
          {:ok, lines} <- Lines.items(chunks),
-         {:ok, functions, labels} <- functions(instructions, atoms, heads(lines)),
+         {:ok, functions, labels} <- functions(instructions, atoms, lines),
          {:ok, functions} <- resolve(functions, labels, imports, funs, atoms) do
       lines = lines |> Enum.map(&elem(&1, 0)) |> List.to_tuple()
       tables = %{atoms: atoms, imports: imports, funs: funs, labels: labels, lines: lines}
@@ -363,7 +171,7 @@ defmodule SdmapBeam.Code do
          {:ok, imports} <- imports(chunks, atoms),
          {:ok, funs} <- funs(chunks),
          {:ok, lines} <- Lines.items(chunks),
-         {:ok, functions, labels} <- functions(instructions, atoms, heads(lines)) do
+         {:ok, functions, labels} <- functions(instructions, atoms, lines) do
       {:ok,
        %{
          functions: Map.new(functions, &{{&1.name, &1.arity}, &1.code}),
@@ -400,6 +208,7 @@ defmodule SdmapBeam.Code do
         case SdmapBeam.ControlFlow.build(f.code, ctx) do
           {:ok, flow} ->
             f = f |> Map.drop([:code, :clause]) |> Map.put(:control_flow, flow)
+            f = %{f | calls: Enum.reject(f.calls, &field?(&1, flow))}
             {:cont, {:ok, [f | acc]}}
 
           error ->
@@ -411,6 +220,13 @@ defmodule SdmapBeam.Code do
       error -> error
     end
   end
+
+  # Before Elixir 1.17, `x.field` is in the code as a call of `field/0` on
+  # the module `x` too; the control flow tells it apart and has no such call.
+  defp field?({:dynamic, _name, 0} = call, %{"truncated" => false, "nodes" => nodes}),
+    do: not Enum.any?(nodes, &(&1["call"] == call))
+
+  defp field?(_call, _flow), do: false
 
   # The string table, which the parts of binaries the code builds point
   # into.
@@ -432,11 +248,10 @@ defmodule SdmapBeam.Code do
     <<header::binary-size(^header_size), stream::binary>> = rest
 
     case header do
-      <<0::32, max_opcode::32, _::binary>> when max_opcode > tuple_size(@arities) ->
-        {:error, {:unknown_opcode, max_opcode}}
-
-      <<0::32, _max_opcode::32, _labels::32, _funs::32, _::binary>> ->
-        decode(stream, all?, [], %{})
+      <<0::32, max_opcode::32, _labels::32, _funs::32, _::binary>> ->
+        if max_opcode == 0 or Opcodes.info(max_opcode),
+          do: decode(stream, all?, [], %{}),
+          else: {:error, {:unknown_opcode, max_opcode}}
 
       _ ->
         {:error, :malformed}
@@ -448,17 +263,17 @@ defmodule SdmapBeam.Code do
   defp decode(<<>>, _all?, acc, _atoms), do: {:ok, Enum.reverse(acc)}
   defp decode(<<@int_code_end, _::binary>>, _all?, acc, _atoms), do: {:ok, Enum.reverse(acc)}
 
-  defp decode(<<opcode, rest::binary>>, all?, acc, atoms)
-       when opcode >= 1 and opcode <= tuple_size(@arities) do
-    with {:ok, operands, rest} <- operands(elem(@arities, opcode - 1), rest, []) do
+  defp decode(<<opcode, rest::binary>>, all?, acc, atoms) do
+    with {_name, arity, _class} <- Opcodes.info(opcode),
+         {:ok, operands, rest} <- operands(arity, rest, []) do
       operands = if opcode in [@apply, @apply_last], do: named(operands, atoms), else: operands
       acc = if all?, do: [{opcode, operands} | acc], else: keep(opcode, operands, acc)
       decode(rest, all?, acc, moved(opcode, operands, atoms))
+    else
+      nil -> {:error, {:unknown_opcode, opcode}}
+      error -> error
     end
   end
-
-  defp decode(<<opcode, _::binary>>, _all?, _acc, _atoms),
-    do: {:error, {:unknown_opcode, opcode}}
 
   # The atoms moved into x registers since the last label or call, which
   # an `apply` takes the name of its function from. An instruction that
@@ -492,23 +307,30 @@ defmodule SdmapBeam.Code do
   end
 
   # Without the control flow, only the instructions that name functions,
-  # labels and lines are kept.
+  # labels and lines are kept, and those the analysis does not read.
   defp keep(opcode, operands, acc)
        when opcode in [@label, @func_info, @make_fun2, @make_fun3, @line, @apply, @apply_last] or
               opcode in @calls or opcode in @calls_ext,
        do: [{opcode, operands} | acc]
 
-  defp keep(_opcode, _operands, acc), do: acc
+  defp keep(opcode, operands, acc),
+    do: if(unread(opcode), do: [{opcode, operands} | acc], else: acc)
+
+  # What an instruction does that the analysis does not read, or nil.
+  defp unread(opcode) do
+    case Opcodes.info(opcode) do
+      {_name, _arity, class} when class in [:read, :no_effect] -> nil
+      {_name, _arity, construct} -> construct
+    end
+  end
 
   ## Functions
 
   # Splits the instructions into functions: {name, arity, line, calls},
   # with the calls still naming labels, imports and anonymous functions,
   # and a map from each label to the function it belongs to.
-  # The lines that line items give to whole functions (`Lines.items/1`).
-  defp heads(lines), do: lines |> Enum.map(&elem(&1, 1)) |> List.to_tuple()
-
   defp functions(instructions, atoms, lines) do
+    lines = List.to_tuple(lines)
     initial = %{current: nil, line: nil, label: nil, functions: [], labels: %{}}
 
     instructions
@@ -535,9 +357,22 @@ defmodule SdmapBeam.Code do
   defp step({@func_info, [{2, _module}, {2, name}, {0, arity}]}, state, atoms, _lines)
        when arity <= @max_arity do
     with {:ok, name} <- atom(atoms, name) do
-      line = if state.line in [nil, 0], do: nil, else: state.line
+      # The line that a line item gives to a whole function, and to a step,
+      # which has none in the file of a macro (`Lines.items/1`).
+      {step, line} = state.line || {0, 0}
       state = finish(state)
-      current = %{name: name, arity: arity, line: line, calls: [], code: [], clause: state.label}
+
+      current = %{
+        name: name,
+        arity: arity,
+        line: if(line > 0, do: line),
+        generated?: line > 0 and step == 0,
+        calls: [],
+        unread: %{},
+        code: [],
+        clause: state.label
+      }
+
       {:ok, %{state | current: current}}
     end
   end
@@ -575,8 +410,15 @@ defmodule SdmapBeam.Code do
   # The other instructions are only kept for the control flow.
   defp step({opcode, _operands}, state, _atoms, _lines)
        when opcode not in [@label, @func_info, @make_fun2, @make_fun3, @line, @apply, @apply_last] and
-              opcode not in @calls and opcode not in @calls_ext,
-       do: {:ok, state}
+              opcode not in @calls and opcode not in @calls_ext do
+    case unread(opcode) do
+      nil ->
+        {:ok, state}
+
+      construct ->
+        {:ok, update_in(state.current.unread, &Map.update(&1, construct, 1, fn n -> n + 1 end))}
+    end
+  end
 
   defp step(_instruction, _state, _atoms, _lines), do: {:error, :malformed}
 
