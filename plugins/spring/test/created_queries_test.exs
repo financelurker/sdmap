@@ -50,14 +50,14 @@ defmodule SdmapSpring.CreatedQueriesTest do
     # A named query does not say here what it does. A statement counts where it is created,
     # also one that is executed under a condition or never.
     assert base_methods(callbacks_app()) == %{
-             "criteria" => ["writes"],
-             "executedIfOn" => ["writes"],
-             "neverExecuted" => ["writes"]
+             {"criteria", 0} => %{"writes" => []},
+             {"executedIfOn", 0} => %{"writes" => []},
+             {"neverExecuted", 0} => %{"writes" => []}
            }
 
     # Nor does a procedure (`routine`).
-    assert %{"archiveAll" => ["writes"]} = methods = base_methods(shop_with_tables())
-    refute is_map_key(methods, "routine")
+    assert %{{"archiveAll", 0} => %{"writes" => []}} = methods = base_methods(shop_with_tables())
+    refute is_map_key(methods, {"routine", 0})
   end
 
   defp base_methods(input) do
@@ -70,7 +70,10 @@ defmodule SdmapSpring.CreatedQueriesTest do
       with {_, bytes} <- List.keyfind(files, path, 0, {:error, :missing}), do: {:ok, bytes}
     end
 
-    [base] = RepositoryBase.bases(java, read)
+    # The first is the one that an annotation names, not a factory.
+    [base | _] =
+      Enum.sort_by(RepositoryBase.bases(java, read), &(&1.packages == ["io.sdmap.shop.label"]))
+
     base.methods
   end
 end

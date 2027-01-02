@@ -1479,9 +1479,9 @@ defmodule SdmapSpring.AnalyzerTest do
               lifecycle(@order, ["load"])} in reads
 
       # The service itself reads and writes only by its own SQL.
-      # (`reload` is one of the repository's base class.)
+      # (`reload` and `require` are those of the repository's base class.)
       refute Enum.any?(reads ++ writes, fn {from, _, attributes} ->
-               from =~ ~r/OrderService#(?!reload)/ and is_map_key(attributes, "lifecycle")
+               from =~ ~r/OrderService#(?!reload|require)/ and is_map_key(attributes, "lifecycle")
              end)
     end
 
@@ -2146,10 +2146,31 @@ defmodule SdmapSpring.AnalyzerTest do
       assert {service <> "reload(Lio/sdmap/shop/order/PurchaseOrder;)V", "shop.orders", loaded} in reads
       assert {service <> "archiveAll()I", "shop.orders", h} in writes
 
-      assert {service <> "require(J)Lio/sdmap/shop/order/PurchaseOrder;", "shop.orders", h} in reads
+      assert {service <> "require(J)Lio/sdmap/shop/order/PurchaseOrder;", "shop.orders",
+              Map.merge(h, loaded)} in reads
 
       refute Enum.any?(writes, fn {from, _, _} -> from =~ "reload" or from =~ "require" end)
       refute Enum.any?(reads, fn {from, _, _} -> from =~ "archiveAll" end)
+    end
+
+    test "a base class from a factory tells what a generic service does to its entity" do
+      input = shop_with_tables()
+      writes = input |> analyze() |> data_links(input, "writes")
+      tag = "io.sdmap.shop.catalog.Tag"
+
+      at = fn method ->
+        for {"LabelDesk#" <> rest, "tag", a} <- writes, String.starts_with?(rest, method), do: a
+      end
+
+      # `save("added", tag)` is a method of the base class; `save(tag)` and `deleteById(id)`
+      # are Spring Data's, although a class that wraps the repositories has them as well.
+      for method <- ["write(", "rewrite("] do
+        assert [%{"lifecycle" => [%{"entity" => ^tag, "events" => ["persist", "update"]}]}] =
+                 at.(method)
+      end
+
+      assert [%{"lifecycle" => [%{"entity" => ^tag, "events" => ["load", "remove"]}]}] =
+               at.("tear(")
     end
 
     test "JDBC queries that the code assembles, and FROM lists" do

@@ -263,7 +263,8 @@ defmodule SdmapCli.Growth.Apps do
   # Services that inherit their methods from a generic one, behind interfaces,
   # and change what they load, and what it leads to, without a save; and SQL
   # that names tables no one defines, handed on to a method that all share.
-  # Repositories with code of their own that calls that of Spring Data.
+  # Repositories with code of their own that calls that of Spring Data, all of a base interface
+  # whose method the base class has that a factory names.
   defp sources(:generic, n) do
     [
       {"app.Main",
@@ -280,6 +281,19 @@ defmodule SdmapCli.Growth.Apps do
          public E byId(Long id) { return repo.findById(id).orElseThrow(); }
        }
        """},
+      {"app.Config",
+       "@#{@spring}.data.jpa.repository.config.EnableJpaRepositories(" <>
+         "repositoryFactoryBeanClass = SharedFactory.class) public class Config { }"},
+      {"app.Shared",
+       "@#{@spring}.data.repository.NoRepositoryBean public interface Shared<E> extends " <>
+         "#{@spring}.data.jpa.repository.JpaRepository<E, Long> { void drop(Long id); }"},
+      {"app.SharedFactory",
+       "public class SharedFactory { protected Class<?> getRepositoryBaseClass(Object o) { " <>
+         "return SharedBase.class; } }"},
+      {"app.SharedBase",
+       "public class SharedBase<E> extends #{@simple}<E, Long> implements Shared<E> { " <>
+         "jakarta.persistence.EntityManager em; " <>
+         "public void drop(Long id) { em.remove(findById(id).get()); } }"},
       {"app.Sql",
        ~s"""
        public class Sql {
@@ -296,19 +310,18 @@ defmodule SdmapCli.Growth.Apps do
              "import jakarta.persistence.*; @Entity @Table(name = \"t#{i}\") " <>
                "public class E#{i} { @Id Long id; String status; @ManyToOne E#{other(i)} other; " <>
                "void setStatus(String s) { status = s; if (s == null) other.setStatus(id + s); } }"},
-            {"app.R#{i}",
-             "public interface R#{i} extends " <>
-               "#{@spring}.data.jpa.repository.JpaRepository<E#{i}, Long> {}"},
+            {"app.R#{i}", "public interface R#{i} extends Shared<E#{i}> {}"},
             {"app.K#{i}",
              "#{@service} public class K#{i} extends " <>
                "#{@simple}<E#{i}, Long> { " <>
                "public <S extends E#{i}> S save(S e) { return super.save(e); } }"},
             {"app.P#{i}",
              "public interface P#{i} { void save(E#{i} e); void update(E#{i} e); " <>
-               "void maybe(E#{i} e); E#{i} byId(Long id); }"},
+               "void maybe(E#{i} e); void drop(Long id); E#{i} byId(Long id); }"},
             {"app.S#{i}",
              "#{@service} public class S#{i} extends Base<E#{i}> implements P#{i} { " <>
-               "public S#{i}(R#{i} r) { super(r); } #{own} " <>
+               "final R#{i} own; public S#{i}(R#{i} r) { super(r); own = r; } #{own} " <>
+               "public void drop(Long id) { own.drop(id); } " <>
                "@#{@spring}.transaction.annotation.Transactional " <>
                "public void close(Long id) { byId(id).setStatus(\"closed\"); } " <>
                "public void log(#{@spring}.jdbc.core.JdbcTemplate db) { " <>
@@ -321,7 +334,7 @@ defmodule SdmapCli.Growth.Apps do
                final P#{i} port; final P#{other(i)} other;
                public C#{i}(P#{i} p, P#{other(i)} o) { port = p; other = o; }
                @PostMapping("/{id}") public void pay(@PathVariable("id") Long id) {
-                 E#{i} e = port.byId(id); port.update(e); port.maybe(e); other.save(null);
+                 E#{i} e = port.byId(id); port.update(e); port.maybe(e); port.drop(id); other.save(null);
                }
              }
              """}
@@ -1140,6 +1153,11 @@ defmodule SdmapCli.Growth.Apps do
       web ++
       [
         annotation("#{@spring}.beans.factory.annotation.Value", "String value();"),
+        annotation("#{@spring}.data.repository.NoRepositoryBean", ""),
+        annotation(
+          "#{@spring}.data.jpa.repository.config.EnableJpaRepositories",
+          "Class<?> repositoryFactoryBeanClass();"
+        ),
         annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
         annotation("#{@spring}.core.annotation.Order", "int value();"),
         annotation("#{@modulith}.Externalized", "String value();"),
@@ -1320,7 +1338,7 @@ defmodule SdmapCli.Growth.Apps do
         {"jakarta.persistence.criteria.CriteriaBuilder",
          "public interface CriteriaBuilder { Predicate equal(Path<?> p, Object v); }"},
         {"jakarta.persistence.EntityManager",
-         "public interface EntityManager { Query createNativeQuery(String sql); }"},
+         "public interface EntityManager { Query createNativeQuery(String sql); void remove(Object e); }"},
         {"jakarta.persistence.Query",
          "public interface Query { Query setParameter(String n, Object v); int executeUpdate(); }"},
         {"#{@spring}.jdbc.core.JdbcTemplate",
