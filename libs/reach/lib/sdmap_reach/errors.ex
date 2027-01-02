@@ -219,7 +219,6 @@ defmodule SdmapReach.Errors do
   defp led_to(id, entered, all) do
     case {entered, all} do
       {%{^id => %{^id => {errors, _unsure}}}, _} -> errors
-      {%{^id => _}, _} -> []
       {_, %{^id => {_direct, errors, _unsure}}} -> errors
       _ -> []
     end
