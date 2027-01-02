@@ -40,7 +40,7 @@ defmodule SdmapJavaArchive.ImpliedTest do
 
       {marked, calls} =
         SdmapTest.CallCount.by_function([Implied], fn ->
-          Implied.mark(classes, %{}, hierarchy)
+          Implied.mark(classes, %{}, hierarchy, Hierarchy.overrides(hierarchy))
         end)
 
       assert marked == classes
@@ -77,7 +77,7 @@ defmodule SdmapJavaArchive.ImpliedTest do
 
   defp implied(nodes, called) do
     classes = [class("a.A", "run", "()V", nodes), called]
-    [marked, _] = Implied.mark(classes, %{}, Hierarchy.new(classes))
+    [marked, _] = implied(classes)
     for node <- hd(marked.methods).control_flow["nodes"], do: node["implied"]
   end
 
@@ -135,14 +135,14 @@ defmodule SdmapJavaArchive.ImpliedTest do
     who = class("a.Who", "toString", "()Ljava/lang/String;", @deletes, %{interfaces: ["x.Login"]})
     hierarchy = [who] |> Hierarchy.new(["x.Login"]) |> Hierarchy.inherit([to_string])
 
-    assert [^who] = Implied.mark([who], %{}, hierarchy)
+    assert [^who] = Implied.mark([who], %{}, hierarchy, Hierarchy.overrides(hierarchy))
   end
 
   test "a method with an effect that only a library may call is told" do
     back = fn type, annotations ->
       job = class("a.Job", "execute", "()V", @deletes, %{interfaces: [type]})
       job = %{job | methods: Enum.map(job.methods, &Map.put(&1, :annotations, annotations))}
-      [marked] = Implied.mark([job], %{}, Hierarchy.new([job]))
+      [marked] = implied([job])
       marked[:called_back]
     end
 
@@ -155,5 +155,10 @@ defmodule SdmapJavaArchive.ImpliedTest do
     assert back.("java.lang.Runnable", []) == nil
     assert back.("org.springframework.boot.CommandLineRunner", []) == nil
     assert back.("com.acme.Job", [%{"type" => "com.acme.Listens"}]) == nil
+  end
+
+  defp implied(classes) do
+    hierarchy = Hierarchy.new(classes)
+    Implied.mark(classes, %{}, hierarchy, Hierarchy.overrides(hierarchy))
   end
 end

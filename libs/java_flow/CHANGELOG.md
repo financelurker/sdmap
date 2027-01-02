@@ -110,6 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The methods above and below that a method overrides or runs are looked up by their signature
+  (`SdmapJavaFlow.Classes.declared/3`) instead of searched among all of each class.
 - `SdmapJavaFlow.Changes.find/3` asks the analyzer which methods a framework added to a class
   (`built_in`). What they set is no change of the code that calls them.
 - `SdmapJavaFlow.Undoing.places/2` tells where a transaction is rolled back on every way (`:lost`).

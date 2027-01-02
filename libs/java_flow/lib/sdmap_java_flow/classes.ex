@@ -306,6 +306,11 @@ defmodule SdmapJavaFlow.Classes do
     end
   end
 
+  @doc "The method with the `signature/1` that the class itself declares, or `nil`."
+  @spec declared(t(), Element.t(), String.t()) :: Element.t() | nil
+  def declared(java, class, signature),
+    do: java.method_by_key[{class.id, "#{class.key}##{signature}"}]
+
   @doc """
   The fields that a constructor stores its parameter `index` in as it is,
   sorted: its own (attribute `stores`), and those of the constructors that
@@ -339,10 +344,7 @@ defmodule SdmapJavaFlow.Classes do
     if class == nil or String.starts_with?(signature, "<init>") do
       []
     else
-      for type <- tl(hierarchy(java, class)),
-          m <- methods(java, type),
-          signature(m) == signature,
-          do: m
+      for type <- tl(hierarchy(java, class)), m = declared(java, type, signature), do: m
     end
   end
 
@@ -518,10 +520,7 @@ defmodule SdmapJavaFlow.Classes do
     if match?(%{"control_flow" => %{"nodes" => [_ | _]}}, method.attributes) do
       [method]
     else
-      for key <- below(below, owner),
-          m <- methods(java, java.types[key]),
-          signature(m) == signature,
-          do: m
+      for key <- below(below, owner), m = declared(java, java.types[key], signature), do: m
     end
   end
 end

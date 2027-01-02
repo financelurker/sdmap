@@ -93,6 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaArchive.Endings.apply/4`, `SdmapJavaArchive.Implied.mark/4` and
+  `SdmapJavaArchive.Quiet.mark/5` take what `SdmapJavaArchive.Hierarchy.overrides/1` gives, so
+  that it is worked out once.
 - The steps that follow exceptions, fields, collections and callbacks through the code
   (`Endings`, `Fields`, `Objects`, `Implied`) look at the classes on several cores, and once at
   each method instead of once for each question. What they do not change they no longer

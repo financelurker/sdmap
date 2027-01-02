@@ -42,7 +42,13 @@ defmodule SdmapJavaFlow.TextsTest do
   defp ended(classes) do
     hierarchy = Hierarchy.new(classes)
     refs = for c <- classes, m <- c.methods, {ref, _kind} <- m.invocations, uniq: true, do: ref
-    Endings.apply(classes, Map.new(refs, &{&1, Hierarchy.resolve(hierarchy, &1)}), hierarchy)
+
+    Endings.apply(
+      classes,
+      Map.new(refs, &{&1, Hierarchy.resolve(hierarchy, &1)}),
+      hierarchy,
+      Hierarchy.overrides(hierarchy)
+    )
   end
 
   defp key({class, name, descriptor}), do: "#{class}##{name}#{descriptor}"

@@ -48,10 +48,16 @@ defmodule SdmapJavaArchive.Endings do
   @doc """
   The classes with the control flows and invocations of their methods as
   above. `resolved` has what each reference resolves to, as
-  `SdmapJavaArchive.Hierarchy.resolve/2` gives it.
+  `SdmapJavaArchive.Hierarchy.resolve/2` gives it, and `overriding` is what
+  `SdmapJavaArchive.Hierarchy.overrides/1` gives.
   """
-  @spec apply([ClassFile.t()], %{Hierarchy.ref() => term()}, Hierarchy.t()) :: [ClassFile.t()]
-  def apply(classes, resolved, hierarchy) do
+  @spec apply(
+          [ClassFile.t()],
+          %{Hierarchy.ref() => term()},
+          Hierarchy.t(),
+          [Hierarchy.overriding()]
+        ) :: [ClassFile.t()]
+  def apply(classes, resolved, hierarchy, overriding) do
     methods =
       classes
       |> Parallel.map(nil, fn c, _ ->
@@ -63,7 +69,7 @@ defmodule SdmapJavaArchive.Endings do
 
     ctx = %{
       supers: Map.new(classes, &{&1.name, &1.super}),
-      targets: targets(resolved, hierarchy),
+      targets: targets(resolved, overriding),
       hierarchy: hierarchy,
       plain: plain(classes)
     }
@@ -160,11 +166,8 @@ defmodule SdmapJavaArchive.Endings do
 
   # The methods that a call of each reference may run, by key; none where
   # one of them may lie outside the classes.
-  defp targets(resolved, hierarchy) do
-    below =
-      hierarchy
-      |> Hierarchy.overrides()
-      |> Enum.group_by(fn {_from, to, _via, _kind} -> to end, &elem(&1, 0))
+  defp targets(resolved, overriding) do
+    below = Enum.group_by(overriding, fn {_from, to, _via, _kind} -> to end, &elem(&1, 0))
 
     for {ref, {:ok, target}} <- resolved, into: %{} do
       {key(ref), Enum.map([target | Map.get(below, target, [])], &key/1)}
