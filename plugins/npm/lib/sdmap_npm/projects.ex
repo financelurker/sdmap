@@ -32,8 +32,8 @@ defmodule SdmapNpm.Projects do
           kind: String.t(),
           root: String.t(),
           source_root: String.t(),
-          package: String.t(),
-          defined_in: String.t(),
+          package: String.t() | nil,
+          defined_in: String.t() | nil,
           configuration: String.t() | nil,
           main: [String.t()],
           index: String.t() | nil,
@@ -123,7 +123,7 @@ defmodule SdmapNpm.Projects do
         options =
           Enum.reduce(
             configuration,
-            map(build["options"]),
+            Map.merge(implied(build, root, definition), map(build["options"])),
             &merge(&2, build["configurations"][&1])
           )
 
@@ -134,6 +134,19 @@ defmodule SdmapNpm.Projects do
 
       _ ->
         {nil, [{:not_built, name}]}
+    end
+  end
+
+  # The files where the build of Angular 20 and later starts if the options name none.
+  # Before, they had to.
+  @angular ~r/(@angular\/build|@angular-devkit\/build-angular|@nx\/angular):application\z/
+
+  defp implied(build, root, definition) do
+    if (text(build["builder"] || build["executor"]) || "") =~ @angular do
+      folder = text(definition["sourceRoot"]) || Path.join(root, "src")
+      %{"browser" => Path.join(folder, "main.ts"), "index" => Path.join(folder, "index.html")}
+    else
+      %{}
     end
   end
 
@@ -223,6 +236,13 @@ defmodule SdmapNpm.Projects do
       tsconfig: nil,
       replaced: %{}
     }
+  end
+
+  @doc "The project of a folder that holds only the result of a build."
+  @spec built(String.t()) :: project()
+  def built(name) do
+    package_project("package.json", "", %{"name" => name})
+    |> Map.merge(%{package: nil, defined_in: nil})
   end
 
   defp nearest(root, packages) do

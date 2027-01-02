@@ -20,7 +20,7 @@ sdmap add
 ```
 
 `sdmap add` looks at what the folder holds: a Maven project (`pom.xml`),
-or a release built with `mix release` or `rebar3 release`
+an Angular or Nx workspace (`angular.json`, `nx.json`), or a release built with `mix release` or `rebar3 release`
 (`_build/<environment>/rel/<name>`). It names the project after it
 (`--name` picks another name) and writes its configuration to
 `~/.config/sdmap/projects/<name>.json`, with a web map as output:
@@ -78,6 +78,22 @@ from your local Maven repository
 that are active by default; add `"profiles": ["prod"]` to the options if
 you built the project with `-P prod`. See the
 [plugin's README](../plugins/maven/README.md) for the details.
+
+### An Angular project or another npm workspace
+
+`sdmap add` finds an Angular or Nx workspace. SDMap reads its sources; you
+need neither build it nor install its packages, and SDMap never runs npm:
+
+```json
+{"id": "shop", "type": "npm", "mode": "refreshed", "options": {"path": "."}}
+```
+
+Each application and library becomes a source of its own, such as
+`shop/web`, with the packages it needs in the versions of the lock file of
+npm, yarn or pnpm. Any other project with a `package.json` is added with
+`sdmap add --source npm:.`. Add `"configuration": "staging"` to the options
+for a build other than the default one. The code itself is not analyzed
+yet. See the [plugin's README](../plugins/npm/README.md) for the details.
 
 ## Run
 

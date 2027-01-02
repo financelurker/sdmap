@@ -74,12 +74,11 @@ defmodule SdmapNpm.AnalyzerTest do
     shop(dir)
     libraries = dir |> analyze() |> named()
 
-    assert libraries["karma 6.4.0"].attributes["development"]
+    assert %{"development" => true, "bundled" => false} = libraries["karma 6.4.0"].attributes
     assert libraries["tslib 1.0.0"].attributes["development"]
 
     # rxjs needs it too.
     assert libraries["tslib 2.8.1"].attributes == %{
-             "bundled" => false,
              "licenses" => [%{"name" => "MIT"}],
              "purl" => "pkg:npm/tslib@2.8.1",
              "version" => "2.8.1"
@@ -110,7 +109,7 @@ defmodule SdmapNpm.AnalyzerTest do
     assert found |> named() |> Map.keys() |> Enum.sort() ==
              ["karma", "rxjs", "shop 1.2.0", "tslib"]
 
-    assert named(found)["rxjs"].attributes == %{"bundled" => false, "purl" => "pkg:npm/rxjs"}
+    assert named(found)["rxjs"].attributes == %{"purl" => "pkg:npm/rxjs"}
     assert found.diagnostics == []
   end
 
@@ -164,6 +163,12 @@ defmodule SdmapNpm.AnalyzerTest do
   test "gives the same result twice", %{tmp_dir: dir} do
     shop(dir)
     assert analyze(dir) == analyze(dir)
+  end
+
+  test "knows no packages of code that comes from source maps", %{tmp_dir: dir} do
+    write(dir, %{"a.js.map" => %{"sources" => ["a.ts"], "sourcesContent" => [""]}})
+    assert %{elements: [artifact], links: [], diagnostics: []} = analyze(dir)
+    assert artifact.attributes == %{"npm" => %{"kind" => "application"}}
   end
 
   test "has no options" do

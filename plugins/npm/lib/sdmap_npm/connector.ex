@@ -18,6 +18,10 @@ defmodule SdmapNpm.Connector do
   after the project, with a digest of its folder where the name has
   characters that a part may not have.
 
+  A folder without a `package.json` may hold the result of a build. Then the
+  code comes out of its source maps, if they have it, as one part that is
+  named after the folder.
+
   npm, its scripts and the build never run, and the network is never used.
   Installed packages (`node_modules`), hidden folders and the folders
   `dist`, `out-tsc` and `coverage` beside a `package.json` or
@@ -39,7 +43,7 @@ defmodule SdmapNpm.Connector do
 
   @behaviour SdmapSdk.Connector
 
-  alias SdmapNpm.{Files, Json, Lock, Projects}
+  alias SdmapNpm.{Files, Json, Lock, Projects, SourceMaps}
   alias SdmapSdk.{Acquisition, Connector, Diagnostic, Item, Options}
   alias SdmapSpec.CanonicalJson
 
@@ -98,55 +102,110 @@ defmodule SdmapNpm.Connector do
     root = Path.expand(path, source.base_dir)
     loc = %{"source" => source.id, "path" => path}
 
-    with :ok <- project_folder(root, loc) do
-      found = Files.walk(root)
-      {small, large} = Enum.split_with(found.files, fn {_, size} -> size <= @max_file_size end)
-      paths = for {path, _} <- small, do: path
+    with {:ok, acquisition} <- project(root, path, source, loc),
+         revision = Connector.revision(acquisition),
+         :ok <- Connector.check_revision(source, revision, "project", loc),
+         do: {:ok, acquisition}
+  end
 
-      {projects, problems} =
-        Projects.find(paths, &read(root, &1, @max_file_size), source.options["configuration"])
-
-      parts = named(projects)
-      {lock, unread} = lock(root)
-      {code, other} = Enum.split_with(paths, &Files.code?/1)
-      folders = Map.new(parts, fn {name, project} -> {project.source_root, name} end)
-      owned = Enum.group_by(code, &owner(&1, folders))
-      shared = owned |> Map.get(nil, []) |> Enum.reject(&(Path.extname(&1) == ".html"))
-
-      {items, failed} = items(lock ++ other ++ shared, root, path)
-
-      {parts, failed} =
-        Enum.map_reduce(parts, failed, fn {name, _}, failed ->
-          {items, more} = items(Map.get(owned, name, []), root, path)
-          {%{name: name, type: "npm", items: items}, more ++ failed}
-        end)
-
-      acquisition = %Acquisition{
-        items: [found_item(named(projects), source, path) | items],
-        parts: parts,
-        diagnostics:
-          Enum.map(problems, &problem(&1, loc)) ++
-            left_out(:symlink, found.links, "symbolic links are not read", loc) ++
-            left_out(:too_large, for({p, _} <- large, do: p), "files are too large", loc) ++
-            left_out(:unreadable, Enum.sort(failed), "files cannot be read", loc) ++
-            unread(unread, loc) ++ cut(found.cut, loc)
-      }
-
-      with :ok <-
-             Connector.check_revision(source, Connector.revision(acquisition), "project", loc),
-           do: {:ok, acquisition}
+  defp project(root, path, source, loc) do
+    case read(root, "package.json", @max_file_size) do
+      {:ok, _} -> {:ok, sources(root, path, source, loc)}
+      {:error, :enoent} -> built(root, path, source, loc)
+      {:error, reason} -> {:error, no_project("#{reason(reason)}", loc)}
     end
   end
 
-  defp project_folder(root, loc) do
-    case read(root, "package.json", @max_file_size) do
-      {:ok, _} ->
-        :ok
+  defp no_project(reason, loc) do
+    message = "cannot read the project's package.json: #{reason}"
+    Diagnostic.error(:not_an_npm_project, message, loc)
+  end
 
-      {:error, reason} ->
-        message = "cannot read the project's package.json: #{reason(reason)}"
-        {:error, Diagnostic.error(:not_an_npm_project, message, loc)}
+  defp sources(root, path, source, loc) do
+    found = Files.walk(root)
+    {small, large} = Enum.split_with(found.files, fn {_, size} -> size <= @max_file_size end)
+    paths = for {path, _} <- small, do: path
+
+    {projects, problems} =
+      Projects.find(paths, &read(root, &1, @max_file_size), source.options["configuration"])
+
+    parts = named(projects)
+    {lock, unread} = lock(root)
+    {code, other} = Enum.split_with(paths, &Files.code?/1)
+    folders = Map.new(parts, fn {name, project} -> {project.source_root, name} end)
+    owned = Enum.group_by(code, &owner(&1, folders))
+    shared = owned |> Map.get(nil, []) |> Enum.reject(&(Path.extname(&1) == ".html"))
+
+    {items, failed} = items(lock ++ other ++ shared, root, path)
+
+    {parts, failed} =
+      Enum.map_reduce(parts, failed, fn {name, _}, failed ->
+        {items, more} = items(Map.get(owned, name, []), root, path)
+        {%{name: name, type: "npm", items: items}, more ++ failed}
+      end)
+
+    %Acquisition{
+      items: [found_item(named(projects), source, path) | items],
+      parts: parts,
+      diagnostics:
+        Enum.map(problems, &problem(&1, loc)) ++
+          left_out(:symlink, found.links, "symbolic links are not read", loc) ++
+          left_out(:too_large, for({p, _} <- large, do: p), "files are too large", loc) ++
+          left_out(:unreadable, Enum.sort(failed), "files cannot be read", loc) ++
+          unread(unread, loc) ++ cut(found.cut, loc)
+    }
+  end
+
+  ## Source maps
+
+  # A folder without a package.json may hold the result of a build.
+  defp built(root, path, source, loc) do
+    found = Files.walk(root, &(Path.extname(&1) == ".map"))
+
+    {texts, unread} =
+      Enum.reduce(found.files, {%{}, []}, fn {file, size}, {texts, unread} ->
+        with true <- size <= @max_lock_size,
+             {:ok, content} <- read(root, file, @max_lock_size),
+             {:ok, sources} <- SourceMaps.sources(content) do
+          {Map.merge(Map.new(sources), texts), unread}
+        else
+          _ -> {texts, [file | unread]}
+        end
+      end)
+
+    if texts == %{} do
+      {:error, no_project("it does not exist, and no source map in the folder has code", loc)}
+    else
+      name = root |> Path.basename()
+      project = Projects.built(name)
+      [{part, _}] = parts = named([project])
+      items = for {key, text} <- Enum.sort(texts), do: text_item(key, text, path)
+
+      {:ok,
+       %Acquisition{
+         items: [found_item(parts, source, path)],
+         parts: [%{name: part, type: "npm", items: items}],
+         diagnostics:
+           [
+             Diagnostic.warning(
+               :from_source_maps,
+               "the code comes from the source maps of a build; its packages are unknown",
+               loc
+             )
+           ] ++
+             left_out(:unreadable, Enum.sort(unread), "source maps cannot be read", loc) ++
+             cut(found.cut, loc)
+       }}
     end
+  end
+
+  defp text_item(key, text, origin) do
+    %Item{
+      key: key,
+      content: {:binary, text},
+      origin: origin,
+      revision: "sha256:" <> SdmapSpec.Id.digest(text)
+    }
   end
 
   defp read(root, path, max) do
@@ -216,12 +275,7 @@ defmodule SdmapNpm.Connector do
           end
       })
 
-    %Item{
-      key: projects_key(),
-      content: {:binary, json},
-      origin: path,
-      revision: "sha256:" <> SdmapSpec.Id.digest(json)
-    }
+    text_item(projects_key(), json, path)
   end
 
   ## Warnings

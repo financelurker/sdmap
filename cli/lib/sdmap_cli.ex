@@ -57,6 +57,7 @@ defmodule SdmapCli do
   `otp_release` and analyzers `beam` (`SdmapBeamAnalyzer`) and `beam_io`
   (`SdmapBeamIo`),
   connector and analyzer `maven` (`SdmapMavenAnalyzer`),
+  connector and analyzer `npm` (`SdmapNpm`),
   connector and analyzer
   `sdmap` (`SdmapMapReferences`), inferencers `similarity` (`SdmapSimilarity`) and
   `match` (`SdmapSimilarity.Match`), which run only if the configuration
@@ -102,6 +103,7 @@ defmodule SdmapCli do
         SdmapBeamAnalyzer.plugins() ++
         SdmapBeamIo.plugins() ++
         SdmapMavenAnalyzer.plugins() ++
+        SdmapNpm.plugins() ++
         SdmapMapReferences.plugins() ++
         [SdmapSimilarity, SdmapSimilarity.Match, SdmapWebmap, SdmapMermaid, SdmapJson]
 

@@ -9,6 +9,7 @@ defmodule SdmapNpm.ConnectorTest do
   alias SdmapNpm.Connector
 
   doctest SdmapNpm.Json
+  doctest SdmapNpm.SourceMaps
 
   @moduletag :tmp_dir
 
@@ -125,6 +126,37 @@ defmodule SdmapNpm.ConnectorTest do
     assert :unknown_configuration in codes(unknown)
   end
 
+  # As `ng new` writes it: Angular 15 (16 alike), 17 (18 and 19 alike) and 22 (20 and 21 alike).
+  for {version, builder, options} <- [
+        {15, "@angular-devkit/build-angular:browser",
+         %{"index" => "src/index.html", "main" => "src/main.ts", "polyfills" => ["zone.js"]}},
+        {17, "@angular-devkit/build-angular:application",
+         %{"index" => "src/index.html", "browser" => "src/main.ts", "polyfills" => ["zone.js"]}},
+        {22, "@angular/build:application", %{"browser" => "src/main.ts"}},
+        {22, "@angular/build:application", %{}}
+      ] do
+    test "knows where the build of Angular #{version} starts: #{map_size(options)} options",
+         %{tmp_dir: dir} do
+      options = Map.put(unquote(Macro.escape(options)), "tsConfig", "tsconfig.app.json")
+      build = %{"builder" => unquote(builder), "options" => options}
+
+      write(dir, %{
+        "package.json" => %{"name" => "web"},
+        "src/main.ts" => "",
+        "angular.json" => %{
+          "projects" => %{
+            "web" => %{"root" => "", "sourceRoot" => "src", "architect" => %{"build" => build}}
+          }
+        }
+      })
+
+      {:ok, acquisition} = acquire(dir)
+
+      assert [%{"main" => ["src/main.ts"], "index" => "src/index.html"}] =
+               projects(acquisition)
+    end
+  end
+
   test "reads the projects of an Nx workspace", %{tmp_dir: dir} do
     write(dir, %{
       "package.json" => %{"name" => "org"},
@@ -196,6 +228,34 @@ defmodule SdmapNpm.ConnectorTest do
     {:ok, acquisition} = acquire(dir)
     assert :invalid_file in codes(acquisition)
     assert parts(acquisition) == %{"app" => ["src/a.ts"]}
+  end
+
+  test "takes the code out of the source maps of a build", %{tmp_dir: dir} do
+    map = %{
+      "sources" => [
+        "webpack:///./src/a.ts",
+        "webpack:///node_modules/x/b.js",
+        "src/none.ts",
+        "angular:script/global:scripts.js"
+      ],
+      "sourcesContent" => ["let a", "let b", nil, "let d"]
+    }
+
+    write(dir, %{
+      "web/main.js" => "",
+      "web/main.js.map" => map,
+      "web/more.js.map" => %{"sections" => [%{"map" => %{map | "sources" => ["src/c.ts"]}}]},
+      "web/broken.js.map" => "{",
+      "empty/main.js" => ""
+    })
+
+    {:ok, acquisition} = acquire(dir, %{"path" => "web"})
+    assert parts(acquisition) == %{"web" => ["src/a.ts", "src/c.ts"]}
+    assert codes(acquisition) == [:from_source_maps, :unreadable]
+    assert {:binary, "let a"} = hd(hd(acquisition.parts).items).content
+
+    assert {:error, %{code: :not_an_npm_project}} = acquire(dir, %{"path" => "empty"})
+    assert {:error, %{code: :not_an_npm_project}} = acquire(dir, %{"path" => "missing"})
   end
 
   test "checks the pinned revision", %{tmp_dir: dir} do

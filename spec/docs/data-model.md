@@ -917,6 +917,47 @@ versions only the one that Maven chooses. What another module of the
 project needs is linked at that module's artifact, and also at its
 `library` if the artifact contains it.
 
+### Attributes of npm projects
+
+Each application and each library that a JavaScript or TypeScript project
+builds, such as the projects of an Angular or Nx workspace, is an
+`artifact` of a source of its own, a [part](snapshots.md) of the project's
+source. The map is made from its sources, not from the result of the
+build. Its attribute `npm` says what it is and how it is built:
+
+| Field | Meaning |
+|---|---|
+| `kind` | `application` or `library` |
+| `root`, `source_root` | its folder and the folder of its code in the project; left out for the root folder |
+| `package` | the `package.json` that names its packages |
+| `defined_in` | the file that says how it is built, such as `angular.json` |
+| `configuration` | the configuration of the build that the map describes, if there is one |
+| `main`, `index`, `tsconfig` | the files where the build starts |
+| `replaced` | the files that the build takes instead of others, each with `file` and `by` |
+| `scripts` | the names of the scripts in its own `package.json`, sorted. Their commands are never part of the map, because they may hold secrets |
+
+Paths are relative to the folder of the project. Fields without a value
+are left out.
+
+The artifact has a `depends_on` link to each package that its
+`package.json` asks for: to the artifact of that project of the same
+source, or else to a `library` in the version of the lock file. A
+`library` has such a link to each package that it gets in turn. The link
+has a `scope`: `runtime` (`dependencies`), `peer` (`peerDependencies`) or
+`development` (`devDependencies`); between libraries it is always
+`runtime`. It has `optional: true` if the package also works without it.
+
+A `library` of npm has its `purl` (`pkg:npm/…`) as key, its `version`, and
+its `licenses` where the lock file names them. One that only development
+needs has `development: true` and `bundled: false`. For the others
+`bundled` is left out: the build takes what the code uses, and the lock
+file does not say what that is. A library without a `version` is one that
+the lock file does not know.
+
+If several projects share one `package.json`, it does not say which of them
+needs which package. They then have no such links from it, and a warning
+says so.
+
 ### Attributes of BEAM elements
 
 An OTP release, as `mix release` or `rebar3 release` builds it, is an
@@ -1752,7 +1793,7 @@ follow the code otherwise leave it out.
 | `includes` | `screen` or `area` → shared `area` that it shows, such as the navigation bar of a layout (structural); attribute `conditional: true` if it is shown only under a condition; never in a circle |
 | `leads_to` | `interaction` → `screen` or `area` that a human is on after it ends with one of the `outcomes` (structural); see [Flow](#flow) |
 | `binds` | `config_property` → `config_source` that the framework can bind the key from |
-| `depends_on` | `artifact` or `library` → `artifact` or `library` that it needs, such as an OTP application → an application named in its `applications`, or a Maven module → [its dependencies](#attributes-of-maven-modules) (structural, not a realization) |
+| `depends_on` | `artifact` or `library` → `artifact` or `library` that it needs, such as an OTP application → an application named in its `applications`, a Maven module → [its dependencies](#attributes-of-maven-modules), or an npm project → [its packages](#attributes-of-npm-projects) (structural, not a realization) |
 | `overrides` | function → function with code that it overrides (see [Overriding and implementing](#overriding-and-implementing)) |
 | `implements` | function → function without code that it implements, such as an abstract or interface method, also as the body of a lambda (`lambda: true`; see [Overriding and implementing](#overriding-and-implementing)) |
 | `maps` | `unit` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization); attribute `fields` (see [Attributes of JPA elements](#attributes-of-jpa-elements)) |

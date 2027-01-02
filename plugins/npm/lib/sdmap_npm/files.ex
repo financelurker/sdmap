@@ -22,19 +22,20 @@ defmodule SdmapNpm.Files do
   @type found :: %{files: [{String.t(), non_neg_integer()}], links: [String.t()], cut: boolean()}
 
   @doc """
-  The files below `root`, sorted by their path.
+  The files below `root`, sorted by their path: those of a project, or
+  those whose path `wanted?` takes.
   """
-  @spec walk(Path.t()) :: found()
-  def walk(root) do
+  @spec walk(Path.t(), (String.t() -> boolean())) :: found()
+  def walk(root, wanted? \\ &project?/1) do
     state = {[], [], 0, false}
-    {files, links, _count, cut} = folder(root, "", @max_depth, state)
+    {files, links, _count, cut} = folder({root, wanted?}, "", @max_depth, state)
     %{files: Enum.sort(files), links: Enum.sort(links), cut: cut}
   end
 
-  defp folder(_root, _path, 0, {files, links, count, _cut}),
+  defp folder(_from, _path, 0, {files, links, count, _cut}),
     do: {files, links, count, true}
 
-  defp folder(root, path, depth, state) do
+  defp folder({root, _} = from, path, depth, state) do
     case File.ls(Path.join(root, path)) do
       {:ok, names} ->
         # Elsewhere, such a folder may hold code: `src/app/coverage`.
@@ -43,26 +44,26 @@ defmodule SdmapNpm.Files do
 
         (names -- built)
         |> Enum.sort()
-        |> Enum.reduce(state, &entry(root, Path.join(path, &1), &1, depth, &2))
+        |> Enum.reduce(state, &entry(from, Path.join(path, &1), &1, depth, &2))
 
       {:error, _} ->
         state
     end
   end
 
-  defp entry(_root, _path, _name, _depth, {files, links, count, _cut})
+  defp entry(_from, _path, _name, _depth, {files, links, count, _cut})
        when count >= @max_files,
        do: {files, links, count, true}
 
-  defp entry(root, path, name, depth, {files, links, count, cut} = state) do
+  defp entry({root, wanted?} = from, path, name, depth, {files, links, count, cut} = state) do
     case File.lstat(Path.join(root, path)) do
       {:ok, %File.Stat{type: :directory}} ->
         if name == "node_modules" or String.starts_with?(name, "."),
           do: state,
-          else: folder(root, path, depth - 1, state)
+          else: folder(from, path, depth - 1, state)
 
       {:ok, %File.Stat{type: :regular, size: size}} ->
-        if wanted?(path, name), do: {[{path, size} | files], links, count + 1, cut}, else: state
+        if wanted?.(path), do: {[{path, size} | files], links, count + 1, cut}, else: state
 
       {:ok, %File.Stat{type: :symlink}} ->
         if name == "node_modules", do: state, else: {files, [path | links], count, cut}
@@ -72,7 +73,9 @@ defmodule SdmapNpm.Files do
     end
   end
 
-  defp wanted?(path, name) do
+  defp project?(path) do
+    name = Path.basename(path)
+
     code?(path) or name in @projects or (path == name and name in @root) or
       (String.starts_with?(name, "tsconfig") and Path.extname(name) == ".json")
   end

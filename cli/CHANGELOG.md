@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The connector and analyzer `npm` are part of SDMap: `sdmap add` finds an Angular or Nx
+  workspace, and the map shows its applications and libraries with the packages they need.
 - `diagram sequence` shows a listener that waits for the transaction at the end of the one that
   a `TransactionTemplate` begins, too. Without a transaction it says that the listener does not
   run, or shows it at once with `fallbackExecution`. `query chain` and `query impact` say

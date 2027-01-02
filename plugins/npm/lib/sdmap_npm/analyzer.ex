@@ -12,7 +12,8 @@ defmodule SdmapNpm.Analyzer do
   project of the same source, or else a `library` with the exact version of
   the lock file. Libraries `depends_on` what they need in turn. A library
   that only development needs, such as a test runner, has
-  `development: true`.
+  `development: true` and `bundled: false`. Of the others it is not said
+  whether the build puts them into its result: that depends on the code.
 
   A `package.json` that several projects share does not say which of them
   needs which package. They then get no links from it, and a warning.
@@ -101,7 +102,10 @@ defmodule SdmapNpm.Analyzer do
           )
       }
 
-      {told, shared} = Enum.split_with(projects, &(own?(&1) or length(users[&1["package"]]) == 1))
+      {told, shared} =
+        projects
+        |> Enum.reject(&(&1["package"] == nil))
+        |> Enum.split_with(&(own?(&1) or length(users[&1["package"]]) == 1))
 
       for(p <- projects, do: artifact(source, p, packages[p["package"]])) ++
         Enum.flat_map(
@@ -316,7 +320,7 @@ defmodule SdmapNpm.Analyzer do
         present(%{
           "purl" => purl(name, version),
           "version" => version,
-          "bundled" => false,
+          "bundled" => if(not used?, do: false),
           "development" => if(not used?, do: true),
           "licenses" => if(license, do: [%{"name" => license}])
         })

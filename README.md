@@ -111,7 +111,7 @@ without a container, or the configuration, see
 
 | Area | Supported today |
 |---|---|
-| Applications | Java archives (JAR, WAR, EAR), Maven projects with several modules, Elixir and Erlang releases |
+| Applications | Java archives (JAR, WAR, EAR), Maven projects with several modules, Elixir and Erlang releases; of Angular, Nx and other npm workspaces the applications, libraries and packages |
 | Spring | Web, HTTP clients, events, security, AOP, Spring Data |
 | Data | JPA, Hibernate, JDBC, Querydsl, Flyway, Neo4j |
 | Messages and calls | Kafka, RabbitMQ, JMS, gRPC |
