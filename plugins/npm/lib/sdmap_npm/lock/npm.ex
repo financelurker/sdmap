@@ -48,12 +48,19 @@ defmodule SdmapNpm.Lock.Npm do
       name: name,
       version: text(value["version"]),
       license: text(value["license"]),
-      needs: needs(value, ["dependencies", "optionalDependencies", "peerDependencies"])
+      needs: needs(value, ["optionalDependencies", "dependencies", "peerDependencies"])
     }
   end
 
   defp needs(value, fields) do
-    for(field <- fields, {name, range} <- map(value[field]), is_binary(range), do: {name, range})
+    meta = map(value["peerDependenciesMeta"])
+
+    for(
+      field <- fields,
+      {name, range} <- map(value[field]),
+      is_binary(range),
+      do: {name, range, field == "optionalDependencies" or map(meta[name])["optional"] == true}
+    )
     |> Enum.uniq_by(&elem(&1, 0))
     |> Enum.sort()
   end

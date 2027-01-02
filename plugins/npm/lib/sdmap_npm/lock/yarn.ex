@@ -47,7 +47,11 @@ defmodule SdmapNpm.Lock.Yarn do
     resolution = fields[["resolution"]] || hd(requests)
 
     needs =
-      for {[group, name], range} <- fields, group in @needs, is_binary(range), do: {name, range}
+      for {[group, name], range} <- fields, group in @needs, is_binary(range) do
+        # Later versions mark an optional package beside the others.
+        optional? = fields[["dependenciesMeta", name, "optional"]] == "true"
+        {name, range, group == "optionalDependencies" or optional?}
+      end
 
     case split(resolution) do
       {_name, "workspace:" <> folder} when berry? ->
@@ -58,7 +62,8 @@ defmodule SdmapNpm.Lock.Yarn do
           name: real_name(name, range, berry?),
           version: fields[["version"]],
           license: nil,
-          needs: needs |> Enum.uniq_by(&elem(&1, 0)) |> Enum.sort()
+          needs:
+            needs |> Enum.sort_by(&{elem(&1, 0), not elem(&1, 2)}) |> Enum.uniq_by(&elem(&1, 0))
         }
 
         {key, requests, package}

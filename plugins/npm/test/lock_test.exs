@@ -51,12 +51,14 @@ defmodule SdmapNpm.LockTest do
       end
 
       test "finds all that the packages ask for", %{lock: lock} do
-        for {key, package} <- lock.packages, {name, range} <- package.needs do
+        for {key, package} <- lock.packages, {name, range, _} <- package.needs do
           assert {:package, _} = Lock.target(lock, key, name, range), "#{key} needs #{name}"
         end
 
+        {_, debug} = Enum.find(lock.packages, fn {_, p} -> p.name == "debug" end)
+        assert [{"ms", _, false} | _] = debug.needs
         {_, old} = Enum.find(lock.packages, fn {_, p} -> p.version == "3.2.1" end)
-        assert [{"color-convert", _}] = old.needs
+        assert [{"color-convert", _, false}] = old.needs
       end
 
       test "does not find what nobody installed", %{lock: lock} do
@@ -104,7 +106,7 @@ defmodule SdmapNpm.LockTest do
           ) do
       with {:ok, lock} <- Lock.parse(file, start <> Enum.join(parts)),
            {key, %{needs: needs}} <- lock.packages,
-           {name, range} <- needs,
+           {name, range, _} <- needs,
            do: Lock.target(lock, key, name, range)
     end
   end
@@ -136,7 +138,7 @@ defmodule SdmapNpm.LockTest do
       {:ok, lock} = Lock.parse(file, content)
 
       for {key, package} <- lock.packages,
-          {name, range} <- package.needs,
+          {name, range, _} <- package.needs,
           do: {:package, _} = Lock.target(lock, key, name, range)
     end)
   end

@@ -4,25 +4,13 @@
 defmodule SdmapNpm.ConnectorTest do
   use ExUnit.Case, async: true
 
+  import SdmapNpm.TestHelper, only: [write: 2, acquire: 1, acquire: 2, acquire: 3]
+
   alias SdmapNpm.Connector
 
   doctest SdmapNpm.Json
 
   @moduletag :tmp_dir
-
-  defp write(dir, files) do
-    for {path, content} <- files do
-      file = Path.join(dir, path)
-      File.mkdir_p!(Path.dirname(file))
-      File.write!(file, if(is_binary(content), do: content, else: JSON.encode!(content)))
-    end
-  end
-
-  defp acquire(dir, options \\ %{}, source \\ []) do
-    fields = [id: "app", type: "npm", mode: :refreshed, base_dir: dir]
-    options = Map.merge(%{"path" => "."}, options)
-    Connector.acquire(struct!(SdmapSdk.Source, fields ++ source ++ [options: options]))
-  end
 
   defp keys(items), do: items |> Enum.map(& &1.key) |> Enum.sort()
   defp codes(acquisition), do: Enum.map(acquisition.diagnostics, & &1.code)

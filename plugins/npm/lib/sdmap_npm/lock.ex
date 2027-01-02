@@ -31,13 +31,14 @@ defmodule SdmapNpm.Lock do
 
   @typedoc """
   A package: its name in the registry, its version, the license if the file
-  names it, and what it asks for with the requested range.
+  names it, and what it asks for: a name, the requested range, and whether
+  the package also works without it.
   """
   @type package :: %{
           name: String.t(),
           version: String.t() | nil,
           license: String.t() | nil,
-          needs: [{String.t(), String.t()}]
+          needs: [{String.t(), String.t(), boolean()}]
         }
 
   @type t :: %__MODULE__{

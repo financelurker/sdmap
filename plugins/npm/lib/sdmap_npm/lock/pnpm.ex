@@ -18,17 +18,21 @@ defmodule SdmapNpm.Lock.Pnpm do
       unused = if Enum.any?(entries, &match?({["snapshots" | _], _}, &1)), do: "packages"
       found = for {[top | _], _} = entry <- entries, top != unused, one <- entry(entry), do: one
       keys = for {:package, key} <- found, uniq: true, do: key
-      requests = for {:request, from, name, to} <- found, do: {from, name, to}
+      requests = for {:request, from, name, to, group} <- found, do: {from, name, to, group}
 
       needs =
-        for({key, name, _} <- requests, is_binary(key), do: {key, {name, ""}})
+        for(
+          {key, name, _, group} <- requests,
+          is_binary(key),
+          do: {key, {name, "", group == "optionalDependencies"}}
+        )
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
       {:ok,
        %Lock{
          format: :pnpm,
          packages: Map.new(keys, &{&1, package(&1, Map.get(needs, &1, []))}),
-         index: for({from, name, to} <- requests, into: %{}, do: {{from, name}, {name, to}})
+         index: for({from, name, to, _} <- requests, into: %{}, do: {{from, name}, {name, to}})
        }}
     else
       {:error, :invalid}
@@ -38,21 +42,21 @@ defmodule SdmapNpm.Lock.Pnpm do
   # Version 9 lists in `snapshots` what each package gets; before, it is
   # in `packages`. There, `packages` has the packages without their peers.
   defp entry({["importers", folder, group, name], to}) when group in @needs and is_binary(to),
-    do: [{:request, folder(folder), name, to}]
+    do: [{:request, folder(folder), name, to, group}]
 
   defp entry({["importers", folder, group, name, "version"], to})
        when group in @needs and is_binary(to),
-       do: [{:request, folder(folder), name, to}]
+       do: [{:request, folder(folder), name, to, group}]
 
   defp entry({[group, name], to}) when group in @needs and is_binary(to),
-    do: [{:request, folder("."), name, to}]
+    do: [{:request, folder("."), name, to, group}]
 
   defp entry({[group, name, "version"], to}) when group in @needs and is_binary(to),
-    do: [{:request, folder("."), name, to}]
+    do: [{:request, folder("."), name, to, group}]
 
   defp entry({[top, key, group, name], to})
        when top in ["packages", "snapshots"] and group in @needs and is_binary(to),
-       do: [{:package, key}, {:request, key, name, to}]
+       do: [{:package, key}, {:request, key, name, to, group}]
 
   defp entry({[top, key | _], _}) when top in ["packages", "snapshots"], do: [{:package, key}]
   defp entry(_), do: []
