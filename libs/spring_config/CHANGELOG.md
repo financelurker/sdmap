@@ -36,5 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapSpringConfig.Yaml` reads files with the new library `sdmap_yaml`; its results are the
+  same.
 - Renamed the Mix application `sdm_spring_config` to `sdmap_spring_config` and its modules from
   `SdmSpringConfig` to `SdmapSpringConfig`.

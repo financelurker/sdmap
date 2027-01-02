@@ -50,6 +50,7 @@ lockfile, license and changelog, and is released on its own.
 | [`libs/cypher/`](libs/cypher/) | `sdmap_cypher` | Reader of Cypher queries: the labels, relationship types and procedures they use | AGPL-3.0-only |
 | [`libs/html/`](libs/html/) | `sdmap_html` | Tolerant HTML parser with source positions and limits, shared by plugins | AGPL-3.0-only |
 | [`libs/xml/`](libs/xml/) | `sdmap_xml` | Reader of untrusted XML documents into a tree (no entities, no external DTDs, limits), shared by plugins | AGPL-3.0-only |
+| [`libs/yaml/`](libs/yaml/) | `sdmap_yaml` | Tolerant reader of the block mappings of YAML files with limits, shared by plugins | AGPL-3.0-only |
 | [`libs/maven/`](libs/maven/) | `sdmap_maven` | Reader of Maven POMs and of the modules, parents, properties, profiles and dependencies (resolved as Maven does it) of a project (never runs Maven), shared by plugins | AGPL-3.0-only |
 | [`libs/spel/`](libs/spel/) | `sdmap_spel` | Parser of the Spring Expression Language with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
 | [`libs/js/`](libs/js/) | `sdmap_js` | Parser of JavaScript expressions and statement lists, as in event handler attributes, with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
