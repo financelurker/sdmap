@@ -34,6 +34,7 @@ defmodule SdmapCli.Growth.Apps do
       valid: {50, 100},
       conditional: {50, 100},
       plain: {100, 200},
+      registering: {100, 200},
       branches: {4, 8},
       keyed: {100, 200},
       jdbc: {100, 200},
@@ -447,6 +448,36 @@ defmodule SdmapCli.Growth.Apps do
          """}
       ]
     end) ++ [file]
+  end
+
+  # Classes that register themselves with a library, each at the field that all of them
+  # inherit: as an enhancer of JPA entities writes them.
+  defp sources(:registering, n) do
+    base =
+      {"app.Base",
+       ~s"""
+       import java.beans.*;
+       public abstract class Base implements PropertyChangeListener {
+         protected final PropertyChangeSupport changes = new PropertyChangeSupport(this);
+         static void watch(Base object) { object.changes.addPropertyChangeListener(object); }
+         void changed() { changes.firePropertyChange("a", 1, 2); }
+       }
+       """}
+
+    [
+      base
+      | for i <- 1..n do
+          {"app.R#{i}",
+           ~s"""
+           public class R#{i} extends Base {
+             R#{i}() { watch(this); }
+             void first() { changes.firePropertyChange("first", 1, 2); }
+             void second() { changes.firePropertyChange("second", 1, 2); }
+             public void propertyChange(java.beans.PropertyChangeEvent event) {}
+           }
+           """}
+        end
+    ]
   end
 
   # Variables one after another, each made of the one before in two branches:

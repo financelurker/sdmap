@@ -373,6 +373,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An object that registers itself with a library at a field of its own is called only by code of
+  its class, of those that extend it and of those above. In an application with many enhanced JPA
+  entities, which share such a field, each getter led to the code of all of them, and the build
+  took several times as long. Nor does a method such as `settingStringField` register anything.
 - An object that the code gives to a library no longer counts as if the library may call each of
   its methods: only those that a type of a library above its class declares, and those that
   reflection may find, such as getters. This led to effects that never happen.
