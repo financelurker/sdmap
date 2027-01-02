@@ -568,11 +568,10 @@ defmodule SdmapWebmap.Uml do
 
   # What the calls of the map run, what intercepts them, what each method reads and
   # writes, and what the diagrams of components show of that (`uses`).
-  defp code(by_id, {_elements, all, targets}) do
-    {apart, elements, links, of} = CallTargets.apart(targets, Map.values(by_id), all)
-    shown = by_id
-    by_id = if of == %{}, do: by_id, else: Map.new(elements, &{&1.id, &1})
-    facts = SdmapUml.Effects.facts(elements, links, by_id, apart)
+  defp code(shown, {_elements, all, targets}) do
+    %{links: links, by_id: by_id, of: of, facts: facts} =
+      SdmapUml.Effects.code(Map.values(shown), all, targets)
+
     outside = Activity.outside(facts.leaving, links, by_id)
     used = SdmapUml.Build.own_uses(facts.leaving, links, by_id)
     [effects, uses] = SdmapUml.Effects.reached(facts, links, by_id, [outside, used])

@@ -69,8 +69,8 @@ defmodule SdmapUml do
   `SdmapUml.Sequence.entry_points/2`.
 
   `node` identifies the diagram (the entry element and its method), `path`
-  is `["Sequences", <entry element's name>]`. `targets` is what the calls of
-  the map run, if the caller has it. `entry` is the entry element, and
+  is `["Sequences", <entry element's name>]`. `code` is what the map's code says
+  (`SdmapUml.Effects.code/3`), if the caller has it. `entry` is the entry element, and
   `leaves` the contracts that its flow requests or sends to, however deep,
   also below what the diagram shows and through what code of the map
   takes on of them (`leaves/4`), so that a reader can say where it goes
@@ -80,18 +80,17 @@ defmodule SdmapUml do
           [SdmapSdk.Element.t()],
           [SdmapSdk.Link.t()],
           pos_integer(),
-          SdmapReach.CallTargets.t() | nil
+          SdmapUml.Effects.code() | nil
         ) :: [sequence()]
-  def sequences(elements, links, depth, targets \\ nil) when is_integer(depth) and depth > 0 do
-    targets = targets || SdmapReach.CallTargets.find(elements, links)
-    {targets, elements, links, _of} = SdmapReach.CallTargets.apart(targets, elements, links)
-    by_id = Map.new(elements, &{&1.id, &1})
+  def sequences(elements, links, depth, code \\ nil) when is_integer(depth) and depth > 0 do
+    code = code || SdmapUml.Effects.code(elements, links)
+    %{elements: elements, links: links, by_id: by_id, targets: targets} = code
     calls = SdmapUml.Sequence.calls(links)
     crossings = SdmapUml.Sequence.crossings(elements, links)
     dispatches = SdmapUml.Sequence.dispatches(elements, links, targets)
     builders = SdmapUml.Prepare.builders(elements)
     aspects = SdmapUml.Sequence.aspects(elements, links, targets)
-    reached = reached(elements, links, by_id, crossings, targets)
+    reached = reached(code, crossings)
     unread? = SdmapReach.Words.unread?(elements)
 
     for entry <- SdmapUml.Sequence.entry_points(elements, links) do
@@ -121,9 +120,7 @@ defmodule SdmapUml do
   # goes on in the methods of the map that take it on (`crossings`), the
   # one of several that answers a request only possibly. With the
   # contracts that code of the map takes on (`taken`).
-  defp reached(elements, links, by_id, crossings, targets) do
-    facts = SdmapUml.Effects.facts(elements, links, by_id, targets)
-
+  defp reached(%{links: links, by_id: by_id, facts: facts}, crossings) do
     own =
       for {from, %{type: type, to: to} = l} <- facts.leaving,
           type in ["requests", "publishes"] and is_map_key(by_id, to),
