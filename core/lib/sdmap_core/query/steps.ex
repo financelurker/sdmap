@@ -195,7 +195,7 @@ defmodule SdmapCore.Query.Steps do
   @spec access(Index.t()) :: Impact.access()
   def access(index) do
     reach = reach(index)
-    aspects = memoized_aspects(index)
+    aspects = aspect_access(index)
     homes = Index.homes(index)
 
     %{
@@ -262,7 +262,7 @@ defmodule SdmapCore.Query.Steps do
   """
   @spec taken(Element.t(), SdmapReach.home(), Index.t()) :: Aspects.out()
   def taken(method, home, index) do
-    aspects = memoized_aspects(index)
+    aspects = aspect_access(index)
 
     index
     |> Index.steps(method.id)
@@ -350,27 +350,27 @@ defmodule SdmapCore.Query.Steps do
     |> Enum.reject(fn {_link, steps} -> steps == [] end)
   end
 
-  # The aspect access of the index, which resolves what intercepts an
-  # element once per question; without `intercepts` links in the map,
-  # nothing does.
-  defp memoized_aspects(index) do
+  @doc """
+  How `SdmapCore.Query.Aspects` reads the index, which resolves what intercepts an
+  element once per question; without `intercepts` links in the map, nothing does.
+  """
+  @spec aspect_access(Index.t()) :: Aspects.access()
+  def aspect_access(index) do
     access = Index.aspect_access(index)
+    intercepts? = Index.intercepts?(index)
 
     resolve =
-      if Index.intercepts?(index),
+      if intercepts?,
         do:
           &Index.memo(index, {:aspects, &1}, fn -> SdmapSdk.Aspect.Index.resolve(access, &1) end),
         else: fn _id -> [] end
 
-    index
-    |> aspect_access()
-    |> Map.merge(%{resolve: resolve, none?: not Index.intercepts?(index)})
+    Map.merge(access, %{
+      object: &Index.object(index, &1, &2),
+      resolve: resolve,
+      none?: not intercepts?
+    })
   end
-
-  @doc "How `SdmapCore.Query.Aspects` reads the index."
-  @spec aspect_access(Index.t()) :: Aspects.access()
-  def aspect_access(index),
-    do: index |> Index.aspect_access() |> Map.put(:object, &Index.object(index, &1, &2))
 
   @doc """
   The methods that a dispatched call reaches for sure, as far as the map

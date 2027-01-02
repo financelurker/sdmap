@@ -452,16 +452,16 @@ defmodule SdmapCore.Query.Abstract do
       ways: known.ways,
       leads?: &(visited[access.number.(&1)] in [:past, :seen]),
       goes_on: &goes_on(&1, known, access),
-      runs?: &runs?(&1, &2, known, access)
+      runs?: &runs?(&1, access)
     }
 
     uses = uses |> Enum.reverse() |> Needs.in_words(method.id, graph)
     {uses, internal |> Enum.reverse() |> Enum.uniq(), known}
   end
 
-  # Whether a way runs whatever the calls run.
-  defp runs?(at, {link, target, place}, known, access) do
-    {code, _known} = at |> Needs.id() |> access.element.() |> read(access, known)
+  # Whether a way runs whatever the calls run. `code` is what was read of the
+  # method that it starts from.
+  defp runs?({link, target, place, code}, access) do
     {_key, nodes} = nodes(link, place, target, code, access)
     Aspects.runs(link) == :always and Flow.condition(code.flow, nodes) == :always
   end
@@ -473,9 +473,9 @@ defmodule SdmapCore.Query.Abstract do
 
     for {before, {place, target, _} = step, later, only} <- code.steps,
         not contract?(target),
-        {link, code, _} <- [step | before] ++ later,
+        {link, to, _} <- [step | before] ++ later,
         Aspects.runs(link) != :never,
-        do: {at, code.id, only, {link, code, place.to}}
+        do: {at, to.id, only, {link, to, place.to, code}}
   end
 
   # The steps out of a method, each with the code that intercepts it
@@ -640,7 +640,7 @@ defmodule SdmapCore.Query.Abstract do
       ats = if seen?(target, visited, access), do: [to], else: [to, target.id]
       {below, {visited, known}} = walk(target, ats, inner, access, {visited, known})
 
-      known = %{known | ways: [{method.id, to, only, {link, target, place}} | known.ways]}
+      known = %{known | ways: [{method.id, to, only, {link, target, place, code}} | known.ways]}
       open = async? or Concurrent.starts?(code.parallel, key)
 
       below =
@@ -788,8 +788,8 @@ defmodule SdmapCore.Query.Abstract do
     {visited, known} = state
     access = if contract?(target), do: access, else: called(link, access)
 
-    state =
-      {visited, %{known | ways: [{hd(ats), target.id, only, {link, target, place}} | known.ways]}}
+    way = {hd(ats), target.id, only, {link, target, place, code}}
+    state = {visited, %{known | ways: [way | known.ways]}}
 
     cond do
       contract?(target) ->
