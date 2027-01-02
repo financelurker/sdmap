@@ -8,7 +8,6 @@ defmodule SdmapNpm.ConnectorTest do
 
   alias SdmapNpm.Connector
 
-  doctest SdmapNpm.Json
   doctest SdmapNpm.SourceMaps
 
   @moduletag :tmp_dir

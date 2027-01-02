@@ -27,9 +27,10 @@ defmodule SdmapNpm.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  import SdmapNpm.Json, only: [map: 1]
+  import SdmapJs.Json, only: [map: 1]
 
-  alias SdmapNpm.{Connector, Json, Lock}
+  alias SdmapJs.Json
+  alias SdmapNpm.{Connector, Lock}
   alias SdmapSdk.Analyzer.Contribution
   alias SdmapSdk.{Diagnostic, Element, Link, Options}
 

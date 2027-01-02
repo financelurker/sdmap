@@ -6,7 +6,9 @@ defmodule SdmapJs.ModuleTest do
 
   alias SdmapJs.Module
 
+  doctest SdmapJs.Json
   doctest SdmapJs.Module
+  doctest SdmapJs.Resolver
 
   defp read(text) do
     {:ok, tree} = SdmapJs.parse_program(text, language: :typescript)

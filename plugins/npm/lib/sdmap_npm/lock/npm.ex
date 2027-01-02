@@ -4,7 +4,7 @@
 defmodule SdmapNpm.Lock.Npm do
   @moduledoc "Reads `package-lock.json` (see `SdmapNpm.Lock`)."
 
-  import SdmapNpm.Json, only: [map: 1, text: 1]
+  import SdmapJs.Json, only: [map: 1, text: 1]
 
   alias SdmapNpm.Lock
 
