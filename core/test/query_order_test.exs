@@ -315,6 +315,7 @@ defmodule SdmapCore.QueryOrderTest do
     assert steps(plain) == [
              {1, "writes", "a"},
              {1, "calls", "reserve"},
+             {1, "reads", "b"},
              {1, "publishes", "E"},
              {1, "writes", "shared"},
              {1, "calls", "send"},

@@ -69,6 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapCore.Query.chain/4` without abstractions shows the stored data that code reads, and takes
+  the option `shown`: what a view shows of an element. The chain follows the whole map, and what
+  hidden code does stands where the shown code runs it (`hidden`, `through`).
 - A build works out the lifecycle of data and the errors of methods at the same time. The
   query index of a view takes the elements that it shows as they are from that of the whole
   map, without encoding them again.

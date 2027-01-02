@@ -605,7 +605,7 @@ defmodule SdmapCore.Query.Index.Files do
   defp valid?({kind, _id}, value) when kind in [:e, :brief, :shown], do: element?(value)
 
   defp valid?({kind, _id}, value)
-       when kind in [:out, :in, :calls, :uses, :steps, :offered, :intercepted, :followed],
+       when kind in [:out, :in, :calls, :uses, :reads, :steps, :offered, :intercepted, :followed],
        do: is_list(value) and Enum.all?(value, &link?/1)
 
   defp valid?({:ref, _kind, _value}, value), do: ids?(value)

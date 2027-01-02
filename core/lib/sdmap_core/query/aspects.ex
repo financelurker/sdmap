@@ -189,6 +189,8 @@ defmodule SdmapCore.Query.Aspects do
 
   # For what runs round code, `round` has the id of that code and whether it
   # is behind the place, and `outer` whether it runs.
+  defp framed([], _access, _round, _outer), do: {[], :always, []}
+
   defp framed(nested, access, round, outer) do
     of = Map.new(nested)
     {ran, place} = nested |> Enum.map(&elem(&1, 0)) |> ran(access)
@@ -223,6 +225,8 @@ defmodule SdmapCore.Query.Aspects do
   (`SdmapSdk.Aspect.Index.among/2`, `among/1`).
   """
   @spec known([Link.t()], access()) :: %{Link.t() => Link.t()}
+  def known(links, _access) when links == [] or tl(links) == [], do: Map.new(links, &{&1, &1})
+
   def known(links, access) do
     among =
       Resolver.among(links, fn id ->

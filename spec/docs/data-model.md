@@ -2657,7 +2657,8 @@ A chain of interactions is followed like this:
    starts at the method that makes the call.
    The links out of a method are followed in the order of its code (see
    [The order within a method](#the-order-within-a-method)).
-2. At a realization link with role `out`, go to its contract.
+2. At a realization link with role `out`, go to its contract. At a `reads` link, also go to
+   the `dataset` it reads; the chain ends there.
 3. From the contract, go to the code of every realization link with role
    `in` that leads to a contract with the same contract id, or to one
    that a `matches` link joins it with, and go on there. A reader that

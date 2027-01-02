@@ -129,12 +129,13 @@ exposes       component  io.sdmap.effects.Shop                   Shop           
 
 $ sdmap query chain function:io.sdmap.effects.Shop#ship(Ljava/lang/String;)Ljava/lang/String; --view code --depth 2
 writes     dataset   sql io.sdmap:effects-app shipments  shipments              54b122789f62  (ends the chain)
-calls      function  io.sdmap.effects.Shipped#<init>(Ljava/lang/String;)V  Shipped(String)        12a89837706d
-calls      function  io.sdmap.effects.Stock#count(Ljava/lang/String;)V  count(String)          f2c1f79f8589
-publishes  channel   spring_event io.sdmap:effects-app io.sdmap.effects.Shipped  Shipped                0d12755274c1
+writes     dataset   sql io.sdmap:effects-app outbox     outbox                 fc3112cf1e41  (in hidden code)  (ends the chain)
+calls      function  io.sdmap.effects.Shipped#<init>(Ljava/lang/String;)V  Shipped(String)        12a89837706d  (in hidden code)
+publishes  channel   spring_event io.sdmap:effects-app io.sdmap.effects.Shipped  Shipped                0d12755274c1  (in hidden code)
   listens  function  io.sdmap.effects.Listeners#onShipped(Lio/sdmap/effects/Shipped;)V  onShipped(Shipped)     81c2aabd02af  (goes on, not shown)
-  listens  function  io.sdmap.effects.Listeners#afterShipped(Lio/sdmap/effects/Shipped;)V  afterShipped(Shipped)  034fd409f772  (after commit)  (goes on, not shown)
-writes     dataset   sql io.sdmap:effects-app outbox     outbox                 fc3112cf1e41  (ends the chain)
+  listens  function  io.sdmap.effects.Listeners#afterShipped(Lio/sdmap/effects/Shipped;)V  afterShipped(Shipped)  034fd409f772  (after commit)    (goes on, not shown)
+calls      function  io.sdmap.effects.Stock#count(Ljava/lang/String;)V  count(String)          f2c1f79f8589  (in hidden code)
+  reads    dataset   sql io.sdmap:effects-app counts     counts                 b16ce6fd3b68  (ends the chain)
 writes     dataset   sql io.sdmap:effects-app labels     labels                 d6f48b015718  (ends the chain)
 
 $ sdmap query path POST /ship labels
