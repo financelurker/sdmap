@@ -15,7 +15,7 @@ defmodule SdmapJs.MixProject do
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description:
-        "A parser for JavaScript expressions and simple statement lists, such as HTML event handlers, with source positions and limits; it parses, never runs. Shared by Software Documentation Map plugins.",
+        "A parser for JavaScript and TypeScript, JSX included, with source positions and limits; it parses, never runs. Shared by Software Documentation Map plugins.",
       package: package(),
       docs: docs(),
       source_url: @source_url,

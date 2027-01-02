@@ -3,493 +3,460 @@
 
 defmodule SdmapJs.Lexer do
   @moduledoc false
-  # Splits JavaScript source into tokens. A token is
-  # `{type, value, offset, length, newline_before}`, with offsets into the
-  # whole input:
+  # Reads one token of JavaScript or TypeScript source at a time. Where the
+  # meaning of a character depends on the syntax around it, the parser asks for
+  # it: a `/` is a punctuator until `regex/2` reads a regular expression
+  # there, a `>` stands alone until `greater/2` joins what follows it, and the
+  # text of templates and JSX is read by `template/3` and `jsx_text/2`.
   #
-  #   * `:identifier`: the name, with `\u` escapes undone
-  #   * `:keyword`: the reserved word
+  # A token is `{type, value, start, stop, newline_before}`, with byte offsets:
+  #
+  #   * `:name`: a name that is no reserved word, with `\u` escapes undone
+  #   * `:keyword`: a reserved word
+  #   * `:private`: a name after `#`, such as `"#count"`
   #   * `:number`: the number as written
   #   * `:string`: the text, with escapes undone
-  #   * `:template`: `{cooked strings, [token lists of the substitutions]}`
-  #   * `:regex`: `{pattern, flags}`
+  #   * `:template`: the start of a template literal, the backtick
   #   * `:punct`: the punctuator
   #   * `:eof`: `nil`, at the end
   #
-  # Throws `{:js, code, offset, detail}` on input it cannot split, and on
-  # more tokens than allowed.
+  # Throws `{:js, code, offset, detail}` on input that is no token.
 
-  @keywords ~w(break case catch class const continue debugger default delete do else
-               enum export extends false finally for function if import in instanceof
-               new null return super switch this throw true try typeof var void while with)
-
-  @puncts4 [">>>="]
-  @puncts3 ~w(... === !== **= <<= >>= >>> &&= ||= ??=)
-  @puncts2 ~w(=> == != <= >= && || ?? ?. ++ -- += -= *= %= &= |= ^= << >> **)
-  @puncts1 ~c"{}()[];,<>+-*%&|^!~?:=.@"
-
-  # After these tokens a `/` divides; elsewhere it starts a regular
-  # expression.
-  @value_keywords ~w(this super null true false)
+  @keywords Map.from_keys(
+              ~w(break case catch class const continue debugger default delete do else
+                 enum export extends false finally for function if import in instanceof
+                 new null return super switch this throw true try typeof var void while with),
+              true
+            )
 
   @typedoc false
-  @type token :: {atom(), term(), non_neg_integer(), non_neg_integer(), boolean()}
+  @type token ::
+          {type :: atom(), value :: String.t() | nil, start :: non_neg_integer(),
+           stop :: non_neg_integer(), newline_before :: boolean()}
+
+  defguardp is_digit(c) when c in ?0..?9
+  defguardp is_hex(c) when c in ?0..?9 or c in ?a..?f or c in ?A..?F
+
+  defguardp is_start(c)
+            when c in ?a..?z or c in ?A..?Z or c == ?$ or c == ?_
+
+  defguardp is_part(c) when is_start(c) or is_digit(c)
 
   @doc false
-  @spec tokens(binary(), non_neg_integer()) :: [token()]
-  def tokens(text, max_tokens) do
-    state = %{text: text, max: max_tokens, count: 0}
-    {tokens, at, _state} = lex(state, 0, false, nil, [], :top)
-    Enum.reverse([{:eof, nil, at, 0, false} | tokens])
-  end
+  # The token at `at` or after it. `script?`: `<!--` and `-->` start comments, as they
+  # do in scripts but not in modules.
+  @spec token(binary(), non_neg_integer(), boolean()) :: token()
+  def token(text, at, script?), do: skip(rest(text, at), at, at == 0, text, script?)
 
-  # Lexes from `at` until the end, or, in a template substitution
-  # (`mode` `{:substitution, depth}`), until its closing brace. Returns
-  # the tokens in reverse, where it stopped, and the state.
-  defp lex(state, at, nl, prev, acc, mode) do
-    text = state.text
+  @doc false
+  # Where a file starts: after its first line if that names an interpreter (`#!`).
+  @spec start(binary()) :: non_neg_integer()
+  def start(<<"#!", rest::binary>>), do: first_line(rest, 2)
+  def start(_text), do: 0
 
-    if at >= byte_size(text) do
-      case mode do
-        :top -> {acc, at, state}
-        {:substitution, _} -> throw({:js, :unterminated_template, at, nil})
-      end
-    else
-      step(state, at, nl, prev, acc, mode, :binary.at(text, at))
-    end
-  end
+  defp first_line(<<c, _::binary>>, at) when c in [?\n, ?\r], do: at
+  defp first_line(<<0xE2, 0x80, c, _::binary>>, at) when c in [0xA8, 0xA9], do: at
+  defp first_line(<<_, rest::binary>>, at), do: first_line(rest, at + 1)
+  defp first_line(<<>>, at), do: at
 
-  defp step(state, at, nl, prev, acc, mode, c) when c in [?\s, ?\t, 0x0B, 0x0C],
-    do: lex(state, at + 1, nl, prev, acc, mode)
+  ## White space and comments
 
-  defp step(state, at, _nl, prev, acc, mode, c) when c in [?\n, ?\r],
-    do: lex(state, at + 1, true, prev, acc, mode)
+  defp skip(<<c, r::binary>>, at, nl, text, s) when c in [?\s, ?\t, 0x0B, 0x0C],
+    do: skip(r, at + 1, nl, text, s)
 
-  defp step(state, at, nl, prev, acc, mode, c) when c >= 0x80,
-    do: wide(state, at, nl, prev, acc, mode)
+  defp skip(<<c, r::binary>>, at, _nl, text, s) when c in [?\n, ?\r],
+    do: skip(r, at + 1, true, text, s)
 
-  defp step(state, at, nl, prev, acc, mode, ?/), do: slash(state, at, nl, prev, acc, mode)
+  defp skip(<<"//", r::binary>>, at, _nl, text, s), do: line(r, at + 2, text, s)
+  defp skip(<<"/*", r::binary>>, at, nl, text, s), do: comment(r, at + 2, nl, at, text, s)
+  defp skip(<<"<!--", r::binary>>, at, _nl, text, true), do: line(r, at + 4, text, true)
+  defp skip(<<"-->", r::binary>>, at, true, text, true), do: line(r, at + 3, text, true)
 
-  defp step(state, at, _nl, _prev, acc, {:substitution, 0}, ?}), do: {acc, at, state}
+  defp skip(<<c, _::binary>> = r, at, nl, text, s) when c >= 0x80 do
+    case r do
+      <<cp::utf8, more::binary>> when cp in [0x2028, 0x2029] ->
+        skip(more, at + 3, true, text, s)
 
-  defp step(state, at, nl, _prev, acc, mode, c) when c in [?', ?"] do
-    {value, len} = string(state.text, at + 1, c, at, [])
-    emit(state, {:string, value, at, len + 1, nl}, mode, acc)
-  end
+      <<cp::utf8, more::binary>>
+      when cp in [0x85, 0xA0, 0xFEFF, 0x1680, 0x202F, 0x205F, 0x3000] or cp in 0x2000..0x200A ->
+        skip(more, at + utf8_size(cp), nl, text, s)
 
-  defp step(state, at, nl, _prev, acc, mode, ?`) do
-    {value, len, state} = template(state, at)
-    emit(state, {:template, value, at, len, nl}, mode, acc)
-  end
-
-  defp step(state, at, nl, _prev, acc, mode, c) do
-    cond do
-      digit?(c) or (c == ?. and digit?(next(state, at + 1))) ->
-        len = number(state.text, at)
-        emit(state, {:number, binary_part(state.text, at, len), at, len, nl}, mode, acc)
-
-      ident_start?(c) or c == ?\\ ->
-        {name, len} = identifier(state.text, at)
-        emit(state, {word_type(state.text, name, at, len), name, at, len, nl}, mode, acc)
-
-      true ->
-        punct(state, at, nl, acc, mode)
-    end
-  end
-
-  # A `/`: a comment, a regular expression, or a punctuator.
-  defp slash(state, at, nl, prev, acc, mode) do
-    case next(state, at + 1) do
-      ?/ ->
-        lex(state, line_end(state.text, at + 2), nl, prev, acc, mode)
-
-      ?* ->
-        {to, has_nl} = comment_end(state.text, at + 2, at)
-        lex(state, to, nl or has_nl, prev, acc, mode)
-
-      _ ->
-        if regex_allowed?(prev) do
-          {value, len} = regex(state.text, at)
-          emit(state, {:regex, value, at, len, nl}, mode, acc)
-        else
-          punct(state, at, nl, acc, mode)
-        end
-    end
-  end
-
-  # A reserved word written with an escape is a name.
-  defp word_type(text, name, at, len) do
-    if name in @keywords and :binary.match(binary_part(text, at, len), "\\") == :nomatch,
-      do: :keyword,
-      else: :identifier
-  end
-
-  # A code point of more than one byte: white space, a line terminator,
-  # or part of an identifier.
-  defp wide(state, at, nl, prev, acc, mode) do
-    case binary_part(state.text, at, byte_size(state.text) - at) do
-      <<cp::utf8, _::binary>> when cp in [0x2028, 0x2029] ->
-        lex(state, at + utf8_size(cp), true, prev, acc, mode)
-
-      <<cp::utf8, _::binary>> ->
-        if space?(cp) do
-          lex(state, at + utf8_size(cp), nl, prev, acc, mode)
-        else
-          {name, len} = identifier(state.text, at)
-          emit(state, {:identifier, name, at, len, nl}, mode, acc)
-        end
+      <<_::utf8, _::binary>> ->
+        name(r, at, nl)
 
       _ ->
         throw({:js, :unexpected_character, at, nil})
     end
   end
 
-  defp emit(state, token, mode, acc) do
-    count = state.count + 1
-    if count > state.max, do: throw({:js, :limit_exceeded, elem(token, 2), "max_tokens"})
-    state = %{state | count: count}
-    {_, _, at, len, _} = token
+  defp skip(<<>>, at, nl, _text, _s), do: {:eof, nil, at, at, nl}
+  defp skip(r, at, nl, text, _s), do: read(r, at, nl, text)
 
-    mode =
-      case {mode, token} do
-        {{:substitution, d}, {:punct, "{", _, _, _}} -> {:substitution, d + 1}
-        {{:substitution, d}, {:punct, "}", _, _, _}} -> {:substitution, d - 1}
-        _ -> mode
-      end
+  # To the end of the line, which then is white space.
+  defp line(<<c, _::binary>> = r, at, text, s) when c in [?\n, ?\r],
+    do: skip(r, at, true, text, s)
 
-    lex(state, at + len, false, token, [token | acc], mode)
-  end
+  defp line(<<0xE2, 0x80, c, _::binary>> = r, at, text, s) when c in [0xA8, 0xA9],
+    do: skip(r, at, true, text, s)
 
-  defp next(state, at) when at < byte_size(state.text), do: :binary.at(state.text, at)
-  defp next(_state, _at), do: nil
+  defp line(<<_, r::binary>>, at, text, s), do: line(r, at + 1, text, s)
+  defp line(<<>>, at, text, s), do: skip(<<>>, at, false, text, s)
 
-  defp regex_allowed?(nil), do: true
-  defp regex_allowed?({:punct, p, _, _, _}), do: p not in [")", "]", "}"]
-  defp regex_allowed?({:keyword, k, _, _, _}), do: k not in @value_keywords
-  defp regex_allowed?(_), do: false
+  defp comment(<<"*/", r::binary>>, at, nl, _start, text, s), do: skip(r, at + 2, nl, text, s)
 
-  ## Comments
+  defp comment(<<c, r::binary>>, at, _nl, start, text, s) when c in [?\n, ?\r],
+    do: comment(r, at + 1, true, start, text, s)
 
-  defp line_end(text, at) do
-    cond do
-      at >= byte_size(text) -> at
-      :binary.at(text, at) in [?\n, ?\r] -> at
-      true -> line_end(text, at + 1)
-    end
-  end
+  defp comment(<<0xE2, 0x80, c, r::binary>>, at, _nl, start, text, s) when c in [0xA8, 0xA9],
+    do: comment(r, at + 3, true, start, text, s)
 
-  defp comment_end(text, at, start), do: comment_end(text, at, start, false)
+  defp comment(<<_, r::binary>>, at, nl, start, text, s),
+    do: comment(r, at + 1, nl, start, text, s)
 
-  defp comment_end(text, at, start, _nl) when at + 1 >= byte_size(text),
+  defp comment(<<>>, _at, _nl, start, _text, _s),
     do: throw({:js, :unterminated_comment, start, nil})
 
-  defp comment_end(text, at, start, nl) do
-    case binary_part(text, at, 2) do
-      "*/" -> {at + 2, nl}
-      <<c, _>> when c in [?\n, ?\r] -> comment_end(text, at + 1, start, true)
-      _ -> comment_end(text, at + 1, start, nl)
+  ## Tokens
+
+  defp read(<<c, r::binary>> = all, at, nl, text) when is_start(c) do
+    case word(r, 1) do
+      {:simple, len} ->
+        name = binary_part(text, at, len)
+        type = if is_map_key(@keywords, name), do: :keyword, else: :name
+        {type, name, at, at + len, nl}
+
+      :other ->
+        name(all, at, nl)
     end
   end
+
+  defp read(<<q, r::binary>>, at, nl, text) when q in [?', ?"] do
+    case plain(r, q, 0) do
+      {:simple, len} ->
+        {:string, binary_part(text, at + 1, len), at, at + len + 2, nl}
+
+      :other ->
+        {value, stop} = string(r, at + 1, q, at, [])
+        {:string, value, at, stop, nl}
+    end
+  end
+
+  defp read(<<c, _::binary>> = r, at, nl, text) when is_digit(c), do: number(r, at, nl, text)
+
+  defp read(<<?., c, _::binary>> = r, at, nl, text) when is_digit(c),
+    do: number(r, at, nl, text)
+
+  defp read(<<?`, _::binary>>, at, nl, _text), do: {:template, nil, at, at + 1, nl}
+  defp read(<<?\\, _::binary>> = r, at, nl, _text), do: name(r, at, nl)
+
+  defp read(<<?#, c, _::binary>> = r, at, nl, _text)
+       when is_start(c) or c == ?\\ or c >= 0x80 do
+    <<_, r::binary>> = r
+    {_, value, _, stop, _} = name(r, at + 1, nl)
+    {:private, "#" <> value, at, stop, nl}
+  end
+
+  # `?.` is optional chaining unless a digit follows (`a?.5:b`).
+  defp read(<<"?.", c, _::binary>>, at, nl, _text) when is_digit(c),
+    do: {:punct, "?", at, at + 1, nl}
+
+  for p <-
+        ~w(... === !== **= <<= &&= ||= ??= => == != <= && || ?? ?. ++ -- += -= *= /= %= &= |= ^= << **) ++
+          ~w({ } \( \) [ ] ; , < > + - * / % & | ^ ! ~ ? : = . @) do
+    defp read(<<unquote(p), _::binary>>, at, nl, _text),
+      do: {:punct, unquote(p), at, at + unquote(byte_size(p)), nl}
+  end
+
+  defp read(_, at, _nl, _text), do: throw({:js, :unexpected_character, at, nil})
+
+  # The length of a name of ASCII letters without escapes.
+  defp word(<<c, r::binary>>, n) when is_part(c), do: word(r, n + 1)
+  defp word(<<c, _::binary>>, _n) when c == ?\\ or c >= 0x80, do: :other
+  defp word(_, n), do: {:simple, n}
+
+  # The length of a string without escapes.
+  defp plain(<<q, _::binary>>, q, n), do: {:simple, n}
+  defp plain(<<c, _::binary>>, _q, _n) when c in [?\\, ?\n, ?\r], do: :other
+  defp plain(<<_, r::binary>>, q, n), do: plain(r, q, n + 1)
+  defp plain(<<>>, _q, _n), do: :other
+
+  # A name with letters beyond ASCII or escapes; with an escape, it is never a
+  # reserved word.
+  defp name(r, at, nl) do
+    {name, stop} = name_part(r, at, [])
+    if stop == at, do: throw({:js, :unexpected_character, at, nil})
+    simple? = is_map_key(@keywords, name) and stop - at == byte_size(name)
+    {if(simple?, do: :keyword, else: :name), name, at, stop, nl}
+  end
+
+  defp name_part(<<"\\u", r::binary>>, at, acc) do
+    {cp, len} = unicode(r, at)
+    name_part(rest(r, len), at + 2 + len, [code_point(cp) | acc])
+  end
+
+  defp name_part(<<c, r::binary>>, at, acc) when is_part(c),
+    do: name_part(r, at + 1, [<<c>> | acc])
+
+  defp name_part(<<cp::utf8, r::binary>>, at, acc)
+       when cp >= 0x80 and
+              cp not in [0x85, 0xA0, 0xFEFF, 0x1680, 0x202F, 0x205F, 0x3000, 0x2028, 0x2029] and
+              cp not in 0x2000..0x200A,
+       do: name_part(r, at + utf8_size(cp), [<<cp::utf8>> | acc])
+
+  defp name_part(_, at, acc), do: {text(acc), at}
+
+  ## Punctuators and text that the parser asks for
+
+  @doc false
+  # The operator that the `>` at `at` starts, and where it ends.
+  @spec greater(binary(), non_neg_integer()) :: {String.t(), non_neg_integer()}
+  def greater(text, at) do
+    case rest(text, at) do
+      <<">>>=", _::binary>> -> {">>>=", at + 4}
+      <<">>>", _::binary>> -> {">>>", at + 3}
+      <<">>=", _::binary>> -> {">>=", at + 3}
+      <<">>", _::binary>> -> {">>", at + 2}
+      <<">=", _::binary>> -> {">=", at + 2}
+      _ -> {">", at + 1}
+    end
+  end
+
+  @doc false
+  # The regular expression at `at`, as `{pattern, flags}`, and where it ends.
+  @spec regex(binary(), non_neg_integer()) :: {{String.t(), String.t()}, non_neg_integer()}
+  def regex(text, at) do
+    stop = pattern(rest(text, at + 1), at + 1, at, false)
+    {flags, flags_end} = name_part(rest(text, stop + 1), stop + 1, [])
+    {{binary_part(text, at + 1, stop - at - 1), flags}, flags_end}
+  end
+
+  # Where the closing `/` is: not escaped, not in a class.
+  defp pattern(<<"/", _::binary>>, at, _start, false), do: at
+  defp pattern(<<"[", r::binary>>, at, start, _), do: pattern(r, at + 1, start, true)
+  defp pattern(<<"]", r::binary>>, at, start, _), do: pattern(r, at + 1, start, false)
+
+  defp pattern(<<"\\", c, r::binary>>, at, start, class?) when c not in [?\n, ?\r],
+    do: pattern(r, at + 2, start, class?)
+
+  defp pattern(<<c, _::binary>>, _at, start, _) when c in [?\n, ?\r],
+    do: throw({:js, :unterminated_regex, start, nil})
+
+  defp pattern(<<_, r::binary>>, at, start, class?), do: pattern(r, at + 1, start, class?)
+  defp pattern(<<>>, _at, start, _), do: throw({:js, :unterminated_regex, start, nil})
+
+  @doc false
+  # The text of a template literal from `at` up to a substitution (`:open`)
+  # or its end (`:close`), and where what follows starts. An escape that is
+  # none makes the text `nil`, which only a tagged template may have.
+  @spec template(binary(), non_neg_integer(), non_neg_integer()) ::
+          {String.t() | nil, :open | :close, non_neg_integer()}
+  def template(text, at, start), do: chunk(rest(text, at), at, start, [])
+
+  defp chunk(<<"`", _::binary>>, at, _start, acc), do: {cooked(acc), :close, at + 1}
+  defp chunk(<<"${", _::binary>>, at, _start, acc), do: {cooked(acc), :open, at + 2}
+
+  defp chunk(<<"\\", r::binary>>, at, start, acc) do
+    {piece, len} =
+      try do
+        escape(r, start)
+      catch
+        {:js, :invalid_escape, _, _} -> {:invalid, 1}
+      end
+
+    chunk(rest(r, len), at + 1 + len, start, [piece | acc])
+  end
+
+  defp chunk(<<"\r\n", r::binary>>, at, start, acc), do: chunk(r, at + 2, start, ["\n" | acc])
+  defp chunk(<<"\r", r::binary>>, at, start, acc), do: chunk(r, at + 1, start, ["\n" | acc])
+  defp chunk(<<c, r::binary>>, at, start, acc), do: chunk(r, at + 1, start, [<<c>> | acc])
+  defp chunk(<<>>, _at, start, _acc), do: throw({:js, :unterminated_template, start, nil})
+
+  defp cooked(acc), do: if(:invalid in acc, do: nil, else: text(acc))
+
+  @doc false
+  # The text between JSX tags from `at`, and where it ends.
+  @spec jsx_text(binary(), non_neg_integer()) :: {String.t(), non_neg_integer()}
+  def jsx_text(text, at) do
+    stop = until(rest(text, at), at, [?<, ?{])
+    {binary_part(text, at, stop - at), stop}
+  end
+
+  @doc false
+  # The name of a JSX tag or attribute, which may have `-`, at the start of a name token.
+  @spec jsx_name(binary(), non_neg_integer()) :: {String.t(), non_neg_integer()}
+  def jsx_name(text, at) do
+    {_, stop} = dashed(rest(text, at), at)
+    {binary_part(text, at, stop - at), stop}
+  end
+
+  defp dashed(r, at) do
+    case name_part(r, at, []) do
+      {name, stop} ->
+        case rest(r, stop - at) do
+          <<"-", more::binary>> -> dashed(more, stop + 1)
+          _ -> {name, stop}
+        end
+    end
+  end
+
+  @doc false
+  # The string of a JSX attribute, which has no escapes and may have line breaks.
+  @spec jsx_string(binary(), non_neg_integer()) :: {String.t(), non_neg_integer()}
+  def jsx_string(text, at) do
+    stop = until(rest(text, at + 1), at + 1, [:binary.at(text, at)])
+    if stop == byte_size(text), do: throw({:js, :unterminated_string, at, nil})
+    {binary_part(text, at + 1, stop - at - 1), stop + 1}
+  end
+
+  defp until(<<c, r::binary>>, at, stops),
+    do: if(c in stops, do: at, else: until(r, at + 1, stops))
+
+  defp until(<<>>, at, _stops), do: at
 
   ## Strings
 
-  # The decoded text and the bytes after the opening quote, the closing
-  # quote included.
-  defp string(text, at, quote, start, acc) do
-    case rest(text, at) do
-      <<^quote, _::binary>> ->
-        {acc |> Enum.reverse() |> IO.iodata_to_binary(), at - start}
+  defp string(<<q, _::binary>>, at, q, _start, acc), do: {text(acc), at + 1}
 
-      <<c, _::binary>> when c in [?\n, ?\r] ->
-        throw({:js, :unterminated_string, start, nil})
+  defp string(<<c, _::binary>>, _at, _q, start, _acc) when c in [?\n, ?\r],
+    do: throw({:js, :unterminated_string, start, nil})
 
-      <<?\\, _::binary>> ->
-        {piece, len} = escape(text, at + 1, start)
-        string(text, at + 1 + len, quote, start, [piece | acc])
-
-      <<c::utf8, _::binary>> ->
-        string(text, at + utf8_size(c), quote, start, [<<c::utf8>> | acc])
-
-      <<c, _::binary>> ->
-        string(text, at + 1, quote, start, [<<c>> | acc])
-
-      <<>> ->
-        throw({:js, :unterminated_string, start, nil})
-    end
+  defp string(<<"\\", r::binary>>, at, q, start, acc) do
+    {piece, len} = escape(r, start)
+    string(rest(r, len), at + 1 + len, q, start, [piece | acc])
   end
 
-  @simple_escapes %{?n => "\n", ?t => "\t", ?r => "\r", ?b => "\b", ?f => "\f", ?v => "\v"}
+  defp string(<<c, r::binary>>, at, q, start, acc),
+    do: string(r, at + 1, q, start, [<<c>> | acc])
+
+  defp string(<<>>, _at, _q, start, _acc), do: throw({:js, :unterminated_string, start, nil})
 
   # An escape after `\`: its text and the bytes it takes after the `\`.
-  defp escape(text, at, start) do
-    case rest(text, at) do
-      <<c, _::binary>> when c in [?\n, ?\r] -> {"", line_break_size(text, at)}
-      <<c, _::binary>> when is_map_key(@simple_escapes, c) -> {@simple_escapes[c], 1}
-      <<"0", _::binary>> -> zero_escape(text, at)
-      <<"x", _::binary>> -> hex_escape(text, at + 1, start)
-      <<"u", _::binary>> -> unicode(text, at + 1, start)
-      <<c::utf8, _::binary>> -> {<<c::utf8>>, utf8_size(c)}
-      <<c, _::binary>> -> {<<c>>, 1}
-      <<>> -> throw({:js, :unterminated_string, start, nil})
-    end
+  defp escape(<<"\r\n", _::binary>>, _start), do: {"", 2}
+  defp escape(<<c, _::binary>>, _start) when c in [?\n, ?\r], do: {"", 1}
+  defp escape(<<0xE2, 0x80, c, _::binary>>, _start) when c in [0xA8, 0xA9], do: {"", 3}
+
+  for {c, text} <- [{?n, "\n"}, {?t, "\t"}, {?r, "\r"}, {?b, "\b"}, {?f, "\f"}, {?v, "\v"}] do
+    defp escape(<<unquote(c), _::binary>>, _start), do: {unquote(text), 1}
   end
 
-  defp line_break_size(text, at),
-    do: if(rest(text, at) |> String.starts_with?("\r\n"), do: 2, else: 1)
+  defp escape(<<"x", a, b, _::binary>>, _start) when is_hex(a) and is_hex(b),
+    do: {code_point(String.to_integer(<<a, b>>, 16)), 3}
 
-  # `\0` is NUL unless a digit follows (a legacy octal escape, taken as
-  # the digit).
-  defp zero_escape(text, at) do
-    if digit?(next(%{text: text}, at + 1)), do: {"0", 1}, else: {<<0>>, 1}
+  defp escape(<<"x", _::binary>>, start), do: throw({:js, :invalid_escape, start, nil})
+
+  # A character beyond the 16 bits of `\uXXXX` is written as a pair.
+  defp escape(<<"u", a, b, c, d, "\\u", e, f, g, h, _::binary>>, _start)
+       when a in ~c"dD" and b in ~c"89abAB" and is_hex(c) and is_hex(d) and
+              e in ~c"dD" and f in ~c"cdefCDEF" and is_hex(g) and is_hex(h) do
+    high = String.to_integer(<<a, b, c, d>>, 16) - 0xD800
+    low = String.to_integer(<<e, f, g, h>>, 16) - 0xDC00
+    {<<0x10000 + high * 0x400 + low::utf8>>, 11}
   end
 
-  defp hex_escape(text, at, start) do
-    case rest(text, at) do
-      <<h1, h2, _::binary>> ->
-        if hex_digit?(h1) and hex_digit?(h2),
-          do: {code_point(String.to_integer(<<h1, h2>>, 16)), 3},
-          else: throw({:js, :invalid_escape, start, nil})
-
-      _ ->
-        throw({:js, :invalid_escape, start, nil})
-    end
-  end
-
-  defp unicode(text, at, start) do
-    {cp, len} = unicode_escape(text, at, start)
+  defp escape(<<"u", r::binary>>, start) do
+    {cp, len} = unicode(r, start)
     {code_point(cp), len + 1}
   end
 
+  # The octal escapes of old scripts, `\0` among them.
+  defp escape(<<a, b, c, _::binary>>, _start)
+       when a in ?0..?3 and b in ?0..?7 and c in ?0..?7,
+       do: {<<String.to_integer(<<a, b, c>>, 8)::utf8>>, 3}
+
+  defp escape(<<a, b, _::binary>>, _start) when a in ?0..?7 and b in ?0..?7,
+    do: {<<String.to_integer(<<a, b>>, 8)::utf8>>, 2}
+
+  defp escape(<<a, _::binary>>, _start) when a in ?0..?7, do: {<<a - ?0>>, 1}
+  defp escape(<<c::utf8, _::binary>>, _start), do: {<<c::utf8>>, utf8_size(c)}
+  defp escape(<<c, _::binary>>, _start), do: {<<c>>, 1}
+  defp escape(<<>>, start), do: throw({:js, :unterminated_string, start, nil})
+
   # `XXXX` or `{X…}` after `\u`: the code point and its bytes.
-  defp unicode_escape(text, at, start) do
-    case rest(text, at) do
-      <<"{", _::binary>> -> braced_escape(text, at, start)
-      <<a, b, c, d, _::binary>> -> four_hex(<<a, b, c, d>>, start)
-      _ -> throw({:js, :invalid_escape, start, nil})
-    end
-  end
+  defp unicode(<<"{", r::binary>>, start) do
+    digits = hex_digits(r, 0)
 
-  defp braced_escape(text, at, start) do
-    close = scan(text, at + 1, &hex_digit?/1)
-    digits = close - at - 1
-
-    with true <- digits in 1..6 and next(%{text: text}, close) == ?},
-         cp when cp <= 0x10FFFF <- String.to_integer(binary_part(text, at + 1, digits), 16) do
-      {cp, close + 1 - at}
+    with true <- digits > 0 and match?(<<"}", _::binary>>, rest(r, digits)),
+         cp when cp <= 0x10FFFF <- String.to_integer(binary_part(r, 0, digits), 16) do
+      {cp, digits + 2}
     else
       _ -> throw({:js, :invalid_escape, start, nil})
     end
   end
 
-  defp four_hex(digits, start) do
-    if digits |> :binary.bin_to_list() |> Enum.all?(&hex_digit?/1),
-      do: {String.to_integer(digits, 16), 4},
-      else: throw({:js, :invalid_escape, start, nil})
-  end
+  defp unicode(<<a, b, c, d, _::binary>>, _start)
+       when is_hex(a) and is_hex(b) and is_hex(c) and is_hex(d),
+       do: {String.to_integer(<<a, b, c, d>>, 16), 4}
+
+  defp unicode(_, start), do: throw({:js, :invalid_escape, start, nil})
+
+  # At most 1000, so that the number stays small however long the input is.
+  defp hex_digits(<<c, r::binary>>, n) when is_hex(c) and n < 1000, do: hex_digits(r, n + 1)
+  defp hex_digits(_, n), do: n
 
   # Lone surrogates have no UTF-8 form; they become U+FFFD.
   defp code_point(cp) when cp in 0xD800..0xDFFF, do: <<0xFFFD::utf8>>
   defp code_point(cp), do: <<cp::utf8>>
 
-  ## Templates
-
-  # A template literal at `at`: `{cooked strings, substitutions}`, its
-  # length, and the state with the tokens of the substitutions counted.
-  defp template(state, at), do: template(state, at + 1, at, [], [], [])
-
-  defp template(state, at, start, piece, strings, subs) do
-    text = state.text
-
-    case rest(text, at) do
-      <<"`", _::binary>> ->
-        strings = Enum.reverse([cooked(piece) | strings])
-        {{strings, Enum.reverse(subs)}, at + 1 - start, state}
-
-      <<"${", _::binary>> ->
-        {tokens, close, state} = lex(state, at + 2, false, nil, [], {:substitution, 0})
-        eof = {:eof, nil, close, 0, false}
-
-        template(state, close + 1, start, [], [cooked(piece) | strings], [
-          Enum.reverse([eof | tokens]) | subs
-        ])
-
-      <<?\\, _::binary>> ->
-        {value, len} = escape(text, at + 1, start)
-        template(state, at + 1 + len, start, [value | piece], strings, subs)
-
-      <<"\r\n", _::binary>> ->
-        template(state, at + 2, start, ["\n" | piece], strings, subs)
-
-      <<c::utf8, _::binary>> ->
-        template(state, at + utf8_size(c), start, [<<c::utf8>> | piece], strings, subs)
-
-      <<c, _::binary>> ->
-        template(state, at + 1, start, [<<c>> | piece], strings, subs)
-
-      <<>> ->
-        throw({:js, :unterminated_template, start, nil})
-    end
-  end
-
-  defp cooked(piece), do: piece |> Enum.reverse() |> IO.iodata_to_binary()
-
-  ## Regular expressions
-
-  defp regex(text, at) do
-    stop = regex_body(text, at + 1, at, false)
-    flags_end = scan(text, stop + 1, &ident_part?/1)
-    pattern = binary_part(text, at + 1, stop - at - 1)
-    flags = binary_part(text, stop + 1, flags_end - stop - 1)
-    {{pattern, flags}, flags_end - at}
-  end
-
-  # Where the closing `/` is: not escaped, not in a class.
-  defp regex_body(text, at, start, class?) do
-    case rest(text, at) do
-      <<"/", _::binary>> when not class? -> at
-      <<"[", _::binary>> -> regex_body(text, at + 1, start, true)
-      <<"]", _::binary>> -> regex_body(text, at + 1, start, false)
-      <<"\\", c, _::binary>> when c not in [?\n, ?\r] -> regex_body(text, at + 2, start, class?)
-      <<c, _::binary>> when c in [?\n, ?\r] -> throw({:js, :unterminated_regex, start, nil})
-      <<_, _::binary>> -> regex_body(text, at + 1, start, class?)
-      <<>> -> throw({:js, :unterminated_regex, start, nil})
-    end
-  end
-
   ## Numbers
 
-  # The length of the number at `at`.
-  defp number(text, at) do
-    len =
-      case rest(text, at) do
-        <<"0", x, _::binary>> when x in ~c"xX" -> prefixed(text, at, &hex?/1)
-        <<"0", o, _::binary>> when o in ~c"oO" -> prefixed(text, at, &(&1 in ?0..?7 or &1 == ?_))
-        <<"0", b, _::binary>> when b in ~c"bB" -> prefixed(text, at, &(&1 in [?0, ?1, ?_]))
-        _ -> decimal(text, at)
-      end
+  defp number(r, at, nl, text) do
+    len = number(r)
 
-    if ident_part?(next(%{text: text}, at + len)),
-      do: throw({:js, :invalid_number, at, nil}),
-      else: len
-  end
-
-  defp prefixed(text, at, digit?) do
-    stop = scan(text, at + 2, digit?)
-    if stop == at + 2, do: throw({:js, :invalid_number, at, nil})
-    if next(%{text: text}, stop) == ?n, do: stop + 1 - at, else: stop - at
-  end
-
-  defp decimal(text, at) do
-    int = scan(text, at, &(digit?(&1) or &1 == ?_))
-    big? = next(%{text: text}, int) == ?n
-
-    if big? do
-      int + 1 - at
-    else
-      frac =
-        if next(%{text: text}, int) == ?.,
-          do: scan(text, int + 1, &(digit?(&1) or &1 == ?_)),
-          else: int
-
-      exponent(text, frac) - at
+    case rest(r, len) do
+      <<c, _::binary>> when is_part(c) or c == ?\\ -> throw({:js, :invalid_number, at, nil})
+      _ -> {:number, binary_part(text, at, len), at, at + len, nl}
     end
   end
 
-  defp exponent(text, at) do
-    case rest(text, at) do
-      <<e, s, d, _::binary>> when e in ~c"eE" and s in ~c"+-" and d in ?0..?9 ->
-        scan(text, at + 2, &(digit?(&1) or &1 == ?_))
-
-      <<e, d, _::binary>> when e in ~c"eE" and d in ?0..?9 ->
-        scan(text, at + 1, &(digit?(&1) or &1 == ?_))
-
-      _ ->
-        at
+  defp number(<<"0", x, r::binary>>) when x in ~c"xXoObB" do
+    case digits(r, 0, if(x in ~c"xX", do: :hex, else: :decimal)) do
+      0 -> 1
+      n -> big(rest(r, n), n + 2)
     end
   end
 
-  ## Identifiers
+  defp number(r) do
+    int = digits(r, 0, :decimal)
 
-  # The name (escapes undone) and the length of the identifier at `at`.
-  defp identifier(text, at), do: identifier(text, at, at, [])
-
-  defp identifier(text, at, start, acc) do
-    case rest(text, at) do
-      <<"\\u", _::binary>> ->
-        {cp, len} = unicode_escape(text, at + 2, at)
-        identifier(text, at + 2 + len, start, [code_point(cp) | acc])
-
-      <<c, _::binary>> when c < 0x80 ->
-        if ident_part?(c),
-          do: identifier(text, at + 1, start, [<<c>> | acc]),
-          else: done(acc, at, start)
-
-      <<cp::utf8, _::binary>> ->
-        if space?(cp) or cp in [0x2028, 0x2029],
-          do: done(acc, at, start),
-          else: identifier(text, at + utf8_size(cp), start, [<<cp::utf8>> | acc])
-
-      _ ->
-        done(acc, at, start)
+    case rest(r, int) do
+      <<"n", _::binary>> -> int + 1
+      <<".", more::binary>> = fraction -> fraction(r, int, more, fraction)
+      more -> exponent(more, int)
     end
   end
 
-  defp done([], at, _start), do: throw({:js, :unexpected_character, at, nil})
-  defp done(acc, at, start), do: {acc |> Enum.reverse() |> IO.iodata_to_binary(), at - start}
-
-  ## Punctuators
-
-  defp punct(state, at, nl, acc, mode) do
-    text = state.text
-    left = byte_size(text) - at
-
-    p =
-      Enum.find_value([{4, @puncts4}, {3, @puncts3}, {2, @puncts2}], fn {n, list} ->
-        candidate = left >= n && binary_part(text, at, n)
-
-        if candidate in list and not (candidate == "?." and not optional_chain?(text, at, left)),
-          do: candidate
-      end) || single(text, at)
-
-    emit(state, {:punct, p, at, byte_size(p), nl}, mode, acc)
+  # An octal number of old scripts (`017`) has no fraction, so a `.` after it
+  # reads a property.
+  defp fraction(<<"0", c, _::binary>> = r, int, more, fraction) when is_digit(c) do
+    if r |> binary_part(0, int) |> String.match?(~r/[89]/),
+      do: fraction(nil, int, more, fraction),
+      else: int
   end
 
-  defp single(text, at) do
-    case binary_part(text, at, min(2, byte_size(text) - at)) do
-      "/=" -> "/="
-      <<c, _::binary>> when c == ?/ or c in @puncts1 -> <<c>>
-      _ -> throw({:js, :unexpected_character, at, nil})
-    end
+  defp fraction(_, int, more, _) do
+    n = digits(more, 0, :decimal)
+    exponent(rest(more, n), int + 1 + n)
   end
 
-  # `?.` is optional chaining unless a digit follows (`a?.5:b`).
-  defp optional_chain?(text, at, left) do
-    left >= 2 and binary_part(text, at, 2) == "?." and
-      not (left >= 3 and digit?(:binary.at(text, at + 2)))
-  end
+  defp exponent(<<e, s, d, r::binary>>, n) when e in ~c"eE" and s in ~c"+-" and is_digit(d),
+    do: n + 3 + digits(r, 0, :decimal)
 
-  ## Characters
+  defp exponent(<<e, d, r::binary>>, n) when e in ~c"eE" and is_digit(d),
+    do: n + 2 + digits(r, 0, :decimal)
 
-  defp rest(text, at) when at >= byte_size(text), do: <<>>
+  defp exponent(_, n), do: n
+
+  defp big(<<"n", _::binary>>, n), do: n + 1
+  defp big(_, n), do: n
+
+  defp digits(<<c, r::binary>>, n, base) when is_digit(c) or c == ?_, do: digits(r, n + 1, base)
+  defp digits(<<c, r::binary>>, n, :hex) when is_hex(c), do: digits(r, n + 1, :hex)
+  defp digits(_, n, _base), do: n
+
+  ## Helpers
+
   defp rest(text, at), do: binary_part(text, at, byte_size(text) - at)
-
-  defp scan(text, at, fun) do
-    if at < byte_size(text) and fun.(:binary.at(text, at)), do: scan(text, at + 1, fun), else: at
-  end
-
-  defp digit?(c), do: is_integer(c) and c in ?0..?9
-  defp hex?(c), do: hex_digit?(c) or c == ?_
-  defp hex_digit?(c), do: is_integer(c) and (c in ?0..?9 or c in ?a..?f or c in ?A..?F)
-
-  defp ident_start?(c),
-    do: is_integer(c) and (c in ?a..?z or c in ?A..?Z or c in [?$, ?_] or c >= 0x80)
-
-  defp ident_part?(c), do: ident_start?(c) or digit?(c)
-
-  defp space?(cp),
-    do:
-      cp in [0xA0, 0xFEFF, 0x1680, 0x202F, 0x205F, 0x3000] or
-        (cp >= 0x2000 and cp <= 0x200A)
+  defp text(acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
 
   defp utf8_size(cp) when cp < 0x80, do: 1
   defp utf8_size(cp) when cp < 0x800, do: 2

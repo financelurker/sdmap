@@ -1,0 +1,446 @@
+89+2326 statements
+  89+69 import "./owners.js"
+    96+8 import_specifier {"default", "fallback"}
+    108+14 import_specifier {"find", "search"}
+    124+12 import_specifier {"a b", "odd"}
+  159+32 import "./all.js"
+    166+8 import_specifier {"*", "all"}
+  192+53 import "./data.json"
+    199+4 import_specifier {"default", "data"}
+    223+21 import_attributes
+      230+12 property :init
+        230+4 identifier "type"
+        236+6 string "json"
+  246+24 import "./polyfills.js"
+  271+34 export
+    280+6 export_specifier {"search", "search"}
+    288+14 export_specifier {"odd", "default"}
+  306+26 export "./pets.js" *
+  333+38 export "./visits.js" *
+    340+11 export_specifier {"*", "visits"}
+  373+22 declaration "var"
+    377+9 declarator "first"
+      385+1 number "1"
+    388+6 declarator "second"
+  396+66 declaration "let"
+    400+61 declarator
+      400+53 object_pattern
+        402+1 binding "a"
+        405+19 binding
+          405+1 key "b"
+          408+16 array_pattern
+            409+1 binding "c"
+            -
+            414+9 binding "others" ...
+        426+16 binding "e"
+          426+9 key
+            426+9 computed
+              427+7 binary "+"
+                427+3 string "d"
+                433+1 number "1"
+          441+1 number "2"
+        444+7 binding "rest" ...
+      456+5 identifier "first"
+  463+16 declaration "const"
+    469+9 declarator "using"
+      477+1 number "3"
+  480+26 declaration "await using"
+    492+13 declarator "file"
+      499+6 call
+        499+4 identifier "open"
+  508+119 function "ids" export *
+    529+9 parameter "start"
+      537+1 number "0"
+    540+12 parameter
+      540+7 object_pattern
+        542+3 binding "end"
+      550+2 object
+    554+7 parameter "more" ...
+    563+64 block
+      567+34 while
+        574+11 binary "<"
+          574+5 identifier "start"
+          582+3 identifier "end"
+        587+14 expression_statement
+          587+13 yield
+            593+7 update {:postfix, "++"}
+              593+5 identifier "start"
+      604+12 expression_statement
+        604+11 yield "*"
+          611+4 identifier "more"
+      619+6 expression_statement
+        619+5 yield
+  629+384 class export default
+    650+16 extends
+      658+8 heir
+        658+8 member "Base"
+          658+3 identifier "all"
+    671+18 field "#count" static
+      687+1 number "0"
+    692+27 static_block
+      699+20 block
+        701+16 expression_statement
+          701+15 assign "="
+            701+11 member "#count"
+              701+4 this
+            715+1 number "1"
+    722+5 field "name"
+    730+20 field "async" static
+      745+4 boolean true
+    753+4 field "get"
+    760+33 getter "owner"
+      772+21 block
+        774+17 return
+          781+9 member "#own"
+            781+4 this
+    796+39 setter "owner"
+      806+5 parameter "value"
+      813+22 block
+        815+18 expression_statement
+          815+17 assign "="
+            815+9 member "#own"
+              815+4 this
+            827+5 identifier "value"
+    838+41 constructor "constructor"
+      852+27 block
+        854+8 expression_statement
+          854+7 call
+            854+5 super
+        863+14 expression_statement
+          863+13 call
+            863+11 member "start"
+              863+5 super
+    882+67 method "pages" async *
+      895+3 parameter
+        895+3 array_pattern
+          896+1 binding "x"
+      900+49 block
+        902+45 for_of await
+          913+10 declaration "const"
+            919+4 declarator "page"
+          927+1 identifier "x"
+          930+17 expression_statement
+            930+16 yield
+              936+10 await
+                942+4 identifier "page"
+    952+42 method "quoted name"
+      968+26 block
+        970+22 return
+          977+14 binary "in"
+            977+6 private_name "#count"
+            987+4 this
+    997+14 method
+      997+9 computed
+        998+7 member "key"
+          998+3 identifier "all"
+      1009+2 block
+  1015+127 labeled "outer"
+    1022+120 for
+      1027+17 declaration "var"
+        1031+5 declarator "i"
+          1035+1 number "0"
+        1038+6 declarator "n"
+          1042+2 number "10"
+      1046+5 binary "<"
+        1046+1 identifier "i"
+        1050+1 identifier "n"
+      1053+3 update {:postfix, "++"}
+        1053+1 identifier "i"
+      1058+84 block
+        1062+78 if
+          1066+5 binary "%"
+            1066+1 identifier "i"
+            1070+1 number "2"
+          1073+15 continue "outer"
+          1096+44 if
+            1100+5 binary ">"
+              1100+1 identifier "i"
+              1104+1 number "5"
+            1107+12 break "outer"
+            1127+13 block
+              1129+9 debugger
+  1143+15 for
+    -
+    -
+    -
+    1152+6 break
+  1159+41 for_in
+    1164+9 declaration "const"
+      1170+3 declarator "key"
+    1177+4 identifier "rest"
+    1183+17 expression_statement
+      1183+16 unary "delete"
+        1190+9 index
+          1190+4 identifier "rest"
+          1195+3 identifier "key"
+  1201+31 for_of
+    1206+6 declaration "let"
+      1210+2 declarator "of"
+    1216+6 identifier "others"
+    1224+8 expression_statement
+      1224+7 unary "void"
+        1229+2 identifier "of"
+  1233+41 for
+    1238+21 declaration "var"
+      1242+17 declarator "k"
+        1247+11 binary "in"
+          1247+3 string "x"
+          1254+4 identifier "rest"
+    1261+1 identifier "k"
+    -
+    1266+8 expression_statement
+      1266+8 assign "="
+        1266+1 identifier "k"
+        1270+4 null
+  1275+22 do
+    1278+5 expression_statement
+      1278+3 update {:postfix, "--"}
+        1278+1 identifier "i"
+    1291+5 binary ">"
+      1291+1 identifier "i"
+      1295+1 number "0"
+  1298+9 expression_statement
+    1298+9 assign "="
+      1298+5 identifier "first"
+      1306+1 identifier "i"
+  1308+148 switch
+    1316+12 unary "typeof"
+      1323+5 identifier "first"
+    1334+14 case
+      1339+8 string "number"
+    1351+31 case
+      1356+6 template ["text"]
+      1364+11 expression_statement
+        1364+10 assign "+="
+          1364+5 identifier "first"
+          1373+1 number "1"
+      1376+6 break
+    1385+69 default_case
+      1394+60 throw
+        1400+53 new
+          1404+9 identifier "TypeError"
+          1414+38 template ["no ", " or ", ""]
+            1420+5 identifier "first"
+            1432+18 template ["nested ", ""]
+              1442+6 identifier "second"
+  1457+58 try
+    1461+12 block
+      1463+8 expression_statement
+        1463+7 call
+          1463+5 identifier "risky"
+    1474+20 catch
+      1480+14 block
+        1482+10 expression_statement
+          1482+9 call
+            1482+7 identifier "recover"
+    1503+12 block
+      1505+8 expression_statement
+        1505+7 call
+          1505+5 identifier "close"
+  1516+54 try
+    1520+12 block
+      1522+8 expression_statement
+        1522+7 call
+          1522+5 identifier "risky"
+    1533+37 catch
+      1540+11 declarator
+        1540+11 object_pattern
+          1542+7 binding "message"
+      1553+17 block
+        1555+13 expression_statement
+          1555+12 call
+            1555+3 identifier "log"
+            1559+7 identifier "message"
+    -
+  1572+73 declaration "const"
+    1578+25 declarator "add"
+      1584+19 arrow
+        1585+1 parameter "x"
+        1588+5 parameter "y"
+          1592+1 number "1"
+        1598+5 binary "+"
+          1598+1 identifier "x"
+          1602+1 identifier "y"
+    1605+39 declarator "later"
+      1613+31 arrow async
+        1619+2 parameter "id"
+        1625+19 block
+          1627+15 expression_statement
+            1627+14 await
+              1633+8 call
+                1633+4 identifier "load"
+                1638+2 identifier "id"
+  1646+62 declaration "const"
+    1652+55 declarator "handler"
+      1662+45 function_expression "named" async
+        1685+22 block
+          1687+18 return
+            1694+10 meta "new.target"
+  1709+151 declaration "const"
+    1715+144 declarator "object"
+      1724+135 object
+        1728+3 property :shorthand
+          1728+3 identifier "add"
+          1728+3 identifier "add"
+        1733+10 property :init
+          1733+5 identifier "later"
+          1740+3 identifier "add"
+        1745+8 property :init
+          1745+5 string "x-y"
+          1752+1 number "1"
+        1755+6 property :init
+          1755+1 number "2"
+          1758+3 identifier "two"
+        1763+10 property :computed
+          1764+5 identifier "first"
+          1772+1 number "3"
+        1775+7 spread
+          1778+4 identifier "rest"
+        1786+24 getter "size"
+          1797+13 block
+            1799+9 return
+              1806+1 number "0"
+        1812+14 setter "size"
+          1821+1 parameter "v"
+          1824+2 block
+        1828+18 method "stream" async *
+          1844+2 block
+        1848+8 method "run"
+          1854+2 block
+  1861+32 expression_statement
+    1862+29 assign "="
+      1862+20 object
+        1864+1 property :shorthand
+          1864+1 identifier "a"
+          1864+1 identifier "a"
+        1867+5 property :shorthand
+          1867+1 identifier "b"
+          1867+5 default
+            1867+1 identifier "b"
+            1871+1 number "2"
+        1874+6 property :init
+          1874+1 identifier "c"
+          1877+3 array
+            1878+1 identifier "d"
+      1885+6 identifier "object"
+  1894+57 declaration "const"
+    1900+26 declarator "lazy"
+      1907+19 call
+        1907+6 import_function "import"
+        1914+11 string "./lazy.js"
+    1928+22 declarator "here"
+      1935+15 member "url"
+        1935+11 meta "import.meta"
+  1952+69 expression_statement
+    1952+68 assign "??="
+      1952+5 identifier "first"
+      1962+58 binary "??"
+        1962+39 call ?.
+          1962+23 index ?.
+            1962+13 member ?. "owner"
+              1962+6 identifier "second"
+            1978+6 string "pets"
+          1988+1 number "1"
+          1991+9 spread
+            1994+6 identifier "others"
+        2006+13 sequence
+          2006+5 identifier "first"
+          2013+6 identifier "second"
+  2022+63 expression_statement
+    2022+62 assign "="
+      2022+6 identifier "second"
+      2031+53 binary "||"
+        2031+47 binary "&&"
+          2031+42 binary "|"
+            2031+30 binary "&"
+              2031+25 binary ">>>"
+                2031+19 binary "-"
+                  2031+11 binary "**"
+                    2031+1 identifier "a"
+                    2036+6 binary "**"
+                      2036+1 identifier "b"
+                      2041+1 identifier "c"
+                  2045+5 binary "*"
+                    2045+1 identifier "d"
+                    2049+1 number "2"
+                2055+1 number "1"
+              2059+2 unary "~"
+                2060+1 number "3"
+            2064+9 binary "==="
+              2064+2 unary "!"
+                2065+1 identifier "x"
+              2071+2 unary "+"
+                2072+1 identifier "y"
+          2077+1 identifier "z"
+        2082+2 unary "-"
+          2083+1 identifier "w"
+  2086+28 expression_statement
+    2086+27 assign "="
+      2086+6 identifier "second"
+      2095+18 conditional
+        2095+1 identifier "a"
+        2100+1 identifier "b"
+        2105+8 arrow
+          2106+1 parameter "c"
+          2112+1 identifier "d"
+  2115+21 expression_statement
+    2115+20 assign "="
+      2115+6 identifier "second"
+      2124+11 binary ">"
+        2124+5 binary "<"
+          2124+1 identifier "a"
+          2128+1 identifier "b"
+        2133+1 identifier "c"
+  2137+88 declaration "const"
+    2143+25 declarator "ratio"
+      2151+17 binary "/"
+        2151+9 binary "/"
+          2151+5 identifier "total"
+          2159+1 number "2"
+        2163+5 identifier "count"
+    2170+22 declarator "pattern"
+      2180+12 regex {"[/]+\\/x", "giu"}
+    2194+30 declarator "tagged"
+      2203+21 tagged
+        2203+10 member "raw"
+          2203+6 identifier "String"
+        2213+11 template [nil, " b"]
+          2219+1 identifier "a"
+  2226+90 declaration "let"
+    2230+36 declarator "text"
+      2237+29 string "tab\t A 😀 next"
+    2268+47 declarator "numbers"
+      2278+37 array
+        2279+4 number "0x1F"
+        2285+3 number "0b1"
+        2290+3 number "0o7"
+        2295+6 number "1_000n"
+        2303+5 number ".5e-3"
+        -
+        2312+2 number "1."
+  2317+58 declaration "const"
+    2323+16 declarator "élan"
+      2331+8 new
+        2335+4 identifier "Date"
+    2341+34 declarator "chained"
+      2351+24 call
+        2351+21 new
+          2355+14 member "Inner"
+            2355+8 member "Base"
+              2355+3 identifier "all"
+          2370+1 number "1"
+        2373+1 number "2"
+  2376+3 expression_statement
+    2376+3 update "++"
+      2378+1 identifier "i"
+  2380+17 block
+    2382+13 declaration "let"
+      2386+9 declarator "inner"
+        2394+1 identifier "i"
+  2398+1 empty
+  2400+15 if
+    2404+1 identifier "a"
+    2407+1 expression_statement
+      2407+1 identifier "b"
+    2414+1 expression_statement
+      2414+1 identifier "c"

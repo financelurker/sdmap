@@ -1,0 +1,608 @@
+89+3355 statements
+  89+52 import "./model" type
+    103+5 import_specifier {"Owner", "Owner"}
+    110+13 import_specifier {"Pet", "Animal"}
+  142+54 import "@angular/core"
+    151+10 import_specifier {"Visit", "Visit"} type
+    163+9 import_specifier {"Component", "Component"}
+  197+34 import_equals "legacy"
+    213+17 require "legacy"
+  232+27 import_equals "Inner"
+    247+11 entity "Outer.Inner"
+  260+22 export type
+    274+5 export_specifier {"Owner", "Owner"}
+  283+29 export "./model" type *
+  313+34 import_equals "Alias" export
+    335+11 entity "Outer.Inner"
+  348+27 export_namespace "Clinic"
+  377+882 class "OwnerComponent" export abstract
+    :
+      485+30 type_parameter "T" in out
+        502+5 type_reference "Owner"
+        510+5 type_reference "Owner"
+    :
+      537+29 implements
+        548+6 heir
+          548+6 identifier "OnInit"
+        556+10 heir
+          :
+            562+3 array_type
+              562+1 type_reference "T"
+          556+5 identifier "Saved"
+    377+70 decorator
+      378+69 call
+        378+9 identifier "Component"
+        388+58 object
+          390+21 property :init
+            390+8 identifier "selector"
+            400+11 string "app-owner"
+          413+31 property :init
+            413+8 identifier "template"
+            423+21 template ["<h1>{{ name }}</h1>"]
+    519+15 extends
+      527+7 heir
+        :
+          532+1 type_reference "T"
+        527+4 identifier "Base"
+    571+41 field "owner" !
+      :
+        606+5 type_reference "Owner"
+      571+26 decorator
+        572+25 call
+          572+5 identifier "Input"
+          578+18 object
+            580+14 property :init
+              580+8 identifier "required"
+              590+4 boolean true
+    615+53 field "saved" readonly
+      615+9 decorator
+        616+8 call
+          616+6 identifier "Output"
+      642+25 new
+        :
+          659+5 type_reference "Owner"
+        646+12 identifier "EventEmitter"
+    671+34 field "count" private static ?
+      :
+        694+6 keyword_type "number"
+      703+1 number "0"
+    708+30 field "kind" declare
+      :
+        722+15 union_type
+          722+7 literal_type
+            722+7 string "owner"
+          732+5 literal_type
+            732+5 string "vet"
+    741+22 field "open" accessor
+      757+5 boolean false
+    766+32 index_signature override
+      :
+        790+7 keyword_type "unknown"
+      776+11 parameter "key"
+        :
+          781+6 keyword_type "string"
+    801+97 constructor "constructor"
+      813+33 parameter "http" private readonly
+        :
+          836+10 type_reference "HttpClient"
+      848+36 parameter "token" public ?
+        :
+          878+6 keyword_type "string"
+        848+14 decorator
+          849+13 call
+            849+6 identifier "Inject"
+            856+5 identifier "TOKEN"
+      886+12 block
+        888+8 expression_statement
+          888+7 call
+            888+5 super
+    901+23 method "load"
+      :
+        919+4 keyword_type "void"
+      906+10 parameter "id"
+        :
+          910+6 keyword_type "number"
+    927+97 method "load"
+      :
+        954+4 keyword_type "void"
+      932+19 parameter "id"
+        :
+          936+15 union_type
+            936+6 keyword_type "number"
+            945+6 keyword_type "string"
+      959+65 block
+        961+61 expression_statement
+          961+60 call
+            961+44 member "pipe"
+              961+39 call
+                :
+                  975+7 array_type
+                    975+5 type_reference "Owner"
+                961+13 member "get"
+                  961+9 member "http"
+                    961+4 this
+                984+15 template ["/owners/", ""]
+                  995+2 identifier "id"
+            1006+14 call
+              1006+3 identifier "map"
+              1010+9 arrow
+                1011+1 parameter "o"
+                1017+2 non_null
+                  1017+1 identifier "o"
+    1027+85 method "save" protected abstract
+      :
+        1051+17 type_parameter "K"
+          1061+7 type_operator "keyof"
+            1067+1 type_reference "T"
+      :
+        1098+13 type_reference "Promise"
+          :
+            1106+4 keyword_type "void"
+      1070+6 parameter "key"
+        :
+          1075+1 type_reference "K"
+      1078+17 parameter "values" ...
+        :
+          1089+6 array_type
+            1089+4 indexed_type
+              1089+1 type_reference "T"
+              1091+1 type_reference "K"
+    1115+32 getter "size"
+      :
+        1127+6 keyword_type "number"
+      1134+13 block
+        1136+9 return
+          1143+1 number "1"
+    1150+73 method "isOwner"
+      :
+        1196+10 type_predicate "x"
+          1201+5 type_reference "Owner"
+      1158+23 parameter "this"
+        :
+          1164+17 type_reference "OwnerComponent"
+            :
+              1179+1 type_reference "T"
+      1183+10 parameter "x"
+        :
+          1186+7 keyword_type "unknown"
+      1207+16 block
+        1209+12 return
+          1216+4 boolean true
+    1226+31 method "check"
+      :
+        1245+9 type_predicate "x" asserts
+      1232+10 parameter "x"
+        :
+          1235+7 keyword_type "unknown"
+      1255+2 block
+  1261+250 interface "Saved"
+    :
+      1277+1 type_parameter "T"
+    :
+      1280+27 extends
+        1288+7 heir
+          :
+            1293+1 type_reference "T"
+          1288+4 identifier "Base"
+        1297+10 heir
+          1297+10 member "Base"
+            1297+5 identifier "Other"
+    1312+15 call_signature
+      :
+        1320+6 keyword_type "string"
+      1313+4 parameter "x"
+        :
+          1316+1 type_reference "T"
+    1330+21 construct_signature
+      :
+        1342+8 type_reference "Saved"
+          :
+            1348+1 type_reference "T"
+      1335+4 parameter "x"
+        :
+          1338+1 type_reference "T"
+    1354+23 property_signature "name" readonly ?
+      :
+        1370+6 keyword_type "string"
+    1380+23 method_signature "method" ?
+      :
+        1388+1 type_parameter "U"
+      :
+        1398+4 keyword_type "void"
+      1391+4 parameter "x"
+        :
+          1394+1 type_reference "U"
+    1406+19 getter "size"
+      :
+        1418+6 keyword_type "number"
+    1428+24 setter "size"
+      1437+13 parameter "value"
+        :
+          1444+6 keyword_type "number"
+    1455+19 index_signature
+      :
+        1472+1 type_reference "T"
+      1456+13 parameter "index"
+        :
+          1463+6 keyword_type "number"
+    1477+32 method_signature
+      :
+        1498+11 type_reference "Iterator"
+          :
+            1507+1 type_reference "T"
+      1477+17 computed
+        1478+15 member "iterator"
+          1478+6 identifier "Symbol"
+  1513+71 type_alias "Union"
+    1526+57 union_type
+      1528+3 literal_type
+        1528+3 string "a"
+      1534+1 literal_type
+        1534+1 number "1"
+      1538+2 literal_type
+        1538+2 unary "-"
+          1539+1 number "1"
+      1543+4 literal_type
+        1543+4 boolean true
+      1550+4 keyword_type "null"
+      1557+9 keyword_type "undefined"
+      1569+14 template_type ["id-", ""]
+        1575+6 keyword_type "string"
+  1585+110 type_alias "Shape"
+    1598+96 intersection_type
+      1598+25 type_literal
+        1600+10 property_signature "a"
+          :
+            1603+6 keyword_type "string"
+        1611+10 method_signature "b" ?
+          :
+            1617+4 keyword_type "void"
+      1626+68 type_reference "Record"
+        :
+          1633+6 keyword_type "string"
+        :
+          1641+52 tuple_type
+            1642+13 named_type "first"
+              1649+6 keyword_type "number"
+            1657+15 named_type "second" ?
+              1666+6 keyword_type "string"
+            1674+18 named_type "rest" ...
+              1683+9 array_type
+                1683+7 keyword_type "boolean"
+  1696+76 type_alias "Mapped"
+    :
+      1708+1 type_parameter "T"
+    1713+58 mapped_type -readonly +?
+      :
+        1726+12 type_parameter "K"
+          1731+7 type_operator "keyof"
+            1737+1 type_reference "T"
+      1742+18 template_type ["get", ""]
+        1748+10 intersection_type
+          1748+1 type_reference "K"
+          1752+6 keyword_type "string"
+      1765+4 indexed_type
+        1765+1 type_reference "T"
+        1767+1 type_reference "K"
+  1773+110 type_alias "Picked"
+    :
+      1785+1 type_parameter "T"
+    1790+92 conditional_type
+      1790+1 type_reference "T"
+      1800+26 array_type
+        1801+22 infer_type "U"
+          1817+6 keyword_type "string"
+      1829+1 type_reference "U"
+      1833+49 conditional_type
+        1833+1 type_reference "T"
+        1843+27 function_type
+          :
+            1863+7 infer_type "R"
+          1844+14 parameter "args" ...
+            :
+              1853+5 keyword_type "never"
+        1873+1 type_reference "R"
+        1877+5 keyword_type "never"
+  1884+74 type_alias "Maker"
+    1897+60 constructor_type abstract
+      :
+        1925+32 import_type "default" typeof
+          1939+9 literal_type
+            1939+9 string "./model"
+      1911+9 parameter "x"
+        :
+          1914+6 keyword_type "number"
+  1959+41 type_alias "Query"
+    1972+27 type_query "legacy.value"
+      :
+        1992+6 keyword_type "string"
+  2001+42 type_alias "Nested"
+    2015+27 type_reference "Array"
+      :
+        2021+20 type_reference "Array"
+          :
+            2027+13 type_reference "Array"
+              :
+                2033+6 keyword_type "number"
+  2044+54 type_alias "Tuple"
+    2057+40 type_operator "readonly"
+      2066+31 tuple_type
+        2067+6 keyword_type "string"
+        2075+7 optional_type
+          2075+6 keyword_type "number"
+        2084+12 rest_type
+          2087+9 array_type
+            2087+7 keyword_type "unknown"
+  2099+88 type_alias "Same"
+    2111+75 conditional_type
+      2112+28 function_type
+        :
+          2113+1 type_parameter "T"
+        :
+          2121+19 conditional_type
+            2121+1 type_reference "T"
+            2131+1 type_reference "X"
+            2135+1 literal_type
+              2135+1 number "1"
+            2139+1 literal_type
+              2139+1 number "2"
+      2150+28 function_type
+        :
+          2151+1 type_parameter "T"
+        :
+          2159+19 conditional_type
+            2159+1 type_reference "T"
+            2169+1 type_reference "Y"
+            2173+1 literal_type
+              2173+1 number "1"
+            2177+1 literal_type
+              2177+1 number "2"
+      2181+1 type_reference "A"
+      2185+1 type_reference "B"
+  2188+25 type_alias "Key"
+    2199+13 type_operator "unique"
+      2206+6 keyword_type "symbol"
+  2214+41 type_alias "Upper"
+    :
+      2225+16 type_parameter "S"
+        2235+6 keyword_type "string"
+    2245+9 keyword_type "intrinsic"
+  2257+57 enum "Color"
+    2270+3 enum_member "Red"
+    2275+15 enum_member "Green"
+      2283+7 string "green"
+    2292+20 enum_member "Dark Blue"
+      2306+6 binary "<<"
+        2306+1 number "1"
+        2311+1 number "2"
+  2315+33 enum "Size" declare const
+    2341+5 enum_member "Small"
+  2349+65 ambient_module "untyped" declare
+    2374+40 block
+      2376+36 function "run" export default
+        :
+          2407+4 keyword_type "void"
+  2415+54 namespace "global" declare
+    2430+39 block
+      2432+35 interface "Window"
+        2451+14 property_signature "clinic"
+          :
+            2459+6 keyword_type "string"
+  2470+45 function "external" declare
+    :
+      2509+6 keyword_type "string"
+    2496+10 parameter "x" ?
+      :
+        2500+6 keyword_type "number"
+  2516+39 namespace "A.B.C"
+    2532+23 block
+      2534+19 declaration "const" export
+        2547+5 declarator "x"
+          2551+1 number "1"
+  2556+13 namespace "Old"
+    2567+2 block
+  2570+25 declaration "let" declare
+    2582+12 declarator "ambient"
+      :
+        2591+3 keyword_type "any"
+  2597+84 declaration "let"
+    2601+20 declarator "value"
+      2609+12 assertion
+        :
+          2610+5 type_reference "Owner"
+        2616+5 identifier "input"
+    2623+33 declarator "other"
+      2631+25 as "as"
+        :
+          2651+5 type_reference "Owner"
+        2631+16 as "as"
+          :
+            2640+7 keyword_type "unknown"
+          2631+5 identifier "input"
+    2658+22 declarator "fixed"
+      2666+14 as "as"
+        :
+          2675+5 keyword_type "const"
+        2666+5 array
+          2667+3 string "a"
+  2682+66 declaration "const"
+    2688+34 declarator "checked"
+      2698+24 as "satisfies"
+        :
+          2717+5 type_reference "Shape"
+        2698+8 object
+          2700+4 property :init
+            2700+1 identifier "a"
+            2703+1 number "1"
+    2724+23 declarator "sure"
+      2731+16 non_null
+        2731+15 index
+          2731+12 non_null
+            2731+11 member "pets"
+              2731+6 non_null
+                2731+5 identifier "value"
+          2744+1 number "0"
+  2749+102 declaration "const"
+    2755+37 declarator "call"
+      2762+30 call
+        :
+          2764+6 keyword_type "string"
+        :
+          2772+16 type_reference "Map"
+            :
+              2776+6 keyword_type "number"
+            :
+              2784+3 type_reference "Pet"
+        2762+1 identifier "f"
+        2790+1 number "1"
+    2794+36 declarator "instance"
+      2805+25 new
+        :
+          2813+6 keyword_type "string"
+        :
+          2821+8 array_type
+            2821+6 keyword_type "number"
+        2809+3 identifier "Map"
+    2832+18 declarator "partly"
+      2841+9 typed
+        :
+          2843+6 keyword_type "string"
+        2841+1 identifier "f"
+  2852+66 declaration "const"
+    2858+12 declarator "less"
+      2865+5 binary "<"
+        2865+1 identifier "a"
+        2869+1 identifier "b"
+    2872+21 declarator "more"
+      2879+14 binary "&&"
+        2879+5 binary "<"
+          2879+1 identifier "a"
+          2883+1 identifier "b"
+        2888+5 binary ">"
+          2888+1 identifier "c"
+          2892+1 identifier "d"
+    2895+22 declarator "both"
+      2902+15 call
+        2902+1 identifier "f"
+        2904+5 binary "<"
+          2904+1 identifier "a"
+          2908+1 identifier "b"
+        2911+5 binary ">"
+          2911+1 identifier "c"
+          2915+1 identifier "d"
+  2919+101 declaration "const"
+    2925+38 declarator "arrow"
+      2933+30 arrow
+        :
+          2934+1 type_parameter "T"
+        :
+          2957+1 type_reference "T"
+        2938+4 parameter "x"
+          :
+            2941+1 type_reference "T"
+        2944+10 parameter "y" ?
+          :
+            2948+6 keyword_type "number"
+        2962+1 identifier "x"
+    2965+25 declarator "picked"
+      2974+16 conditional
+        2974+1 identifier "a"
+        2979+1 identifier "b"
+        2984+6 arrow
+          2984+1 parameter "c"
+          2989+1 identifier "d"
+    2992+27 declarator "typed"
+      3000+19 conditional
+        3000+1 identifier "a"
+        3004+11 arrow
+          :
+            3009+1 type_reference "c"
+          3005+1 parameter "b"
+          3014+1 identifier "d"
+        3018+1 identifier "e"
+  3021+90 declaration "const"
+    3027+33 declarator "shifted"
+      3037+23 call
+        :
+          3039+17 function_type
+            :
+              3040+1 type_parameter "T"
+            :
+              3052+4 keyword_type "void"
+            3043+4 parameter "x"
+              :
+                3046+1 type_reference "T"
+        3037+1 identifier "f"
+        3058+1 identifier "g"
+    3062+48 declarator "generic"
+      3072+38 arrow async
+        :
+          3079+1 type_parameter "T"
+        :
+          3089+10 type_reference "Promise"
+            :
+              3097+1 type_reference "T"
+        3082+4 parameter "x"
+          :
+            3085+1 type_reference "T"
+        3103+7 await
+          3109+1 identifier "x"
+  3112+29 for_of
+    3117+7 declaration "const"
+      3123+1 declarator "x"
+    3128+9 assertion
+      :
+        3129+3 keyword_type "any"
+      3133+4 identifier "list"
+    3139+2 block
+  3142+32 function "over"
+    :
+      3168+6 keyword_type "string"
+    3156+9 parameter "x"
+      :
+        3159+6 keyword_type "string"
+  3175+45 function "over"
+    3189+6 parameter "x"
+      :
+        3192+3 keyword_type "any"
+    3197+23 block
+      3199+19 return
+        3206+11 as "as"
+          :
+            3211+6 keyword_type "string"
+          3206+1 identifier "x"
+  3221+57 declaration "let"
+    3225+8 declarator "type"
+      3232+1 number "1"
+    3235+11 declarator "declare"
+      3245+1 number "2"
+    3248+13 declarator "namespace"
+      3260+1 number "3"
+    3263+15 declarator "abstract"
+      3274+4 identifier "type"
+  3279+4 expression_statement
+    3279+4 identifier "type"
+  3284+5 expression_statement
+    3284+5 identifier "Owner"
+  3290+8 expression_statement
+    3290+8 identifier "abstract"
+  3299+14 class "Plain"
+  3314+63 declaration "const"
+    3320+36 declarator "Named"
+      3328+28 class_expression "Inner"
+        3340+13 extends
+          3348+5 heir
+            3348+5 identifier "Plain"
+    3358+18 declarator "unnamed"
+      3368+8 class_expression
+  3378+28 with
+    3384+5 identifier "value"
+    3391+15 block
+      3393+11 expression_statement
+        3393+10 call
+          3393+3 identifier "use"
+          3397+5 identifier "Named"
+  3407+21 export_default
+    3422+5 identifier "value"
+  3429+15 export_equals
+    3438+5 identifier "value"

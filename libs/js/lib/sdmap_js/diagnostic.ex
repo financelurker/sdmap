@@ -3,9 +3,8 @@
 
 defmodule SdmapJs.Diagnostic do
   @moduledoc """
-  Why a piece of JavaScript could not be parsed: a syntax error, syntax
-  that the parser does not read (`:unsupported_syntax`), or a limit that
-  took effect.
+  Why a piece of JavaScript or TypeScript could not be parsed: a syntax
+  error, or a limit that took effect.
 
   `code` names the problem (see the README for the list). `offset` is the
   byte offset in the input from 0, `line` and `column` count from 1, the

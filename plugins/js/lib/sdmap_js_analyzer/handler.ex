@@ -16,9 +16,10 @@ defmodule SdmapJsAnalyzer.Handler do
       `:dynamic` for a URL that is not a constant
     * `cancels`: `true` if it cancels the default action of its element
       (`return false`, `….preventDefault()`)
-    * `complete`: `false` if it could not be parsed, or holds something
-      that is none of the above nor a known call of a browser object, so
-      that it may do more than is recorded
+    * `complete`: `false` if it could not be parsed, if it holds control
+      flow or functions of its own, or if it holds something that is none of
+      the above nor a known call of a browser object, so that it may do more
+      than is recorded
   """
 
   alias SdmapHtml.Url
@@ -55,6 +56,12 @@ defmodule SdmapJsAnalyzer.Handler do
                  window.location.replace document.location.assign
                  document.location.replace window.open open)
 
+  # What code may consist of that runs straight through.
+  @simple ~w(statements expression_statement return empty declaration declarator identifier
+             this null boolean number string template regex array object property member
+             index call new spread unary update binary conditional assign sequence arrow
+             parameter)a
+
   @doc """
   Reads the code of a handler.
 
@@ -71,20 +78,35 @@ defmodule SdmapJsAnalyzer.Handler do
   @spec read(String.t()) :: t()
   def read(code) do
     case SdmapJs.parse_statements(code) do
-      {:ok, %Node{children: statements}} ->
-        findings = Enum.flat_map(statements, &statement/1)
-
-        %__MODULE__{
-          calls: for({:call, name} <- findings, uniq: true, do: name) |> Enum.sort(),
-          navigations: for({:navigate, to} <- findings, uniq: true, do: to) |> Enum.sort(),
-          cancels: :cancel in findings,
-          complete: :unknown not in findings
-        }
+      {:ok, %Node{children: statements} = code} ->
+        if simple?(code),
+          do: statements |> Enum.flat_map(&statement/1) |> summary(),
+          else: %__MODULE__{complete: false}
 
       {:error, _diagnostic} ->
         %__MODULE__{complete: false}
     end
   end
+
+  defp summary(findings) do
+    %__MODULE__{
+      calls: for({:call, name} <- findings, uniq: true, do: name) |> Enum.sort(),
+      navigations: for({:navigate, to} <- findings, uniq: true, do: to) |> Enum.sort(),
+      cancels: :cancel in findings,
+      complete: :unknown not in findings
+    }
+  end
+
+  # Whether the code runs straight through. With control flow, functions or classes of its
+  # own, nothing is said about any of it, since what runs is then not clear.
+  defp simple?(nil), do: true
+  defp simple?(%Node{kind: kind}) when kind not in @simple, do: false
+  defp simple?(%Node{modifiers: [_ | _]}), do: false
+
+  defp simple?(%Node{kind: :declaration, value: value}) when value not in ~w(var let const),
+    do: false
+
+  defp simple?(%Node{children: children}), do: Enum.all?(children, &simple?/1)
 
   defp statement(%Node{kind: :expression_statement, children: [e]}), do: expression(e)
   defp statement(%Node{kind: :return, children: []}), do: []
