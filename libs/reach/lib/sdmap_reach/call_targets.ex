@@ -40,12 +40,13 @@ defmodule SdmapReach.CallTargets do
     index
     |> found(elements, links)
     |> with_conditional(Surely.conditional_links(elements, links))
-    |> with_given(Given.find(index, links))
+    |> with_given(index, links)
   end
 
-  @doc "`targets` with what methods do for the constants of a call (`SdmapReach.Given.find/2`)."
-  @spec with_given(t(), Given.t()) :: t()
-  def with_given(targets, given), do: %{targets | given: given}
+  @doc "`targets` with what methods do for the constants of a call (`SdmapReach.Given.find/3`)."
+  @spec with_given(t(), Dispatch.t(), [Link.t()]) :: t()
+  def with_given(targets, index, links),
+    do: %{targets | given: Given.find(index, links, Map.keys(targets.variants))}
 
   @doc """
   The targets, elements and links with what methods do for the constants of a call apart

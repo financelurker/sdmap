@@ -475,6 +475,81 @@ defmodule SdmapCore.Test.Flows do
   end
 end
 
+defmodule SdmapCore.Test.Template do
+  @moduledoc false
+  # Under an artifact the fake analyzer found a class whose method calls, on its own object,
+  # what each of 65 classes below it does in its own way, and a method that calls it on each.
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Element, Link}
+
+  @impl true
+  def type, do: "template"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["fake"]
+  @impl true
+  def provides, do: ["function", "unit", "calls", "overrides"]
+  @impl true
+  def reads, do: ["artifact"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(input) do
+    {elements, links} = input.elements |> Enum.find(&(&1.type == "artifact")) |> template()
+    {:ok, %Contribution{elements: elements, links: links}}
+  end
+
+  defp template(artifact) do
+    base = unit(artifact, "Base", %{"access" => ["abstract"]})
+    own = function(base, "own", nil)
+
+    run =
+      function(base, "run", [dispatched(own, %{"this" => true, "on" => %{"this" => true}})])
+
+    below = for i <- 1..65, do: unit(artifact, "C#{i}", %{"super" => "Base"})
+    owns = for c <- below, do: function(c, "own", [])
+
+    callers =
+      for c <- below do
+        made = %{"kind" => "create", "class" => c.key, "method" => c.key <> "#<init>"}
+        on = %{"receiver" => c.key, "on" => %{"node" => 1}}
+        function(unit(artifact, "Main", %{}), "main#{c.key}", [made, dispatched(run, on)])
+      end
+
+    links =
+      for(c <- callers, do: Link.new("calls", c.id, run.id, %{"dispatch" => true})) ++
+        for(o <- owns, do: Link.new("overrides", o.id, own.id)) ++
+        [Link.new("calls", run.id, own.id, %{"dispatch" => true})]
+
+    units = [base, unit(artifact, "Main", %{}) | below]
+    {units ++ [own, run] ++ owns ++ callers, links}
+  end
+
+  defp dispatched(to, more),
+    do: Map.merge(%{"kind" => "call", "method" => to.key, "dispatch" => true}, more)
+
+  defp unit(artifact, name, more) do
+    attributes = Map.put(more, "kind", "class")
+    Element.new("unit", artifact.source, name, parent: artifact.id, attributes: attributes)
+  end
+
+  defp function(unit, name, nil), do: function(unit, name, %{"access" => ["abstract"]})
+
+  defp function(unit, name, nodes) when is_list(nodes) do
+    nodes = [%{"kind" => "initial"} | nodes] ++ [%{"kind" => "final"}]
+    edges = for i <- 1..(length(nodes) - 1), do: %{"from" => i - 1, "to" => i}
+    flow = %{"nodes" => nodes, "edges" => edges, "regions" => [], "truncated" => false}
+    function(unit, name, %{"control_flow" => flow})
+  end
+
+  defp function(unit, name, attributes) do
+    key = "#{unit.key}##{name}"
+    Element.new("function", unit.source, key, name: name, parent: unit.id, attributes: attributes)
+  end
+end
+
 defmodule SdmapCore.Test.Endless do
   @moduledoc false
   # An endpoint under every artifact the fake analyzer found, whose code

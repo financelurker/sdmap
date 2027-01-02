@@ -124,6 +124,43 @@ defmodule SdmapCliViewTest do
            ]
   end
 
+  test "what a private function chooses is chosen where it is called" do
+    {elements, links} = private_map()
+    nodes = for key <- ["x.Api#b()V", "x.Api#plan()V"], do: %{"kind" => "call", "method" => key}
+
+    elements =
+      Enum.map(elements, fn
+        %{key: "x.Api#run()V"} = e ->
+          put_in(e.attributes["control_flow"], %{"nodes" => nodes, "edges" => []})
+
+        e ->
+          e
+      end)
+
+    by_id = Map.new(elements, &{&1.id, &1.key})
+    choice = %{"node" => 7, "choice" => "c0", "texts" => [1], "of" => 2, "made_at" => [5]}
+
+    writes = fn places ->
+      links =
+        Enum.map(links, fn l ->
+          if l.type == "writes" and by_id[l.from] == "x.Api#plan()V",
+            do: %{l | attributes: %{"nodes" => places, "choices" => [choice]}},
+            else: l
+        end)
+
+      links = Enum.reject(links, &(&1.type == "writes" and by_id[&1.from] == "x.Api#step()V"))
+      {_shown, shown} = View.project(elements, links, @code)
+      Enum.find(shown, &(&1.type == "writes")).attributes
+    end
+
+    # Node 7 is one of plan(): run() calls plan() at its node 1.
+    chosen = %{"node" => 1, "choice" => "c0", "texts" => [1], "of" => 2}
+    assert %{"nodes" => [1], "choices" => [^chosen]} = writes.([7])
+    # Another place of plan() writes each time.
+    assert %{"nodes" => [1]} = attributes = writes.([7, 8])
+    refute is_map_key(attributes, "choices")
+  end
+
   test "what a private function calls and does stands at the lines of its call" do
     {elements, links} = private_map()
 

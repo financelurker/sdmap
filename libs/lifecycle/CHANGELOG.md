@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `usage/4` names the function of the map where something happens (`at`, `stays`) also if it counts
+  only for what a call gives. It named one that the map does not have.
 - `usage/4` works out what each entry does on all cores.
 - What entries do to data counts for the constants that their code gives: an entry that calls
   `finish(id, false)` no longer has what `finish` does for `true`.

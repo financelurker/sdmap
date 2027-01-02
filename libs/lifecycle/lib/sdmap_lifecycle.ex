@@ -66,6 +66,7 @@ defmodule SdmapLifecycle do
         elements
         |> Model.new(links, targets, by_id, shared?)
         |> Model.answering(Enum.map(entries, & &1.from))
+        |> Map.put(:methods, of)
 
       given = of |> Enum.sort() |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
       {MapSet.new(entries, &Link.sort_key/1), base(from, model, shared?), model, given}

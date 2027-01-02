@@ -174,6 +174,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hidden implementations of an interface and hidden listeners, and no longer methods that a
   call cannot reach. It shows the data that code reads, and puts what private code does where
   the code runs it, with `(in hidden code)` (in JSON, `hidden` and `through`).
+- A view without private methods shows which texts a private method chooses between at the call of
+  that method. It named a place in the private code, which is another one in the code that is shown.
 - `query chain`, `query impact` and `diagram sequence` say `if none` for what runs only if an `Optional` has
   no value.
 - Queries and `diagram sequence` leave out what a method does not do for the constants that a

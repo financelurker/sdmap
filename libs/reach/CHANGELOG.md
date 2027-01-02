@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapReach.Words.unserved/3`: what every output says where no code receives a request (`no
   provider in the map`) or a message (`no listener in the map`).
+- `SdmapReach.Given` knows the class of the object: a method of a base class that calls one of
+  `this`, or a callback of an entity, leads only to what this class runs where the caller makes
+  the object, or the entity tells its class. Before, it led to the methods of all classes below.
 - `SdmapReach.Transaction` knows whether a transaction runs, none, or neither is sure:
   `settle/2` says whether a listener runs at its end, at once or never, `entered/1` in which one
   a lambda runs, `heard/2` what holds for a sender. `Words.received/1` and `arrives/1` say `or at

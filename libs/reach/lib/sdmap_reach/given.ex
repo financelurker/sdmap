@@ -20,7 +20,16 @@ defmodule SdmapReach.Given do
   does an object that says itself what it is for:
   `for (Handler h : all) if (h.supports(name)) h.handle(…)`.
 
-  `find/2` looks for the methods that decide by what they are given, and follows from each
+  The class of its object decides in the same way, where a method calls one of `this` that a
+  class below it overrides:
+
+      abstract class Base { void saved() { publish(); } abstract void publish(); }
+
+  `new Order().saved()` runs the `publish` of `Order`. The same holds for a call on a field that
+  the classes below fill, such as the repository that each hands to `super(…)`, and for a
+  callback of `Base` that runs for an entity of that class. Classes for which the method does the same share a variant.
+
+  `find/3` looks for the methods that decide by what they are given, and follows from each
   call the constants on into the methods behind it. For each set of constants that decides
   something, the method gets a variant: the same method without the ways that it does not go
   for them. `apart/3` puts the variants into the elements and links in place of the method, at
@@ -28,15 +37,18 @@ defmodule SdmapReach.Given do
   runs for it, without a rule of its own.
 
   A method has at most eight variants; one where a constant picks what runs may have more, as
-  long as these and what they pick from stay below a bound together. A call asks at most 256
-  objects what they are for. A call beyond that leads to the method itself, with all
-  that it may do. So the work grows with the calls and the size of the methods.
+  long as these and what they pick from stay below a bound together, and one that depends on
+  the class of its object has at most 64. Where that is not enough for all classes, `cut` names
+  the method. A call asks at most 256 objects what they are for. A call beyond that leads to the
+  method itself, with all that it may do. So the work grows with the calls and the size of the methods.
   """
 
   alias SdmapReach.{Dispatch, EveryWay, Surely}
   alias SdmapSdk.{ControlFlow, Element, Link}
 
   @max 8
+  # For a method that depends on the class of its object.
+  @max_classes 64
   # Variants times nodes and entries, for a method that picks.
   @max_picked 4096
   # Of more objects, a call may run each: what they answer is not looked for at every call.
@@ -47,13 +59,14 @@ defmodule SdmapReach.Given do
   @entry_links ~w(exposes listens handles)
 
   @typedoc """
-  What a method is given: a parameter, the class of the object in one, its object, or a field
-  of this by its class.
+  What a method is given: a parameter, the class of the object in one, its object, the class of
+  that, or a field of this by its class.
   """
   @type slot ::
           {:parameter, non_neg_integer()}
           | {:class_of, {:parameter, non_neg_integer()}}
           | :this
+          | :object
           | {:field, String.t(), String.t()}
 
   @typedoc "Constants, as a `control_flow` has them, by what gets them."
@@ -72,16 +85,23 @@ defmodule SdmapReach.Given do
   that are left, what it is given, and what its calls run that a constant picks, by the numbers
   of their nodes: a method or a variant. Then the variants that other calls lead to, by the ids of the called methods,
   each with the numbers of the nodes that call it. The calls of the methods themselves stand
-  under the ids of these.
+  under the ids of these. `callbacks` has the variants that run for the objects of a class, by
+  the ids of the callback and the class, and `cut` the methods that have too many.
   """
   @type t :: %{
           variants: %{String.t() => {String.t(), [non_neg_integer()], constants(), picked()}},
-          calls: %{String.t() => %{called() => [{String.t(), [non_neg_integer()]}]}}
+          calls: %{String.t() => %{called() => [{String.t(), [non_neg_integer()]}]}},
+          callbacks: %{{String.t(), String.t()} => String.t()},
+          cut: [String.t()]
         }
 
-  @doc "The variants of the methods of a map, by its index, with its links."
-  @spec find(Dispatch.t(), [Link.t()]) :: t()
-  def find(index, links) do
+  @doc """
+  The variants of the methods of a map, by its index, with its links. `by_class` are the ids of
+  the methods whose calls of `this` run something else for some classes
+  (`SdmapReach.Dispatch.variants/1`).
+  """
+  @spec find(Dispatch.t(), [Link.t()], [String.t()]) :: t()
+  def find(index, links, by_class) do
     methods =
       for {_key, %{attributes: %{"control_flow" => %{"nodes" => [_ | _]} = flow}} = m} <-
             index.functions,
@@ -89,7 +109,9 @@ defmodule SdmapReach.Given do
           into: %{},
           do: {m.id, m}
 
-    asked = asked(methods, links, index)
+    by_class = Enum.uniq(by_class ++ Dispatch.filled_below(index))
+    of_class = for id <- by_class, is_map_key(methods, id), do: {id, [:object]}
+    asked = of_class ++ asked(methods, links, index)
 
     guarded =
       for {id, m} <- methods, all = guarded(m, index), all != [], into: %{}, do: {id, all}
@@ -97,7 +119,8 @@ defmodule SdmapReach.Given do
     if asked == [] and guarded == %{} do
       none()
     else
-      calls = Map.new(methods, fn {id, m} -> {id, calls(m, methods, index)} end)
+      one = one_method(index)
+      calls = Map.new(methods, fn {id, m} -> {id, calls(m, methods, index, one)} end)
 
       ctx = %{
         index: index,
@@ -106,20 +129,22 @@ defmodule SdmapReach.Given do
         callers: callers(calls, methods, index),
         fields: fields(asked, index),
         guarded: guarded,
-        room: room(methods, guarded),
         nodes: Map.new(methods, fn {id, m} -> {id, List.to_tuple(nodes(m))} end)
       }
 
-      ctx = Map.put(ctx, :asked, handed_on(asked ++ saying(ctx), ctx, %{}))
+      asked = handed_on(asked ++ saying(ctx), ctx, %{})
+      ctx = Map.merge(ctx, %{asked: asked, room: room(methods, guarded, asked)})
+      {variants, found} = called_back(links, ctx, Map.merge(none(), %{count: %{}, alike: %{}}))
 
       for({id, _} <- Enum.sort_by(methods, &elem(&1, 0)), do: {id, id, %{}})
-      |> followed([], ctx, Map.put(none(), :count, %{}))
+      |> followed(variants, ctx, found)
+      |> Map.update!(:cut, &(&1 |> Enum.uniq() |> Enum.sort()))
     end
   end
 
   @doc "No variants."
   @spec none() :: t()
-  def none, do: %{variants: %{}, calls: %{}}
+  def none, do: %{variants: %{}, calls: %{}, callbacks: %{}, cut: []}
 
   # ---- What a method is asked for ----
 
@@ -190,12 +215,12 @@ defmodule SdmapReach.Given do
   # The calls that lead to one method alone: the number of the node, the called method, the one
   # that runs, the node, and the arguments; without the last three where several may run, or
   # where code outside the map calls it.
-  defp calls(%{attributes: %{"control_flow" => flow}} = m, methods, index) do
+  defp calls(%{attributes: %{"control_flow" => flow}} = m, methods, index, one) do
     for {node, i} <- Enum.with_index(flow["nodes"]),
         node["kind"] in ["call", "create"],
         key <- [node["method"] | node["handed"] || []],
         %{id: named} = method <- [index.functions[key]] do
-      case key == node["method"] && runs(node, method, m, index) do
+      case key == node["method"] && runs(node, method, m, {index, one}) do
         to when is_map_key(methods, to) -> {i, named, {to, node, arguments(node, methods[to])}}
         _ -> {i, named, nil}
       end
@@ -213,14 +238,18 @@ defmodule SdmapReach.Given do
     Enum.group_by(one ++ picked, &elem(&1, 0), &elem(&1, 1))
   end
 
-  defp runs(%{"dispatch" => true} = node, method, m, index) do
-    case index.groups[index.places[{m.id, method.id, node}]] do
-      [{_class, id}] -> id
-      _ -> nil
-    end
-  end
+  defp runs(%{"dispatch" => true} = node, method, m, {index, one}),
+    do: one[index.places[{m.id, method.id, node}]]
 
   defp runs(_node, method, _m, _index), do: method.id
+
+  # The method that the calls of a group run, whatever class their object is of.
+  defp one_method(index) do
+    for {group, [{_class, id} | more]} <- index.groups,
+        Enum.all?(more, &match?({_, ^id}, &1)),
+        into: %{},
+        do: {group, id}
+  end
 
   # A lambda gets what it captures first, after `this`, then what the call gives it that runs
   # it; a reference to a method without an object runs that on the first of these.
@@ -257,6 +286,16 @@ defmodule SdmapReach.Given do
     end
   end
 
+  defp gives({to, node, _arguments}, :object, m, ctx) do
+    case node do
+      %{"this" => true} -> {:slot, :object}
+      %{"on" => @this} -> {:slot, :object}
+      %{"lambda" => true, "from" => [@this | _]} -> {:slot, :object}
+      %{"kind" => "create", "class" => class} -> {:constant, %{"class" => class}}
+      _ -> made_class(node["on"], m, ctx) || one_class(node, to, m, ctx.index)
+    end
+  end
+
   defp gives({_to, node, _arguments}, {:field, class, name} = slot, m, ctx) do
     case node do
       %{"on" => @this} -> {:slot, slot}
@@ -265,6 +304,26 @@ defmodule SdmapReach.Given do
       _ -> nil
     end
   end
+
+  # The class of the object that the code makes for the call.
+  defp made_class(%{"node" => i}, m, ctx) do
+    case elem(ctx.nodes[m.id], i) do
+      %{"kind" => "create", "class" => class} -> {:constant, %{"class" => class}}
+      _ -> nil
+    end
+  end
+
+  defp made_class(_on, _m, _ctx), do: nil
+
+  # The class of the only object that the call may be made on.
+  defp one_class(%{"dispatch" => true} = node, to, m, index) do
+    with %{id: id} <- index.functions[node["method"]],
+         [{class, ^to}] when class != nil <- index.groups[index.places[{m.id, id, node}]],
+         do: {:constant, %{"class" => class}},
+         else: (_ -> nil)
+  end
+
+  defp one_class(_node, _to, _m, _index), do: nil
 
   defp class(%{"kind" => "create", "class" => name}),
     do: {:constant, %{"class" => name, "constant" => "…"}}
@@ -344,7 +403,7 @@ defmodule SdmapReach.Given do
   end
 
   # Each method, then the variants that calls lead to, in the order in which they come up.
-  defp followed([], [], _ctx, found), do: Map.delete(found, :count)
+  defp followed([], [], _ctx, found), do: Map.drop(found, [:count, :alike])
   defp followed([], later, ctx, found), do: later |> Enum.reverse() |> followed([], ctx, found)
 
   defp followed([{node, id, constants} | rest], later, ctx, found) do
@@ -353,17 +412,22 @@ defmodule SdmapReach.Given do
     gone = if left, do: unreached(m, left), else: MapSet.new()
     picked = picked(m, constants, ctx)
 
-    calls =
+    {calls, found} =
       for {i, named, call} <- ctx.calls[id] ++ picked_calls(picked, m, ctx),
           i not in gone,
           not is_map_key(picked, i) or picked[i] == named or is_tuple(named),
-          do: {named, {given(call, m, constants, ctx), i}}
+          reduce: {[], found} do
+        {calls, found} ->
+          {given, found} = call |> given(m, constants, ctx) |> shared(found, ctx)
+          {[{named, {given, i}} | calls], found}
+      end
 
     {calls, {new, found}} =
       calls
+      |> Enum.reverse()
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Enum.sort()
-      |> Enum.flat_map_reduce({[], found}, &variants(&1, &2, ctx.room))
+      |> Enum.flat_map_reduce({[], found}, &variants(&1, &2, ctx))
 
     found = if calls == [], do: found, else: put_in(found.calls[node], Map.new(calls))
     sites = for {_id, all} <- calls, {name, nodes} <- all, i <- nodes, into: %{}, do: {i, name}
@@ -374,20 +438,23 @@ defmodule SdmapReach.Given do
 
   # The variants that the calls of one method lead to, unless one of them leads to the method
   # as it is.
-  defp variants({named, all}, {new, found}, room) do
+  defp variants({named, all}, {new, found}, ctx) do
     sites = Enum.group_by(all, &elem(&1, 0), &elem(&1, 1))
     all = all |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
     known = &is_map_key(found.count, &1)
     fresh = for {to, constants} = one <- all, constants != %{}, not known.(one), do: {to, one}
 
     room? = fn {to, more} ->
-      length(more) + Map.get(found.count, to, 0) <= Map.get(room, to, @max)
+      length(more) + Map.get(found.count, to, 0) <= Map.get(ctx.room, to, @max)
     end
 
     by_method = Enum.group_by(fresh, &elem(&1, 0), &elem(&1, 1))
 
-    if Enum.any?(all, &match?({_, none} when none == %{}, &1)) or not Enum.all?(by_method, room?) do
-      {[], {new, found}}
+    full = for {to, _} = one <- by_method, not room?.(one), do: to
+
+    if Enum.any?(all, &match?({_, none} when none == %{}, &1)) or full != [] do
+      cut = Enum.filter(full, &(:object in ctx.asked[&1]))
+      {[], {new, %{found | cut: cut ++ found.cut}}}
     else
       count =
         for {to, one} <- fresh, reduce: found.count do
@@ -401,6 +468,84 @@ defmodule SdmapReach.Given do
     end
   end
 
+  # The variants of callbacks for the classes of the objects that they run for.
+  defp called_back(links, ctx, found) do
+    callbacks =
+      for %{type: "intercepts", from: from, to: to} <- links,
+          :object in Map.get(ctx.asked, from, []),
+          %{type: "unit", key: class} <- [ctx.index.by_id[to]],
+          Dispatch.only?(ctx.index, class),
+          Dispatch.instance?(ctx.index, class, Dispatch.owner_key(ctx.index, ctx.methods[from])),
+          uniq: true,
+          do: {from, {to, class}}
+
+    callbacks
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.sort()
+    |> Enum.reduce({[], found}, fn {from, classes}, {new, found} ->
+      {all, found} =
+        classes
+        |> Enum.sort_by(&elem(&1, 1))
+        |> Enum.map_reduce(found, fn {to, class}, found ->
+          {one, found} = shared({from, %{object: %{"class" => class}}}, found, ctx)
+          {{one, to}, found}
+        end)
+
+      {called, {new, found}} = variants({from, all}, {new, found}, ctx)
+      names = for {_id, each} <- called, {name, ids} <- each, to <- ids, do: {{from, to}, name}
+      {new, %{found | callbacks: Enum.into(names, found.callbacks)}}
+    end)
+  end
+
+  # The constants with the first class for whose objects the method does the same.
+  defp shared({to, %{object: %{"class" => class}} = constants}, found, ctx) do
+    {class, alike} = alike(to, class, found.alike, ctx)
+    {{to, %{constants | object: %{"class" => class}}}, %{found | alike: alike}}
+  end
+
+  defp shared(given, found, _ctx), do: {given, found}
+
+  # Two classes are alike for a method if its calls of `this` run the same methods for both, and
+  # they are alike for each of these. In a cycle of calls a class is only like itself.
+  defp alike(id, class, known, _ctx) when is_map_key(known, {id, class}),
+    do: {known[{id, class}], known}
+
+  defp alike(id, class, known, ctx) do
+    {runs, known} =
+      id
+      |> of_this(class, ctx)
+      |> Enum.map_reduce(Map.put(known, {id, class}, class), &alike_there(&1, class, &2, ctx))
+
+    first = Map.get(known, {:runs, id, runs}, class)
+    {first, Map.merge(known, %{{id, class} => first, {:runs, id, runs} => first})}
+  end
+
+  defp alike_there({i, to, this?}, class, known, ctx) do
+    if this? and :object in Map.get(ctx.asked, to, []) do
+      {first, known} = alike(to, class, known, ctx)
+      {{i, to, first}, known}
+    else
+      {{i, to}, known}
+    end
+  end
+
+  # What the calls of a method run for an object of the class, by the numbers of the nodes, and
+  # whether on this object.
+  defp of_this(id, class, ctx) do
+    m = ctx.methods[id]
+    picked = Dispatch.run_by(ctx.index, m, class)
+
+    for {%{"kind" => kind, "method" => key} = node, i} when kind in ["call", "create"] <-
+          Enum.with_index(nodes(m)),
+        {to, this?} <- [run_there(node, picked[i], ctx.index.functions[key])],
+        do: {i, to, this?}
+  end
+
+  defp run_there(%{"this" => true}, nil, %{id: id}), do: {id, true}
+  defp run_there(%{"on" => @this}, nil, %{id: id}), do: {id, true}
+  defp run_there(_node, nil, _method), do: nil
+  defp run_there(node, picked, _method), do: {picked, node["this"] == true}
+
   defp name({id, constants}) do
     text =
       constants
@@ -412,14 +557,22 @@ defmodule SdmapReach.Given do
     :sha256 |> :crypto.hash([id, "\n", text]) |> Base.encode16(case: :lower)
   end
 
-  # How many variants a method may have that picks by a constant what runs.
-  defp room(methods, guarded) do
+  # How many variants a method may have that picks by a constant what runs, or by the class of
+  # its object.
+  defp room(methods, guarded, asked) do
+    by_class = for {id, slots} <- asked, :object in slots, into: %{}, do: {id, @max_classes}
+
     for {id, m} <- methods,
         of = for(%{"picks" => %{"of" => of}} <- nodes(m), do: length(of)),
         objects = for({_i, _j, objects} <- guarded[id] || [], do: length(objects)),
         of != [] or objects != [],
-        into: %{},
-        do: {id, max(@max, div(@max_picked, length(nodes(m)) + Enum.sum(of ++ objects)))}
+        into: by_class,
+        do:
+          {id,
+           max(
+             Map.get(by_class, id, @max),
+             div(@max_picked, length(nodes(m)) + Enum.sum(of ++ objects))
+           )}
   end
 
   # The called method with the constants that it gets for what it asks.
@@ -458,9 +611,19 @@ defmodule SdmapReach.Given do
         constant = constants[slot(value, ctx.nodes[m.id], m, ctx.index)],
         %{"runs" => runs} <- [Enum.find(of, &(&1["is"] == constant))],
         id = runs_picked(node, runs, m, ctx.index),
-        into: said(m, constants, ctx),
+        into: m |> of_object(constants, ctx) |> Map.merge(said(m, constants, ctx)),
         do: {i, id}
   end
+
+  defp of_object(m, %{object: %{"class" => class}}, ctx),
+    do:
+      for(
+        {i, to} when to != false <- Dispatch.run_by(ctx.index, m, class),
+        into: %{},
+        do: {i, to}
+      )
+
+  defp of_object(_m, _constants, _ctx), do: %{}
 
   # ---- Objects that say what they are for ----
 
@@ -603,11 +766,19 @@ defmodule SdmapReach.Given do
   # The numbers of the edges that the method may go with these constants.
   defp left(m, constants, ctx) do
     nodes = ctx.nodes[m.id]
+    never = never(m, constants, ctx)
 
     for {edge, i} <- Enum.with_index(m.attributes["control_flow"]["edges"]),
+        edge["to"] not in never,
         goes?(test(edge), constants, &slot(&1, nodes, m, ctx.index), ctx.index),
         do: i
   end
+
+  # The calls that the code does not get to, as the object is not of the type of their method.
+  defp never(m, %{object: %{"class" => class}}, ctx),
+    do: for({i, false} <- Dispatch.run_by(ctx.index, m, class), do: i)
+
+  defp never(_m, _constants, _ctx), do: []
 
   defp goes?(nil, _constants, _slot, _index), do: true
 
@@ -676,7 +847,7 @@ defmodule SdmapReach.Given do
           {[Element.t()], [Link.t()], %{String.t() => String.t()}, Surely.links()}
   def apart(%{variants: none}, elements, links) when none == %{}, do: {elements, links, %{}, %{}}
 
-  def apart(%{variants: variants, calls: calls}, elements, links) do
+  def apart(%{variants: variants, calls: calls} = given, elements, links) do
     of = Enum.group_by(variants, fn {_, {id, _, _, _}} -> id end, &elem(&1, 0))
     keys = for %{type: "function", id: id, key: key} <- elements, into: %{}, do: {id, key}
 
@@ -694,12 +865,23 @@ defmodule SdmapReach.Given do
 
     only_if = for l <- own, one <- to_variants.(l), do: {l, one}
 
+    links = Enum.map(links, &back(&1, given.callbacks, named))
     round = around(links, of)
     links = Enum.flat_map(links, &(&1 |> naming(of) |> to_variants.()))
     links = links ++ Enum.flat_map(own, to_variants) ++ round
     elements = for e <- elements ++ more, do: e |> calling(calls, named, keys) |> with_key(named)
     {elements, links, named, Surely.alike(conditional, only_if)}
   end
+
+  # A callback runs as its variant for the class of the object.
+  defp back(%{type: "intercepts", from: from, to: to} = l, callbacks, named) do
+    case callbacks do
+      %{{^from, ^to} => name} when is_map_key(named, name) -> %{l | from: name}
+      _ -> l
+    end
+  end
+
+  defp back(link, _callbacks, _named), do: link
 
   # What intercepts a method intercepts its variants.
   defp around(links, of) do
@@ -753,8 +935,11 @@ defmodule SdmapReach.Given do
   defp apart?(called, named), do: Enum.all?(called, &is_map_key(named, elem(&1, 0)))
 
   defp own(m, {id, _, constants, picked}, from, keys) do
-    links = from |> Map.get(id, []) |> Enum.reject(&(&1.type in @entry_links))
-    places = Surely.places(m, links, keys)
+    started =
+      if is_map_key(constants, :object), do: ["intercepts" | @entry_links], else: @entry_links
+
+    links = from |> Map.get(id, []) |> Enum.reject(&(&1.type in started))
+    places = places(m, links, keys)
     gone = ControlFlow.unreached(m.attributes["control_flow"])
 
     left =
@@ -767,6 +952,20 @@ defmodule SdmapReach.Given do
           do: %{l | from: m.id}
 
     left ++ picked_links(links, left, {m, places, gone, picked})
+  end
+
+  # The nodes of each link. That of a method which also runs as a lambda has those that name it,
+  # not where the lambda runs.
+  defp places(m, links, keys) do
+    named = for {%{"method" => key} = node, i} <- Enum.with_index(nodes(m)), do: {key, node, i}
+    lambdas = for {key, %{"lambda" => true}, _i} <- named, into: MapSet.new(), do: key
+    named = for {key, _node, i} <- named, key in lambdas, do: {key, i}
+    named = Enum.group_by(named, &elem(&1, 0), &elem(&1, 1))
+
+    Map.new(Surely.places(m, links, keys), fn
+      {%{type: "calls", to: to} = l, at} -> {l, Map.get(named, keys[to], at)}
+      place -> place
+    end)
   end
 
   # A plain link to what a constant picks, in place of those to all that may run there.

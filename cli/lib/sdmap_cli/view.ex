@@ -241,8 +241,30 @@ defmodule SdmapCli.View do
 
   defp at(link, at) do
     known = Map.reject(at, fn {_key, numbers} -> numbers == [] end)
-    %{link | attributes: link.attributes |> Map.drop(Map.keys(at)) |> Map.merge(known)}
+    choices = choices(link.attributes, at["nodes"])
+    known = if choices == [], do: known, else: Map.put(known, "choices", choices)
+
+    %{
+      link
+      | attributes: link.attributes |> Map.drop(["choices" | Map.keys(at)]) |> Map.merge(known)
+    }
   end
+
+  # What the code of a hidden function chooses, at the nodes `at` of the shown one that call it:
+  # none if a place of the link there makes no choice. What tells it stands in the hidden code.
+  defp choices(%{"choices" => choices, "nodes" => nodes}, at) do
+    if nodes -- Enum.map(choices, & &1["node"]) == [],
+      do:
+        for(
+          node <- at,
+          choice <- choices,
+          uniq: true,
+          do: choice |> Map.take(["choice", "of", "texts"]) |> Map.put("node", node)
+        ),
+      else: []
+  end
+
+  defp choices(_attributes, _at), do: []
 
   # The lines and nodes at which the code of a function calls another one.
   defp calls_at(%Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}, %Element{} = to)

@@ -362,6 +362,7 @@ defmodule SdmapJavaArchive.HierarchyTest do
             method("extra"),
             method("getName"),
             method("getaway"),
+            method("writeReplace"),
             Map.put(method("hook"), :annotations, [%{"type" => "x.Hook"}]),
             Map.put(method("old"), :annotations, [%{"type" => "java.lang.Deprecated"}]),
             Map.put(method("gone"), :annotations, [%{"type" => "jakarta.persistence.PostRemove"}])
@@ -382,11 +383,13 @@ defmodule SdmapJavaArchive.HierarchyTest do
             do: for({_, name, d} <- Hierarchy.handed(hierarchy, "a.Task", "x.Job"), do: name <> d)
       end
 
-      assert names.(libraries) == [["getName()V", "hook()V", "run()V", "stop(I)V"]]
+      assert names.(libraries) == [
+               ["getName()V", "hook()V", "run()V", "stop(I)V", "writeReplace()V"]
+             ]
 
       # If one of them could not be read, each method may be one of its.
       assert [all] = names.(Map.delete(libraries, "x.Job"))
-      assert length(all) == 9
+      assert length(all) == 10
     end
 
     test "gives none for an object handed over as Object or as a known type" do

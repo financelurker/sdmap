@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `SdmapCore.Query.unserved/3`: those of some contracts that no code of the map receives.
+- A build warns with `classes_not_followed` about each method that runs other code for more
+  than 64 classes of its object: it may show calls and data of other classes.
 - A `calls` link takes the `transaction` that another analyzer adds to it, as it takes `persists`.
 - `SdmapCore.Query.chain/4` without abstractions says when the code takes each step (`condition`), and
   whether again and again (`repeated`).

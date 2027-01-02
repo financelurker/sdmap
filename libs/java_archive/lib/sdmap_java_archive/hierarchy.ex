@@ -53,7 +53,6 @@ defmodule SdmapJavaArchive.Hierarchy do
     {"finalize", "()V"}
   ]
 
-  # Types above a class that declare no method, or none that counts here.
   # Annotations that make no library call the method of an object that it gets: those of Java
   # itself, and of callbacks that hang where the framework triggers them (`SdmapJpa.Callbacks`,
   # `SdmapSpring.Startup`, `SdmapSpring.Events`).
@@ -61,9 +60,11 @@ defmodule SdmapJavaArchive.Hierarchy do
               javax.annotation.PostConstruct org.springframework.context.event.EventListener
               org.springframework.transaction.event.TransactionalEventListener)
 
-  # A method that a library may take for one that reads or sets a property.
-  @property ~r/^(get|is|set)[A-Z]/
+  # A method that a library may take for one that reads or sets a property, and those that it
+  # calls where it serializes an object.
+  @property ~r/^((get|is|set)[A-Z]|writeReplace$|writeObject$)/
 
+  # Types above a class that declare no method, or none that counts here.
   @empty [@object, "java.io.Serializable", "java.lang.Cloneable"]
 
   # What some types of the platform declare that code often implements.

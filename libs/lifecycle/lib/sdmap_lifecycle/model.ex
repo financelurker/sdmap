@@ -43,7 +43,9 @@ defmodule SdmapLifecycle.Model do
     :reading,
     :targets
   ]
-  defstruct @enforce_keys ++ [answering: MapSet.new(), undone: %{}, undoing: %{}, losable: %{}]
+  # `methods`: the method of each variant for what a call gives (`SdmapReach.Given`), by its id.
+  defstruct @enforce_keys ++
+              [answering: MapSet.new(), undone: %{}, undoing: %{}, losable: %{}, methods: %{}]
 
   @typedoc "A field: the class that declares it, and its name."
   @type field :: {String.t(), String.t()}

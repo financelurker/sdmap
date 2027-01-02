@@ -211,6 +211,35 @@ defmodule SdmapLifecycleTest do
     assert changes.(TestMap.usage(called)) == direct
   end
 
+  test "names the function of the map for what it does for the constant of a call" do
+    # What main() gives decides in mark(), which therefore counts for this call alone.
+    paid = %{"constant" => "2"}
+
+    program = %{
+      main: [{:find, :a}, {:call, :mark, :a, paid}],
+      mark: [{:if, :given, :in, [paid], [{:set_any, :given, "PAID"}, {:save, :given}], []}]
+    }
+
+    {elements, links} = TestMap.map(program)
+    given = &if(&1["when"], do: put_in(&1["when"]["tests"], %{"parameter" => 2}), else: &1)
+
+    elements =
+      for e <- elements do
+        if e.name == "mark",
+          do:
+            update_in(e.attributes["control_flow"]["edges"], fn all -> Enum.map(all, given) end),
+          else: e
+      end
+
+    targets = SdmapReach.CallTargets.find(elements, links)
+    assert map_size(SdmapReach.CallTargets.given(targets).variants) == 1
+
+    {elements, _links} = TestMap.evaluate({elements, links})
+    [mark, orders] = for name <- ~w(mark orders), do: Enum.find(elements, &(&1.name == name))
+    assert %{"fields" => [%{"open" => [%{"at" => at}]}]} = orders.attributes["usage"]
+    assert at["function"] == mark.id
+  end
+
   test "any link of an entry counts, a call from inside does not" do
     for role <- ~w(listens handles offers),
         do: assert(usage(@pay, role: role) == usage(@pay))
