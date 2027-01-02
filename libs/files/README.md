@@ -17,6 +17,7 @@ what the map holds, shared by the Software Documentation Map analyzers
 | `SdmapFiles.dataset/4`, `SdmapFiles.trigger/4` | The `dataset` element of such a contract, and the `trigger` element of files arriving there |
 | `SdmapFiles.resource_files/2`, `SdmapFiles.resources/3` | The `resource_file` elements that a classpath name, which may hold wildcards, reads |
 | `SdmapFiles.Zip` | Lists and reads the entries of a ZIP archive in memory, with limits on entries, sizes and compression ratio; rejects unsafe paths |
+| `SdmapFiles.Tar` | Reads the wanted files of a TAR archive in memory, compressed with gzip or not, with limits on entries and sizes; rejects unsafe paths and links |
 
 Everything is a pure function of its arguments; nothing is read or
 executed.

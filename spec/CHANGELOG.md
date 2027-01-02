@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `layout` of an artifact of Elixir and Erlang may also be `escript`, `mix-archive` or
+  `otp-applications`.
 - `project` of the `artifact` of an OTP release: the project that builds it, its own applications and its
   releases. Its libraries have `purl`, `licenses` and `defined_in`, and `depends_on` has the `scope`
   `build`. They are optional.

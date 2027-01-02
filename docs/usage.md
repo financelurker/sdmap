@@ -195,7 +195,9 @@ after them if code calls gRPC stubs whose channel none of them resolves
 reach any service of the map that serves it), and so on. `beam` applies to
 an OTP release, read by the connector `otp_release` from the folder that
 `mix release` or `rebar3 release` builds (`"options": {"path":
-"_build/prod/rel/my_app"}`): its applications, their dependencies, modules
+"_build/prod/rel/my_app"}`) or in
+[other forms](../plugins/beam/README.md#other-forms-than-a-release-folder), such as
+an escript: its applications, their dependencies, modules
 and functions with their calls, and as components the modules with the
 behaviour of an OTP process (such as `GenServer`) or one the release
 defines; `beam_io` after it if that code reads or writes files through

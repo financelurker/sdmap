@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapFiles.Tar` reads the wanted files of a TAR archive, compressed with gzip or not, within limits.
+  `SdmapFiles.EntryName` says which names of entries are safe, for it and for `SdmapFiles.Zip`.
+
 - `SdmapFiles.Zip` reads ZIP archives within limits. It was part of `sdmap_java_archive` until now, so that
   archives of other languages are read the same way.
 

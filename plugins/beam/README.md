@@ -13,7 +13,7 @@ loaded.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmapBeamAnalyzer.Connector` | connector `otp_release` | Delivers the files of a release folder that describe its applications and modules |
+| `SdmapBeamAnalyzer.Connector` | connector `otp_release` | Delivers the files of a release, or of applications in another form, that describe its applications and modules |
 | `SdmapBeamAnalyzer.Analyzer` | analyzer `beam` | Builds the release's elements, the links between them and the control flow of its functions |
 
 ## What it finds
@@ -23,7 +23,7 @@ The elements follow the spec's
 
 | Element | From |
 |---|---|
-| `artifact` (layout `otp-release`) | The release: name and version from `releases/<version>/<name>.rel` for the version in `releases/start_erl.data`, and its ERTS version; `cookie` if it has the file `releases/COOKIE`, which is never opened |
+| `artifact` (layout `otp-release`, or one of the [other forms](#other-forms-than-a-release-folder)) | The release: name and version from `releases/<version>/<name>.rel` for the version in `releases/start_erl.data`, and its ERTS version; `cookie` if it has the file `releases/COOKIE`, which is never opened |
 | `library` | Each application with an `.app` file, with its version, description, the applications it needs and which of them are optional. Applications that Erlang/OTP or Elixir ship get `otp: true` and no further elements |
 | `namespace` | The module name prefixes of an application's modules |
 | `unit` | Each module, with its `kind` (module, struct, exception, protocol, implementation, behaviour), behaviours and source file; a struct or exception with its `fields` in the order of `defstruct`, each public; an Erlang module with its native `records` |
@@ -131,6 +131,30 @@ runtime. A symbolic link among them is an error; in `priv/`, one is
 skipped, and a file larger than 64 MiB is left out with a warning. The analyzer starts
 on its own for every `otp_release` source; its only option is
 `control_flow` (see above).
+
+### Other forms than a release folder
+
+`path` may also name one of these. A file is recognized by its content:
+
+| Form | Such as | Layout |
+|---|---|---|
+| A release as an archive: TAR, compressed with gzip or not, or ZIP | `_build/prod/my_app-1.0.0.tar.gz` | `otp-release` |
+| An escript | `my_app` | `escript` |
+| An archive of Mix or Erlang | `my_app-1.0.0.ez` | `mix-archive` |
+| Compiled applications without a release, such as a library | `_build/prod`, `_build/prod/lib/my_app` or its `ebin` | `otp-applications` |
+
+- Archives are read in memory, up to 1 GiB, and never unpacked to disk. Links
+  and paths that lead outside are left out with the warning `archive_entry`.
+- An escript has no files of `priv/`. In `_build`, `priv/` is mostly a link to
+  the project, which is not followed: the warning `priv_link` says so.
+- An `.ez` archive and a folder `ebin` hold protocols without the list of their
+  implementations, so that calls of these are found less exactly than in a
+  release.
+- `.ez` archives within a release are not read.
+- A program that Burrito or Bakeware packed is not read, nor is an escript of
+  source code only. The error says which folder to name instead.
+- A package of Hex holds source code: name it in a source of the type
+  [`source_code`](../sourcecode/).
 
 A schema does not say which files follow it. Which files of the release
 carry a schema's data type is the option `schemas` of the analyzer

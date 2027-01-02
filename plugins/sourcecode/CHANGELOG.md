@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The connector reads the source code in a package of Hex (`.tar`), too.
 - The connector delivers what describes the project and its libraries: `mix.exs`, `mix.lock`,
   `rebar.config`, `rebar.lock`, `hex_metadata.config` and `*.app.src`, also of each library in `deps`.
 - Connector `source_code`: delivers the Elixir and Erlang source files of a project, so that the map of

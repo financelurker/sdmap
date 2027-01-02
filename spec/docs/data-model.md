@@ -1030,12 +1030,27 @@ Functions within functions are not in the map.
 ### Attributes of BEAM elements
 
 An OTP release, as `mix release` or `rebar3 release` builds it, is an
-`artifact` with the layout `otp-release`. Each application in its `lib/`
+`artifact` with the layout `otp-release`; so are the same applications in
+other forms, each with a layout of its own. Each application in its `lib/`
 folder is a `library`; its modules are `unit`s in `namespace`s of that
 library, and their functions are `function`s. An analyzer reads them
 from the `.app` file of each application and from the chunks of the
 `.beam` files. It parses them and never loads them into a running
 system, and it creates no atoms from them.
+
+The layout says in which form the applications were delivered:
+
+| Layout | Form |
+|---|---|
+| `otp-release` | A release, as a folder or as an archive (`.tar.gz`) |
+| `escript` | One script with the modules of its applications in an archive |
+| `mix-archive` | An `.ez` archive with an application, as Mix and Erlang load it |
+| `otp-applications` | Compiled applications on their own, such as a folder `_build/prod` or an application's folder in it |
+
+Applications in another layout than a release have the paths that a release
+would give them, such as `lib/shop`. The artifact has neither `release`,
+`version` nor `erts_version`; its name is that of the file or of the only
+application, or else that of the source.
 
 A release keeps neither the names of parameters nor types and
 descriptions. They come from the source code of the release, if the map has
@@ -1056,7 +1071,7 @@ with an upper case letter is written with a leading `:`, such as
 
 | Type | Key | Attributes |
 |---|---|---|
-| `artifact` | `artifact` | `layout: "otp-release"`, `release` (its name) and `version` (from `releases/<version>/<name>.rel`), `erts_version` (from `releases/start_erl.data`), `project` (see [Project of a release](#project-of-a-release)), `cookie` (the path of the file with the secret that the nodes of a cluster share, if the release has one; the file is never opened); `sha256` and `size` if it is read from an archive |
+| `artifact` | `artifact` | `layout` (see above), `release` (its name) and `version` (from `releases/<version>/<name>.rel`), `erts_version` (from `releases/start_erl.data`), `project` (see [Project of a release](#project-of-a-release)), `cookie` (the path of the file with the secret that the nodes of a cluster share, if the release has one; the file is never opened); `sha256` and `size` if it is read from an archive |
 | `library` | `path:` and the path of the application's folder in the release, such as `path:lib/sdmap_core-0.1.0` | `path`, `application`, `version`, `description` (from the `.app` file), `applications` (the applications it needs, from `applications` and `included_applications`, sorted), `optional_applications` (those of them that it also runs without, sorted), `purl`, `licenses` and `defined_in` from the project, `otp: true` for an application that Erlang/OTP or Elixir ships, such as `kernel` or `logger`; layer `libraries` |
 | `namespace` | the application, `/`, and the module name up to its last `.`, such as `sdmap_core/SdmapCore.Query`; `(default namespace)` after the `/` for a module name without `.` | none |
 | `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `fields` (of a `struct` or `exception`, see below), `records` (the native records it defines, see below), `documentation` (from the source code), `features` (the features of Erlang that were enabled when it was compiled, such as `maybe_expr`, sorted), `source_file` (the path of its source file in its project, from the `Line` chunk, where that records it) |
