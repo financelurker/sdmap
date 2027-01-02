@@ -92,8 +92,12 @@ async function loadSearch(page) {
   return page.evaluate(() => SDMAP_UML.searchIndex().numbers);
 }
 
+// The element that the test flew to last, for `sayWhere`.
+let flight = null;
+
 // Flies to element n (its number in the search index), as a search hit does.
 async function flyTo(page, n) {
+  flight = n;
   const found = await page.evaluate((n) => new Promise((done) => {
     const place = SDMAP_UML.place(n);
     SDMAP_UML.flyTo(place[0], place[1], done);
@@ -101,6 +105,29 @@ async function flyTo(page, n) {
   await settle(page);
   return found;
 }
+
+// What a test that waited in vain leaves in its output: where it flew to last, the state of
+// the page, and whether the browser still draws pictures.
+async function sayWhere(page, info) {
+  const inTime = (answer) => Promise.race([answer, new Promise((done) => { setTimeout(() => done("no answer within 5 s"), 5000); })]);
+  const ask = (what) => inTime(page.evaluate(what, flight).catch((e) => "no answer: " + e.message));
+  const state = await ask((n) => {
+    const index = SDMAP_UML.searchIndex(), at = index && n !== null ? index.numbers.indexOf(n) : -1;
+    return { element: at < 0 ? null : index.entries[at], place: index && n !== null ? SDMAP_UML.place(n) : null, page: SDMAP_UML.stats(), visible: document.visibilityState };
+  });
+  const pictures = await ask(() => new Promise((done) => {
+    let count = 0;
+    const next = () => { count++; requestAnimationFrame(next); };
+    requestAnimationFrame(next);
+    setTimeout(() => done(count + " in one second"), 1000);
+  }));
+  console.log("waited in vain: " + JSON.stringify({ test: info.title, flight, state, pictures }));
+}
+
+test.beforeEach(() => { flight = null; });
+test.afterEach(async ({ page }, info) => {
+  if (/Timeout \d+ms exceeded|Test timeout/.test((info.error && info.error.message) || "")) await sayWhere(page, info);
+});
 
 // Elements spread over the whole index, the same ones every run.
 function sample(count, numbers) {
