@@ -204,7 +204,7 @@ dispatch/2 truncated=false
 
 double/1 truncated=false
   0 initial
-  1 call call=fun:-double/1-fun-0-:1 lambda=true line=51
+  1 call call=fun:-double/1-fun-0-:1 kept=true lambda=true line=51
   2 call call=remote:Elixir.Enum:map:2 from=[p0,n1]
   3 return text=Enum.map(arg1, …) value=n2
   4 final

@@ -70,3 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name (`System.get_env`, `System.fetch_env`, `System.fetch_env!`,
   `os:getenv`) are `config_source` contracts of the technology `env`,
   namespaced by the release's name, that the functions require.
+
+### Fixed
+
+- Files, environment variables and configuration that only the compiler or Mix
+  reads, such as the folders of Phoenix templates on the machine that built the
+  release, are not those of the release any more.

@@ -34,6 +34,34 @@ defmodule SdmapBeam.Literals do
   def read(%{"LitT" => _}), do: {:error, :malformed}
   def read(_chunks), do: {:ok, {}}
 
+  @doc """
+  The literals with other texts: each binary and each list of bytes that
+  is a key of `texts`, at any depth, becomes its value.
+  """
+  @spec replace(t(), %{String.t() => String.t()}) :: t()
+  def replace(literals, texts) when map_size(texts) == 0, do: literals
+
+  def replace(literals, texts) do
+    encoded =
+      for {from, to} <- texts,
+          {a, b} <- Enum.zip(encoded(from), encoded(to)),
+          into: %{},
+          do: {a, b}
+
+    pattern = encoded |> Map.keys() |> :binary.compile_pattern()
+
+    literals
+    |> Tuple.to_list()
+    |> Enum.map(&:binary.replace(&1, pattern, fn text -> encoded[text] end, [:global]))
+    |> List.to_tuple()
+  end
+
+  # A text in the external term format, as a binary and as a list of bytes.
+  defp encoded(text) when byte_size(text) < 65_536,
+    do: [<<109, byte_size(text)::32, text::binary>>, <<107, byte_size(text)::16, text::binary>>]
+
+  defp encoded(text), do: [<<109, byte_size(text)::32, text::binary>>]
+
   defp split(<<count::32, rest::binary>>), do: split(rest, count, [])
   defp split(_table), do: {:error, :malformed}
 

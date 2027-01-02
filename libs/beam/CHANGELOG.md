@@ -126,6 +126,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapBeam.Lines` tells the lines of a module's own source from those of the
+  files its macros come from: `items/1` gives both the line of a step and that
+  of a function, and `source/1` names the source. `SdmapBeam.Module` has the
+  `files` of its code and the absolute `paths` in its literals.
+  `SdmapBeam.Code.read/3` takes other texts for literals with `replace`.
+- The creation of an anonymous function has `"kept": true` in a control flow.
 - A walk that finds more than 200 commands says that it was cut.
 - `SdmapBeam.Compact.operand/1` reads an integer of two or more bytes as
   two's complement, so that negative integers and those of 32768 and

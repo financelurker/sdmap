@@ -27,6 +27,8 @@ defmodule SdmapBeam.Module do
     callbacks: [],
     fields: [],
     named: [],
+    files: [],
+    paths: [],
     external_resources: []
   ]
 
@@ -42,8 +44,11 @@ defmodule SdmapBeam.Module do
   `fields` those of a struct or exception (`SdmapBeam.Struct`), `named`
   the atoms that its code and its literals name, other than its own,
   sorted (among them the modules it uses, by the names of their atoms),
-  `source_file` (`nil` unless the `Line` chunk records exactly one
-  relative path), and `external_resources`, the paths of the files that
+  `source_file` (the path of the module's own source as the compiler
+  recorded it, often relative to the project, or `nil`), `files` (the
+  paths of all files its code was written in, such as those of the macros
+  it uses), `paths` (the absolute paths among its literals, sorted,
+  without repeats), and `external_resources`, the paths of the files that
   Elixir's `@external_resource` names, as written when the module was
   compiled (often absolute paths of the machine that built it), sorted,
   without repeats.
@@ -58,6 +63,8 @@ defmodule SdmapBeam.Module do
           fields: [String.t()],
           named: [String.t()],
           source_file: String.t() | nil,
+          files: [String.t()],
+          paths: [String.t()],
           external_resources: [String.t()]
         }
 
@@ -77,7 +84,8 @@ defmodule SdmapBeam.Module do
          {:ok, [module | _] = atoms} <- atoms(chunks),
          {:ok, exports} <- Exports.read(chunks, atoms),
          {:ok, attributes} <- attributes(chunks),
-         {:ok, files} <- Lines.files(chunks) do
+         {:ok, files} <- Lines.files(chunks),
+         {:ok, source} <- Lines.source(chunks) do
       kind = kind(exports)
       literals = literals(chunks)
 
@@ -92,7 +100,9 @@ defmodule SdmapBeam.Module do
          fields:
            if(kind in ["struct", "exception"], do: Struct.fields(literals, module), else: []),
          named: named(atoms, literals, module),
-         source_file: source_file(files),
+         source_file: source,
+         files: files,
+         paths: paths(literals),
          external_resources: external_resources(attributes)
        }}
     end
@@ -200,9 +210,15 @@ defmodule SdmapBeam.Module do
     |> Enum.sort_by(&{&1.name, &1.arity, &1.kind})
   end
 
-  defp source_file([file]) when file != "" do
-    if Path.type(file) == :relative and ".." not in Path.split(file), do: file
+  # The texts among the literals, at any depth, that are absolute paths.
+  defp paths(literals) do
+    literals
+    |> Enum.flat_map(&Term.texts/1)
+    |> Enum.filter(&path?/1)
+    |> Enum.sort()
+    |> Enum.dedup()
   end
 
-  defp source_file(_files), do: nil
+  defp path?("/" <> rest), do: String.contains?(rest, "/") and String.printable?(rest)
+  defp path?(_text), do: false
 end

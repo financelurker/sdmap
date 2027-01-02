@@ -1276,6 +1276,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- BEAM elements: `compile_time` on functions, and what `line`, `source_file`,
+  `kept` and `handed` mean there.
 - `always` of the `errors` of a function: it always ends with an error, so what runs only
   then runs for certain. A `publishes` with `phase: after_throwing` has no `runs: possible` there.
 - `objects` name what another method puts into a private collection (`at` and `value`), and

@@ -29,14 +29,15 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       same name and arity.
     * A function `calls` the functions of the map that its code calls by
       name, and the anonymous functions it creates, in the order of the
-      code. Calls in other functions that the compiler generates count as
+      code. A link to one that it only creates has `handed: true`, since
+      whoever gets it decides whether and when it runs. Calls in other functions that the compiler generates count as
       calls of the functions that call them. A call of a function on a
       module known only at run time (`module.fun(args)`) calls the
       callback of that name and arity, with `dispatch` and `heuristic`:
       the only one of the behaviours in the map, or else the one of the
       calling module itself.
     * An exported function `implements` the callback of the same name and
-      arity of each behaviour of its module that the map holds, or
+      arity of each other behaviour of its module that the map holds, or
       `overrides` the behaviour's function of that name.
     * A module with a behaviour of an OTP process or application
       (`gen_server`, `gen_statem`, `gen_event`, `supervisor`,
@@ -69,7 +70,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapBeam.{Atoms, Chunks, Code, Module, Term, TermText}
-  alias SdmapBeamAnalyzer.{Otp, Resources, Schemas, Texts}
+  alias SdmapBeamAnalyzer.{Otp, Resources, Schemas, Sources, Texts}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Options}
   alias SdmapSpec.Contract
 
@@ -157,7 +158,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
     {release, release_diags} = release_attributes(keys, ctx)
     {apps, app_diags} = applications(keys, ctx)
-    {modules, module_diags} = modules(keys, apps, ctx)
+    {modules, module_diags} = modules(keys, apps, Map.put(ctx, :version, release["version"]))
     {schemas, schema_diags} = Schemas.data_types(keys, apps, ctx.source, ctx.read)
     resources = Resources.files(Enum.sort_by(source.items, & &1.key), apps, ctx.source)
 
@@ -389,8 +390,15 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   # ship, each once: a module that two applications hold is kept in the
   # first one by path.
   # The BEAM files are read on all schedulers, each in a process of its
-  # own, and their results kept in the order of the keys.
+  # own, and their results kept in the order of the keys. Their code is
+  # read after all modules are known, since its texts may hold paths of
+  # the source files of any of them (`Sources.built/1`). A release starts
+  # with the code path `releases/<version>/consolidated` before those of
+  # its applications, so a module that is there too, which is a protocol,
+  # is read from there.
   defp modules(keys, apps, ctx) do
+    consolidated = consolidated(keys, ctx)
+
     results =
       for(
         app <- apps,
@@ -398,14 +406,14 @@ defmodule SdmapBeamAnalyzer.Analyzer do
         key <- keys,
         Path.dirname(key) == "lib/" <> app.dir <> "/ebin",
         Path.extname(key) == ".beam",
-        do: {app, key}
+        do: {app, Map.get(consolidated, Path.basename(key), key)}
       )
       |> SdmapSdk.Parallel.stream(fn {app, key} -> module(app, key, ctx) end)
       |> Enum.to_list()
 
     {modules, duplicates} =
-      for({:ok, app, key, module, code} <- results, do: {app, key, module, code})
-      |> Enum.reduce({[], MapSet.new(), []}, fn {_app, key, module, _} = m, {kept, seen, dups} ->
+      for({:ok, app, key, module} <- results, do: {app, key, module})
+      |> Enum.reduce({[], MapSet.new(), []}, fn {_app, key, module} = m, {kept, seen, dups} ->
         if MapSet.member?(seen, module.name),
           do:
             {kept, seen,
@@ -421,6 +429,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
           else: {[m | kept], MapSet.put(seen, module.name), dups}
       end)
       |> then(fn {kept, _seen, dups} -> {Enum.reverse(kept), Enum.reverse(dups)} end)
+
+    modules = with_code(modules, ctx)
 
     unlisted =
       for {app, key, module, _code} <- modules,
@@ -440,10 +450,31 @@ defmodule SdmapBeamAnalyzer.Analyzer do
      errors ++ code_errors ++ duplicates ++ unlisted}
   end
 
+  # The BEAM files of the protocols that the release runs, by file name.
+  defp consolidated(keys, ctx) do
+    for key <- keys,
+        Path.dirname(key) == "releases/#{ctx.version}/consolidated",
+        into: %{},
+        do: {Path.basename(key), key}
+  end
+
+  # The modules with their code and the path of their source in its project.
+  defp with_code(modules, ctx) do
+    built = Sources.built(for {app, _key, module} <- modules, do: {app.name, module})
+
+    modules
+    |> Enum.map(fn {_app, _key, module} = m -> {m, Map.take(built, module.paths)} end)
+    |> SdmapSdk.Parallel.stream(fn {{app, key, module}, replace} ->
+      source_file = Sources.in_project(module.source_file, app.name)
+      {app, key, %{module | source_file: source_file}, code(module.language, key, replace, ctx)}
+    end)
+    |> Enum.to_list()
+  end
+
   defp module(app, key, ctx) do
     with {:ok, binary} <- ctx.read.(key),
          {:ok, module} <- Module.read(binary) do
-      {:ok, app, key, module, code(binary, module.language, key, ctx)}
+      {:ok, app, key, module}
     else
       {:error, %Diagnostic{} = d} ->
         {:error, d}
@@ -455,13 +486,18 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   end
 
   # The functions of a module's code, or a warning if it cannot be read.
-  defp code(binary, language, key, ctx) do
-    with {:ok, chunks} <- Chunks.read(binary),
+  defp code(language, key, replace, ctx) do
+    opts = [control_flow: if(ctx.control_flow, do: language), replace: replace]
+
+    with {:ok, binary} <- ctx.read.(key),
+         {:ok, chunks} <- Chunks.read(binary),
          {:ok, atoms} <- Atoms.read(chunks),
-         {:ok, functions} <-
-           Code.read(chunks, atoms, control_flow: if(ctx.control_flow, do: language)) do
+         {:ok, functions} <- Code.read(chunks, atoms, opts) do
       {:ok, functions}
     else
+      {:error, %Diagnostic{} = d} ->
+        {:error, d}
+
       {:error, reason} ->
         {:error,
          warning(
@@ -532,6 +568,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
                 "name" => f.name,
                 "arity" => f.arity,
                 "access" => access,
+                "compile_time" => if(compile_time?(f), do: true),
                 "line" => f.line,
                 "control_flow" => control_flow(f[:control_flow], module, ctx)
               },
@@ -604,6 +641,27 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     if anonymous(name), do: {name, arity, :anonymous}, else: {name, arity, :function}
   end
 
+  # The functions that only the compiler or Mix calls: macros, and the
+  # hooks of Elixir's `Module` and `Mix.Tasks.Compile.Elixir`, with the
+  # anonymous functions in them.
+  @hooks [
+    {"__before_compile__", 1},
+    {"__after_compile__", 2},
+    {"__after_verify__", 1},
+    {"__on_definition__", 6},
+    {"__mix_recompile__?", 0}
+  ]
+
+  defp compile_time?(%{kind: :macro}), do: true
+
+  defp compile_time?(%{kind: :anonymous, name: name}) do
+    {outer, arity, _n} = anonymous(name)
+    {outer, arity, kind} = written(outer, arity)
+    compile_time?(%{kind: kind, name: outer, arity: arity})
+  end
+
+  defp compile_time?(%{name: name, arity: arity}), do: {name, arity} in @hooks
+
   # The name of an element: `run/2`, or `fn 0 in run/2` for the body of an
   # anonymous function, after the function it is written in.
   defp display_name(%{kind: :anonymous, name: name}) do
@@ -615,9 +673,12 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   defp display_name(f), do: "#{f.name}/#{f.arity}"
 
   # The function an anonymous function is written in and its number, from
-  # its name, such as `-run/2-fun-0-`.
+  # its name, such as `-run/2-fun-0-`, `-run/2-anonymous-0-` for one without
+  # a place in the source, or `-run/2-Loop/1-0-` for Erlang's
+  # `fun Loop(X) -> … end`.
+  @anonymous ~r"\A-(.+)/(\d+)-(?:fun|anonymous|[\p{Lu}_][^/-]*/\d+)-(\d+)-\z"su
   defp anonymous(name) do
-    case Regex.run(~r{\A-(.+)/(\d+)-fun-(\d+)-\z}s, name, capture: :all_but_first) do
+    case Regex.run(@anonymous, name, capture: :all_but_first) do
       [outer, arity, n] -> {outer, String.to_integer(arity), String.to_integer(n)}
       nil -> nil
     end
@@ -675,7 +736,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   # the map that they call, ranked by the first call in the code. A link
   # to a callback that is only called on a module known at run time has
   # `dispatch` and `heuristic`; `dispatch` stays if it is also called
-  # directly.
+  # directly. One to a function that is only handed on, as an anonymous
+  # function, has `handed`.
   defp calls(units, elements, ctx) do
     ids = for e <- elements, e.type == "function", into: %{}, do: {e.key, e.id}
 
@@ -686,39 +748,41 @@ defmodule SdmapBeamAnalyzer.Analyzer do
         from = ids[key(module, name, arity)],
         from != nil,
         called = expand(function.calls, module, by_name, MapSet.new([{name, arity}]), ctx),
-        dynamic = for({:dynamic, key} <- called, into: MapSet.new(), do: key),
-        direct = for(key when is_binary(key) <- called, into: MapSet.new(), do: key),
+        kinds = Enum.group_by(called, &elem(&1, 1), &elem(&1, 0)),
         {key, order} <-
           called
-          |> Enum.map(fn
-            {:dynamic, key} -> key
-            key -> key
-          end)
+          |> Enum.map(&elem(&1, 1))
           |> Enum.filter(&Map.has_key?(ids, &1))
           |> Enum.uniq()
           |> Enum.with_index() do
-      attributes =
-        cond do
-          key not in dynamic -> %{"order" => order}
-          key in direct -> %{"order" => order, "dispatch" => true}
-          true -> %{"order" => order, "dispatch" => true, "heuristic" => true}
-        end
-
-      Link.new("calls", from, ids[key], attributes)
+      Link.new("calls", from, ids[key], Map.put(call_attributes(kinds[key]), "order", order))
     end
   end
 
-  # The keys of the functions that calls name, in order, and
-  # `{:dynamic, key}` for the callback that a call on a module known
-  # only at run time reaches; creating an anonymous function calls it,
-  # and the calls of another generated function count at the place where
-  # it is called.
+  defp call_attributes(kinds) do
+    case {:dynamic in kinds, :direct in kinds} do
+      {true, true} -> %{"dispatch" => true}
+      {true, false} -> %{"dispatch" => true, "heuristic" => true}
+      {false, true} -> %{}
+      {false, false} -> %{"handed" => true}
+    end
+  end
+
+  # The keys of the functions that calls name, in order, each with how:
+  # `:direct`, `:dynamic` for the callback that a call on a module known
+  # only at run time reaches, and `:handed` for a function that the code
+  # only creates a value of, as it does for an anonymous one. The calls of
+  # another generated function count at the place where it is called.
   defp expand(calls, module, by_name, seen, ctx) do
     Enum.flat_map(calls, fn
-      {kind, name, arity} when kind in [:local, :fun] ->
+      {:fun, name, arity} ->
+        for {kind, key} <- expand([{:local, name, arity}], module, by_name, seen, ctx),
+            do: {if(kind == :direct, do: :handed, else: kind), key}
+
+      {:local, name, arity} ->
         cond do
           element?(name, arity) ->
-            [key(module, name, arity)]
+            [{:direct, key(module, name, arity)}]
 
           MapSet.member?(seen, {name, arity}) ->
             []
@@ -729,13 +793,10 @@ defmodule SdmapBeamAnalyzer.Analyzer do
         end
 
       {:remote, target, name, arity} ->
-        [key(Module.name(target), name, arity)]
+        [{:direct, key(Module.name(target), name, arity)}]
 
       {:dynamic, name, arity} ->
-        case dynamic(ctx.callbacks, module, name, arity) do
-          nil -> []
-          key -> [{:dynamic, key}]
-        end
+        for key <- List.wrap(dynamic(ctx.callbacks, module, name, arity)), do: {:dynamic, key}
     end)
   end
 
@@ -777,6 +838,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
     for %{module: module, info: info} <- units,
         behaviour <- info.behaviours,
+        behaviour != module,
         Map.has_key?(callbacks, behaviour),
         %{name: name, arity: arity, kind: kind} <- info.functions,
         {name, arity, kind} in callbacks[behaviour],

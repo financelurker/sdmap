@@ -23,11 +23,14 @@ describes it.
 | `SdmapBeam.Callbacks.read/2` | The callbacks of a behaviour, optional ones and macros, from the code of `behaviour_info/1` and the literals it returns |
 | `SdmapBeam.Struct.fields/2` | The fields of a struct in the order of `defstruct`, from its default value and `__info__(:struct)` among the literals |
 | `SdmapBeam.Literals.read/1` | The literal table (`LitT`), uncompressed or inflated with zlib up to the size it states, at most 64 MiB |
+| `SdmapBeam.Literals.replace/2` | The literals with other texts |
 | `SdmapBeam.ControlFlow.build/2` | The control flow of a function as a graph in the terms of a UML activity, with the data flow of its calls and returns, as the specification's `control_flow` |
 | `SdmapBeam.Lines.files/1` | The source files that the `Line` chunk records |
-| `SdmapBeam.Lines.items/1` | The line numbers that the `Line` chunk records |
+| `SdmapBeam.Lines.source/1` | The one of them that is the module's own source |
+| `SdmapBeam.Lines.items/1` | The lines of steps and functions in the module's own source, from the `Line` chunk |
 | `SdmapBeam.Term.decode/1` | Erlang's external term format, as in the `Attr` chunk |
 | `SdmapBeam.Term.atoms/1` | The atoms a decoded term names |
+| `SdmapBeam.Term.texts/1` | The texts in a decoded term |
 | `SdmapBeam.TermText.read/1` | Erlang terms written as text, as in `.app` and `.rel` files |
 
 The input is untrusted. It is only parsed: never loaded into the running

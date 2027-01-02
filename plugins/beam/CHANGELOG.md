@@ -113,3 +113,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and name more conditions (see `sdmap_beam`); a return keeps the `text`
   that `SdmapBeam.ControlFlow` gives a computed value
   (`arg1.color == "always"`).
+
+### Fixed
+
+- A function that creates an anonymous function no longer runs it there: the
+  link to it has `handed: true`, its node `kept: true`.
+- Steps that a macro such as `use GenServer` adds have no line of the macro's
+  file any more, and the module keeps its `source_file`. An Erlang module
+  compiled with an absolute path has its `source_file` too.
+- Macros and other functions that only the compiler or Mix runs have
+  `compile_time: true`.
+- Paths of the source files on the machine that built the release are written
+  from the folder of the project on.
+- Protocols are read as the release runs them, from
+  `releases/<version>/consolidated`, which the connector delivers now.
+- A module with its own behaviour no longer `overrides` itself, which made the
+  build report an error.
+- Named functions in Erlang (`fun Loop(X) -> … end`) and anonymous functions
+  without a place in the source are in the map.

@@ -15,8 +15,9 @@ defmodule SdmapBeam.ControlFlow do
       * `"initial"` and `"final"`: the start and the end, first and last;
       * `"call"`: a call of the function `"call"` (`t:SdmapBeam.Code.call/0`,
         which the analyzer turns into the key of the function), with
-        `"lambda": true` for the creation of an anonymous function; a
-        call whose module is known only at run time is
+        `"lambda": true` and `"kept": true` for the creation of an
+        anonymous function, since the function that creates it only hands
+        it on; a call whose module is known only at run time is
         `{:dynamic, name, arity}`;
       * `"send"`: a `send`, or a call of `erlang:send/2,3`;
       * `"receive"`: a `receive` waiting for a message;
@@ -666,7 +667,13 @@ defmodule SdmapBeam.ControlFlow do
 
   defp lambda(ctx, i) do
     unless i < tuple_size(ctx.funs), do: throw(:malformed)
-    %{"kind" => "call", "call" => local(ctx, elem(ctx.funs, i), :fun), "lambda" => true}
+
+    %{
+      "kind" => "call",
+      "call" => local(ctx, elem(ctx.funs, i), :fun),
+      "lambda" => true,
+      "kept" => true
+    }
   end
 
   defp local(ctx, label, kind) do

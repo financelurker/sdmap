@@ -288,6 +288,38 @@ defmodule SdmapBeamIo.AnalyzerTest do
              |> Enum.sort()
   end
 
+  test "what only the compiler or Mix runs uses nothing of the release", %{input: input} do
+    input =
+      with_module(input, "Hooks", """
+      defmodule Hooks do
+        def __mix_recompile__?, do: load("lib/page.heex")
+        def run, do: load("run.txt")
+        def load(path), do: File.read(path)
+      end
+      """)
+
+    compile_time = fn
+      %{key: "Hooks#__mix_recompile__?/0"} = e -> put_in(e.attributes["compile_time"], true)
+      e -> e
+    end
+
+    ids = Map.new(input.elements, &{&1.key, &1.id})
+
+    calls =
+      for f <- ["__mix_recompile__?/0", "run/0"],
+          do: Link.new("calls", ids["Hooks#" <> f], ids["Hooks#load/1"], %{})
+
+    for {elements, paths} <- [
+          {input.elements, ["file - lib/page.heex", "file - run.txt"]},
+          {Enum.map(input.elements, compile_time), ["file - run.txt"]}
+        ] do
+      input = %{input | elements: elements, links: input.links ++ calls}
+
+      assert for({"Hooks#load/1", "reads", file} <- uses(input, analyze(input)), do: file)
+             |> Enum.sort() == paths
+    end
+  end
+
   test "a path that is an option with a default is the default", %{input: input} do
     input =
       with_module(input, "Defaults", """

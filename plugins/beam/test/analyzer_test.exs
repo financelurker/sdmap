@@ -8,6 +8,7 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
 
   doctest SdmapBeamAnalyzer.Otp
   doctest SdmapBeamAnalyzer.Resources
+  doctest SdmapBeamAnalyzer.Sources
 
   alias SdmapBeamAnalyzer.Analyzer
   alias SdmapSdk.{Element, Link}
@@ -223,6 +224,126 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
     assert %{"dynamic" => "only/1"} = hd(for %{"kind" => "call"} = n <- flow["nodes"], do: n)
     assert Map.keys(unresolved) == ["dynamic", "kind", "line", "on"]
     assert unresolved["on"] == %{"parameter" => 0}
+  end
+
+  # The BEAM files that `source` gives, compiled as the file `path`, in the
+  # application greeter.
+  defp compiled(source, path) do
+    for {module, binary} <- Code.compile_string(source, path), into: %{} do
+      :code.purge(module)
+      :code.delete(module)
+      {"lib/greeter-0.1.0/ebin/#{module}.beam", binary}
+    end
+  end
+
+  test "hands on an anonymous function, and calls one it runs" do
+    {:ok, c} = Analyzer.analyze(input())
+    keys = Map.new(c.elements, &{&1.id, &1.key})
+
+    handed = for l <- c.links, l.attributes["handed"], do: {keys[l.from], keys[l.to]}
+
+    assert {"Greeter.Hello#greet_all/1", "Greeter.Hello#-greet_all/1-fun-0-/1"} in handed
+
+    assert Enum.all?(handed, fn {_, to} ->
+             by_key(c, "function", to).attributes["kind"] == "anonymous"
+           end)
+  end
+
+  test "knows anonymous functions by every name the compiler gives them" do
+    source =
+      ~c"-module(loops). -export([run/1]). run(X) -> fun Loop(0) -> X; Loop(N) -> Loop(N - X) end."
+
+    {:ok, tokens, _} = :erl_scan.string(source)
+
+    forms =
+      for form <- Enum.chunk_while(tokens, [], &chunk_form/2, &{:cont, &1}),
+          do: form |> :erl_parse.parse_form() |> elem(1)
+
+    {:ok, _, binary} = :compile.forms(forms, [:binary])
+    files = Map.put(files(release()), "lib/counter-0.2.0/ebin/loops.beam", binary)
+    {:ok, c} = Analyzer.analyze(input(files))
+
+    assert %{name: "fn 0 in run/1", attributes: %{"kind" => "anonymous"}} =
+             by_key(c, "function", "loops#-run/1-Loop/1-0-/2")
+  end
+
+  test "gives steps of a macro no line, keeps the source, and has no path of the build" do
+    files =
+      compiled(
+        """
+        defmodule Greeter.Server do
+          use GenServer
+          def init(x), do: {:ok, String.trim(x)}
+          def where, do: log({__ENV__.file, __DIR__, "/var/log/greeter"})
+          def log(x), do: IO.inspect(x)
+          defmacro twice(x), do: Enum.map([x, x], fn y -> y end)
+          def __mix_recompile__?, do: File.exists?(__DIR__)
+          defmodule Part do
+            @behaviour __MODULE__
+            @callback part() :: atom()
+            def part, do: :ok
+          end
+        end
+        """,
+        "lib/greeter/web/server.ex"
+      )
+
+    {:ok, c} = Analyzer.analyze(input(Map.merge(files(release()), files)))
+
+    unit = by_key(c, "unit", "Greeter.Server")
+    assert unit.attributes["source_file"] == "lib/greeter/web/server.ex"
+
+    # `use GenServer` on line 2 adds it, with steps of gen_server.ex.
+    child_spec = by_key(c, "function", "Greeter.Server#child_spec/1")
+    assert child_spec.attributes["line"] == 2
+
+    for function <- c.elements,
+        function.parent == unit.id,
+        %{"line" => line} <- get_in(function.attributes, ["control_flow", "nodes"]) || [],
+        do: assert(line <= 13)
+
+    where = by_key(c, "function", "Greeter.Server#where/0")
+    [%{"from" => [paths]}] = for %{"kind" => "call"} = n <- nodes(where), do: n
+
+    assert paths == %{
+             "constant" =>
+               ~S({"lib/greeter/web/server.ex", "lib/greeter/web", "/var/log/greeter"})
+           }
+
+    compile_time =
+      for f <- c.elements,
+          f.parent == unit.id,
+          f.attributes["compile_time"],
+          do: f.attributes["name"]
+
+    assert Enum.sort(compile_time) == ["-MACRO-twice/2-fun-0-", "__mix_recompile__?", "twice"]
+
+    part = by_key(c, "function", "Greeter.Server.Part#part/0")
+    refute Enum.any?(c.links, &(&1.from == part.id and &1.to == part.id))
+  end
+
+  defp nodes(function), do: function.attributes["control_flow"]["nodes"]
+
+  test "reads a protocol as the release runs it" do
+    name = "Elixir.Greeter.Size.beam"
+
+    consolidated =
+      compiled(
+        """
+        defmodule Greeter.Size do
+          def size(_), do: 1
+          def consolidated, do: true
+        end
+        """,
+        "lib/greeter.ex"
+      )["lib/greeter-0.1.0/ebin/" <> name]
+
+    for {version, there?} <- [{"0.1.0", true}, {"0.0.9", false}] do
+      files = Map.put(files(release()), "releases/#{version}/consolidated/#{name}", consolidated)
+      {:ok, c} = Analyzer.analyze(input(files))
+      assert by_key(c, "function", "Greeter.Size#consolidated/0") != nil == there?
+      assert c.diagnostics == []
+    end
   end
 
   defp chunk_form({:dot, _} = dot, acc), do: {:cont, Enum.reverse([dot | acc]), []}
