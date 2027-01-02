@@ -15,6 +15,7 @@ intercepts  unit  io.sdmap.cb.Customer  Customer  b926abaf5000
 intercepts  unit  io.sdmap.cb.Order  Order  9a5bee3d0e43
 
 $ sdmap query chain io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;
+reads   dataset  sql io.sdmap:callbacks-app order_lines  order_lines  7aafc0f01bd9  if intercepting or called code lets it run  (ends the chain)
 writes  dataset  sql io.sdmap:callbacks-app order_lines  order_lines  7aafc0f01bd9  if intercepting or called code lets it run  (ends the chain)
 writes  dataset  sql io.sdmap:callbacks-app orders       orders       d63b6e62ca4f  always                                      (ends the chain)
 writes  dataset  sql io.sdmap:callbacks-app order_log    order_log    5205ab814f63  (condition unknown)                         (ends the chain)
@@ -26,6 +27,7 @@ calls         function   io.sdmap.cb.Order#<init>()V                      Order(
   calls       function   io.sdmap.cb.Stamped#<init>()V                    Stamped()             b3c86156094a
 intercepts    component  aspect spring transaction                        Transactions          8bdfee477154  (invocation, around)
 calls         function   io.sdmap.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Object;  save(Object)          eccbbaae40b3
+  reads       dataset    sql io.sdmap:callbacks-app order_lines           order_lines           7aafc0f01bd9  (possible)            (ends the chain)
   intercepts  function   io.sdmap.cb.OrderLine#priced()V                  priced()              94f7452bcca5  (invocation, before)  (possible)
   writes      dataset    sql io.sdmap:callbacks-app order_lines           order_lines           7aafc0f01bd9  (possible)            (ends the chain)
   intercepts  component  aspect spring_data audit                         Spring Data auditing  d8932c2eed8d  (invocation, before)
@@ -85,6 +87,7 @@ sequenceDiagram
   participant p6 as orders_AUD #40;sql#41;
   p0->>p1: place#40;#41;: Order
   opt if intercepting or called code lets it run
+    p1->>p2: read
     p1->>p2: write
   end
   p1->>p3: write
@@ -155,6 +158,8 @@ writes  dataset  sql io.sdmap:callbacks-app revinfo     REVINFO     78dbe1010829
 writes  dataset  sql io.sdmap:callbacks-app orders_aud  orders_AUD  301fc902a30c  always               (ends the chain)
 
 $ sdmap query chain io.sdmap.cb.ChangeService#branch(JZ)V --view code
+reads       dataset    sql io.sdmap:callbacks-app orders      orders                d63b6e62ca4f  (ends the chain)
+intercepts  function   io.sdmap.cb.Order#loaded()V            loaded()              888f972545b7  (invocation, after_returning)
 intercepts  component  aspect spring_data audit               Spring Data auditing  d8932c2eed8d  (invocation, before)
 intercepts  function   io.sdmap.cb.OrderListener#check(Lio/sdmap/cb/Order;)V  check(Order)          12c5c5d57286  (invocation, before)
 intercepts  function   io.sdmap.cb.OrderListener#mixed(Lio/sdmap/cb/Order;)V  mixed(Order)          b3f0ff619f45  (invocation, around)
@@ -246,6 +251,7 @@ intercepts      component  aspect spring transaction                        Tran
 calls           function   io.sdmap.cb.OrderKeeper#keep(Lio/sdmap/cb/Order;)V  keep(Order)           9ebe93634687  (by dispatch)
   intercepts    component  aspect spring transaction                        Transactions          8bdfee477154  (invocation, around)           (shown above)
   calls         function   io.sdmap.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Object;  save(Object)          eccbbaae40b3
+    reads       dataset    sql io.sdmap:callbacks-app order_lines           order_lines           7aafc0f01bd9  (possible)                     (ends the chain)
     intercepts  function   io.sdmap.cb.OrderLine#priced()V                  priced()              94f7452bcca5  (invocation, before)           (possible)
     writes      dataset    sql io.sdmap:callbacks-app order_lines           order_lines           7aafc0f01bd9  (possible)                     (in a transaction that only reads or may be rolled back)  (ends the chain)
     intercepts  component  aspect spring_data audit                         Spring Data auditing  d8932c2eed8d  (invocation, before)           (possible)

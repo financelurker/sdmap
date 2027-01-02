@@ -154,7 +154,7 @@ $ sdmap query chain GET /owners/{id} --view code
 exposes      function  io.sdmap.sample.owner.OwnerController#show(J)Ljava/lang/String;  show(long)      2f6bc81fb9d1
   calls      function  io.sdmap.sample.owner.OwnerService#welcome(J)Ljava/lang/String;  welcome(long)   8980b04c073e
     calls    function  io.sdmap.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;  findById(long)  b7d5792ca377
-      calls  function  io.sdmap.sample.owner.Owner#id()J  id()            4130a5e0b5ed  for each Owner, may stop early, at least once
+      calls  function  io.sdmap.sample.owner.Owner#id()J  id()            4130a5e0b5ed  for each Owner, may stop early
     calls    function  io.sdmap.sample.owner.Owner#name()Ljava/lang/String;  name()          b3f7858808b2  if present
 note: OwnerService.lambda$welcome$0: line 24: calls `Greeter.greet` (io.sdmap.greeting); the effects are not known
 

@@ -245,7 +245,9 @@ defmodule SdmapCore.Query do
   leads to (`link` is then that `calls` link), `condition` and `repeated` when the code
   of `via` takes the step (`nil` and false if the map does not tell), `resumed` for code that
   intercepts the steps before it, where it goes on behind them, `cut` where
-  the chain goes on deeper than asked for.
+  the chain goes on deeper than asked for. In a view that hides code (option `shown`),
+  `hidden` if only hidden code takes the step, and `through` the links on the way there that
+  say when what they lead to runs.
   """
   @type step :: %{
           depth: pos_integer(),
@@ -257,6 +259,8 @@ defmodule SdmapCore.Query do
           dispatch: boolean(),
           resumed: boolean(),
           cut: boolean(),
+          hidden: boolean(),
+          through: [Link.t()],
           condition: SdmapReach.Flow.condition(),
           repeated: boolean(),
           later: SdmapReach.Concurrent.later()
@@ -269,7 +273,8 @@ defmodule SdmapCore.Query do
   `dispatch: true`, by the methods that override or implement the called
   one, directly or further down (following `overrides` and `implements`
   links backwards, by key), and
-  the contracts it realizes with role `out`, all in the order of the
+  the contracts it realizes with role `out` and the stored data it reads, where the chain
+  ends, all in the order of the
   code (`SdmapReach.Flow.in_order/3`; where the control flow does
   not place them, calls in their `order`, then by key, then the
   contracts by link type and key); from a contract, the code that
@@ -286,6 +291,10 @@ defmodule SdmapCore.Query do
   artifact that several applications contain is followed in the
   application the chain is in (rule 9, `SdmapReach.own/3`), and expanded
   once for each.
+
+  The option `shown` gives what a view shows of an element (`t:SdmapCore.Query.Chain.shown/0`,
+  default: it itself): the chain goes on through hidden code, as
+  `SdmapCore.Query.Chain` describes.
 
   With the option `abstract`, a function that gives the element showing an
   element in a view with abstractions (or `nil`), the chain goes from
@@ -312,17 +321,18 @@ defmodule SdmapCore.Query do
       steps =
         case Keyword.get(opts, :abstract) do
           nil ->
+            brief = Index.brief(index)
+            shown = Chain.shown(opts, &Index.stands_for(index, &1))
+
             Chain.steps(
               start,
               home,
               %{
-                out: fn element, home ->
-                  element
-                  |> next(home, index)
-                  |> Aspects.out_of(element, Steps.aspect_access(index), &Steps.scoped(&1, index))
-                end,
-                behind: &behind(&1, &2, &3, &4, index),
-                ends?: &Reach.ends?(&1, Steps.reach(index))
+                out: &out(&1, &2, brief),
+                behind: &behind(&1, &2, &3, &4, brief),
+                ends?: &Reach.ends?(&1, Steps.reach(index)),
+                sure: &Steps.sure(index, &1, &2),
+                shown: &Index.memo(index, {:shown, &1.id}, fn -> shown.(&1) end)
               },
               max
             )
@@ -349,7 +359,8 @@ defmodule SdmapCore.Query do
         end
 
       page = Walk.page(steps, Keyword.get(opts, :limit, 50))
-      {:ok, start, Chain.timed(page, opts, &Index.element(index, &1))}
+      full = {&Index.element(index, &1), &Steps.unconditional(&1, index)}
+      {:ok, start, Chain.timed(page, opts, full)}
     end
   end
 
@@ -417,16 +428,24 @@ defmodule SdmapCore.Query do
   defp unserved_by(access, unread?, contracts),
     do: for(c <- contracts, Reach.offerers(c, access) == [], into: %{}, do: {c.id, unread?})
 
+  defp out(element, home, index) do
+    if SdmapSpec.Contract.concept(element.type) == nil do
+      # Hidden code is followed for each shown code that runs it.
+      Index.memo(index, {:taken, element.id, home}, fn -> Steps.taken(element, home, index) end)
+    else
+      element
+      |> next(home, index)
+      |> Aspects.out_of(element, Steps.aspect_access(index), &Steps.scoped(&1, index))
+    end
+  end
+
   # The steps along the reads links of a method that a chain in the
   # application `home` follows, by the key of the contract.
   defp reads(method, home, index) do
-    for l <- Steps.own(Index.links(index, :out, method.id), home, index),
-        l.type == "reads",
+    for l <- Steps.own(Index.links(index, :reads, method.id), home, index),
         table = Index.element(index, l.to),
-        table != nil do
-      {l, table, false}
-    end
-    |> Enum.sort_by(fn {_, t, _} -> {t.key, t.id} end)
+        table != nil,
+        do: {l, table, false}
   end
 
   # What a step leads to from an element, each with whether it is reached

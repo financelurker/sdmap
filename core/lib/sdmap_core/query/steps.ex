@@ -235,14 +235,7 @@ defmodule SdmapCore.Query.Steps do
   # and the callbacks of their data (rule 8).
   defp onward(link, method, index, aspects, home) do
     sure = sure(index, link, home)
-
-    steps =
-      case link.type do
-        "reads" -> [{link, Index.element(index, link.to), false}]
-        # Code at a step of the method (`Aspects.apart/3`).
-        "intercepts" -> [{link, Index.element(index, link.from), false}]
-        _ -> served(link, index, home)
-      end
+    steps = along(link, index, home)
 
     if aspects.none?,
       do:
@@ -251,6 +244,50 @@ defmodule SdmapCore.Query.Steps do
           do: plain(l, target, dispatch, sure)
         ),
       else: intercepted(steps, link, method, index, aspects, {sure, home})
+  end
+
+  defp along(%{type: "reads"} = link, index, _home),
+    do: [{link, Index.element(index, link.to), false}]
+
+  # Code at a step of the method (`Aspects.apart/3`).
+  defp along(%{type: "intercepts"} = link, index, _home),
+    do: [{link, Index.element(index, link.from), false}]
+
+  defp along(link, index, home), do: served(link, index, home)
+
+  @doc """
+  What a method does, as `SdmapCore.Query.Aspects.out_of/4` gives it for a chain in `home`, read
+  in the order that the index holds. A link that the code follows only under a condition says
+  so (`SdmapCore.Query.Aspects.conditional/1`); `unconditional/2` takes that off again.
+  """
+  @spec taken(Element.t(), SdmapReach.home(), Index.t()) :: Aspects.out()
+  def taken(method, home, index) do
+    aspects = memoized_aspects(index)
+
+    index
+    |> Index.steps(method.id)
+    |> Aspects.out(Index.going_on(index, method.id), fn links ->
+      for link <- own(links, home, index) do
+        steps = link |> along(index, home) |> Enum.reject(&match?({_, nil, _}, &1))
+        {link, Aspects.nested(steps, method, aspects, &scoped(&1, index))}
+      end
+    end)
+  end
+
+  @doc "A link of `taken/3` as the map has it, without what the index adds to it."
+  @spec unconditional(Link.t(), Index.t()) :: Link.t()
+  def unconditional(link, index) do
+    if Aspects.conditional?(link) do
+      kind =
+        Map.get(%{"calls" => :calls, "reads" => :reads, "intercepts" => :out}, link.type, :uses)
+
+      same? = &(&1.type == link.type and &1.to == link.to)
+      own = index |> Index.links(kind, link.from) |> Enum.find(link, same?)
+      runs = Map.take(own.attributes, ["runs"])
+      %{link | attributes: link.attributes |> Map.delete("runs") |> Map.merge(runs)}
+    else
+      link
+    end
   end
 
   defp plain(link, target, dispatch, sure) do

@@ -260,12 +260,13 @@ defmodule SdmapCore.Query.Scan do
               home,
               %{
                 out: fn element, home ->
-                  element
-                  |> next(home, graph)
+                  (next(element, home, graph) ++ reads(element, home, graph))
                   |> Aspects.out_of(element, aspect_access(graph), &scoped(&1, graph))
                 end,
                 behind: &behind(&1, &2, &3, &4, graph),
-                ends?: &Reach.ends?(&1, reach(graph))
+                ends?: &Reach.ends?(&1, reach(graph)),
+                sure: &sure(&1, &2, graph),
+                shown: Chain.shown(opts, &Map.get(of, &1, &1))
               },
               max
             )
@@ -281,10 +282,7 @@ defmodule SdmapCore.Query.Scan do
               element: &graph.by_id[&1],
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
-              sure: fn link, home ->
-                at = {link.from, link.to}
-                CallTargets.sure(graph.reaches[at], Steps.named(link, home), graph.certain[at])
-              end,
+              sure: &sure(&1, &2, graph),
               ends?: &Reach.ends?(&1, reach(graph)),
               unread: SdmapReach.Words.unread?(elements),
               number: & &1,
@@ -296,10 +294,17 @@ defmodule SdmapCore.Query.Scan do
         end
 
       page =
-        steps |> Walk.page(Keyword.get(opts, :limit, 50)) |> Chain.timed(opts, &graph.by_id[&1])
+        steps
+        |> Walk.page(Keyword.get(opts, :limit, 50))
+        |> Chain.timed(opts, {&graph.by_id[&1], & &1})
 
       {:ok, start, Index.plain(page, &Map.get(of, &1, &1))}
     end
+  end
+
+  defp sure(link, home, graph) do
+    at = {link.from, link.to}
+    CallTargets.sure(graph.reaches[at], Steps.named(link, home), graph.certain[at])
   end
 
   defp chain_graph(elements, links) do

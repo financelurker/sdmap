@@ -39,6 +39,8 @@ defmodule SdmapCore.Query.Index do
         order `SdmapCore.Query.chain/4` follows them,
       * `{{:uses, id}, links}`: realization links with role `out` from the
         element, by type, key of the contract and its id,
+      * `{{:reads, id}, links}`: `reads` links from the element, by the key of the contract
+        and its id,
       * `{{:steps, id}, links}`: the links along which
         `SdmapCore.Query.impact/4` goes on from code, in the order of the
         code (see `steps/2`), and `{{:going_on, id}, place}`: where among
@@ -333,6 +335,7 @@ defmodule SdmapCore.Query.Index do
     [
       groups(:calls, calls),
       groups(:uses, uses),
+      groups(:reads, reads),
       steps(elements, {calls, uses, reads}, key, step_access(known, by_id), if_so),
       groups(
         :offered,
@@ -546,7 +549,9 @@ defmodule SdmapCore.Query.Index do
 
   def plain(found, _itself), do: found
 
-  defp stands_for(index, id), do: lookup(index, {:stands_for, id}, id)
+  @doc "The function itself, of one that stands for it where calls save by it in one way."
+  @spec stands_for(t(), String.t()) :: String.t()
+  def stands_for(index, id), do: lookup(index, {:stands_for, id}, id)
 
   @doc "The functions that stand for one where calls save by it in one way (`SdmapReach.Saves`)."
   @spec saving(t(), String.t()) :: [String.t()]
@@ -651,10 +656,10 @@ defmodule SdmapCore.Query.Index do
   end
 
   @doc """
-  The links of a kind of row (`:out`, `:in`, `:calls`, `:uses`,
+  The links of a kind of row (`:out`, `:in`, `:calls`, `:uses`, `:reads`,
   `:offered`) for an element, in the row's order.
   """
-  @spec links(t(), :out | :in | :calls | :uses | :offered, String.t()) :: [Link.t()]
+  @spec links(t(), :out | :in | :calls | :uses | :reads | :offered, String.t()) :: [Link.t()]
   def links(index, kind, id), do: lookup(index, {kind, id}, [])
 
   @doc """
@@ -717,6 +722,14 @@ defmodule SdmapCore.Query.Index do
   def number(index, id) do
     {count, at} = at(index)
     lower_bound(at, id, 0, count)
+  end
+
+  @doc "Whether the index has an element with this id, which is not read."
+  @spec member?(t(), String.t()) :: boolean()
+  def member?(index, id) do
+    {count, at} = at(index)
+    n = lower_bound(at, id, 0, count)
+    n < count and at.(n) == id
   end
 
   @doc "The id at a place among the sorted ids."

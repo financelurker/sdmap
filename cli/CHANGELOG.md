@@ -167,6 +167,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query chain --view code` follows the same code as `query impact` and the diagrams: also
+  hidden implementations of an interface and hidden listeners, and no longer methods that a
+  call cannot reach. It shows the data that code reads, and puts what private code does where
+  the code runs it, with `(in hidden code)` (in JSON, `hidden` and `through`).
 - `query chain`, `query impact` and `diagram sequence` say `if none` for what runs only if an `Optional` has
   no value.
 - Queries and `diagram sequence` leave out what a method does not do for the constants that a
@@ -605,6 +609,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `query chain` and `diagram sequence` show what a repository reads when a method saves an object
+  with it, as `query impact` already did.
 - `query chain` says `no listener in the map` of a message that nothing receives, and the Mermaid
   diagrams across maps `no listener among the maps`. They said `no provider`, which holds
   for a request only.

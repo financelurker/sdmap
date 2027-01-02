@@ -1329,11 +1329,17 @@ defmodule SdmapCli.Query do
          do: chained(q, start, page, found)
   end
 
-  defp respond(%{command: "chain"} = q, found) do
-    opts = [depth: q.depth, limit: q.limit]
+  # Without them, it goes through the whole map too, so that what it reaches is what the
+  # other questions say; the view only says what of it is shown.
+  defp respond(%{command: "chain"} = q, %{whole: whole} = found) do
+    chain = fn id, shown ->
+      opts = [depth: q.depth, limit: q.limit, shown: shown]
+      Query.chain(whole.elements, whole.links, id, opts)
+    end
 
-    with {:ok, start, page} <- Query.chain(found.elements, found.links, q.arg, opts),
-         do: chained(q, start, %{page | items: ended(page.items, found.whole)}, found)
+    with {:ok, %{id: id}} <- Query.resolve(found.elements, q.arg),
+         {:ok, start, page} <- in_view(found, &chain.(id, &1)),
+         do: chained(q, start, %{page | items: ended(page.items, whole)}, found)
   end
 
   # Impact and path read the whole map, in any view: the methods that hold
@@ -1422,6 +1428,18 @@ defmodule SdmapCli.Query do
     gaps = for gap <- gaps, do: %{gap: gap, depth: 1}
 
     {:ok, page.items ++ gaps, page.total + length(gaps)}
+  end
+
+  # `fun` with what the view shows of an element.
+  defp in_view(%{elements: %Index{} = index, view: view}, fun) do
+    Index.cached(index, fn index ->
+      fun.(&SdmapCli.View.shown(&1, view, fn id -> Index.member?(index, id) end))
+    end)
+  end
+
+  defp in_view(%{elements: elements, view: view}, fun) do
+    ids = MapSet.new(elements, & &1.id)
+    fun.(&SdmapCli.View.shown(&1, view, fn id -> id in ids end))
   end
 
   # Each step with whether the flow ends at it as no code of the map receives what it sends,
@@ -1848,6 +1866,9 @@ defmodule SdmapCli.Query do
     }
     |> Map.merge(if Map.get(step, :repeated, false), do: %{"repeated" => true}, else: %{})
     |> Map.merge(if Map.get(step, :resumed, false), do: %{"resumed" => true}, else: %{})
+    |> Map.merge(if Map.get(step, :hidden, false), do: %{"hidden" => true}, else: %{})
+    |> Map.merge(through_json(Map.get(step, :through, [])))
+    |> Map.merge(through_json(Map.get(step, :through, [])))
     |> Map.merge(if step.end, do: %{"end" => step.end}, else: %{})
     |> Map.merge(if step.unread, do: %{"unread" => true}, else: %{})
     |> Map.merge(abstract_json(step))
@@ -1922,6 +1943,9 @@ defmodule SdmapCli.Query do
   end
 
   # The fields of a step of the chain in a view with abstractions.
+  defp through_json([]), do: %{}
+  defp through_json(links), do: %{"through" => Enum.map(links, &Link.to_json/1)}
+
   defp abstract_json(%{shown: shown} = step) do
     %{
       "shown" => shown.id,
@@ -2049,6 +2073,7 @@ defmodule SdmapCli.Query do
         later_notes(step) ++
         for(text <- List.wrap(SdmapReach.stored(step.link)), do: "(#{text})") ++
         for(text <- when_note(step), do: text(text)) ++
+        if(step.hidden, do: ["(in hidden code)"], else: []) ++
         if(step.resumed, do: ["(goes on)"], else: []) ++
         List.wrap(end_text(step))
 
@@ -2165,11 +2190,13 @@ defmodule SdmapCli.Query do
   end
 
   # When a step begins to run, if not with the one it is below.
-  defp later_notes(%{link: link, later: later}) do
-    only_if = Words.received(link)
-
-    for word <- Words.arrives(link),
+  # In a view, hidden code on the way to it has no line of its own to say so.
+  defp later_notes(%{link: link, later: later} = step) do
+    for link <- Map.get(step, :through, []) ++ [link],
+        only_if = Words.received(link),
+        word <- Words.arrives(link),
         word in only_if or word in Words.later(later),
+        uniq: true,
         do: "(#{text(word)})"
   end
 

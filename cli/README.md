@@ -304,7 +304,7 @@ the maps)`, for a message `(no listener among the maps)`). `sdmap diagram sequen
   only Java API in packages that the module descriptor exports.
 - `chain ELEMENT`: what happens from a method or a contract on, depth
   first, up to `--depth` steps (1 to 20, default 8): the calls of code
-  and the contracts it uses (`requests`, `publishes`, `writes`,
+  and the contracts it uses (`requests`, `publishes`, `reads`, `writes`,
   `requires`), in the order of the code, and from a contract the code that offers a
   contract with the same contract id, or one that a `matches` link joins
   with it (`exposes`, `listens`, `handles`), in any source of the map.
@@ -328,7 +328,7 @@ the maps)`, for a message `(no listener among the maps)`). `sdmap diagram sequen
   that offers a contract appears as its bean (with the method's name in
   parentheses), and its steps are the contracts its code uses, through
   helpers, lambdas and other beans, in the order of the code, including
-  the tables it reads (which the chain of `--view code` does not follow). Each says
+  the tables it reads. Each says
   when it happens, read from the methods' control flow: `always`, the
   conditions before it (`if express()`, `if not (stock())`, `if the
   condition on line 24 holds` where the analyzer could not name it, `unless
@@ -352,8 +352,13 @@ the maps)`, for a message `(no listener among the maps)`). `sdmap diagram sequen
   the framework sends once the method is over stands behind its other steps, such
   as an event that a listener returns, or under `if it fails`, such as a dead
   letter. `--view code` keeps the chain of every call, each with the conditions under which
-  the code makes it (`if none`), or `again and again` for a loop; `if hidden code gets there`
-  says that code which the view hides has conditions of its own.
+  the code makes it (`if none`), or `again and again` for a loop. It goes through the same
+  code as the other questions, also through code that the view hides (private methods, classes
+  that are not public): what that does stands where the shown code runs it, with
+  `(in hidden code)` (in JSON, `hidden`, and `through` with the links on the way that say when
+  it runs) and without the name of the hidden method. `if hidden code gets there` says that the
+  hidden code has conditions of its own. Elements of layers that the view leaves out do not
+  show, nor what lies behind them.
 
   Before a method or a contract, the chain passes the code that
   intercepts it (filters, interceptors, aspects, framework behaviour

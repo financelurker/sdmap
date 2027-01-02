@@ -135,19 +135,6 @@ defmodule SdmapCore.QueryEachElementTest do
 
     assert taken.(map("optional", [{"if_none", "none"}])) ==
              [{"exposes", nil, false}, {"calls", ["if none"], false}, {"writes", :always, false}]
-
-    # A view that hides code says that it has conditions of its own.
-    {elements, links} = map("optional", [{"for_each", "none"}])
-
-    hidden =
-      for l <- links do
-        if l.type == "calls",
-          do: %{l | attributes: %{"nodes" => [2], "hidden_conditions" => true}},
-          else: l
-      end
-
-    assert [_, {"calls", ["if present", "if hidden code gets there"], false}, _] =
-             taken.({elements, hidden})
   end
 
   test "what runs only for the elements that are kept says so" do

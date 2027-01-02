@@ -29,8 +29,8 @@ defmodule SdmapCli.View do
   function (a private method, a lambda, a bridge, a method of a hidden
   type) is followed through it, as the sequence diagrams inline lambdas:
   the caller calls what the hidden function calls, down to the next
-  shown function, so the calls of `chain` and `links` do not break off
-  there. The calls of a hidden function count at the place where it is
+  shown function, so the calls of `links` do not break off
+  there (`chain` follows the whole map, and asks `shown/3` what to show of it). The calls of a hidden function count at the place where it is
   called (`order`, and `lines`: the lines of the shown function's code
   at which it calls the hidden function), and such a call takes its
   other attributes, such as
@@ -56,7 +56,6 @@ defmodule SdmapCli.View do
   @type t :: SdmapSdk.Output.Input.view()
 
   @shown ["public", "protected"]
-  @hidden_conditions "hidden_conditions"
   @hidden ["synthetic", "bridge"]
   # What a function does when it runs, besides its calls.
   @effects ~w(reads writes requests publishes requires uses renders reads_resource reads_config)
@@ -72,6 +71,22 @@ defmodule SdmapCli.View do
     case Enum.find(views, &(&1.name == name)) do
       nil -> {:error, "--view must be one of #{Enum.map_join(views, ", ", & &1.name)}"}
       view -> {:ok, view}
+    end
+  end
+
+  @doc """
+  What a chain through the whole map shows of an element in `view`
+  (`t:SdmapCore.Query.Chain.shown/0`), where `in?` says whether `project/3` gives the element
+  with an id: a function of the view's layers that it hides is followed, one that the compiler
+  made for other code, such as a lambda, as a part of that.
+  """
+  @spec shown(Element.t(), t(), (String.t() -> boolean())) :: SdmapCore.Query.Chain.shown()
+  def shown(%Element{id: id, layers: layers} = element, view, in?) do
+    cond do
+      in?.(id) -> :yes
+      element.type != "function" or (layers != [] and layers -- view.layers == layers) -> :no
+      Enum.any?(List.wrap(element.attributes["access"]), &(&1 in @hidden)) -> :part
+      true -> :hidden
     end
   end
 
@@ -167,7 +182,7 @@ defmodule SdmapCli.View do
   # `dispatch` if any of its places has it, `heuristic` only if all have it.
   # The `lines` and `nodes` of what a hidden function does are those of its
   # own code, so it gets those at which the shown function calls the hidden
-  # one. Conditions that it has for them are not those of the shown code: `hidden_conditions`.
+  # one.
   defp inline(%Element{id: from} = shown, calls, effects, hidden, kept?, by_id) do
     lines = fn id -> calls_at(shown, by_id[id]) end
 
@@ -205,8 +220,7 @@ defmodule SdmapCli.View do
 
         # Once more where it surely runs, if it was found under a condition.
         MapSet.member?(hidden, l.to) and Map.get(seen, l.to, 2) > here ->
-          place = place |> put_elem(1, conditions(at, l)) |> put_elem(3, here == 1)
-          below(l.to, place, calls, effects, hidden, kept?, acc)
+          below(l.to, put_elem(place, 3, here == 1), calls, effects, hidden, kept?, acc)
 
         true ->
           acc
@@ -226,14 +240,8 @@ defmodule SdmapCli.View do
   defp at(link, nil), do: link
 
   defp at(link, at) do
-    at = conditions(at, link)
     known = Map.reject(at, fn {_key, numbers} -> numbers == [] end)
     %{link | attributes: link.attributes |> Map.drop(Map.keys(at)) |> Map.merge(known)}
-  end
-
-  # The places of a hidden function with whether `link` runs there only under a condition.
-  defp conditions(at, link) do
-    if at && Dispatched.conditional?(link), do: Map.put(at, @hidden_conditions, true), else: at
   end
 
   # The lines and nodes at which the code of a function calls another one.
