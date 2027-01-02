@@ -8,7 +8,9 @@ defmodule SdmapJs.ModuleTest do
 
   doctest SdmapJs.Json
   doctest SdmapJs.Module
+  doctest SdmapJs.Outline
   doctest SdmapJs.Resolver
+  doctest SdmapJs.Scope
 
   defp read(text) do
     {:ok, tree} = SdmapJs.parse_program(text, language: :typescript)

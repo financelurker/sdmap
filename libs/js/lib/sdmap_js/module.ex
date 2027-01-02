@@ -206,19 +206,21 @@ defmodule SdmapJs.Module do
 
   def declared(_), do: []
 
-  defp bound(%Node{kind: kind, value: name}) when kind in [:declarator, :binding] and name != nil,
+  @doc false
+  # The names that a variable or a part of a pattern declares.
+  @spec bound(Node.t()) :: [String.t()]
+  def bound(%Node{kind: kind, value: name}) when kind in [:declarator, :binding] and name != nil,
     do: [name]
 
-  defp bound(%Node{kind: kind, children: [%Node{kind: :key}, pattern | _]})
-       when kind in [:declarator, :binding],
-       do: bound(pattern)
+  def bound(%Node{children: children}), do: bound_in(children)
 
-  defp bound(%Node{kind: kind, children: [pattern | _]}) when kind in [:declarator, :binding],
-    do: bound(pattern)
-
-  defp bound(%Node{kind: kind, children: bindings})
-       when kind in [:object_pattern, :array_pattern],
-       do: for(%Node{} = b <- bindings, name <- bound(b), do: name)
-
-  defp bound(_), do: []
+  @doc false
+  # Those of the first pattern: what follows it is its default.
+  @spec bound_in([Node.t() | nil]) :: [String.t()]
+  def bound_in(children) do
+    case Enum.find(children, &(&1 != nil and &1.kind in [:object_pattern, :array_pattern])) do
+      nil -> []
+      pattern -> for %Node{} = binding <- pattern.children, name <- bound(binding), do: name
+    end
+  end
 end
