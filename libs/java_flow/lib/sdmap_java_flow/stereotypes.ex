@@ -25,6 +25,11 @@ defmodule SdmapJavaFlow.Stereotypes do
      "configuration_properties"}
   ]
 
+  # Where annotations are known that no one composed of those of Spring, or that `@spring_meta`
+  # has if one did.
+  @known ~w(java. javax. jakarta. lombok. kotlin. org.springframework. org.aspectj. org.hibernate.
+            org.jspecify. com.fasterxml. io.swagger.)
+
   # The stereotypes whose `value` names the bean.
   @naming ~w(org.springframework.context.annotation.Configuration
              org.springframework.stereotype.Component
@@ -40,7 +45,29 @@ defmodule SdmapJavaFlow.Stereotypes do
   @component %{"type" => "org.springframework.stereotype.Component", "values" => %{}}
   @service %{"type" => "org.springframework.stereotype.Service", "values" => %{}}
 
+  @alias_for "org.springframework.core.annotation.AliasFor"
+  @transactional "org.springframework.transaction.annotation.Transactional"
+  @event_listener "org.springframework.context.event.EventListener"
+  @after_commit "org.springframework.transaction.event.TransactionalEventListener"
+
+  # What Spring Modulith puts on each of its listeners.
+  @module_listener [
+    %{"type" => "org.springframework.scheduling.annotation.Async", "values" => %{}},
+    %{
+      "type" => @transactional,
+      "values" => %{
+        "propagation" => %{
+          "constant" => "REQUIRES_NEW",
+          "enum" => "org.springframework.transaction.annotation.Propagation"
+        }
+      }
+    },
+    %{"type" => @after_commit, "values" => %{}}
+  ]
+
   @spring_meta %{
+    "org.springframework.modulith.events.ApplicationModuleListener" => @module_listener,
+    @after_commit => [%{"type" => @event_listener, "values" => %{}}],
     "org.springframework.boot.autoconfigure.AutoConfiguration" => [@configuration],
     "org.springframework.boot.SpringBootConfiguration" => [@configuration],
     "org.springframework.boot.test.context.TestConfiguration" => [@configuration],
@@ -54,6 +81,20 @@ defmodule SdmapJavaFlow.Stereotypes do
     "org.springframework.grpc.server.service.GrpcService" => [@service],
     "net.devh.boot.grpc.server.service.GrpcService" => [@service],
     "org.lognet.springboot.grpc.GRpcService" => [@service]
+  }
+
+  # The attributes of those that set one of an annotation they are composed of.
+  @spring_aliases %{
+    "org.springframework.modulith.events.ApplicationModuleListener" => [
+      {"propagation", @transactional, "propagation"},
+      {"readOnlyTransaction", @transactional, "readOnly"},
+      {"condition", @event_listener, "condition"}
+    ],
+    @after_commit => [
+      {"classes", @event_listener, "classes"},
+      {"value", @event_listener, "classes"},
+      {"condition", @event_listener, "condition"}
+    ]
   }
 
   @doc """
@@ -98,30 +139,82 @@ defmodule SdmapJavaFlow.Stereotypes do
   @doc """
   The annotations on `element` whose type is `type`, directly or through
   meta-annotations of the artifact's own annotation classes and of Spring's
-  composed annotations. Each is returned as found on the element (for a
-  meta-annotation: the annotation as declared on the annotation class, or,
-  for Spring's own, without values).
+  composed annotations. Each has the values of where it stands: on the element,
+  on the annotation class or as Spring declares it, and those that an
+  annotation composed of it hands on to it with `@AliasFor`.
   """
   @spec find(Classes.t(), [map()], String.t()) :: [map()]
-  def find(java, annotations, type), do: find(java, annotations, type, %{})
+  def find(java, annotations, type), do: find(java, annotations, type, %{}, [])
 
-  defp find(java, annotations, type, seen) do
+  # `given` has what the annotations on the way set: `{type, attribute, value}`, the outer ones
+  # first, which win.
+  defp find(java, annotations, type, seen, given) do
     Enum.flat_map(annotations, fn a ->
       cond do
         a["type"] == type ->
-          [a]
+          [with_given(a, given)]
 
-        Map.has_key?(seen, a["type"]) ->
+        is_map_key(seen, a["type"]) ->
           []
 
-        class = java.types[a["type"]] ->
-          find(java, Classes.annotations(class), type, Map.put(seen, a["type"], true))
-
-        meta = @spring_meta[a["type"]] ->
-          find(java, meta, type, Map.put(seen, a["type"], true))
+        meta = composed_of(java, a["type"]) ->
+          given = given ++ handed_on(java, with_given(a, given))
+          find(java, meta, type, Map.put(seen, a["type"], true), given)
 
         true ->
           []
+      end
+    end)
+  end
+
+  defp composed_of(java, type) do
+    case java.types[type] do
+      nil -> @spring_meta[type]
+      class -> Classes.annotations(class)
+    end
+  end
+
+  defp with_given(a, given) do
+    case for {type, name, value} <- Enum.reverse(given), type == a["type"], do: {name, value} do
+      [] -> a
+      values -> Map.put(a, "values", Map.merge(a["values"] || %{}, Map.new(values)))
+    end
+  end
+
+  defp handed_on(java, a) do
+    for {name, type, attribute} <- aliases(java, a["type"]),
+        {:ok, value} <- [Map.fetch(a["values"] || %{}, name)],
+        do: {type, attribute, value}
+  end
+
+  defp aliases(java, type) do
+    case java.types[type] do
+      nil ->
+        Map.get(@spring_aliases, type, [])
+
+      class ->
+        for attribute <- Classes.methods(java, class),
+            %{"type" => @alias_for} = to <- Classes.annotations(attribute),
+            target = get_in(to, ["values", "annotation", "class"]) do
+          name = Classes.method_name(attribute)
+          {name, target, Classes.string(to, "attribute") || Classes.string(to, "value") || name}
+        end
+    end
+  end
+
+  @doc """
+  Whether one of `annotations`, or one that an annotation class of the map has, is of a library
+  that the map does not know, so that it may stand for more, such as a transaction.
+  """
+  @spec unresolved?(Classes.t(), [map()]) :: boolean()
+  def unresolved?(java, annotations), do: unresolved?(java, annotations, %{})
+
+  defp unresolved?(java, annotations, seen) do
+    Enum.any?(annotations, fn %{"type" => type} ->
+      case java.types[type] do
+        nil -> not String.starts_with?(type, @known) and not is_map_key(@spring_meta, type)
+        _ when is_map_key(seen, type) -> false
+        class -> unresolved?(java, Classes.annotations(class), Map.put(seen, type, true))
       end
     end)
   end

@@ -173,8 +173,9 @@ defmodule SdmapSpring.TransactionsTest do
 
   # The `persists` of what methods write and call, where each runs these calls in turn, the
   # last one returns, and `if` goes on or returns at once. `settings` are the methods in a
-  # transaction, with `:async`, or run by a framework (`:request`, `:outside`), and `events`
-  # who publishes to whom, with the listener's phase, `:aside` in a thread of its own or
+  # transaction, with `:async`, with an annotation of a library (`:work`), or run by a framework
+  # (`:request`, `:outside`), and `events` who publishes to whom, with the listener's phase,
+  # `:aside` in a thread of its own or
   # `:contained` with its errors, or `{from, channel}` for one more publisher.
   defp stored(methods, settings \\ [], events \\ []) do
     for %{type: type, attributes: %{"persists" => how}} = l when type != "listens" <-
@@ -219,9 +220,14 @@ defmodule SdmapSpring.TransactionsTest do
     artifact = element("artifact", "artifact", nil, %{})
     class = element("unit", "C", "artifact", %{"kind" => "class", "access" => []})
 
+    {works, settings} = Enum.split_with(settings, &(elem(&1, 1) == :work))
+
     functions =
-      for {name, steps} <- methods,
-          do: element("function", "C##{name}()V", "C", %{"control_flow" => flow(steps)})
+      for {name, steps} <- methods do
+        annotations = for {^name, _} <- works, do: %{"type" => "com.acme.Work"}
+        attributes = %{"control_flow" => flow(steps), "annotations" => annotations}
+        element("function", "C##{name}()V", "C", attributes)
+      end
 
     java = Java.of(Java.base([artifact, class | functions]), artifact)
     names = Keyword.keys(methods)
@@ -375,6 +381,10 @@ defmodule SdmapSpring.TransactionsTest do
     assert heard.([@publish], [], "after_commit", true) == :possible
     assert heard.([@publish], [a: :request], "after_commit", true) == :never
     assert heard.([@publish], [a: :outside], "after_commit", true) == :never
+
+    # An annotation of a library may begin one.
+    assert heard.([@publish], [a: :async, a: :work], "after_commit", true) == :possible
+    assert heard.([@publish], [a: :request, a: :work], "after_commit", true) == :possible
   end
 
   test "a listener with a phase says what it does without a transaction if only that decides" do

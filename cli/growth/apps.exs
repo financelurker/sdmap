@@ -487,6 +487,12 @@ defmodule SdmapCli.Growth.Apps do
   defp sources(:async, n) do
     [
       {"app.About", "public class About<T> { }"},
+      {"app.After",
+       "import #{@spring}.transaction.annotation.Transactional; " <>
+         "@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) " <>
+         "@Transactional @#{@spring}.transaction.event.TransactionalEventListener " <>
+         "public @interface After { @#{@spring}.core.annotation.AliasFor(" <>
+         "annotation = Transactional.class, attribute = \"readOnly\") boolean reads(); }"},
       {"app.Main",
        "#{@configuration} @#{@spring}.scheduling.annotation.EnableAsync " <>
          "@#{@spring}.transaction.annotation.EnableTransactionManagement public class Main { " <>
@@ -553,6 +559,10 @@ defmodule SdmapCli.Growth.Apps do
                public void done(Done d) { System.out.println(d); }
                @#{@spring}.scheduling.annotation.Async @TransactionalEventListener
                public void told(app.About<Done> d) { System.out.println(d); }
+               @#{@modulith}.ApplicationModuleListener
+               public void next(Done d) { events.publishEvent(new Next(d.x())); }
+               public record Next(int x) { }
+               @app.After(reads = true) public void last(Next n) { System.out.println(n); }
              }
              """},
             {"app.C#{i}",
@@ -1105,6 +1115,7 @@ defmodule SdmapCli.Growth.Apps do
             {"#{@spring}.boot.autoconfigure", ~w(SpringBootApplication)},
             {"#{@spring}.scheduling.annotation", ~w(Async EnableAsync)},
             {"#{@spring}.transaction.annotation", ~w(Transactional EnableTransactionManagement)},
+            {@modulith, ~w(ApplicationModuleListener)},
             {"#{@spring}.retry.annotation", ~w(Retryable Recover EnableRetry)},
             {"#{@spring}.validation.annotation", ~w(Validated)},
             {"#{@spring}.web.bind.annotation",
@@ -1127,6 +1138,10 @@ defmodule SdmapCli.Growth.Apps do
         annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
         annotation("#{@spring}.core.annotation.Order", "int value();"),
         annotation("#{@modulith}.Externalized", "String value();"),
+        annotation(
+          "#{@spring}.core.annotation.AliasFor",
+          "Class<?> annotation(); String attribute();"
+        ),
         {"#{@modulith}.RoutingTarget",
          "public class RoutingTarget { public static To forTarget(String target) { return null; } " <>
            "public static class To { public RoutingTarget withoutKey() { return null; } } }"},

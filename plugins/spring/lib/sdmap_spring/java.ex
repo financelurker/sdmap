@@ -25,7 +25,9 @@ defmodule SdmapSpring.Java do
   JSR-250 `@ManagedBean`, `@JsonComponent`, `@JacksonComponent` and
   `@TestComponent` are components; the `@GrpcService` annotations of Spring
   gRPC and grpc-spring (`net.devh`) and LogNet's `@GRpcService` are
-  services.
+  services; Spring Modulith's `@ApplicationModuleListener` is `@Async`,
+  `@Transactional(propagation = REQUIRES_NEW)` and a
+  `@TransactionalEventListener`.
   """
 
   alias SdmapJavaFlow.{CallPlaces, Classes, Constraints, Stereotypes, Types}
