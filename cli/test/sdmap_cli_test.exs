@@ -1026,7 +1026,8 @@ defmodule SdmapCliTest do
     assert text =~
              ~r/rect .*\n  Note over p1,p3: TracingInterceptor.interceptCall #40;possible#41;\n  p1->>p2: «aspect» interceptCall/
 
-    assert text =~ "  p1->>p3: OrderService/GetOrder\n  end"
+    assert text =~
+             "  p1->>p3: OrderService/GetOrder\n  Note right of p3: no provider in the map\n  end"
 
     # The same from the map as from the query index.
     dir |> Path.join("sdmap/cache/index-*") |> Path.wildcard() |> Enum.each(&File.rm_rf!/1)

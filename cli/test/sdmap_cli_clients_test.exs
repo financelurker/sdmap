@@ -210,7 +210,7 @@ defmodule SdmapCliClientsTest do
 
       without_jump =
         for {_line, label, target} <- nodes,
-            target == nil and not String.contains?(label, "no provider in the map"),
+            target == nil and not (label =~ ~r/no (provider|listener) in the map/),
             do: label
 
       assert without_jump == []

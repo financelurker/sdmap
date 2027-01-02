@@ -117,6 +117,7 @@ defmodule SdmapUml.SequenceBlocksTest do
              "opt if ok",
              "p1->>p2: send",
              "p1->>p3: POST /pay",
+             "Note right of p3: no provider in the map",
              "end",
              "option if p.E is thrown",
              "p1->>p2: y",

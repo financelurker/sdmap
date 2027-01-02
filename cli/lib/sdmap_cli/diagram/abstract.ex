@@ -585,10 +585,12 @@ defmodule SdmapCli.Diagram.Abstract do
     none =
       case use.end do
         "no_provider" ->
-          ["  Note right of #{channel}: #{about_all("no listener in the map", use)}"]
+          ["  Note right of #{channel}: #{Words.unserved("publishes", use.unread)}"]
 
         "no_provider_maps" ->
-          ["  Note right of #{channel}: #{about_all("no listener among the maps", use)}"]
+          [
+            "  Note right of #{channel}: #{Words.unserved("publishes", use.unread, "among the maps")}"
+          ]
 
         _ ->
           []
@@ -739,8 +741,6 @@ defmodule SdmapCli.Diagram.Abstract do
     lifeline(state, {:element, map, element.id}, names, map)
   end
 
-  defp about_all(text, use), do: Words.about_all(text, use.unread)
-
   # A contract's lifeline: its name and technology, or for a request
   # that no source serves, the service it goes to. Contracts of the same
   # address and technology in one map share one.
@@ -758,9 +758,11 @@ defmodule SdmapCli.Diagram.Abstract do
     name = if is_binary(namespace), do: namespace, else: c["technology"] || contract.name
 
     outside =
-      if ending == "no_provider", do: "outside the map", else: "no provider among the maps"
+      if ending == "no_provider",
+        do: Words.about_all("outside the map", use.unread),
+        else: Words.unserved("requests", use.unread, "among the maps")
 
-    lifeline(state, {:outside, name}, "#{name} (#{about_all(outside, use)})")
+    lifeline(state, {:outside, name}, "#{name} (#{outside})")
   end
 
   # A contract of another map, such as its tables, is that map's own and

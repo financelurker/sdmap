@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A sequence of code says `no listener in the map` or `no provider in the map` at a contract that
+  nothing in the map receives; it ended there without a word. `SdmapUml.Requests.unserved/2`
+  says it for the calls of a method.
 - Sequence diagrams show a listener that waits for the transaction at the end of the one that
   a `TransactionTemplate` begins, and of an inner one before the rest of the outer one.
   Without a transaction it stands where the event is sent if it runs then, else a note says

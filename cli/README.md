@@ -246,7 +246,8 @@ followed; a message reaches them all. `(possible)` marks contracts that
 only may meet, such as an address without the name of a service;
 `(already above, not repeated)` a place the flow reached before;
 `(cut: more maps)` the bound of 16 maps one after the other; `(no provider
-among the maps)` a contract no map offers. Written tables say `(other
+among the maps)` a request no map offers, `(no listener among the maps)` a
+message no map receives. Written tables say `(other
 maps not checked)`: data shared between applications is not followed.
 If the two elements of `path` lie in two maps, it finds the way between
 them: the path within each map, from where the flow enters to the
@@ -278,7 +279,7 @@ on, the contracts it leaves through (`(conditional)` where only
 some ways through the code reach one, `(possible)` where the flow only may), each with links to the diagrams of the other maps that start
 where it goes on (`one of:` where several maps offer a request, `each
 of:` where several hear a message, `(possible)`, or `(no provider among
-the maps)`). `sdmap diagram sequence` draws such a flow whole.
+the maps)`, for a message `(no listener among the maps)`). `sdmap diagram sequence` draws such a flow whole.
 
 - `find TERM`: elements whose key or name contains `TERM`, ignoring case;
   exact matches first, then those that start with it, then the rest.

@@ -101,7 +101,7 @@ defmodule SdmapUml.SequenceParallelTest do
     link = &Link.new("requests", place.id, ask.id, Map.put(&1, "nodes", [1]))
 
     assert drawn([call("stub"), call("a")], {[ask], [link.(%{})]}) ==
-             ["p1->>p2: S/Ask", "p1->>p3: a"]
+             ["p1->>p2: S/Ask", "Note right of p2: no provider in the map", "p1->>p3: a"]
 
     assert drawn(
              [call("stub"), call("a"), waits([1]), call("b")],
@@ -109,6 +109,7 @@ defmodule SdmapUml.SequenceParallelTest do
            ) == [
              "par in parallel",
              "p1-)p2: S/Ask",
+             "Note right of p2: no provider in the map",
              "and meanwhile",
              "p1->>p3: a",
              "end",

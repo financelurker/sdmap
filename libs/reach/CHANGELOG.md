@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Words.unserved/3`: what every output says where no code receives a request (`no
+  provider in the map`) or a message (`no listener in the map`).
 - `SdmapReach.Transaction` knows whether a transaction runs, none, or neither is sure:
   `settle/2` says whether a listener runs at its end, at once or never, `entered/1` in which one
   a lambda runs, `heard/2` what holds for a sender. `Words.received/1` and `arrives/1` say `or at

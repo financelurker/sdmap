@@ -132,6 +132,7 @@ defmodule SdmapWebmap.Activity.Known do
 
   defp answer({:requests?}, t), do: is_map(t[:requests])
   defp answer({:handlers, links}, t), do: SdmapUml.Requests.handlers(links, t.requests)
+  defp answer({:unserved, links}, t), do: SdmapUml.Requests.unserved(links, t.requests)
   defp answer({:groups, links}, t), do: SdmapUml.Requests.groups(links, t.requests)
 
   # What runs at the end of a transaction that begins with code (`SdmapWebmap.AtEnd`), and

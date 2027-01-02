@@ -1333,7 +1333,7 @@ defmodule SdmapCli.Query do
     opts = [depth: q.depth, limit: q.limit]
 
     with {:ok, start, page} <- Query.chain(found.elements, found.links, q.arg, opts),
-         do: chained(q, start, page, found)
+         do: chained(q, start, %{page | items: ended(page.items, found.whole)}, found)
   end
 
   # Impact and path read the whole map, in any view: the methods that hold
@@ -1422,6 +1422,19 @@ defmodule SdmapCli.Query do
     gaps = for gap <- gaps, do: %{gap: gap, depth: 1}
 
     {:ok, page.items ++ gaps, page.total + length(gaps)}
+  end
+
+  # Each step with whether the flow ends at it as no code of the map receives what it sends,
+  # as the chain of a view with abstractions has it. A view may leave out the code that does.
+  defp ended(steps, whole) do
+    sent = for s <- steps, leaves?(s), not s.seen, uniq: true, do: s.element
+    none = Query.unserved(whole.elements, whole.links, sent)
+
+    for s <- steps do
+      ends? = leaves?(s) and not s.seen and is_map_key(none, s.element.id)
+      unread? = ends? and none[s.element.id]
+      Map.merge(s, %{end: if(ends?, do: "no_provider"), unread: unread?})
+    end
   end
 
   # The contracts that the effects of an impact leave the map through.
@@ -1835,6 +1848,8 @@ defmodule SdmapCli.Query do
     }
     |> Map.merge(if Map.get(step, :repeated, false), do: %{"repeated" => true}, else: %{})
     |> Map.merge(if Map.get(step, :resumed, false), do: %{"resumed" => true}, else: %{})
+    |> Map.merge(if step.end, do: %{"end" => step.end}, else: %{})
+    |> Map.merge(if step.unread, do: %{"unread" => true}, else: %{})
     |> Map.merge(abstract_json(step))
   end
 
@@ -1917,7 +1932,6 @@ defmodule SdmapCli.Query do
       "any_order" => step.any_order,
       "calls" => step.calls
     }
-    |> Map.merge(if(step.unread, do: %{"unread" => true}, else: %{}))
   end
 
   defp abstract_json(_step), do: %{}
@@ -2036,12 +2050,7 @@ defmodule SdmapCli.Query do
         for(text <- List.wrap(SdmapReach.stored(step.link)), do: "(#{text})") ++
         for(text <- when_note(step), do: text(text)) ++
         if(step.resumed, do: ["(goes on)"], else: []) ++
-        cond do
-          step.seen -> ["(shown above)"]
-          step.ends -> ["(ends the chain)"]
-          step.cut -> ["(#{Words.deeper()})"]
-          true -> []
-        end
+        List.wrap(end_text(step))
 
     Enum.join(
       [String.duplicate("  ", step.depth - 1) <> step.link.type, element_line(step.element)] ++
@@ -2187,12 +2196,13 @@ defmodule SdmapCli.Query do
 
   defp end_text(%{seen: true}), do: "(shown above)"
   defp end_text(%{end: "data"}), do: "(ends the chain)"
+  defp end_text(%{ends: true}), do: "(ends the chain)"
 
   defp end_text(%{end: "no_provider"} = step),
-    do: "(#{Words.about_all("no provider in the map", step.unread)})"
+    do: "(#{Words.unserved(step.link.type, step.unread)})"
 
   defp end_text(%{end: "no_provider_maps"} = step),
-    do: "(#{Words.about_all("no provider among the maps", step.unread)})"
+    do: "(#{Words.unserved(step.link.type, step.unread, "among the maps")})"
 
   defp end_text(%{cut: true}), do: "(#{Words.deeper()})"
   defp end_text(_step), do: nil

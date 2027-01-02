@@ -400,6 +400,23 @@ defmodule SdmapCore.Query do
     end)
   end
 
+  @doc """
+  Those of the `contracts` that no code of the map receives (`SdmapReach.offerers/2`), by id:
+  a request or a message ends there. Each with whether that is only possible, as some of what
+  the map describes was not read. The data is that of the whole map, not of a view.
+  """
+  @spec unserved(map_data(), [Link.t()], [Element.t()]) :: %{String.t() => boolean()}
+  def unserved(_elements, _links, []), do: %{}
+
+  def unserved(%Index{} = index, _links, contracts),
+    do: Index.cached(index, &unserved_by(Steps.reach(&1), Index.unread?(&1), contracts))
+
+  def unserved(elements, links, contracts),
+    do: unserved_by(Reach.access(elements, links), Reach.Words.unread?(elements), contracts)
+
+  defp unserved_by(access, unread?, contracts),
+    do: for(c <- contracts, Reach.offerers(c, access) == [], into: %{}, do: {c.id, unread?})
+
   # The steps along the reads links of a method that a chain in the
   # application `home` follows, by the key of the contract.
   defp reads(method, home, index) do
