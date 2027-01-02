@@ -3436,6 +3436,22 @@ defmodule SdmapWebmap.ActivityTest do
     end
   end
 
+  test "the work for calls with several implementations grows with the calls" do
+    env = dispatch_env()
+
+    count = fn n ->
+      call = Map.put(call("com.x.Api#run()V", 1), "dispatch", true)
+      method = method(straight(List.duplicate(call, n)))
+
+      CallCount.total(Activity, fn ->
+        nodes = Activity.build(method, env, 10)["nodes"]
+        assert Enum.count(nodes, &(hd(&1) == "decision")) == n
+      end)
+    end
+
+    assert count.(200) / count.(100) < 2.5
+  end
+
   test "finding the calls that lead on grows with the calls, however long the chains" do
     count = fn n ->
       class = Element.new("unit", "s", "com.x.A", name: "A", layers: ["java"])

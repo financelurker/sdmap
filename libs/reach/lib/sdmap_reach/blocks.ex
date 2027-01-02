@@ -51,14 +51,40 @@ defmodule SdmapReach.Blocks do
           | {:try, [block()], [{[String.t()], [block()]}]}
           | {:each, map() | :present | :kept | :absent, [block()]}
 
+  @typedoc "A method that is read for the blocks of several lists of its nodes (`code/2`)."
+  @opaque code :: %{flow: map(), each: EachElement.t() | nil, shown: MapSet.t(), part: map()}
+
+  @doc """
+  Reads a method for `of/2`, which then gives the blocks with any of the nodes `shown`
+  without going through the rest of the method again. `nil` if its blocks cannot be told
+  (see `read/2`).
+  """
+  @spec code(Element.t(), Enumerable.t(non_neg_integer())) :: code() | nil
+  def code(%Element{attributes: attributes}, shown) do
+    flow = attributes["control_flow"]
+    shown = MapSet.new(shown)
+
+    with %{} = part <- whole(flow, shown),
+         do: %{flow: flow, each: EachElement.read(attributes), shown: shown, part: part}
+  end
+
   @doc """
   The blocks with the nodes `shown` of a method, as `read/2` gives them, and round what its
   chains run what says for which elements they do.
   """
-  @spec of(Element.t(), Enumerable.t(non_neg_integer())) :: [block()] | nil
-  def of(method, shown) do
-    blocks = read(method.attributes["control_flow"], shown)
-    each = blocks && EachElement.read(method.attributes)
+  @spec of(Element.t() | code(), Enumerable.t(non_neg_integer())) :: [block()] | nil
+  def of(%Element{} = method, shown) do
+    code = code(method, shown)
+    code && of(code, shown)
+  end
+
+  def of(%{part: part, each: each} = code, shown) do
+    # Where the conditions got too large, which ones there are depends on what is shown.
+    blocks =
+      if part.nested? or MapSet.equal?(code.shown, MapSet.new(shown)),
+        do: blocks(part, shown),
+        else: read(code.flow, shown)
+
     if each, do: for_each(blocks, each), else: blocks
   end
 
@@ -110,29 +136,39 @@ defmodule SdmapReach.Blocks do
   beginnings, which no source code in blocks gives.
   """
   @spec read(map() | nil, Enumerable.t(non_neg_integer())) :: [block()] | nil
-  def read(%{"nodes" => [_ | _] = nodes, "edges" => edges} = flow, shown)
-      when is_list(edges) do
+  def read(flow, shown) do
+    part = whole(flow, MapSet.new(shown))
+    part && blocks(part, shown)
+  end
+
+  defp blocks(part, shown) do
+    nodes = for i <- shown, is_map_key(part.at, i), uniq: true, do: i
+    part |> drawn(nodes) |> Enum.map(&elem(&1, 1)) |> nest() |> to_end()
+  end
+
+  defp whole(%{"nodes" => [_ | _] = nodes, "edges" => edges} = flow, shown)
+       when is_list(edges) do
     if flow["truncated"] != true do
       regions = regions(flow["regions"] || [])
       ends = ends(nodes, edges)
 
       graph = %{
         nodes: List.to_tuple(nodes),
-        shown: MapSet.new(shown),
+        shown: shown,
         ways: ways(nodes, edges, regions, ends),
         ends: ends,
         open: []
       }
 
       nodes = reach([0], MapSet.new([0]), graph.ways)
-      {steps, _left} = part(graph, nodes, 0, regions, :nested)
-      steps |> Enum.map(&elem(&1, 1)) |> nest() |> to_end()
+      {part, _left} = part(graph, nodes, 0, regions, :nested)
+      part
     end
   catch
     :no_blocks -> nil
   end
 
-  def read(_flow, _shown), do: nil
+  defp whole(_flow, _shown), do: nil
 
   @doc "The nodes that stand in blocks, in their order; one may stand at several places."
   @spec nodes([block()]) :: [non_neg_integer()]
@@ -215,14 +251,34 @@ defmodule SdmapReach.Blocks do
 
   ## The parts of a set of nodes with one beginning
 
-  # What the nodes `set` do from `first` on, as `{place, {condition, block,
-  # decision}}` in the order they run, and where they lead: `{place, way,
-  # target, condition}`. The place is that of the part in the order.
+  # What the nodes `set` do from `first` on, and where they lead: `{place, way, target,
+  # condition}`. The place is that of a unit in the order in which they run. `steps` has
+  # for each place its unit, with its condition and the way the method ends there, `at` the
+  # place of each node, and `always` the places with something to show without any node.
   #
   # What comes after the end of the method has the condition that it went on
   # there, if `ends` is `:nested`, and as long as no condition gets too
   # large. Else it has none for that.
   defp part(graph, set, first, regions, ends) do
+    {steps, unit_of, members} = units(graph, set, first, regions)
+    {steps, left, nested?} = under_conditions(steps, unit_of, first, graph, ends)
+    ends? = &(&1.ended == :return or shows?(&1.unit, &2))
+
+    part = %{
+      steps: Map.new(steps, &{&1.place, &1}),
+      at: for(%{place: place} <- steps, i <- members[place], into: %{}, do: {i, place}),
+      always: for(s <- steps, s.ended != nil or shows?(s.unit, []), do: s.place),
+      shows?: Enum.any?(steps, &ends?.(&1, graph.shown)),
+      alone?: Enum.any?(steps, &ends?.(&1, [])),
+      nested?: nested? and Enum.all?(steps, &nested?(&1.unit))
+    }
+
+    {part, left}
+  end
+
+  # The units of a part in the order in which they run, each with its place, its ways and how
+  # the method ends there; the unit of each node; and the nodes at each place.
+  defp units(graph, set, first, regions) do
     ways = inside(graph, set)
     loops = loops(ways, first, set)
     units = for {n, loop} <- loops, i <- loop, into: %{}, do: {i, {:loop, n}}
@@ -232,22 +288,58 @@ defmodule SdmapReach.Blocks do
     {order, tries} = tries(order, units, ways, regions, set)
     members = members(units, tries)
     unit_of = for {unit, on} <- members, i <- on, into: %{}, do: {i, unit}
-
     regions = regions |> Enum.reject(&MapSet.subset?(set, elem(&1, 1))) |> within(unit_of)
-    begin = %{unit_of[first] => [true]}
 
     steps =
       for {unit, place} <- Enum.with_index(order) do
-        {block, ways} = unit(unit, members[unit], graph, Map.get(regions, unit, []))
-        {{place, unit}, block, ways, ended(graph.ends[unit], ways)}
+        {of_unit, ways} = unit(unit, members[unit], graph, Map.get(regions, unit, []))
+        {{place, unit}, of_unit, ways, ended(graph.ends[unit], ways)}
       end
 
-    within = fn to -> if to not in graph.open, do: unit_of[to] end
-    {blocks, left} = conditions(steps, begin, within, ends)
+    {steps, unit_of,
+     for({{place, unit}, _, _, _} <- steps, into: %{}, do: {place, members[unit]})}
+  end
 
-    if ends == :nested and Enum.any?(blocks, fn {_, {c, _, _}} -> large?(c) end),
-      do: conditions(steps, begin, within, :left),
-      else: {blocks, left}
+  # The steps with their conditions, where they lead, and whether what comes after the end of
+  # the method has the condition that it went on there.
+  defp under_conditions(given, unit_of, first, graph, ends) do
+    begin = %{unit_of[first] => [true]}
+    within = fn to -> if to not in graph.open, do: unit_of[to] end
+    {steps, left} = conditions(given, begin, within, ends)
+    large? = &((&1.ended != nil or shows?(&1.unit, graph.shown)) and large?(&1.condition))
+
+    if ends == :nested and Enum.any?(steps, large?) do
+      {steps, left} = conditions(given, begin, within, :left)
+      {steps, left, false}
+    else
+      {steps, left, true}
+    end
+  end
+
+  # Whether there is a block for a unit, with all nodes `shown` of the method or with none.
+  # What a loop does before it fails does not count.
+  defp shows?({:loop, part, _left, _first}, []), do: part.alone?
+  defp shows?({:loop, part, _left, _first}, _shown), do: part.shows?
+  defp shows?({:try, _part, _caught, _call}, _shown), do: true
+  defp shows?(i, shown), do: i in shown
+
+  defp nested?({:loop, part, _left, _first}), do: part.nested?
+  defp nested?({:try, part, _caught, _call}), do: part.nested?
+  defp nested?(_node), do: true
+
+  # The steps of a part with what shows of its `nodes`, as `{place, {condition, block,
+  # decision}}` in the order they run.
+  defp drawn(part, nodes) do
+    nodes = Enum.group_by(nodes, &part.at[&1])
+
+    for place <- Enum.sort(Enum.uniq(part.always ++ Map.keys(nodes))),
+        %{condition: condition} = step <- [part.steps[place]],
+        {block, decision} <- [
+          {block(step.unit, Map.get(nodes, place, [])), step.decision},
+          {step.ended && {:end, step.ended}, nil}
+        ],
+        block != nil,
+        do: {place, {condition, block, decision}}
   end
 
   # Where all ways on are those of an exception that a `try` around the part
@@ -273,15 +365,23 @@ defmodule SdmapReach.Blocks do
   # The conditions of the ways into a unit wait until it is its turn. `gone`
   # has where the method ended before, by the first decision asked for that.
   defp conditions(steps, begin, within, ends) do
-    {_waiting, _gone, blocks, left} =
-      Enum.reduce(steps, {begin, %{}, [], []}, fn {decision, block, ways, ended}, state ->
-        {waiting, gone, blocks, left} = state
+    {_waiting, _gone, done, left} =
+      Enum.reduce(steps, {begin, %{}, [], []}, fn {decision, of_unit, ways, ended}, state ->
+        {waiting, gone, done, left} = state
         {place, unit} = decision
         {into, waiting} = Map.pop(waiting, unit, [])
         condition = into |> Enum.reduce(false, &Condition.any/2) |> went_on(gone)
 
-        blocks = if block, do: [{place, {condition, block, decision}} | blocks], else: blocks
-        blocks = if ended, do: [{place, {condition, {:end, ended}, nil}} | blocks], else: blocks
+        done = [
+          %{
+            place: place,
+            unit: of_unit,
+            condition: condition,
+            decision: decision,
+            ended: ended
+          }
+          | done
+        ]
 
         {inner, out} =
           ways |> under(condition, decision) |> Enum.split_with(fn {_, to, _} -> within.(to) end)
@@ -297,10 +397,10 @@ defmodule SdmapReach.Blocks do
           end)
 
         left = for({way, to, c} <- out, do: {place, way, to, c}) ++ left
-        {waiting, gone, blocks, left}
+        {waiting, gone, done, left}
       end)
 
-    {Enum.reverse(blocks), Enum.reverse(left)}
+    {Enum.reverse(done), Enum.reverse(left)}
   end
 
   # The ways on from a unit that runs under a condition, each with its own.
@@ -523,12 +623,12 @@ defmodule SdmapReach.Blocks do
     end)
   end
 
-  ## One unit: its block, and its ways on
+  ## One unit: what `block/2` makes its block of, and its ways on
 
   defp unit({:loop, first}, nodes, graph, regions) do
     graph = %{graph | open: [first | graph.open]}
-    {blocks, left} = part(graph, MapSet.new(nodes), first, regions, :left)
-    {loop(blocks, left, first), left(left, first)}
+    {part, left} = part(graph, MapSet.new(nodes), first, regions, :left)
+    {{:loop, part, left, first}, left(left, first)}
   end
 
   # The ways to its handlers leave the `try` as a whole.
@@ -547,22 +647,32 @@ defmodule SdmapReach.Blocks do
           into: %{},
           do: {i, how}
 
-    {blocks, left} =
+    {part, left} =
       part(%{graph | ways: ways, ends: ends}, MapSet.new(nodes), first, regions, :nested)
 
     left = left(left, nil) ++ for {_, _, handler} = way <- caught, do: {way, handler}
-    block = {:try, blocks |> Enum.map(&elem(&1, 1)) |> nest(), caught, runs?(nodes, graph)}
-    {block, left}
+    {{:try, part, caught, first_call(nodes, graph)}, left}
   end
 
-  defp unit(i, _nodes, graph, _regions),
-    do: {if(i in graph.shown, do: {:node, i}), Map.get(graph.ways, i, [])}
+  defp unit(i, _nodes, graph, _regions), do: {i, Map.get(graph.ways, i, [])}
 
-  # Whether the first call in a `try` shows: then it runs in any case.
-  defp runs?(nodes, graph) do
-    calls = Enum.filter(nodes, &(elem(graph.nodes, &1)["kind"] in ["call", "create"]))
-    calls != [] and Enum.min(calls) in graph.shown
+  defp first_call(nodes, graph) do
+    nodes
+    |> Enum.filter(&(elem(graph.nodes, &1)["kind"] in ["call", "create"]))
+    |> Enum.min(fn -> nil end)
   end
+
+  # The block of a unit with its nodes `shown`; `nil` without any.
+  defp block({:loop, part, left, first}, shown), do: part |> drawn(shown) |> loop(left, first)
+
+  # If the first call in a `try` shows, it runs in any case.
+  defp block({:try, part, caught, call}, shown) do
+    blocks = part |> drawn(shown) |> Enum.map(&elem(&1, 1)) |> nest()
+    {:try, blocks, caught, call in shown}
+  end
+
+  defp block(_node, []), do: nil
+  defp block(i, _shown), do: {:node, i}
 
   # The ways out of a part: one for each target, under the condition within
   # the part, but for the way back to the beginning of a loop.

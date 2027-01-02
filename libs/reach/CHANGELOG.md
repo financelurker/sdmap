@@ -163,6 +163,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapReach.Blocks.code/2` reads a method once for the blocks of several lists of its
+  nodes, and `SdmapReach.MethodRun.arrange/3` uses it: a method that starts many tasks takes
+  work that grows with them, no longer with their square.
 - `SdmapReach.Effects.reached_each/4` follows only the calls of methods that may reach an
   effect. Of what serves entries alone, `entered` has only the methods for which that may
   change what they reach, which takes work that grows with the methods, no longer with the
