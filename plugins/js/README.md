@@ -20,7 +20,8 @@ parsed with [`sdmap_js`](../../libs/js/) and never run.
 start of an application or library, and follows their imports as the TypeScript
 compiler and the bundlers do: relative paths, `paths` and `baseUrl` of
 `tsconfig.json`, packages of the same workspace, files that the build
-replaces, `export * from`, `import(…)` and workers. The specification says what
+replaces, `export * from`, `import(…)` and workers, `rootDirs`, `moduleSuffixes`,
+`customConditions` and the `imports` of `package.json`. The specification says what
 is then [in the map](../../spec/docs/data-model.md#attributes-of-javascript-and-typescript-elements).
 
 It also links each application to the packages that its code imports, if its
@@ -31,6 +32,10 @@ It also links each application to the packages that its code imports, if its
 - Calls, functions within functions, and types that the code does not write are not
   in the map yet.
 - What Angular does with the code is not read yet.
+- For each construct that the map leaves out, such as `if` or `HttpClient`, the artifact says how
+  often the code has it and where first. [`priv/catalog/typescript.tsv`](priv/catalog/typescript.tsv) lists
+  every construct and what the map does with it. Members, such as `subscribe`, are not counted, as
+  they depend on the type of their object.
 
 ## Event handlers
 

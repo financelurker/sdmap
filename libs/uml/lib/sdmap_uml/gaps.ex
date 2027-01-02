@@ -40,7 +40,8 @@ defmodule SdmapUml.Gaps do
   The gaps of several elements by weight: first each place where one effect stays
   unknown, such as SQL that the code computes, then in one line the libraries that
   the code calls and whose effects are not known (`library` of a diagnostic), with
-  each of these places. A single such place stands for itself.
+  each of these places. Last, in one line too, come the constructs that the analyzers
+  leave out (`not_evaluated`). A single such place stands for itself.
 
       iex> call = fn library -> %{"code" => "external_call", "detail" => "calls it", "library" => library} end
       iex> gaps = [call.("org.b"), call.("org.a"), %{"code" => "unresolved_sql"}]
@@ -49,21 +50,39 @@ defmodule SdmapUml.Gaps do
         "Shop.save: unresolved sql",
         {"2 libraries with unknown effects: org.a, org.b (2 calls)", ["Shop.save: calls it"]}
       ]
+
+      iex> gaps = for {name, line} <- [{"if: Branch", 4}, {"for: Loop", 2}],
+      ...>          do: %{"code" => "not_evaluated", "detail" => name, "path" => "a.ts", "line" => line}
+      iex> SdmapUml.Gaps.brief([{%{attributes: %{"diagnostics" => gaps}}, nil}])
+      [{"2 constructs that the analysis does not evaluate", ["a.ts, line 4: if: Branch", "a.ts, line 2: for: Loop"]}]
   """
   @spec brief([named() | {%{attributes: map()}, String.t() | nil}]) :: [note()]
   def brief(elements) do
     {calls, others} =
       elements
-      |> Enum.map(fn {e, name} ->
-        {calls, others} =
-          Enum.split_with(Map.get(e.attributes, "diagnostics", []), & &1["library"])
+      |> Enum.map(fn {e, name} -> {Map.get(e.attributes, "diagnostics", []), name} end)
+      |> split(& &1["library"])
 
-        {{calls, name}, {others, name}}
-      end)
-      |> Enum.unzip()
+    {constructs, others} = split(others, &(&1["code"] == "not_evaluated"))
 
-    Enum.flat_map(others, &told/1) ++ libraries(Enum.flat_map(calls, &elem(&1, 0)), calls)
+    Enum.flat_map(others, &told/1) ++
+      libraries(Enum.flat_map(calls, &elem(&1, 0)), calls) ++
+      constructs(Enum.flat_map(constructs, &told/1))
   end
+
+  defp split(named, fun) do
+    named
+    |> Enum.map(fn {gaps, name} ->
+      {these, others} = Enum.split_with(gaps, fun)
+      {{these, name}, {others, name}}
+    end)
+    |> Enum.unzip()
+  end
+
+  defp constructs([_, _ | _] = told),
+    do: [{"#{length(told)} constructs that the analysis does not evaluate", told}]
+
+  defp constructs(told), do: told
 
   @doc "All gaps of several elements, each place for itself."
   @spec all([named()]) :: [String.t()]

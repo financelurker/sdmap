@@ -40,6 +40,11 @@ defmodule SdmapNpm.LockTest do
         %{lock: lock}
       end
 
+      @tag catalog: [
+             {"package-lock.json", ["all packages"]},
+             {"pnpm-lock.yaml", ["all packages"]},
+             {"yarn.lock", ["all packages"]}
+           ]
       test "gives the root folder what was installed for it", %{lock: lock} do
         for {name, range, expected} <- @root,
             do: assert(found(lock, {:folder, ""}, name, range) == expected)

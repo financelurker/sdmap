@@ -295,7 +295,7 @@ defmodule SdmapJsAnalyzer.Code.Elements do
 
     whole =
       for import <- file.module.imports,
-          how = whole(import, used, given, path),
+          how = whole(import, used, given, file.keeps or Project.language(path) != "typescript"),
           {:file, to} when is_map_key(units, to) <- [file.targets[import.source]],
           do: {module, {to, to}, how}
 
@@ -354,19 +354,19 @@ defmodule SdmapJsAnalyzer.Code.Elements do
 
   # How a file needs the whole of another one, `nil` if it takes names of it.
   # What it imports and does not use, TypeScript leaves out.
-  defp whole(%{how: :lazy}, _used, _given, _path), do: :lazy
-  defp whole(%{how: :worker}, _used, _given, _path), do: :worker
-  defp whole(%{how: :type}, _used, _given, _path), do: :type
-  defp whole(%{how: :export, names: [_ | _]}, _used, _given, _path), do: nil
+  defp whole(%{how: :lazy}, _used, _given, _keeps), do: :lazy
+  defp whole(%{how: :worker}, _used, _given, _keeps), do: :worker
+  defp whole(%{how: :type}, _used, _given, _keeps), do: :type
+  defp whole(%{how: :export, names: [_ | _]}, _used, _given, _keeps), do: nil
 
-  defp whole(%{how: :import, names: [_ | _] = names} = import, used, given, path) do
+  defp whole(%{how: :import, names: [_ | _] = names} = import, used, given, keeps?) do
     cond do
       Enum.any?(names, fn {there, here} ->
         here in used or is_map_key(given, {import.source, there})
       end) ->
         nil
 
-      import.type or Project.language(path) == "typescript" ->
+      import.type or not keeps? ->
         :type
 
       true ->
@@ -374,5 +374,5 @@ defmodule SdmapJsAnalyzer.Code.Elements do
     end
   end
 
-  defp whole(import, _used, _given, _path), do: if(import.type, do: :type, else: :code)
+  defp whole(import, _used, _given, _keeps), do: if(import.type, do: :type, else: :code)
 end

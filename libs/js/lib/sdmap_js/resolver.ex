@@ -15,8 +15,8 @@ defmodule SdmapJs.Resolver do
 
   alias SdmapJs.Json
 
-  @enforce_keys [:files, :base, :paths, :packages, :replaced]
-  defstruct [:files, :base, :paths, :packages, :replaced]
+  @enforce_keys [:files, :settings, :paths, :packages, :internal, :replaced]
+  defstruct [:files, :settings, :paths, :packages, :internal, :replaced]
 
   @typedoc """
   A package whose code is in the project: its folder, its `package.json`,
@@ -26,11 +26,22 @@ defmodule SdmapJs.Resolver do
 
   @opaque t :: %__MODULE__{
             files: MapSet.t(String.t()),
-            base: String.t() | nil,
+            settings: settings(),
             paths: names(),
             packages: %{String.t() => package()},
+            internal: [{String.t(), names()}],
             replaced: %{String.t() => String.t()}
           }
+
+  # Of `compilerOptions`: `baseUrl`, `paths`, `rootDirs`, `moduleSuffixes`, `customConditions`.
+  @typep settings :: %{
+           optional(:paths) => %{String.t() => [String.t()]},
+           optional(:keeps) => boolean(),
+           base: String.t() | nil,
+           dirs: [String.t()],
+           suffixes: [String.t()],
+           conditions: [String.t()]
+         }
 
   # Names with what they stand for, those with a `*` apart.
   @typep names :: %{
@@ -63,6 +74,7 @@ defmodule SdmapJs.Resolver do
     * `:tsconfig`: the path of its configuration, and `:read`, a function that
       gives the content of a file as `{:ok, content}` or an error
     * `:packages`: the packages whose code is in the project, by name
+    * `:internal`: the `imports` of each `package.json`, by its folder
     * `:replaced`: the files that the build takes instead of others
 
       iex> read = fn "tsconfig.json" -> {:ok, ~s({"compilerOptions": {"paths": {"@app/*": ["src/*"]}}})} end
@@ -72,16 +84,31 @@ defmodule SdmapJs.Resolver do
   """
   @spec new(Enumerable.t(), keyword()) :: t()
   def new(files, opts \\ []) do
-    {base, paths} = config(opts[:tsconfig], opts[:read], @max_extends)
+    settings =
+      Map.merge(
+        %{base: nil, paths: %{}, dirs: [], suffixes: [""], conditions: []},
+        config(opts[:tsconfig], opts[:read], @max_extends)
+      )
+
+    internal = for {folder, %{} = imports} <- opts[:internal] || [], do: {folder, names(imports)}
 
     %__MODULE__{
       files: MapSet.new(files),
-      base: base,
-      paths: names(paths),
+      settings: settings,
+      paths: names(settings.paths),
       packages: opts[:packages] || %{},
+      # The closest folder comes first.
+      internal: Enum.sort_by(internal, fn {folder, _} -> {-byte_size(folder), folder} end),
       replaced: opts[:replaced] || %{}
     }
   end
+
+  @doc """
+  Whether an import that the code does not use stays in what the compiler
+  writes, as with `"verbatimModuleSyntax": true`.
+  """
+  @spec keeps_unused?(t()) :: boolean()
+  def keeps_unused?(%__MODULE__{settings: settings}), do: Map.get(settings, :keeps, false)
 
   # Of the names with a `*`, the longest start comes first, as the compiler prefers it.
   defp names(map) do
@@ -111,8 +138,8 @@ defmodule SdmapJs.Resolver do
       do: binary_part(name, byte_size(prefix), size)
   end
 
-  defp filled(targets, star),
-    do: Enum.map(targets, &(&1 |> String.replace("*", star, global: false) |> clean()))
+  defp filled(targets, star), do: Enum.map(targets, &(&1 |> star(star) |> clean()))
+  defp star(target, star), do: String.replace(target, "*", star, global: false)
 
   @doc """
   What `source` names in an import of the file `from`.
@@ -122,7 +149,8 @@ defmodule SdmapJs.Resolver do
     source = source |> String.split(["?", "#"], parts: 2) |> plain(source)
 
     cond do
-      relative?(source) -> found(file(resolver, join(Path.dirname(from), source)), resolver)
+      relative?(source) -> found(beside(resolver, join(Path.dirname(from), source)), resolver)
+      String.starts_with?(source, "#") -> internal(resolver, from, source)
       String.starts_with?(source, "/") or source =~ ~r/\A[a-z]+:\/\// -> nil
       true -> found(mapped(resolver, source) || based(resolver, source), resolver, source)
     end
@@ -133,6 +161,32 @@ defmodule SdmapJs.Resolver do
   defp plain([path | _], _), do: path
 
   defp relative?(source), do: source in [".", ".."] or String.starts_with?(source, ["./", "../"])
+
+  # The folders of `rootDirs` count as one.
+  defp beside(resolver, path) do
+    file(resolver, path) ||
+      Enum.find_value(resolver.settings.dirs, fn dir ->
+        if inside?(path, dir) do
+          inner = Path.relative_to(path, dir)
+          Enum.find_value(resolver.settings.dirs, &file(resolver, join(&1, inner)))
+        end
+      end)
+  end
+
+  defp inside?(path, folder), do: folder == "" or String.starts_with?(path, folder <> "/")
+
+  # A name of the `imports` of the closest package.json.
+  defp internal(resolver, from, source) do
+    with {folder, names} <- Enum.find(resolver.internal, fn {dir, _} -> inside?(from, dir) end) do
+      {to, star} = named(names, source)
+      to |> files(resolver) |> Enum.find_value(&within(resolver, folder, star(&1, star)))
+    end
+  end
+
+  defp within(resolver, folder, "." <> _ = path),
+    do: found(file(resolver, join(folder, path)), resolver)
+
+  defp within(resolver, _folder, package), do: found(nil, resolver, package)
 
   defp found(nil, _resolver), do: nil
   defp found(path, resolver), do: {:file, Map.get(resolver.replaced, path, path)}
@@ -169,7 +223,7 @@ defmodule SdmapJs.Resolver do
   defp inside(resolver, package, inner) do
     exported =
       package.object["exports"]
-      |> entry(inner)
+      |> entry(inner, resolver)
       |> Enum.find_value(&file(resolver, join(package.root, &1)))
 
     exported || if inner, do: below(resolver, package, inner), else: start(resolver, package)
@@ -197,23 +251,32 @@ defmodule SdmapJs.Resolver do
 
   # The files that `exports` names for a path, in the order to try them.
   # Without keys that begin with `.`, the whole value is for the package.
-  defp entry(exports, inner) do
+  defp entry(exports, inner, resolver) do
     path = if inner, do: "./" <> inner, else: "."
 
     by_path? =
       is_map(exports) and Enum.any?(exports, fn {key, _} -> String.starts_with?(key, ".") end)
 
     {to, star} = named(names(if by_path?, do: exports, else: %{"." => exports}), path)
-    to |> files() |> filled(star)
+    to |> files(resolver) |> filled(star)
   end
 
   # Of several conditions, those that lead to source code come first.
   @conditions ~w(types import module default require)
 
-  defp files(path) when is_binary(path), do: [path]
-  defp files(paths) when is_list(paths), do: Enum.flat_map(paths, &files/1)
-  defp files(%{} = conditions), do: Enum.flat_map(@conditions, &files(conditions[&1]))
-  defp files(_), do: []
+  defp files(path, _resolver) when is_binary(path), do: [path]
+
+  defp files(paths, resolver) when is_list(paths),
+    do: Enum.flat_map(paths, &files(&1, resolver))
+
+  defp files(%{} = by_condition, resolver),
+    do:
+      Enum.flat_map(
+        resolver.settings.conditions ++ @conditions,
+        &files(by_condition[&1], resolver)
+      )
+
+  defp files(_, _resolver), do: []
 
   ## The configuration
 
@@ -222,45 +285,65 @@ defmodule SdmapJs.Resolver do
     targets |> filled(star) |> Enum.find_value(&file(resolver, &1))
   end
 
-  defp based(%{base: nil}, _source), do: nil
-  defp based(resolver, source), do: file(resolver, join(resolver.base, source))
+  defp based(%{settings: %{base: nil}}, _source), do: nil
+  defp based(resolver, source), do: file(resolver, join(resolver.settings.base, source))
 
-  # The base folder and the paths, each of the first configuration that has it.
-  defp config(nil, _read, _left), do: {nil, %{}}
-  defp config(_path, _read, 0), do: {nil, %{}}
+  # What a configuration and those that it extends set, its own first.
+  defp config(nil, _read, _left), do: %{}
+  defp config(_path, _read, 0), do: %{}
 
   defp config(path, read, left) do
     case with({:ok, content} <- read.(path), do: Json.object(content)) do
       {:ok, object} -> config(object, path, read, left)
-      _ -> {nil, %{}}
+      _ -> %{}
     end
   end
 
   defp config(object, path, read, left) do
     folder = Path.dirname(path)
     options = map(object["compilerOptions"])
-    {base, paths} = object["extends"] |> List.wrap() |> extended(folder, read, left)
-    base = if own = text(options["baseUrl"]), do: join(folder, own), else: base
+    extended = object["extends"] |> List.wrap() |> extended(folder, read, left)
+    base = if own = text(options["baseUrl"]), do: join(folder, own), else: extended[:base]
 
-    case options["paths"] do
-      %{} = own ->
-        {base,
-         for {name, [_ | _] = targets} <- own, into: %{} do
-           {name, for(target <- targets, is_binary(target), do: join(base || folder, target))}
-         end}
+    own = %{
+      base: base,
+      paths: paths(options["paths"], base || folder),
+      dirs: texts(options["rootDirs"], &join(folder, &1)),
+      suffixes: texts(options["moduleSuffixes"], & &1),
+      conditions: texts(options["customConditions"], & &1),
+      keeps: keeps(options)
+    }
 
-      _ ->
-        {base, paths}
+    Map.merge(extended, Map.reject(own, fn {_, value} -> value == nil end))
+  end
+
+  defp paths(%{} = paths, folder) do
+    for {name, [_ | _] = targets} <- paths,
+        into: %{},
+        do: {name, for(target <- targets, is_binary(target), do: join(folder, target))}
+  end
+
+  defp paths(_, _folder), do: nil
+
+  defp texts([_ | _] = list, fun), do: for(text <- list, is_binary(text), do: fun.(text))
+  defp texts(_, _fun), do: nil
+
+  # The two others are what TypeScript had before version 5.
+  defp keeps(options) do
+    case options do
+      %{"verbatimModuleSyntax" => keeps} when is_boolean(keeps) -> keeps
+      %{"preserveValueImports" => keeps} when is_boolean(keeps) -> keeps
+      %{"importsNotUsedAsValues" => keeps} -> keeps in ["preserve", "error"]
+      _ -> nil
     end
   end
 
   # Of several, the last wins. Those of packages are not in the project.
   defp extended(files, folder, read, left) do
-    for file <- files, is_binary(file), relative?(file), reduce: {nil, %{}} do
-      {base, paths} ->
+    for file <- files, is_binary(file), relative?(file), reduce: %{} do
+      settings ->
         file = if Path.extname(file) == ".json", do: file, else: file <> ".json"
-        {own_base, own_paths} = config(join(folder, file), read, left - 1)
-        {own_base || base, if(own_paths == %{}, do: paths, else: own_paths)}
+        Map.merge(settings, config(join(folder, file), read, left - 1))
     end
   end
 
@@ -271,11 +354,13 @@ defmodule SdmapJs.Resolver do
     extension = Path.extname(path)
     stem = binary_part(path, 0, byte_size(path) - byte_size(extension))
 
+    suffixes = resolver.settings.suffixes
+
     candidates =
-      for(e <- Map.get(@compiled, extension, []), do: stem <> e) ++
-        [path] ++
-        for(e <- @extensions, do: path <> e) ++
-        for(e <- @extensions, do: join(path, "index" <> e))
+      for(e <- Map.get(@compiled, extension, []), s <- suffixes, do: stem <> s <> e) ++
+        for(s <- suffixes, do: stem <> s <> extension) ++
+        for(e <- @extensions, s <- suffixes, do: path <> s <> e) ++
+        for(e <- @extensions, s <- suffixes, do: join(path, "index" <> s <> e))
 
     Enum.find(candidates, &(&1 in resolver.files))
   end

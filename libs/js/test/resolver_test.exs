@@ -112,6 +112,21 @@ defmodule SdmapJs.ResolverTest do
     assert to(resolver, "node:fs") == {:package, "node:fs"}
   end
 
+  @tag catalog: [{"package.json", ["exports, imports, main, module, types"]}]
+  test "a package without exports starts with its types, module or main" do
+    files = ~w(a/types.d.ts a/module.js a/main.js)
+    fields = %{"types" => "types.d.ts", "module" => "./module.js", "main" => "main.js"}
+
+    for {left_out, expected} <- [
+          {[], "a/types.d.ts"},
+          {["types"], "a/module.js"},
+          {["types", "module"], "a/main.js"}
+        ] do
+      package = %{root: "a", object: Map.drop(fields, left_out), main: nil}
+      assert to(resolver(files, %{}, packages: %{"a" => package}), "a") == {:file, expected}
+    end
+  end
+
   test "takes the file that the build takes instead" do
     resolver =
       resolver(~w(app/src/env.ts), %{}, replaced: %{"app/src/env.ts" => "app/src/env.prod.ts"})

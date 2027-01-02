@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The constructs that the analyzers leave out of an element (`not_evaluated`) are one gap with
+  each of them in it.
 - A function that is known by its arity has its parameters, types and result in its label if its source
   code is known: `place(order: Order.t(), opts)` for `place/2`. `SdmapUml.Signature` has the parts of a
   label: `name/1`, `parameters/1`, `typed/1` and `by_arity?/1`.

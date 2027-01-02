@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJs.Constructs`: which constructs a file holds, and how often. `SdmapJs.Scope.outside/1`:
+  the names that a file uses and does not declare.
+- `SdmapJs.Resolver` follows `rootDirs`, `moduleSuffixes` and `customConditions` of
+  `tsconfig.json` and the `imports` of `package.json`, and knows whether an import without a use
+  stays in the code that runs (`verbatimModuleSyntax`).
 - `SdmapJs.Outline`: what a file declares, its classes with their members, and which names each
   of them uses. `SdmapJs.Scope`: which names code takes from around it.
 - `SdmapJs.Module`: what a file imports and exports. `SdmapJs.Resolver`: which file an import

@@ -1023,7 +1023,9 @@ hands on, is a link of the unit of the file. The link has
 The artifact has in its `diagnostics`: `unreached_files`, the code that nothing
 imports, such as tests, with the first names; `unresolved_import` for an
 import of a file that the sources do not have; and for a file that cannot be parsed the
-code of the parser. That file's unit is `unread`.
+code of the parser. That file's unit is `unread`. `not_evaluated` stands for a
+construct of the code that the map leaves out, once for each construct: `detail` has
+its name, its meaning and how often the code has it, `path` and `line` its first place.
 
 Functions within functions are not in the map.
 

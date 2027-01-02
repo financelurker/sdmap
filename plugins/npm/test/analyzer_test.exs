@@ -55,6 +55,7 @@ defmodule SdmapNpm.AnalyzerTest do
     for l <- contribution.links, into: %{}, do: {{names[l.from], names[l.to]}, l.attributes}
   end
 
+  @tag catalog: [{"package.json", ["dependencies", "name, version, license"]}]
   test "links the packages in the versions of the lock file", %{tmp_dir: dir} do
     shop(dir)
     found = analyze(dir)
@@ -70,6 +71,25 @@ defmodule SdmapNpm.AnalyzerTest do
     assert found.diagnostics == []
   end
 
+  @tag catalog: [{"package.json", ["optionalDependencies, peerDependencies"]}]
+  test "tells what has to be there and what may be", %{tmp_dir: dir} do
+    lock = %{"node_modules/a" => package("1.0.0"), "node_modules/b" => package("2.0.0")}
+
+    shop(dir, %{
+      "package.json" => %{
+        "name" => "shop",
+        "peerDependencies" => %{"a" => "1"},
+        "optionalDependencies" => %{"b" => "2"}
+      },
+      "package-lock.json" => %{"lockfileVersion" => 3, "packages" => lock}
+    })
+
+    links = dir |> analyze() |> links()
+    assert links[{"shop", "a 1.0.0"}]["scope"] == "peer"
+    assert links[{"shop", "b 2.0.0"}] == %{"scope" => "runtime", "optional" => true}
+  end
+
+  @tag catalog: [{"package.json", ["devDependencies"]}]
   test "marks what only development needs", %{tmp_dir: dir} do
     shop(dir)
     libraries = dir |> analyze() |> named()
@@ -86,6 +106,7 @@ defmodule SdmapNpm.AnalyzerTest do
            }
   end
 
+  @tag catalog: [{"package.json", ~w(scripts)}]
   test "says how the application is built", %{tmp_dir: dir} do
     shop(dir)
     found = analyze(dir)

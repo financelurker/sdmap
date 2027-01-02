@@ -51,7 +51,12 @@ defmodule SdmapNpm.ConnectorTest do
         "root" => "projects/ui",
         "sourceRoot" => "projects/ui/src",
         "architect" => %{
-          "build" => %{"options" => %{"project" => "projects/ui/ng-package.json"}}
+          "build" => %{
+            "options" => %{
+              "project" => "projects/ui/ng-package.json",
+              "tsConfig" => "projects/ui/tsconfig.lib.json"
+            }
+          }
         }
       },
       "shop-e2e" => %{"root" => "e2e", "architect" => %{"e2e" => %{}}}
@@ -100,6 +105,16 @@ defmodule SdmapNpm.ConnectorTest do
     assert message =~ "shop-e2e"
   end
 
+  @tag catalog: [
+         {"angular.json",
+          [
+            "configurations",
+            "defaultConfiguration",
+            "projects, sourceRoot, root, projectType, prefix"
+          ]},
+         {"angular.json/application", ~w(polyfills fileReplacements)},
+         {"angular.json/ng-packagr", ~w(project tsConfig)}
+       ]
   test "describes the build that holds", %{tmp_dir: dir} do
     workspace(dir)
     {:ok, acquisition} = acquire(dir)
@@ -114,7 +129,11 @@ defmodule SdmapNpm.ConnectorTest do
              "tsconfig" => "tsconfig.app.json"
            } = shop
 
-    assert %{"kind" => "library", "main" => ["projects/ui/src/public-api.ts"]} = ui
+    assert %{
+             "kind" => "library",
+             "main" => ["projects/ui/src/public-api.ts"],
+             "tsconfig" => "projects/ui/tsconfig.lib.json"
+           } = ui
 
     {:ok, asked} = acquire(dir, %{"configuration" => "test"})
     assert [%{"main" => ["src/main.test.ts" | _], "replaced" => replaced}, _] = projects(asked)
@@ -138,6 +157,10 @@ defmodule SdmapNpm.ConnectorTest do
          }},
         {22, "@angular/build:application", %{}}
       ] do
+    @tag catalog: [
+           {"angular.json/application", ~w(browser server ssr index)},
+           {"index.html", ["name of the file"]}
+         ]
     test "knows where the build of Angular #{version} starts: #{map_size(options)} options",
          %{tmp_dir: dir} do
       options = Map.put(unquote(Macro.escape(options)), "tsConfig", "tsconfig.app.json")
@@ -160,8 +183,10 @@ defmodule SdmapNpm.ConnectorTest do
     end
   end
 
+  @tag catalog: [{"angular.json/library", ~w(tsConfig)}]
   test "knows where the build of a library of Angular 22 starts", %{tmp_dir: dir} do
-    build = %{"builder" => "@angular/build:library", "options" => %{}}
+    options = %{"tsConfig" => "ui/tsconfig.json"}
+    build = %{"builder" => "@angular/build:library", "options" => options}
     project = %{"projectType" => "library", "root" => "ui", "architect" => %{"build" => build}}
 
     main = fn exports ->
@@ -172,7 +197,7 @@ defmodule SdmapNpm.ConnectorTest do
       })
 
       {:ok, acquisition} = acquire(dir)
-      [project] = projects(acquisition)
+      assert [%{"tsconfig" => "ui/tsconfig.json"} = project] = projects(acquisition)
       project["main"]
     end
 
@@ -189,6 +214,28 @@ defmodule SdmapNpm.ConnectorTest do
     assert main.(7) == []
   end
 
+  @tag catalog: [{"angular.json/application", ~w(scripts)}]
+  test "starts with the scripts of the page too, those of packages aside", %{tmp_dir: dir} do
+    scripts = [
+      "src/a.js",
+      %{"input" => "src/b.js"},
+      "node_modules/c/c.js",
+      "./node_modules/d.js",
+      7
+    ]
+
+    build = %{"options" => %{"browser" => "src/main.ts", "scripts" => scripts}}
+
+    write(dir, %{
+      "package.json" => %{},
+      "angular.json" => %{"projects" => %{"app" => %{"architect" => %{"build" => build}}}}
+    })
+
+    {:ok, acquisition} = acquire(dir)
+    assert [%{"main" => ["src/main.ts", "src/a.js", "src/b.js"]}] = projects(acquisition)
+  end
+
+  @tag catalog: [{"nx.json, project.json", ["projects and targets"]}]
   test "reads the projects of an Nx workspace", %{tmp_dir: dir} do
     write(dir, %{
       "package.json" => %{"name" => "org"},
@@ -215,6 +262,7 @@ defmodule SdmapNpm.ConnectorTest do
              acquisition |> projects() |> Enum.find(&(&1["name"] == "web")) |> Map.get("main")
   end
 
+  @tag catalog: [{"package.json", ~w(workspaces)}]
   test "reads the packages of a workspace, and a folder that is one project", %{tmp_dir: dir} do
     write(dir, %{
       "many/package.json" => %{"name" => "root", "workspaces" => ["packages/*"]},
@@ -262,6 +310,7 @@ defmodule SdmapNpm.ConnectorTest do
     assert parts(acquisition) == %{"app" => ["src/a.ts"]}
   end
 
+  @tag catalog: [{"*.map", ~w(sourcesContent)}]
   test "takes the code out of the source maps of a build", %{tmp_dir: dir} do
     map = %{
       "sources" => [

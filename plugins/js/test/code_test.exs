@@ -4,8 +4,9 @@
 defmodule SdmapJsAnalyzer.CodeTest do
   use ExUnit.Case, async: true
 
+  import SdmapJsAnalyzer.CodeHelper
+
   alias SdmapJsAnalyzer.Code
-  alias SdmapSdk.Analyzer.{Input, SnapshotSource}
   alias SdmapSdk.{Element, Link}
 
   @app %{
@@ -52,26 +53,6 @@ defmodule SdmapJsAnalyzer.CodeTest do
     "src/app/owner.spec.ts" => "import {Owner} from './owner';"
   }
 
-  defp artifact(source, npm, attributes \\ %{}),
-    do: Element.new("artifact", source, "artifact", attributes: Map.put(attributes, "npm", npm))
-
-  defp input(files, elements, links \\ []) do
-    sources =
-      for {id, files} <- Enum.sort(files) do
-        items =
-          for {key, text} <- files,
-              do: %{key: key, sha256: text, size: 0, origin: key, revision: "1"}
-
-        %SnapshotSource{id: id, type: "npm", mode: :refreshed, items: items}
-      end
-
-    read = fn source, key ->
-      if text = files[source][key], do: {:ok, text}, else: {:error, :unknown_item}
-    end
-
-    %Input{sources: sources, read: read, elements: elements, links: links, options: %{}}
-  end
-
   defp app(files \\ @app),
     do:
       input(%{"app" => %{}, "app/shop" => files}, [
@@ -81,24 +62,6 @@ defmodule SdmapJsAnalyzer.CodeTest do
           "package" => "package.json"
         })
       ])
-
-  defp analyze(input) do
-    assert Code.applies?(input)
-    {:ok, found} = Code.analyze(input)
-    assert Enum.uniq_by(found.elements, & &1.id) == found.elements
-    found
-  end
-
-  defp keys(found, type), do: for(%{type: ^type} = e <- found.elements, do: e.key) |> Enum.sort()
-  defp element(found, key), do: Enum.find(found.elements, &(&1.key == key))
-
-  defp references(found) do
-    keys = Map.new(found.elements, &{&1.id, &1.key |> Path.basename()})
-
-    for %{type: "references"} = l <- found.links,
-        into: %{},
-        do: {{keys[l.from], keys[l.to]}, l.attributes}
-  end
 
   test "has the folders, files, classes and functions that the start leads to" do
     found = analyze(app())
@@ -200,14 +163,19 @@ defmodule SdmapJsAnalyzer.CodeTest do
     assert [%{attributes: attributes}] = found.enrichments
     assert attributes["unread"] == "incomplete"
 
-    assert [broken, unreached, missing] = Enum.sort_by(attributes["diagnostics"], & &1["code"])
+    assert [broken, unreached, missing] =
+             attributes["diagnostics"]
+             |> Enum.reject(&(&1["code"] == "not_evaluated"))
+             |> Enum.sort_by(& &1["code"])
+
     assert {broken["path"], broken["line"]} == {"src/app/unused.ts", 1}
 
     assert {unreached["code"], unreached["detail"]} ==
-             {"unreached_files", "src/app/owner.spec.ts"}
+             {"unreached_files", "nothing imports src/app/owner.spec.ts"}
 
     assert {missing["code"], missing["detail"], missing["path"], missing["line"]} ==
-             {"unresolved_import", "./nothing", "src/app/worker.ts", 1}
+             {"unresolved_import", "no file found for the import ./nothing", "src/app/worker.ts",
+              1}
 
     assert element(found, "src/app/unused.ts").attributes["unread"] == broken["code"]
     assert [%{code: :skipped_file}, %{code: :undeclared_package}] = found.diagnostics
@@ -224,7 +192,11 @@ defmodule SdmapJsAnalyzer.CodeTest do
     assert keys(found, "namespace") == ["(project folder)", "b"]
     assert keys(found, "function") == ["a.js#x"]
     assert element(found, "a.js").layers == ["javascript"]
-    assert found.enrichments == []
+
+    refute Enum.any?(
+             found.enrichments,
+             &(&1.attributes["diagnostics"] |> inspect() =~ "unreached")
+           )
   end
 
   test "goes from one project of a workspace into another one, and tells which packages each needs" do
