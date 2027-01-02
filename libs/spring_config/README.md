@@ -14,7 +14,7 @@ Software Documentation Map plugins such as `spring` and `jpa`:
 | `SdmapSpringConfig.Values` | The values of the configuration files per profile, by the specification's rules for configuration values; secret keys keep only their shape. Also reads those of an archive, and gives the namespace of the application |
 | `SdmapSpringConfig.Http` | The HTTP requests that a method and a URL found in the code stand for: joined, with their placeholders resolved |
 | `SdmapSpringConfig.Kafka` | The Kafka cluster that a setting or text with bootstrap servers names |
-| `SdmapSpringConfig.Yaml` | A tolerant reader of the YAML subset used in configuration files |
+| `SdmapSpringConfig.Yaml` | The keys of a YAML configuration file, joined with dots as Spring does, and their values; [`sdmap_yaml`](../yaml/) reads the file |
 
 It uses the `.properties` reader of [`sdmap_java_archive`](../java_archive/).
 The input is untrusted: nothing is executed, and the readers never raise.
