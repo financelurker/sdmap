@@ -11,7 +11,8 @@ defmodule SdmapCli.Query.Impact do
   map; its `effects`, an effect that lies behind a request, a message or
   written data indented under the effect that leads there, and one that
   stands elsewhere as a line with `(repeated)` wherever else the code
-  right behind such an effect makes it too; and, for a
+  right behind such an effect makes it too, or as one line `as behind … above` where
+  it makes all that stands behind another one; and, for a
   class, a data type or a table, where it is `shown to users`: the
   interactions that carry it and the parts of the user interface that
   present it, with the fields they name. Then come the sections of
@@ -57,10 +58,11 @@ defmodule SdmapCli.Query.Impact do
   `limit` items each. An effect that
   lies behind a request, a message or written data stands, indented,
   under the effect that leads there; where the code right behind another
-  one makes it too, a line names it there (`repeated`). With `details`
+  one makes it too, a line names it there (`repeated`), or one line the other one
+  behind which all of that stands (`same`). With `details`
   in the result, each item adds the methods that make it (`via`), its id
-  and its key, in double quotes; with `notes`, each note of the analysis stands
-  for itself; `color`: whether to use ANSI colors.
+  and its key, in double quotes; with `verbose`, the notes of the analysis are
+  listed, without it counted; `color`: whether to use ANSI colors.
   """
   @spec impact_text(map(), label(), pos_integer(), boolean()) :: [String.t()]
   def impact_text(result, label, limit, color \\ false) do
@@ -69,8 +71,7 @@ defmodule SdmapCli.Query.Impact do
       |> state(color)
       |> Map.merge(%{
         details: Map.get(result, :details, false),
-        notes: Map.get(result, :notes, false),
-        repeated: Map.get(result, :repeated, []),
+        verbose: Map.get(result, :verbose, false),
         lookup: Map.get(result, :lookup, fn _id -> nil end),
         across: Map.get(result, :across),
         back: Map.get(result, :back),
@@ -96,16 +97,17 @@ defmodule SdmapCli.Query.Impact do
   # goes through: mostly what the map does not know, so it may miss something.
   defp gap_lines(result, limit, st) do
     gaps =
-      result |> Map.get(:gaps, []) |> gap_texts(st.label, if(st.notes, do: nil, else: "--notes"))
+      result
+      |> Map.get(:gaps, [])
+      |> gap_texts(st.label, if(st.verbose, do: nil, else: "--verbose"))
 
     lines = for text <- Enum.take(gaps, limit), do: "- " <> text
     lines ++ more_line(length(gaps), limit, "- ")
   end
 
   @doc """
-  What the analysis reports about elements, each with its name: by weight, the
-  calls of libraries in one line (`SdmapUml.Gaps.brief/1`), which says that `option`
-  lists them; without one, each place for itself.
+  What the analysis reports about elements: how much in one line, which says that
+  `option` lists it; without one, each place with the name of its element.
   """
   @spec gap_texts([Element.t()], label(), String.t() | nil) :: [String.t()]
   def gap_texts(elements, label, option) do
@@ -114,20 +116,12 @@ defmodule SdmapCli.Query.Impact do
         {e, if(e.type == "function", do: label.(e), else: "«#{stereotype(e)}» #{display(e)}")}
       end
 
-    if option,
-      do: named |> Gaps.brief() |> Enum.map(&brief_text(&1, option)),
-      else: named |> Gaps.all() |> Enum.map(&Query.text/1)
+    case Gaps.all(named) do
+      texts when option == nil or texts == [] -> Enum.map(texts, &Query.text/1)
+      [_] -> ["1 note of the analysis, show it with #{option}"]
+      texts -> ["#{length(texts)} notes of the analysis, list them with #{option}"]
+    end
   end
-
-  # The names of many libraries together may be longer than one text may be.
-  defp brief_text({text, _places}, option) do
-    text
-    |> String.replace_suffix(")", ", list them with #{option})")
-    |> String.split(", ")
-    |> Enum.map_join(", ", &Query.text/1)
-  end
-
-  defp brief_text(text, _option), do: Query.text(text)
 
   @doc "An element with what the analysis reports about it, in JSON."
   @spec gap_json(Element.t()) :: map()
@@ -215,12 +209,13 @@ defmodule SdmapCli.Query.Impact do
 
   defp effect_lines(result, limit, st) do
     shown = Enum.take(result.downstream, limit)
+    st = Map.merge(st, by_contract(shown, result))
     ids = MapSet.new(shown, & &1.element.id)
     roots = Enum.filter(shown, &(&1.through == nil or not MapSet.member?(ids, &1.through.id)))
-    {lines, done} = nest(roots, shown, 0, MapSet.new(), st)
+    {lines, done} = nest(roots, 0, MapSet.new(), st)
     # Effects that only lie behind each other (a cycle) start at the top.
     rest = Enum.reject(shown, &MapSet.member?(done, effect_key(&1)))
-    {rest_lines, _done} = nest(rest, shown, 0, done, st)
+    {rest_lines, _done} = nest(rest, 0, done, st)
 
     cut =
       if Map.get(result, :cut, false),
@@ -232,31 +227,47 @@ defmodule SdmapCli.Query.Impact do
 
   # The lines of effects, each followed by those that lie behind it; an
   # effect lies behind the first effect on its `through`.
-  defp nest(effects, all, depth, done, st) do
-    Enum.flat_map_reduce(effects, done, fn e, done ->
-      if MapSet.member?(done, effect_key(e)) do
-        {[], done}
-      else
-        done = MapSet.put(done, effect_key(e))
-        {lines, done} = nest(behind(e, all, st), all, depth + 1, done, st)
-        {effect_item(e, depth, st) ++ lines, done}
-      end
+  defp nest(effects, depth, done, st) do
+    Enum.flat_map_reduce(effects, done, fn
+      %{as: as}, done ->
+        {[spaces(depth) <> "- as behind «#{stereotype(as)}» #{display(as)} above"], done}
+
+      e, done ->
+        if MapSet.member?(done, effect_key(e)) do
+          {[], done}
+        else
+          done = MapSet.put(done, effect_key(e))
+          {lines, done} = nest(behind(e, st), depth + 1, done, st)
+          {effect_item(e, depth, st) ++ lines, done}
+        end
     end)
   end
 
-  # The effects behind `e`, if it is the first effect on its contract,
-  # with those repeated there, in the order of the code.
-  defp behind(e, all, st) do
-    behind? = &(&1.through != nil and &1.through.id == e.element.id)
+  defp spaces(depth), do: String.duplicate("  ", depth)
 
-    if Enum.find(all, &(&1.element.id == e.element.id)) == e do
-      placed = for {x, i} <- Enum.with_index(all), behind?.(x), do: {i, 1, x}
-      again = for r <- st.repeated, behind?.(r), do: {r.before, 0, r}
-      (placed ++ again) |> Enum.sort_by(&Tuple.delete_at(&1, 2)) |> Enum.map(&elem(&1, 2))
-    else
-      []
-    end
+  # The first effect on each contract, and what stands behind a contract: the effects, those
+  # repeated there, or that it is the same as behind another one, in the order of the code.
+  defp by_contract(shown, result) do
+    placed = for {%{through: %{id: id}} = e, i} <- Enum.with_index(shown), do: {id, {i, 1}, e}
+
+    again =
+      for key <- [:repeated, :same], r <- Map.get(result, key, []) do
+        {r.through.id, {r.before, 0}, r}
+      end
+
+    behind =
+      (placed ++ again) |> Enum.sort_by(&elem(&1, 1)) |> Enum.group_by(&elem(&1, 0), &elem(&1, 2))
+
+    first = for e <- Enum.reverse(shown), into: %{}, do: {e.element.id, effect_key(e)}
+    %{behind: behind, first: first}
   end
+
+  defp behind(e, st),
+    do:
+      if(st.first[e.element.id] == effect_key(e),
+        do: Map.get(st.behind, e.element.id, []),
+        else: []
+      )
 
   # One that is only repeated behind a contract (it has `before`) is a
   # line of its own there.
@@ -264,7 +275,7 @@ defmodule SdmapCli.Query.Impact do
   defp effect_key(e), do: {e.link.type, e.element.id}
 
   defp effect_item(e, depth, st) do
-    indent = String.duplicate("  ", depth)
+    indent = spaces(depth)
 
     note =
       [
@@ -313,8 +324,9 @@ defmodule SdmapCli.Query.Impact do
   end
 
   defp effects_there(answer, st, followed) do
-    st = Map.merge(st, %{repeated: Map.get(answer, :repeated, []), across: followed})
-    gaps = for "- " <> gap <- gap_lines(answer, st.limit, st), do: "- note: " <> gap
+    st = %{st | across: followed}
+    note = if st.verbose, do: "- note: ", else: "- "
+    gaps = for "- " <> gap <- gap_lines(answer, st.limit, st), do: note <> gap
     effect_lines(answer, st.limit, st) ++ gaps
   end
 
@@ -491,7 +503,7 @@ defmodule SdmapCli.Query.Impact do
     st = %{
       state(label, color)
       | mark: Map.get(result, :mark, "← target"),
-        notes: Map.get(result, :notes, false)
+        verbose: Map.get(result, :verbose, false)
     }
 
     header = paint(st, :heading, "path") <> "\t#{name(result.from, st)} → #{name(result.to, st)}"
@@ -525,7 +537,7 @@ defmodule SdmapCli.Query.Impact do
   defp indent(lines), do: Enum.map(lines, &("  " <> &1))
 
   defp state(label, color),
-    do: %{label: label, color: color, ids: %{}, order: [], mark: "← target", notes: false}
+    do: %{label: label, color: color, ids: %{}, order: [], mark: "← target", verbose: false}
 
   # ANSI colors, only the 16 standard ones, so that the terminal's own
   # scheme decides the shades: headings bold, writes red, reads blue,
@@ -1050,6 +1062,7 @@ defmodule SdmapCli.Query.Impact do
       end
 
     repeated = Map.get(result, :repeated, [])
+    same = Map.get(result, :same, [])
 
     entries = Map.get(result, :information, [])
     lifecycle = Map.get(result, :lifecycle, [])
@@ -1072,6 +1085,7 @@ defmodule SdmapCli.Query.Impact do
       "upstream" => up,
       "downstream" => down,
       "repeated" => repeated |> Enum.take(limit) |> Enum.map(effect),
+      "same" => same |> Enum.take(limit) |> Enum.map(&same_json/1),
       "cut" => Map.get(result, :cut, false),
       "notes" => gaps_json(result, limit),
       "information" => information,
@@ -1082,6 +1096,7 @@ defmodule SdmapCli.Query.Impact do
             result.downstream,
             entries,
             repeated,
+            same,
             Map.get(result, :gaps, [])
             | for(s <- lifecycle, items <- [s.items | Enum.map(s.items, & &1.items)], do: items)
           ]
@@ -1089,6 +1104,9 @@ defmodule SdmapCli.Query.Impact do
     })
     |> Map.merge(unread_json(result))
   end
+
+  defp same_json(%{through: through, as: as}),
+    do: %{"through" => Query.summary(through), "as" => Query.summary(as)}
 
   # Only where some of what a map describes was not read.
   defp unread_json(%{unread: true}), do: %{"unread" => true}

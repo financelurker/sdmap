@@ -125,7 +125,7 @@ defmodule SdmapCli.Query do
       view: :string,
       color: :string,
       details: :boolean,
-      notes: :boolean,
+      verbose: :boolean,
       no_cross: :boolean,
       from_map: :string,
       to_map: :string
@@ -160,7 +160,7 @@ defmodule SdmapCli.Query do
          view: opts[:view],
          color: color,
          details: Keyword.get(opts, :details, false),
-         notes: Keyword.get(opts, :notes, false),
+         verbose: Keyword.get(opts, :verbose, false),
          config: opts[:config],
          maps: maps(opts),
          from_map: opts[:from_map],
@@ -227,14 +227,14 @@ defmodule SdmapCli.Query do
       :depth,
       :technology,
       :exported,
-      :notes,
+      :verbose,
       :color,
       :details,
       :cross
     ],
-    "find" => [:direction, :depth, :technology, :exported, :notes, :color, :details, :no_cross],
-    "entries" => [:direction, :depth, :notes, :color, :details, :no_cross],
-    "links" => [:technology, :exported, :notes, :color, :details, :no_cross],
+    "find" => [:direction, :depth, :technology, :exported, :verbose, :color, :details, :no_cross],
+    "entries" => [:direction, :depth, :verbose, :color, :details, :no_cross],
+    "links" => [:technology, :exported, :verbose, :color, :details, :no_cross],
     "chain" => [:type, :direction, :technology, :exported, :color, :details],
     "impact" => [:type, :direction, :depth, :technology, :exported],
     "path" => [:type, :direction, :technology, :exported, :details],
@@ -244,7 +244,7 @@ defmodule SdmapCli.Query do
       :depth,
       :technology,
       :exported,
-      :notes,
+      :verbose,
       :color,
       :details,
       :no_cross
@@ -256,7 +256,7 @@ defmodule SdmapCli.Query do
       :depth,
       :technology,
       :exported,
-      :notes,
+      :verbose,
       :view,
       :color,
       :details,
@@ -268,7 +268,7 @@ defmodule SdmapCli.Query do
       :depth,
       :technology,
       :exported,
-      :notes,
+      :verbose,
       :view,
       :color,
       :details,
@@ -280,7 +280,7 @@ defmodule SdmapCli.Query do
       :depth,
       :technology,
       :exported,
-      :notes,
+      :verbose,
       :view,
       :color,
       :details,
@@ -292,7 +292,7 @@ defmodule SdmapCli.Query do
       :depth,
       :technology,
       :exported,
-      :notes,
+      :verbose,
       :color,
       :details,
       :no_cross
@@ -1068,7 +1068,7 @@ defmodule SdmapCli.Query do
            | command: "impact",
              limit: @max_limit,
              details: false,
-             notes: false,
+             verbose: false,
              color: "never"
          },
          ways = %{
@@ -1357,7 +1357,7 @@ defmodule SdmapCli.Query do
           limit: q.limit,
           color: color?(q),
           details: q.details,
-          notes: q.notes,
+          verbose: q.verbose,
           lookup: lookup(found)
         })
 
@@ -1386,7 +1386,7 @@ defmodule SdmapCli.Query do
           label: labeler(found),
           limit: q.limit,
           depth: q.depth,
-          notes: q.notes,
+          verbose: q.verbose,
           color: color?(q)
         })
 
@@ -1415,15 +1415,21 @@ defmodule SdmapCli.Query do
 
   # What the analysis reports about the elements that a chain leads to follows
   # its steps. The whole map says it, a view may leave such an element out.
-  # The text says them by weight (see `ImpactOutput.gap_texts/3`), JSON each.
+  # The text counts or lists them (see `ImpactOutput.gap_texts/3`), JSON has each.
   defp chained(q, start, page, %{whole: whole} = found) do
     elements = Query.gaps(whole.elements, whole.links, start)
 
     gaps =
-      if q.format == "json",
-        do: elements,
-        else:
-          ImpactOutput.gap_texts(elements, labeler(found), if(q.notes, do: nil, else: "--notes"))
+      cond do
+        q.format == "json" ->
+          elements
+
+        q.verbose ->
+          for t <- ImpactOutput.gap_texts(elements, labeler(found), nil), do: "note: " <> t
+
+        true ->
+          ImpactOutput.gap_texts(elements, labeler(found), "--verbose")
+      end
 
     gaps = for gap <- gaps, do: %{gap: gap, depth: 1}
 
@@ -2058,7 +2064,7 @@ defmodule SdmapCli.Query do
   end
 
   defp result_text("chain", %{gap: text, depth: depth}),
-    do: String.duplicate("  ", depth - 1) <> "note: " <> text
+    do: String.duplicate("  ", depth - 1) <> text
 
   defp result_text("chain", %{shown: _} = step) do
     line = [String.duplicate("  ", step.depth - 1) <> step.link.type, element_line(step.shown)]

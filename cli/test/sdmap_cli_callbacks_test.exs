@@ -48,7 +48,7 @@ defmodule SdmapCliCallbacksTest do
     year = "io.sdmap.cb.OpenStatements#year(I)V"
     {0, text, err} = run(["diagram", "sequence", year, "--config", path])
     assert ["warning: " <> warning] = String.split(err, "\n", trim: true)
-    assert warning =~ "#{year} (line 42)" and text =~ "known only in part"
+    assert warning =~ "#{year} (line 42)" and text =~ "1 note of the analysis"
 
     structure = ["diagram", "structure", "io.sdmap.cb.Order", "--config", path]
     assert {0, "classDiagram" <> _, ""} = run(structure)

@@ -396,7 +396,10 @@ the maps)`, for a message `(no listener among the maps)`). `sdmap diagram sequen
   with `(repeated)`, without what lies behind it (`write «sql» stock
   (repeated)` under the event whose listener writes the table as well; in
   JSON, the list `repeated` next to `downstream`, each with the contract
-  it is behind as `through`). An effect has `(conditional)` if each way to it goes
+  it is behind as `through`). Where the code makes all that stands behind
+  another one, as with events whose listeners send each other, one line
+  says so: `as behind «spring_event» OrderPlaced above` (in JSON, the list
+  `same`, each with `through` and `as`). An effect has `(conditional)` if each way to it goes
   through a step that a method makes on some of its ways only: in a branch,
   in a loop that may run no time, after an early `return` or in a handler. Without it, the
   code makes the effect whenever it ends normally: a check that only throws is no
@@ -431,9 +434,9 @@ the maps)`, for a message `(no listener among the maps)`). `sdmap diagram sequen
   methods it comes through (`via "Orders.save"`) and its id and key
   (`id "0b84ee98", key "sql io.sdmap:order-app orders"`): in double
   quotes, so that either can be copied into another query. `notes of the
-  analysis` names what the map does not know of the code on the way: first each
-  place where one effect is not known, then all libraries with unknown effects
-  in one line; `--notes` lists each of their calls. For the decisions between a trigger and an effect, ask `path`. It
+  analysis` says in one line how many places on the way the map does not know all
+  of, such as a call of a library with unknown effects; `--verbose` lists them, in
+  `chain` and `path` too (JSON always has each). For the decisions between a trigger and an effect, ask `path`. It
   reads the whole map in every view; the view only names the methods. A
   class or a bean stands for its methods and a data type (such as a gRPC
   message) for the operations that carry it. A package or an artifact is

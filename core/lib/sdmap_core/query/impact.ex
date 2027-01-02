@@ -18,7 +18,8 @@ defmodule SdmapCore.Query.Impact do
   where the fewest requests, messages and written data lie between the
   start and it, and there at its first place in the code. Where the code
   right behind another request, message or written data makes it too, it
-  is `repeated`.
+  is `repeated`. Where several lead to the same, one of them has that and the
+  others only say so (`same`).
 
   **Triggers** (`triggers/3`), upstream: the entries of the map (as
   `SdmapCore.Query.entries/5` chooses them) from which the elements can be
@@ -158,6 +159,14 @@ defmodule SdmapCore.Query.Impact do
         }
 
   @typedoc """
+  A contract (`through`) right behind which the code makes what it makes right behind another
+  one (`as`), by the same methods, in the same order and as surely and as late. That one comes
+  before it in the order of the code and has what is made there; what is `repeated` behind
+  `through` is not listed. `before` as for the first of that.
+  """
+  @type same :: %{through: Element.t(), as: Element.t(), before: non_neg_integer()}
+
+  @typedoc """
   A trigger: an entry of the map (`entry`) and the methods that receive
   it on the way to the target (`via`), `self: true` if it is a target
   itself, and `called`: whether code of the map requests, sends or writes
@@ -182,7 +191,7 @@ defmodule SdmapCore.Query.Impact do
   intercepts where that code goes on to it. An effect that
   is made at several places stands where the fewest contracts lie
   between (`through`), and there at the first one; `repeated` holds it
-  for each other contract right behind which the code makes it too. `cut`
+  for each other contract right behind which the code makes it too, but for those of `same`. `cut`
   is `true` if the search stopped at its bound. `gaps` are the elements
   among those visited, and the classes of the methods among them, with
   the attribute `diagnostics`, by key and id: there the map may miss an
@@ -193,6 +202,7 @@ defmodule SdmapCore.Query.Impact do
           %{
             effects: [effect()],
             repeated: [repeated()],
+            same: [same()],
             gaps: [Element.t()],
             cut: boolean()
           }
@@ -269,8 +279,43 @@ defmodule SdmapCore.Query.Impact do
         {repeated, {places, before}}
       end)
 
-    %{effects: effects, repeated: repeated, gaps: gaps(all, index), cut: all.cut}
+    {repeated, same} = once(effects, repeated)
+    %{effects: effects, repeated: repeated, same: same, gaps: gaps(all, index), cut: all.cut}
   end
+
+  # What is made behind several contracts alike stays with the first of them. One effect
+  # that is repeated alone takes no more room than to say so.
+  defp once(effects, repeated) do
+    own = for {%{through: %{id: id}} = e, i} <- Enum.with_index(effects), do: {id, {i, 1}, e}
+    again = for r <- repeated, do: {r.through.id, {r.before, 0}, r}
+
+    behind =
+      (own ++ again) |> Enum.sort_by(&elem(&1, 1)) |> Enum.group_by(&elem(&1, 0), &elem(&1, 2))
+
+    {same, _first} =
+      effects
+      |> Enum.map(& &1.element)
+      |> Enum.uniq_by(& &1.id)
+      |> Enum.filter(&is_map_key(behind, &1.id))
+      |> Enum.flat_map_reduce(%{}, fn contract, first ->
+        made = behind[contract.id]
+        key = Enum.map(made, &alike/1)
+
+        case {first, Enum.filter(made, &is_map_key(&1, :before))} do
+          {%{^key => as}, [%{before: before}, _ | _]} ->
+            {[%{through: contract, as: as, before: before}], first}
+
+          _ ->
+            {[], Map.put_new(first, key, contract)}
+        end
+      end)
+
+    told = MapSet.new(same, & &1.through.id)
+    {Enum.reject(repeated, &(&1.through.id in told)), same}
+  end
+
+  defp alike(made),
+    do: made |> Map.take([:link, :via, :possible, :conditional, :later])
 
   defp grade(true, _sure), do: :always
   defp grade(false, true), do: :conditional

@@ -1066,7 +1066,7 @@ defmodule SdmapCli.Diagram do
   defp gaps(abstract, start) do
     abstract.elements
     |> Query.gaps(abstract.links, start)
-    |> gap_texts(&in_class(&1, abstract.elements), "sdmap query chain --notes")
+    |> gap_texts(&in_class(&1, abstract.elements), "sdmap query chain --verbose")
   end
 
   # A method with its class, as in the answers of `query`.

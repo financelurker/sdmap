@@ -368,38 +368,83 @@ defmodule SdmapCliImpactTest do
     assert need == "- orders.status = NEW: «http» POST /orders"
   end
 
-  test "the calls of libraries are one note, after what hides one effect; --notes has each" do
+  test "impact says once what the listeners of several events do alike, in text and in JSON" do
+    [send, save, a, b] =
+      for n <- ~w(send save a b),
+          do: Element.new("function", "app", "x.A##{n}()", name: n <> "()")
+
+    contract = fn type, name, technology ->
+      attributes = %{"contract" => %{"technology" => technology}}
+      Element.new(type, "app", name, name: name, attributes: attributes)
+    end
+
+    events =
+      [e1, e2] = for n <- ["Placed", "Shipped"], do: contract.("channel", n, "spring_event")
+
+    tables = [orders, stock] = for n <- ["orders", "stock"], do: contract.("dataset", n, "sql")
+
+    writes = for code <- [send, save], t <- tables, do: Link.new("writes", code.id, t.id)
+    publishes = for e <- events, do: Link.new("publishes", send.id, e.id)
+    calls = for code <- [a, b], do: Link.new("calls", code.id, save.id, %{"order" => 0})
+    listens = [Link.new("listens", a.id, e1.id), Link.new("listens", b.id, e2.id)]
+    links = writes ++ publishes ++ calls ++ listens
+
+    {:ok, result} =
+      SdmapCore.Query.impact([send, save, a, b] ++ events ++ tables, links, send.key, [])
+
+    assert result |> Impact.impact_text(& &1.name, 50) |> Enum.drop(5) == [
+             "## effects",
+             "",
+             "- publish «spring_event» Placed",
+             "  - write «sql» orders (asynchronous, repeated)",
+             "  - write «sql» stock (asynchronous, repeated)",
+             "- publish «spring_event» Shipped",
+             "  - as behind «spring_event» Placed above",
+             "- write «sql» orders",
+             "- write «sql» stock"
+           ]
+
+    json = Impact.impact_json(result, 50)
+    assert [%{"through" => %{"name" => "Shipped"}, "as" => %{"name" => "Placed"}}] = json["same"]
+    assert for(r <- json["repeated"], do: r["element"]["name"]) == [orders.name, stock.name]
+  end
+
+  test "the notes of the analysis are only counted; --verbose lists each" do
     note = fn line, detail, more ->
       Map.merge(%{"code" => "x", "analyzer" => "x", "line" => line, "detail" => detail}, more)
     end
 
-    names = for i <- 1..22, do: "com.example.library_with_a_long_name#{100 + i}"
-
-    calls =
-      for {name, i} <- Enum.with_index(names),
-          do: note.(i + 9, "calls #{i}", %{"library" => name})
-
+    calls = for i <- 1..22, do: note.(i + 9, "calls #{i}", %{"library" => "com.example.l#{i}"})
     notes = calls ++ [note.(40, "the SQL is not known", %{})]
-    code = Element.new("function", "app", "x.App#pay()", name: "pay()")
-    code = %{code | attributes: %{"diagnostics" => notes}}
-    {:ok, result} = SdmapCore.Query.impact([code], [], code.key, [])
-    text = &Enum.drop_while(&1, fn line -> line != "## notes of the analysis" end)
 
-    assert ["## notes of the analysis", "", "- pay(): line 40: the SQL is not known", line] =
-             text.(Impact.impact_text(result, & &1.name, 50))
+    text = fn notes, verbose? ->
+      code = Element.new("function", "app", "x.App#pay()", name: "pay()")
+      code = %{code | attributes: %{"diagnostics" => notes}}
+      {:ok, result} = SdmapCore.Query.impact([code], [], code.key, [])
+      lines = Impact.impact_text(Map.put(result, :verbose, verbose?), & &1.name, 50)
+      Enum.drop_while(lines, &(&1 != "## notes of the analysis"))
+    end
 
-    assert line ==
-             "- 22 libraries with unknown effects: #{Enum.join(Enum.take(names, 20), ", ")}, " <>
-               "2 more (22 calls, list them with --notes)"
+    heading = ["## notes of the analysis", ""]
 
-    each = text.(Impact.impact_text(Map.put(result, :notes, true), & &1.name, 50))
+    assert text.(notes, false) ==
+             heading ++ ["- 23 notes of the analysis, list them with --verbose"]
+
+    assert text.(tl(calls) -- tl(tl(calls)), false) ==
+             heading ++ ["- 1 note of the analysis, show it with --verbose"]
+
+    assert text.([], false) == []
+
+    each = text.(notes, true)
     assert length(each) == 25
-    assert "- pay(): line 10: calls 1" in each
 
-    assert {:ok, %{notes: true}} = SdmapCli.Query.check([notes: true], ["chain", "x"])
+    assert "- pay(): line 10: calls 1" in each and
+             "- pay(): line 40: the SQL is not known" in each
 
-    assert {:error, "query show has no option --notes"} =
-             SdmapCli.Query.check([notes: true], ["show", "x"])
+    assert {:ok, %{verbose: true}} = SdmapCli.Query.check([verbose: true], ["chain", "x"])
+
+    assert {:error, "query show has no option --verbose"} =
+             SdmapCli.Query.check([verbose: true], ["show", "x"])
   end
 
   test "path says which exceptions skip the effects behind the call that may throw them" do

@@ -506,7 +506,8 @@ defmodule SdmapCore.Query do
   can be reached (`SdmapCore.Query.Impact.triggers/2`); `downstream`, the
   contracts it reads, writes, requests and sends to, directly or further
   on (`SdmapCore.Query.Impact.effects/3`), with `repeated`: where else on
-  the way such an effect is made too, and `gaps`: the elements on the way
+  the way such an effect is made too, `same`: where all of them are made that are made at
+  another place, and `gaps`: the elements on the way
   that have `diagnostics`: what the map does not know there. Both cover the whole map, without
   a depth; `cut` is `true` if a search stopped at its bound. On a list of
   elements, the query indexes them first, so both give the same result.
@@ -530,6 +531,7 @@ defmodule SdmapCore.Query do
              upstream: page(Impact.trigger()),
              downstream: [Impact.effect()],
              repeated: [Impact.repeated()],
+             same: [Impact.same()],
              gaps: [Element.t()],
              information: [Information.entry()],
              lifecycle: [SdmapLifecycle.Report.section()],
@@ -569,6 +571,7 @@ defmodule SdmapCore.Query do
          upstream: up,
          downstream: down.effects,
          repeated: down.repeated,
+         same: down.same,
          gaps: down.gaps,
          information: information,
          lifecycle: SdmapLifecycle.Report.sections(element, report_access(brief)),

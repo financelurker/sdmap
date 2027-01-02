@@ -336,9 +336,9 @@ data that has to be there first, and the entries that store it. An access withou
 The answer is Markdown, with technologies as stereotypes (`«sql»`), and
 shows only the sections that have items; `--details` adds to each item
 the methods it comes through, its id and its key, in double quotes, to
-copy into other queries. `notes of the analysis` says what the map does not
-know there; `--notes` lists each call of a library whose effects are not
-known, which otherwise share one line:
+copy into other queries. `notes of the analysis` says how much the map
+does not know there, such as calls of libraries whose effects are not known;
+`--verbose` lists it:
 
 ```text
 ## element
@@ -363,10 +363,10 @@ known, which otherwise share one line:
  `chain` from such an
 interaction goes on to the classes it carries.
 Where the analysis could not tell what the code does, such as the name of a
-file that only the running program knows, `impact` and `path` name the method
-under `notes of the analysis`, `chain` ends with a note, `query show` lists the
-notes of an element, and diagrams and the web map show them where they draw it.
-Something may be missing there:
+file that only the running program knows, `impact` and `path` count that
+under `notes of the analysis`, and `chain` at its end. With `--verbose` they name each
+method. `query show` lists the notes of an element, and diagrams and the web map show
+them where they draw it. Something may be missing there:
 
 ```text
 ## notes of the analysis
